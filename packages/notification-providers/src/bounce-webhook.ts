@@ -8,6 +8,14 @@ import {
   type SuppressionRecord,
 } from "@crossengin/notifications";
 
+import {
+  recognizeAwsSmsEvent,
+  recognizeMailgunEvent,
+  recognizePostmarkEvent,
+  recognizeSendGridEvents,
+  recognizeVonageDeliveryReceipt,
+  type ProviderRecognition,
+} from "./bounce-recognizers.js";
 import { isE164 } from "./voice-twilio.js";
 
 /*
@@ -58,7 +66,23 @@ import { isE164 } from "./voice-twilio.js";
  * `TwilioVoiceSender.provider` exactly, so the `provider:twilio_voice` this plans into `applied_by`
  * is the same string the delivery attempt that provoked it recorded.
  */
-export const BOUNCE_WEBHOOK_SOURCES = ["ses", "twilio", "twilio_voice"] as const;
+/*
+ * ADR-0605 adds six sources, one per provider payload shape, each read by `bounce-recognizers.ts`:
+ * `sendgrid` (Event Webhook batches), `mailgun`, `postmark`, `vonage` (SMS delivery receipts) and
+ * `aws_sms` (End User Messaging SMS events, bare or through an SNS event destination). They follow
+ * the same contract as SES and Twilio: the edge verifies the provider's native signature and
+ * re-signs the byte-identical body for one tenant with the platform's envelope.
+ */
+export const BOUNCE_WEBHOOK_SOURCES = [
+  "ses",
+  "twilio",
+  "twilio_voice",
+  "sendgrid",
+  "mailgun",
+  "postmark",
+  "vonage",
+  "aws_sms",
+] as const;
 export type BounceWebhookSource = (typeof BOUNCE_WEBHOOK_SOURCES)[number];
 
 export const DEFAULT_BOUNCE_TOLERANCE_SECONDS = 300;
@@ -85,6 +109,7 @@ export const BOUNCE_EVENT_KINDS = [
   "complaint",
   "sms_failure",
   "voice_failure",
+  "unsubscribe",
 ] as const;
 export type BounceEventKind = (typeof BOUNCE_EVENT_KINDS)[number];
 
@@ -1253,7 +1278,59 @@ export function handleBounceWebhook(
       }
       return planAll(request, recognized.event, recognized.reason, null);
     }
+    case "sendgrid":
+      return planSignals(request, options, recognizeSendGridEvents(request.body));
+    case "mailgun":
+      return planSignals(request, options, recognizeMailgunEvent(request.body));
+    case "postmark":
+      return planSignals(request, options, recognizePostmarkEvent(request.body));
+    case "vonage":
+      return planSignals(request, options, recognizeVonageDeliveryReceipt(request.body));
+    case "aws_sms":
+      return planSignals(request, options, recognizeAwsSmsEvent(request.body));
   }
+}
+
+/**
+ * Plans every signal a provider reader recognised (ADR-0605), with SES's transient rule: a
+ * `transient` verdict suppresses only for `transientSuppressionHours`, and is otherwise dropped from
+ * the batch. One row per address — a batch naming one address twice plans it once, the first
+ * verdict winning, because the table is unique on (tenant, channel, address) anyway. A batch whose
+ * signals were all transient under a configuration that does not suppress them is refused
+ * `event_not_suppressible`, as an SES transient bounce is.
+ */
+function planSignals(
+  request: BounceWebhookRequest,
+  options: BounceWebhookOptions,
+  recognized: ProviderRecognition,
+): BounceWebhookResult {
+  if (!recognized.ok) return refuse(recognized.refusal, recognized.reason);
+  const hours = options.transientSuppressionHours;
+  const suppressions: SuppressionRecord[] = [];
+  const seen = new Set<string>();
+  let first: RecognizedBounceEvent | null = null;
+  for (const { event, reason } of recognized.signals) {
+    const resolved: SuppressionReason | null =
+      reason === "transient" ? (hours !== undefined && hours > 0 ? "soft_bounce_exceeded" : null) : reason;
+    if (resolved === null) continue;
+    const expiresAt =
+      resolved === "soft_bounce_exceeded" && hours !== undefined
+        ? new Date(request.now.getTime() + hours * 3_600_000)
+        : null;
+    const planned = planAll(request, event, resolved, expiresAt);
+    if (!planned.accepted) return planned;
+    for (const record of planned.suppressions) {
+      const key = `${record.channel}|${record.recipientAddress}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      suppressions.push(record);
+    }
+    first ??= event;
+  }
+  if (first === null) {
+    return refuse("event_not_suppressible", "every signal was transient and transient bounces do not suppress here");
+  }
+  return { accepted: true, event: first, suppressions };
 }
 
 function planAll(

@@ -325,6 +325,7 @@ function attemptFromResult(
     attemptNumber,
     now,
     ...(opts.maxAttempts !== undefined ? { maxAttempts: opts.maxAttempts } : {}),
+    retryAfterMs: result.retryAfterMs ?? null,
   });
   const outcome = terminalOutcomeFor(result.outcome, retry.shouldRetry);
   return buildDeliveryAttempt({

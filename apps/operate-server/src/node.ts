@@ -360,7 +360,7 @@ import {
 import { DeliveryScheduler } from "./delivery-scheduler.js";
 import { PostgresDeliveryStore } from "./delivery-store.js";
 import { PostgresRecipientResolver } from "./recipient-resolver.js";
-import { buildSenderRegistryFromEnv, deliverableChannels } from "./delivery-senders-env.js";
+import { buildSenderRegistryFromEnv, deliverableChannels, formatProviderSelections } from "./delivery-senders-env.js";
 import {
   formatNotificationChannelSurvey,
   surveyNotificationChannels,
@@ -2624,8 +2624,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           const secret = messageSenderSecret.kind === "ok" ? messageSenderSecret.secret : null;
           const routing = installTenantRouting(senderWiring.registry, senderWiring.platform, directory, secret);
           console.info(
-            `[message-senders] a company's own sender: email ${routing.email ? "routed per company (its verified domain, else the platform's address)" : "not routed: this deployment sends no email"}; ` +
-              `SMS ${routing.sms ? "routed per company (an assigned number or its own Twilio account, else the platform's)" : "not routed: this deployment sends no SMS"}; ` +
+            `[message-senders] a company's own sender: email ${routing.email ? "routed per company (its verified domain, else the platform's address)" : senderWiring.registry.for("email") !== null ? "not routed: a company's own domain needs the platform's email to go through SES, and it goes through another provider" : "not routed: this deployment sends no email"}; ` +
+              `SMS ${routing.sms ? "routed per company (an assigned number or its own Twilio account, else the platform's)" : senderWiring.registry.for("sms") !== null ? "not routed: a company's own number needs the platform's SMS to go through Twilio, and it goes through another provider" : "not routed: this deployment sends no SMS"}; ` +
               `voice stays on the platform's number. ${secret !== null ? `${MESSAGE_SENDER_SECRET_VAR} is set, so a company's own Twilio account can be saved` : `${MESSAGE_SENDER_SECRET_VAR} is not set, so a company's own Twilio account cannot be saved`}`,
           );
           return { store, directory, secret };
@@ -6805,6 +6805,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   configuredNotificationChannels = deliverableChannels(senderWiring.registry);
   // The channel survey is printed further down, once the job registry and ADR-0500's notice producers
   // are known: a producer counted before it is known to be mounted is ADR-0413's reassuring answer.
+  // ADR-0605: which provider serves each channel, and whether the operator declared it or it was
+  // inferred from the one provider's variables present, said either way.
+  console.info(formatProviderSelections(senderWiring.report.selections));
   for (const skipped of senderWiring.report.skipped) {
     console.warn(`[notify] ${skipped}`);
   }
@@ -8478,6 +8481,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   for (const { level, line } of formatNotificationChannelSurvey(
     surveyNotificationChannels({
       registeredChannels: deliverableChannels(senderWiring.registry),
+      providers: Object.fromEntries(senderWiring.report.selections.map((sel) => [sel.channel, sel.provider])),
       // The producers that originate a dispatch: the design-review notifier, wired inside
       // `options.designReview && conn !== undefined` and only when the notification store exists,
       // and ADR-0500's two notices, exactly when their scheduler was built with them. The digest

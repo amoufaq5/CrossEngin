@@ -31,6 +31,13 @@ export interface SendResult {
   readonly bytesSent: number | null;
   readonly errorCode: string | null;
   readonly errorMessage: string | null;
+  /**
+   * How long the provider asked us to wait before trying again (its `Retry-After`), in
+   * milliseconds, when it asked at all (ADR-0605). Optional so every sender written before it stays
+   * a valid `SendResult`; set only on a retryable outcome, and read by the drain as a floor under
+   * its own backoff, never as a ceiling.
+   */
+  readonly retryAfterMs?: number | null;
 }
 
 export interface ChannelSender {
@@ -135,6 +142,29 @@ const RESERVED_HEADER_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/;
+
+/**
+ * The extra headers a composer may add, filtered to the ones safe to put on a message: a plain name,
+ * not one the provider composes itself, and a value that cannot end the header. Shared by every email
+ * provider (ADR-0605) so a header refused on one is refused on all.
+ */
+export function sanitizeEmailHeaders(
+  headers: ComposedEmail["headers"],
+): readonly { readonly name: string; readonly value: string }[] {
+  return (headers ?? []).filter(
+    (h) =>
+      HEADER_NAME.test(h.name) &&
+      !RESERVED_HEADER_NAMES.has(h.name.toLowerCase()) &&
+      !/[\r\n]/.test(h.value) &&
+      h.value.length > 0 &&
+      h.value.length <= 870,
+  );
+}
+
+/** A reply-to the composer gave, when it is one plain address and nothing that could add another. */
+export function usableReplyTo(replyTo: string | undefined): string | null {
+  return replyTo !== undefined && replyTo.length > 0 && !/[\r\n,;<>]/.test(replyTo) ? replyTo : null;
+}
 
 /**
  * A display name as RFC 5322 wants it in a `From` header. Characters that could end the phrase or
@@ -383,14 +413,7 @@ export class SesEmailSender implements ChannelSender {
 
   buildPayload(request: SendRequest): string {
     const message = this.compose(request);
-    const headers = (message.headers ?? []).filter(
-      (h) =>
-        HEADER_NAME.test(h.name) &&
-        !RESERVED_HEADER_NAMES.has(h.name.toLowerCase()) &&
-        !/[\r\n]/.test(h.value) &&
-        h.value.length > 0 &&
-        h.value.length <= 870,
-    );
+    const headers = sanitizeEmailHeaders(message.headers);
     const body: Record<string, unknown> = {
       Text: { Data: message.textBody, Charset: "UTF-8" },
     };
@@ -409,9 +432,7 @@ export class SesEmailSender implements ChannelSender {
             : {}),
         },
       },
-      ...(message.replyTo !== undefined && message.replyTo.length > 0 && !/[\r\n,;<>]/.test(message.replyTo)
-        ? { ReplyToAddresses: [message.replyTo] }
-        : {}),
+      ...(usableReplyTo(message.replyTo) !== null ? { ReplyToAddresses: [message.replyTo] } : {}),
       // These tags come back on every bounce and complaint event, which is how a suppression
       // planned from the webhook can be attributed to the dispatch that caused it.
       EmailTags: [

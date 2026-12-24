@@ -99,6 +99,11 @@ export interface SendResult {
   readonly bytesSent: number | null;
   readonly errorCode: string | null;
   readonly errorMessage: string | null;
+  /**
+   * How long the provider asked to be left alone before a retry (`Retry-After`), on a retryable
+   * outcome, when it said. Optional because most providers never say (ADR-0605).
+   */
+  readonly retryAfterMs?: number | null;
 }
 
 export interface ChannelSender {

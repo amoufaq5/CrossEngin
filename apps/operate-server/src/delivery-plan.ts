@@ -290,8 +290,15 @@ export function planRetry(input: {
   readonly now: Date;
   readonly maxAttempts?: number;
   readonly initialBackoffSeconds?: number;
+  /**
+   * How long the provider asked to be left alone (`Retry-After`), when it said (ADR-0605). It only
+   * ever moves the next attempt **later**: the ladder's own gap is the floor, so a `Retry-After: 0`
+   * cannot become a hot loop, and it is capped at the ladder's own ceiling, so a provider cannot park
+   * a delivery for a day.
+   */
+  readonly retryAfterMs?: number | null;
 }): RetryDecision {
-  return decideRetry({
+  const decision = decideRetry({
     outcome: input.outcome,
     attemptNumber: input.attemptNumber,
     maxAttempts: input.maxAttempts ?? DEFAULT_MAX_DELIVERY_ATTEMPTS,
@@ -299,4 +306,15 @@ export function planRetry(input: {
       input.initialBackoffSeconds ?? DEFAULT_INITIAL_BACKOFF_SECONDS,
     now: input.now,
   });
+  const asked = input.retryAfterMs;
+  if (!decision.shouldRetry || decision.nextRetryAt === null || asked === undefined || asked === null) {
+    return decision;
+  }
+  if (!Number.isFinite(asked) || asked <= 0) return decision;
+  const providerAt = input.now.getTime() + Math.min(asked, MAX_RETRY_AFTER_HONOURED_MS);
+  if (providerAt <= Date.parse(decision.nextRetryAt)) return decision;
+  return { ...decision, nextRetryAt: new Date(providerAt).toISOString(), reason: `${decision.reason}; retry_after_honoured` };
 }
+
+/** The longest `Retry-After` the drain honours: the backoff ladder's own one-hour ceiling. */
+export const MAX_RETRY_AFTER_HONOURED_MS = 3_600_000;

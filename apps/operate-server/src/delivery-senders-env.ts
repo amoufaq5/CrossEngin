@@ -28,7 +28,37 @@ import {
   type ChannelSender,
 } from "./delivery-senders.js";
 import type { PushSubscriptionSource } from "./push-subscription-store.js";
-import { resolveWebPushConfig, type WebPushConfig } from "./web-push-env.js";
+import {
+  AWS_SMS_VARS,
+  APNS_VARS,
+  BIRD_VARS,
+  EXPO_VARS,
+  MAILGUN_VARS,
+  POSTMARK_VARS,
+  SENDGRID_VARS,
+  SMTP_VARS,
+  SNS_VARS,
+  VONAGE_SMS_VARS,
+  VONAGE_VOICE_VARS,
+  buildApns,
+  buildAwsEum,
+  buildBird,
+  buildExpo,
+  buildMailgun,
+  buildPostmark,
+  buildSendGrid,
+  buildSmtp,
+  buildSns,
+  buildVonageSms,
+  buildVonageVoice,
+  type ProviderBuildContext,
+} from "./delivery-providers-env.js";
+import {
+  WEB_PUSH_PRIVATE_KEY_VAR,
+  WEB_PUSH_SUBJECT_VAR,
+  resolveWebPushConfig,
+  type WebPushConfig,
+} from "./web-push-env.js";
 import { WEB_PUSH_PROVIDER, WebPushChannelSender } from "./web-push-sender.js";
 
 /**
@@ -85,6 +115,8 @@ export interface SenderWiringReport {
    * Web Push is not configured or could not be registered.
    */
   readonly webPush: WebPushConfig | null;
+  /** The provider behind each channel that has one, and whether it was declared or inferred (ADR-0605). */
+  readonly selections: readonly ProviderSelection[];
 }
 
 export interface BuiltSenderRegistry {
@@ -704,40 +736,307 @@ export interface SenderRegistryOptions {
   readonly onPushRemoveFailed?: (err: unknown) => void;
 }
 
+/**
+ * The variable that names a channel's provider (ADR-0605). One provider per channel: the registry
+ * holds one sender per channel, and two configured email providers is a deployment that has not said
+ * which one it sends from.
+ */
+export const NOTIFICATION_PROVIDER_VARS = {
+  email: "NOTIFICATION_EMAIL_PROVIDER",
+  sms: "NOTIFICATION_SMS_PROVIDER",
+  push_mobile: "NOTIFICATION_PUSH_PROVIDER",
+  voice_call: "NOTIFICATION_VOICE_PROVIDER",
+} as const;
+export type SelectableChannel = keyof typeof NOTIFICATION_PROVIDER_VARS;
+
+/** The value that turns a channel off on purpose, whatever is configured beside it. */
+export const NO_PROVIDER = "none";
+
+/**
+ * Every provider this binary can build, per channel, and the variables whose presence says an
+ * operator meant to configure it. A presence list names only the provider's **own** variables: the
+ * shared AWS credentials belong to three providers (SES, SNS, End User Messaging) and so are evidence
+ * for none of them.
+ *
+ * `legacy` marks the providers built before ADR-0605. An inferred legacy provider that is half
+ * configured keeps costing its channel with a warning rather than refusing the boot, because that is
+ * what an existing deployment's boot has always done; a provider an operator *declares*, or one of
+ * the providers ADR-0605 added, refuses the boot instead.
+ */
+export const NOTIFICATION_PROVIDER_CANDIDATES: Readonly<
+  Record<SelectableChannel, readonly { readonly provider: string; readonly presence: readonly string[]; readonly legacy: boolean }[]>
+> = {
+  email: [
+    { provider: "ses", presence: ["SES_REGION", "SES_FROM_ADDRESS", "SES_FROM_NAME", "SES_CONFIGURATION_SET", "SES_ENDPOINT_URL"], legacy: true },
+    { provider: "smtp_relay", presence: SMTP_VARS, legacy: false },
+    { provider: "sendgrid", presence: SENDGRID_VARS, legacy: false },
+    { provider: "mailgun", presence: MAILGUN_VARS, legacy: false },
+    { provider: "postmark", presence: POSTMARK_VARS, legacy: false },
+  ],
+  sms: [
+    { provider: "twilio", presence: TWILIO_VARS, legacy: true },
+    { provider: "vonage", presence: VONAGE_SMS_VARS, legacy: false },
+    { provider: "aws_sns", presence: SNS_VARS, legacy: false },
+    { provider: "aws_pinpoint", presence: AWS_SMS_VARS, legacy: false },
+    { provider: "messagebird", presence: BIRD_VARS, legacy: false },
+  ],
+  push_mobile: [
+    {
+      provider: WEB_PUSH_PROVIDER,
+      presence: [WEB_PUSH_PRIVATE_KEY_VAR, WEB_PUSH_SUBJECT_VAR],
+      legacy: true,
+    },
+    { provider: "fcm", presence: FCM_VARS, legacy: true },
+    { provider: "apns", presence: APNS_VARS, legacy: false },
+    // Expo needs no credential at all, so no variable is evidence of it: it is chosen only by
+    // declaration. An access token alone (the account's "enhanced security" setting) does count.
+    { provider: "expo", presence: EXPO_VARS, legacy: false },
+  ],
+  voice_call: [
+    { provider: "twilio_voice", presence: TWILIO_VOICE_VARS, legacy: true },
+    { provider: "vonage_voice", presence: VONAGE_VOICE_VARS, legacy: false },
+  ],
+};
+
+/** How a channel's provider was chosen, for the boot line and the channel survey. */
+export interface ProviderSelection {
+  readonly channel: SelectableChannel;
+  readonly provider: string;
+  readonly how: "declared" | "inferred";
+}
+
+/**
+ * The notification configuration cannot be served as written: a declared provider that is not
+ * built, a declared provider that is not configured, or more than one provider configured for one
+ * channel with none declared. Thrown at boot, because each of these is a deployment that believes it
+ * sends from somewhere it does not.
+ */
+export class NotificationProviderConfigRefused extends Error {
+  readonly reasons: readonly string[];
+  constructor(reasons: readonly string[]) {
+    super(`notification providers: ${reasons.join("; ")}`);
+    this.name = "NotificationProviderConfigRefused";
+    this.reasons = reasons;
+  }
+}
+
+interface ChosenSender {
+  readonly sender: ChannelSender;
+  readonly ses?: PlatformSesConfig;
+  readonly twilio?: PlatformTwilioConfig;
+  readonly webPush?: WebPushConfig;
+}
+
+function buildProvider(
+  provider: string,
+  env: NodeJS.ProcessEnv,
+  opts: SenderRegistryOptions,
+  notes: string[],
+): ChosenSender | null {
+  const ctx: ProviderBuildContext = {
+    env,
+    notes,
+    composeEmail: renderedEmailComposer,
+    composeSms: renderedSmsComposer,
+    composeVoice: renderedVoiceComposer,
+  };
+  const wrap = (sender: ChannelSender | null): ChosenSender | null => (sender === null ? null : { sender });
+  switch (provider) {
+    case "ses": {
+      const built = buildSes(env, notes);
+      return built === null ? null : { sender: built.sender, ses: built.config };
+    }
+    case "twilio": {
+      const built = buildTwilio(env, notes);
+      return built === null ? null : { sender: built.sender, twilio: built.config };
+    }
+    case WEB_PUSH_PROVIDER: {
+      const built = buildWebPush(env, opts, notes);
+      return built === null ? null : { sender: built.sender, webPush: built.config };
+    }
+    case "twilio_voice":
+      return wrap(buildTwilioVoice(env, notes));
+    case "fcm":
+      return wrap(buildFcm(env, notes));
+    case "smtp_relay":
+      return wrap(buildSmtp(ctx));
+    case "sendgrid":
+      return wrap(buildSendGrid(ctx));
+    case "mailgun":
+      return wrap(buildMailgun(ctx));
+    case "postmark":
+      return wrap(buildPostmark(ctx));
+    case "vonage":
+      return wrap(buildVonageSms(ctx));
+    case "aws_sns":
+      return wrap(buildSns(ctx));
+    case "aws_pinpoint":
+      return wrap(buildAwsEum(ctx));
+    case "messagebird":
+      return wrap(buildBird(ctx));
+    case "apns":
+      return wrap(buildApns(ctx));
+    case "expo":
+      return wrap(buildExpo(ctx));
+    case "vonage_voice":
+      return wrap(buildVonageVoice(ctx));
+    default:
+      return null;
+  }
+}
+
+/**
+ * Chooses and builds one channel's sender. Refusals go to `refusals` (the boot is refused); notes
+ * about what was found go to `skipped` (printed as warnings).
+ */
+function selectChannel(
+  channel: SelectableChannel,
+  env: NodeJS.ProcessEnv,
+  opts: SenderRegistryOptions,
+  skipped: string[],
+  refusals: string[],
+): { readonly chosen: ChosenSender; readonly selection: ProviderSelection } | null {
+  const variable = NOTIFICATION_PROVIDER_VARS[channel];
+  const candidates = NOTIFICATION_PROVIDER_CANDIDATES[channel];
+  const present = candidates.filter((c) => anyPresent(env, c.presence));
+  const declared = value(env, variable);
+
+  if (declared !== null) {
+    const ignored = (keep: string | null): void => {
+      const others = present.filter((c) => c.provider !== keep).map((c) => c.provider);
+      if (others.length > 0) {
+        skipped.push(`${channel}: ${variable}=${declared}, so the ${others.join(", ")} settings beside it are ignored`);
+      }
+    };
+    if (declared === NO_PROVIDER) {
+      ignored(null);
+      return null;
+    }
+    const candidate = candidates.find((c) => c.provider === declared);
+    if (candidate === undefined) {
+      refusals.push(
+        `${variable}=${declared} names no ${channel} provider this binary builds; it takes ` +
+          `${[...candidates.map((c) => c.provider), NO_PROVIDER].join(", ")}`,
+      );
+      return null;
+    }
+    ignored(candidate.provider);
+    const notes: string[] = [];
+    const chosen = buildProvider(candidate.provider, env, opts, notes);
+    if (chosen === null) {
+      refusals.push(
+        `${variable}=${declared} and it is not configured: ${notes.length > 0 ? notes.join("; ") : "it could not be built"}`,
+      );
+      return null;
+    }
+    skipped.push(...notes);
+    return { chosen, selection: { channel, provider: candidate.provider, how: "declared" } };
+  }
+
+  if (present.length === 0) return null;
+  if (present.length > 1) {
+    // The one combination an existing deployment can already hold: Web Push and FCM together, which
+    // ADR-0579 resolved in Web Push's favour because no table holds an FCM device token.
+    const legacyPush =
+      channel === "push_mobile" &&
+      present.length === 2 &&
+      present.some((c) => c.provider === WEB_PUSH_PROVIDER) &&
+      present.some((c) => c.provider === "fcm");
+    if (!legacyPush) {
+      refusals.push(
+        `${channel} has settings for ${present.map((c) => c.provider).join(" and ")}; set ${variable} to the one ` +
+          `this deployment sends from (or ${NO_PROVIDER})`,
+      );
+      return null;
+    }
+  }
+
+  const ordered = present.length === 1 ? present : present.filter((c) => c.provider === WEB_PUSH_PROVIDER);
+  const candidate = ordered[0] as (typeof present)[number];
+  const notes: string[] = [];
+  let chosen = buildProvider(candidate.provider, env, opts, notes);
+  if (chosen === null && present.length > 1) {
+    // Web Push could not be registered (no Postgres store, or a refused key): FCM keeps push_mobile,
+    // as it did before ADR-0605.
+    skipped.push(...notes);
+    notes.length = 0;
+    const fallback = present.find((c) => c.provider === "fcm");
+    if (fallback !== undefined) {
+      chosen = buildProvider(fallback.provider, env, opts, notes);
+      if (chosen !== null) {
+        skipped.push(...notes);
+        return { chosen, selection: { channel, provider: fallback.provider, how: "inferred" } };
+      }
+    }
+  } else if (chosen !== null && present.length > 1) {
+    // Web Push won; build FCM only to say whether it would have worked, as before.
+    const fcmNotes: string[] = [];
+    if (buildProvider("fcm", env, opts, fcmNotes) !== null) {
+      skipped.push(
+        "push_mobile (FCM): configured, and not registered because Web Push takes push_mobile — no table" +
+          " holds an FCM device token, so FCM could reach nobody; unset the FCM_* variables to silence this",
+      );
+    } else {
+      skipped.push(...fcmNotes);
+    }
+  }
+  if (chosen === null) {
+    if (candidate.legacy) {
+      skipped.push(...notes);
+    } else {
+      refusals.push(
+        `${channel} has ${candidate.provider} settings and they are incomplete: ${notes.join("; ") || "it could not be built"}`,
+      );
+    }
+    return null;
+  }
+  skipped.push(...notes);
+  return { chosen, selection: { channel, provider: candidate.provider, how: "inferred" } };
+}
+
 export function buildSenderRegistryFromEnv(
   env: NodeJS.ProcessEnv = process.env,
   opts: SenderRegistryOptions = {},
 ): BuiltSenderRegistry {
   const skipped: string[] = [];
+  const refusals: string[] = [];
   const senders: ChannelSender[] = [new InAppSender()];
-  const ses = buildSes(env, skipped);
-  if (ses !== null) senders.push(ses.sender);
-  const twilio = buildTwilio(env, skipped);
-  if (twilio !== null) senders.push(twilio.sender);
-  const voice = buildTwilioVoice(env, skipped);
-  if (voice !== null) senders.push(voice);
-  const webPush = buildWebPush(env, opts, skipped);
-  const fcm = buildFcm(env, skipped);
-  if (webPush !== null) {
-    senders.push(webPush.sender);
-    if (fcm !== null) {
-      // One sender per channel. Web Push wins because it is the one with an address source: no table
-      // here holds an FCM device registration token, so an FCM sender on `push_mobile` could only
-      // ever be handed a person's user id and refuse it.
+  const selections: ProviderSelection[] = [];
+  let ses: PlatformSesConfig | null = null;
+  let twilio: PlatformTwilioConfig | null = null;
+  let webPush: WebPushConfig | null = null;
+  for (const channel of Object.keys(NOTIFICATION_PROVIDER_VARS) as SelectableChannel[]) {
+    const result = selectChannel(channel, env, opts, skipped, refusals);
+    if (result === null) continue;
+    senders.push(result.chosen.sender);
+    selections.push(result.selection);
+    ses = result.chosen.ses ?? ses;
+    twilio = result.chosen.twilio ?? twilio;
+    webPush = result.chosen.webPush ?? webPush;
+    // FCM's own case is said nowhere, as before ADR-0605: `deliverableChannels` already leaves it out
+    // of every copy policy, and a warning on every FCM boot would be a new line on an old deployment.
+    if (channel === "push_mobile" && (result.selection.provider === "apns" || result.selection.provider === "expo")) {
       skipped.push(
-        "push_mobile (FCM): configured, and not registered because Web Push takes push_mobile — no table" +
-          " holds an FCM device token, so FCM could reach nobody; unset the FCM_* variables to silence this",
+        `push_mobile (${result.selection.provider}): registered, and nothing is delivered on it — no table holds a ` +
+          "native device token, so a push can reach only a browser through Web Push",
       );
     }
-  } else if (fcm !== null) {
-    senders.push(fcm);
   }
+  if (refusals.length > 0) throw new NotificationProviderConfigRefused(refusals);
   const registry = new SenderRegistry(senders);
   return {
     registry,
-    report: { channels: registry.channels(), skipped, webPush: webPush?.config ?? null },
-    platform: { ses: ses?.config ?? null, twilio: twilio?.config ?? null },
+    report: { channels: registry.channels(), skipped, webPush, selections },
+    platform: { ses, twilio },
   };
+}
+
+/** The `[notify] providers` boot line: which provider serves each channel, and how it was chosen. */
+export function formatProviderSelections(selections: readonly ProviderSelection[]): string {
+  if (selections.length === 0) {
+    return "[notify] providers: none configured, so only in-app notices exist (set NOTIFICATION_<CHANNEL>_PROVIDER and that provider's variables)";
+  }
+  return `[notify] providers: ${selections.map((s) => `${s.channel} via ${s.provider} (${s.how})`).join(", ")}`;
 }
 
 /**
