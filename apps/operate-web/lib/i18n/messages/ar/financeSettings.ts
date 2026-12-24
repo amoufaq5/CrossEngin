@@ -16,6 +16,7 @@ export const financeSettings: TranslationOf<typeof en> = {
   "financeSettings.inventoryCode": "رمز المخزون",
   "financeSettings.inventoryPriceVarianceCode": "رمز فروق أسعار المخزون",
   "financeSettings.inventoryWriteOffCodeStock": "رمز شطب المخزون (المخزون المُتلَف)",
+  "financeSettings.openingBalanceEquityCode": "رمز حقوق الملكية للأرصدة الافتتاحية (مخزون افتتاحي)",
   "financeSettings.revenueAccountCode": "رمز حساب الإيرادات",
   "financeSettings.sampleDisbursementCodeSamplesPrescribers": "رمز صرف العينات (عينات للأطباء الواصفين)",
   "financeSettings.taxPayableOutputCode": "رمز الضريبة المستحقة (المخرجات)",

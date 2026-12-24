@@ -2,11 +2,14 @@ import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengi
 import type { Handler, HandlerOutput } from "@crossengin/api-gateway-runtime";
 import {
   BANK_LINE_HOLDING_STATES,
+  currencyMinorUnits,
+  functionalCurrencyOf,
   moneyFinerThanLedger,
   moneyUnits,
   PAYMENT_FEE_FIELD,
   parseDecimal,
   paymentNetCents,
+  renderMoney,
   type ExtraGatewayRoute,
   type SettingsStore,
 } from "@crossengin/operate-runtime";
@@ -17,6 +20,7 @@ import {
   BankStatementUnreadable,
   parseBankStatement,
   type ParsedBankLine,
+  type ParsedStatementBalance,
 } from "./bank-statements.js";
 import {
   documentNamedBy,
@@ -69,6 +73,7 @@ export const BANK_STATEMENT_OPERATIONS = {
   link: "bankStatements.link",
   spread: "bankStatements.spread",
   combine: "bankStatements.combine",
+  ledgerReconciliation: "bankStatements.ledgerReconciliation",
 } as const;
 
 export const BANK_STATEMENT_REFUSAL_CODES = [
@@ -94,6 +99,14 @@ export const BANK_STATEMENT_REFUSAL_CODES = [
 
 /** Most rows a route reads of one entity before refusing rather than answering from a prefix. */
 export const BANK_READ_CEILING = 5_000;
+/**
+ * Most journal lines the ledger reconciliation reads on one bank account's ledger account (ADR-0594),
+ * and so most journal entries it reads one by one to learn their state and date. Past it the answer is
+ * refused rather than given from part of the ledger.
+ */
+export const BANK_LEDGER_LINE_CEILING = 20_000;
+/** Most items each cause of a ledger difference lists; the totals always cover every item. */
+export const BANK_LEDGER_CAUSE_ITEM_LIMIT = 50;
 /** Most candidates a line is answered with. */
 export const BANK_CANDIDATE_LIMIT = 20;
 /** Most open documents a line's split editor is offered, earliest due first. */
@@ -354,8 +367,9 @@ export function buildBankStatementRoutes(
     entity: string,
     query: Record<string, string>,
     computing: string,
+    ceiling: number = BANK_READ_CEILING,
   ): Promise<Rec[]> => {
-    const rows = await listAllIfServed(c, entity, query, computing);
+    const rows = await listAllIfServed(c, entity, query, computing, ceiling);
     if (rows === null) {
       throw new Answered(
         refuse(503, "bank_statements_unavailable", `this deployment does not serve ${entity}.list`),
@@ -370,6 +384,7 @@ export function buildBankStatementRoutes(
     entity: string,
     query: Record<string, string>,
     computing: string,
+    ceiling: number = BANK_READ_CEILING,
   ): Promise<Rec[] | null> => {
     const rows: Rec[] = [];
     let cursor: string | null = null;
@@ -383,12 +398,12 @@ export function buildBankStatementRoutes(
       if (out.kind !== "json" || out.status >= 400) throw new Answered(out);
       const body = out.body as { data?: Rec[]; page?: { nextCursor?: string | null } };
       rows.push(...(body.data ?? []));
-      if (rows.length > BANK_READ_CEILING) {
+      if (rows.length > ceiling) {
         throw new Answered(
           refuse(
             422,
             "read_ceiling_exceeded",
-            `more than ${BANK_READ_CEILING.toString()} rows for ${computing}; narrow it rather than be answered from part of them`,
+            `more than ${ceiling.toString()} rows for ${computing}; narrow it rather than be answered from part of them`,
           ),
         );
       }
@@ -451,7 +466,11 @@ export function buildBankStatementRoutes(
         "the statement names a different account from the one it is being imported into",
       );
     }
-    const wrongCurrency = [parsed.currency, ...parsed.lines.map((l) => l.currency)].filter(
+    const wrongCurrency = [
+      parsed.currency,
+      ...parsed.lines.map((l) => l.currency),
+      ...parsed.balances.map((b) => b.currency),
+    ].filter(
       (x): x is string => x !== null && x.toUpperCase() !== accountCurrency,
     );
     if (wrongCurrency.length > 0) {
@@ -467,6 +486,7 @@ export function buildBankStatementRoutes(
         dryRun: true,
         format: parsed.format,
         lines: parsed.lines.map(preview),
+        balances: parsed.balances.map((b) => ({ ...b, currency: accountCurrency })),
         skippedNotBooked: parsed.skippedNotBooked,
         duplicatesInFile: parsed.duplicatesInFile,
       });
@@ -529,7 +549,8 @@ export function buildBankStatementRoutes(
         if (out.kind === "json" && (out.status === 403 || out.status >= 500)) break;
       }
     }
-    return json(refused.length === 0 ? 200 : 207, {
+    const statements = await recordBalances(c, body.data.bankAccountId, accountCurrency, parsed.format, parsed.balances);
+    return json(refused.length === 0 && statements.refused.length === 0 ? 200 : 207, {
       format: parsed.format,
       lines: parsed.lines.length,
       imported,
@@ -537,8 +558,78 @@ export function buildBankStatementRoutes(
       refused,
       skippedNotBooked: parsed.skippedNotBooked,
       duplicatesInFile: parsed.duplicatesInFile,
+      statements,
     });
   });
+
+  /**
+   * Records each statement's stated balances (ADR-0594) as the caller, after the lines: a balance is
+   * what the reconciliation compares the ledger with, and the lines are what explain a difference, so
+   * a balance recorded without its lines would read as money missing from the ledger. A statement
+   * already recorded (by reference, per account) is left alone, which makes a re-import write nothing.
+   * A manifest that declares no `BankStatementBalance` records none, and says so.
+   */
+  const recordBalances = async (
+    c: Caller,
+    bankAccountId: string,
+    currency: string,
+    format: string,
+    balances: readonly ParsedStatementBalance[],
+  ): Promise<{
+    readonly stated: number;
+    readonly recorded: number;
+    readonly alreadyRecorded: number;
+    readonly refused: readonly { statementReference: string; error: string }[];
+    readonly served: boolean;
+    readonly notAddingUp: readonly string[];
+  }> => {
+    const notAddingUp = balances.filter((b) => b.addsUp === false).map((b) => b.statementReference);
+    if (balances.length === 0) {
+      return { stated: 0, recorded: 0, alreadyRecorded: 0, refused: [], served: true, notAddingUp };
+    }
+    const existing = await listAllIfServed(
+      c,
+      "bankStatementBalance",
+      { bank_account_id: bankAccountId },
+      "the account's recorded statements",
+    );
+    if (existing === null) {
+      return { stated: balances.length, recorded: 0, alreadyRecorded: 0, refused: [], served: false, notAddingUp };
+    }
+    const held = new Set(existing.map((e) => str(e, "statement_reference")).filter((x): x is string => x !== null));
+    let recorded = 0;
+    let alreadyRecorded = 0;
+    const refused: { statementReference: string; error: string }[] = [];
+    for (const b of balances) {
+      if (held.has(b.statementReference)) {
+        alreadyRecorded += 1;
+        continue;
+      }
+      const out = await call(
+        c,
+        "bankStatementBalance.create",
+        {},
+        {
+          bank_account_id: bankAccountId,
+          statement_reference: b.statementReference,
+          file_format: format === "mt940" ? "mt940" : "camt053",
+          ...(b.openingDate !== null ? { opening_date: b.openingDate } : {}),
+          ...(b.openingBalance !== null ? { opening_balance: b.openingBalance } : {}),
+          closing_date: b.closingDate,
+          closing_balance: b.closingBalance,
+          currency,
+          ...(b.addsUp !== null ? { lines_add_up: b.addsUp } : {}),
+        },
+      );
+      const r = refusalOf(out);
+      if (r === null) {
+        recorded += 1;
+        held.add(b.statementReference);
+      } else if (r.code === "unique_violation") alreadyRecorded += 1;
+      else refused.push({ statementReference: b.statementReference, error: r.code });
+    }
+    return { stated: balances.length, recorded, alreadyRecorded, refused, served: true, notAddingUp };
+  };
 
   // ---- what a line already holds ---------------------------------------------------------------
 
@@ -718,6 +809,307 @@ export function buildBankStatementRoutes(
         matched: all.filter((r) => r.matchStatus === "matched").length,
         partial: all.filter((r) => r.matchStatus === "partial").length,
       },
+    });
+  });
+
+  // ---- the bank account's ledger balance against its statement (ADR-0594) ---------------------
+
+  const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+  /** The entry states whose lines are in an account's balance: a reversed entry stands beside its reversal. */
+  const STANDING_ENTRY_STATES = new Set(["posted", "reversed"]);
+
+  /** Reads each entry once, a batch at a time, as the caller. */
+  const entriesById = async (c: Caller, ids: readonly string[]): Promise<Map<string, Rec>> => {
+    const out = new Map<string, Rec>();
+    for (let i = 0; i < ids.length; i += 25) {
+      const batch = ids.slice(i, i + 25);
+      const rows = await Promise.all(batch.map((id) => read(c, "journalEntry", id)));
+      batch.forEach((id, j) => {
+        const row = rows[j];
+        if (row !== null && row !== undefined) out.set(id, row);
+      });
+    }
+    return out;
+  };
+
+  interface CauseItem {
+    readonly amount: bigint;
+    readonly item: Rec;
+  }
+  const cause = (items: readonly CauseItem[], render: (u: bigint) => string) => {
+    const sorted = [...items].sort((a, b) => {
+      const x = a.amount < 0n ? -a.amount : a.amount;
+      const y = b.amount < 0n ? -b.amount : b.amount;
+      return x === y ? 0 : x > y ? -1 : 1;
+    });
+    return {
+      total: render(items.reduce((sum, i) => sum + i.amount, 0n)),
+      count: items.length,
+      items: sorted.slice(0, BANK_LEDGER_CAUSE_ITEM_LIMIT).map((i) => ({ ...i.item, amount: render(i.amount) })),
+    };
+  };
+
+  /**
+   * The bank account's ledger balance against the closing balance its latest statement (on or before
+   * `asOf`) states, on that statement's closing date, with the likely causes of a difference:
+   *
+   * - statement lines booked by then whose cash no completed payment has put in the ledger
+   *   (`unmatched`, or `awaiting_completion` when only a draft or pending payment holds it);
+   * - cash in the ledger by then that no statement line explains: a posting to the account not made
+   *   by a payment recording one of this account's lines (a payment with no line, a manual entry);
+   * - and the two timing differences: a payment whose line is in the statement and whose posting is
+   *   dated after it, and the reverse.
+   *
+   * What the causes do not explain is reported as `unexplained`: typically the balance the account
+   * held before its first imported statement, which the ledger never had. Read-only, and read as the
+   * caller, so a person who may not read the journal is refused, as they would be reading it by hand.
+   *
+   * Compared in the account's own currency. When that is the functional currency the ledger balance
+   * is ADR-0467's: transaction amounts for lines in it and functional amounts for any other. When it
+   * is another currency, only lines in that currency are summed, at their transaction amounts — a
+   * foreign account's balance is its foreign amount — and lines in any other currency are listed.
+   */
+  const ledgerReconciliation: Handler = guarded(async ({ principal, request }) => {
+    const c = callerOf(principal, request.id);
+    if ("kind" in c) return c;
+    const accountId = request.query["bankAccountId"];
+    const asOf = request.query["asOf"];
+    if (typeof accountId !== "string" || accountId.length === 0) {
+      return refuse(400, "invalid_request", "bankAccountId is required");
+    }
+    if (asOf !== undefined && (typeof asOf !== "string" || !ISO_DATE.test(asOf))) {
+      return refuse(400, "invalid_request", "asOf is a YYYY-MM-DD date");
+    }
+    const account = await read(c, "bankAccount", accountId);
+    if (account === null) return refuse(404, "bank_account_unknown", "no bank account with that id is visible to you");
+    const currency = (str(account, "currency") ?? "").toUpperCase();
+    const minor = currencyMinorUnits(currency);
+    const render = (u: bigint) => renderMoney(u, minor);
+    let functional: string | null = null;
+    if (wiring.settings !== undefined) {
+      try {
+        functional = functionalCurrencyOf(await wiring.settings.get(c.tenantId));
+      } catch {
+        return refuse(
+          503,
+          "bank_statements_unavailable",
+          "this workspace's settings could not be read, so its functional currency is unknown",
+        );
+      }
+    }
+    const comparedIn = functional === null || functional === currency ? "functional" : "transaction";
+    const base = {
+      bankAccount: { id: accountId, name: account["name"] ?? null, currency },
+      currency,
+      functionalCurrency: functional,
+      comparedIn,
+    };
+
+    // The statement: the latest closing balance on or before `asOf`.
+    const statements =
+      (await listAllIfServed(c, "bankStatementBalance", { bank_account_id: accountId }, "the account's statements")) ?? null;
+    const eligible = (statements ?? [])
+      .filter((st) => {
+        const d = str(st, "closing_date");
+        return d !== null && (typeof asOf !== "string" || d <= asOf);
+      })
+      .sort((a, b) => {
+        const d = (str(b, "closing_date") ?? "").localeCompare(str(a, "closing_date") ?? "");
+        return d !== 0 ? d : (str(b, "created_at") ?? "").localeCompare(str(a, "created_at") ?? "");
+      });
+    const statement = eligible[0] ?? null;
+    const statementView =
+      statement === null
+        ? null
+        : {
+            id: statement["id"],
+            reference: statement["statement_reference"] ?? null,
+            openingDate: statement["opening_date"] ?? null,
+            openingBalance: statement["opening_balance"] ?? null,
+            closingDate: statement["closing_date"],
+            closingBalance: statement["closing_balance"],
+            linesAddUp: statement["lines_add_up"] ?? null,
+          };
+    const ledgerAccountId = str(account, "ledger_account_id");
+    if (ledgerAccountId === null) {
+      return json(200, {
+        ...base,
+        status: "no_ledger_account",
+        statement: statementView,
+        detail:
+          "this bank account names no ledger account, so its cash is posted to the workspace's cash account " +
+          "beside every other bank's; set the bank account's ledger account to compare it with its statement",
+      });
+    }
+    const ledgerAccount = await read(c, "ledgerAccount", ledgerAccountId);
+    const ledgerView = {
+      id: ledgerAccountId,
+      code: ledgerAccount?.["account_code"] ?? null,
+      name: ledgerAccount?.["name"] ?? null,
+    };
+    if (statement === null) {
+      return json(200, {
+        ...base,
+        status: "no_statement_balance",
+        ledgerAccount: ledgerView,
+        statement: null,
+        statementsServed: statements !== null,
+        detail:
+          typeof asOf === "string"
+            ? `no statement for this account states a closing balance on or before ${asOf}`
+            : "no statement for this account states a closing balance; import a CAMT.053 or MT940 file, which states one",
+      });
+    }
+    const closingDate = String(statement["closing_date"]);
+    const statementUnits = cents(statement["closing_balance"]) ?? 0n;
+
+    // The ledger: every line on the account, with its entry's state and date.
+    const lines = await listAll(
+      c,
+      "journalLine",
+      { ledger_account_id: ledgerAccountId },
+      "the journal lines on the bank account's ledger account",
+      BANK_LEDGER_LINE_CEILING,
+    );
+    const entryIds = [...new Set(lines.map((l) => str(l, "journal_entry_id")).filter((x): x is string => x !== null))];
+    const entries = await entriesById(c, entryIds);
+
+    // The statement lines, and the payments that record any of them.
+    const bankLines = await listAll(c, "bankStatementLine", { bank_account_id: accountId }, "the account's statement lines");
+    const byLine = await holdersOf(
+      c,
+      bankLines.map((l) => str(l, "id")).filter((x): x is string => x !== null),
+    );
+    /** Payment number → whether any line of this account it records is booked on or before the statement. */
+    const paymentLines = new Map<string, { inStatement: boolean; payment: Rec }>();
+    for (const l of bankLines) {
+      const booked = (str(l, "booking_date") ?? "") <= closingDate;
+      for (const h of byLine.get(String(l["id"])) ?? []) {
+        // Numbered as the settlement posting numbers its entries: by the payment's number, or by its
+        // id where the workspace allocates no payment numbers.
+        const number = str(h.payment, "payment_number") ?? str(h.payment, "id");
+        if (number === null) continue;
+        const was = paymentLines.get(number);
+        paymentLines.set(number, { inStatement: (was?.inStatement ?? false) || booked, payment: h.payment });
+      }
+    }
+    // A payment's postings are numbered after it — `PAY-2026-00001-SETTLE`, `-BANK`, `-BANK-2`,
+    // `-SETTLE-REFUND` — so an entry is a payment's when a dash-delimited prefix of its number is one.
+    const paymentOf = (entryNumber: string): string | null => {
+      let candidate = entryNumber;
+      for (;;) {
+        if (paymentLines.has(candidate)) return candidate;
+        const cut = candidate.lastIndexOf("-");
+        if (cut <= 0) return null;
+        candidate = candidate.slice(0, cut);
+      }
+    };
+
+    let ledgerUnits = 0n;
+    const withoutLine: CauseItem[] = [];
+    const postedAfter = new Map<string, bigint>();
+    const postedBefore: CauseItem[] = [];
+    const otherCurrency: CauseItem[] = [];
+    for (const l of lines) {
+      const entryId = str(l, "journal_entry_id");
+      const entry = entryId === null ? undefined : entries.get(entryId);
+      if (entry === undefined || !STANDING_ENTRY_STATES.has(str(entry, "state") ?? "")) continue;
+      const lineCurrency = (str(l, "currency") ?? currency).toUpperCase();
+      const d = cents(l["debit"]) ?? 0n;
+      const cr = cents(l["credit"]) ?? 0n;
+      const fd = cents(l["functional_debit"]) ?? 0n;
+      const fc = cents(l["functional_credit"]) ?? 0n;
+      const entryNumber = str(entry, "entry_number") ?? "";
+      const entryDate = str(entry, "entry_date") ?? "";
+      let units: bigint;
+      if (comparedIn === "functional") {
+        units = lineCurrency === currency ? d - cr : fd - fc;
+      } else if (lineCurrency === currency) {
+        units = d - cr;
+      } else {
+        if (entryDate <= closingDate) {
+          otherCurrency.push({
+            amount: fd - fc,
+            item: { entryNumber, entryDate, currency: lineCurrency, description: l["description"] ?? null },
+          });
+        }
+        continue;
+      }
+      const payment = paymentOf(entryNumber);
+      const linked = payment === null ? undefined : paymentLines.get(payment);
+      if (entryDate > closingDate) {
+        if (linked?.inStatement === true && payment !== null) {
+          postedAfter.set(payment, (postedAfter.get(payment) ?? 0n) + units);
+        }
+        continue;
+      }
+      ledgerUnits += units;
+      if (linked === undefined) {
+        withoutLine.push({
+          amount: -units,
+          item: {
+            entryNumber,
+            entryDate,
+            source: entry["source"] ?? null,
+            kind: entry["source"] === "payment" ? "payment_without_line" : "entry_without_line",
+            description: l["description"] ?? null,
+          },
+        });
+      } else if (!linked.inStatement) {
+        postedBefore.push({ amount: -units, item: { entryNumber, entryDate, paymentNumber: payment } });
+      }
+    }
+
+    const notInLedger: CauseItem[] = [];
+    for (const l of bankLines) {
+      if ((str(l, "booking_date") ?? "") > closingDate) continue;
+      const amount = cents(l["amount"]) ?? 0n;
+      const magnitude = amount < 0n ? -amount : amount;
+      const holders = (byLine.get(String(l["id"])) ?? []).filter((h) => holds(h.payment));
+      const posted = holders
+        .filter((h) => str(h.payment, "state") === "completed")
+        .reduce((sum, h) => sum + h.recorded, 0n);
+      const missing = magnitude > posted ? magnitude - posted : 0n;
+      if (missing === 0n) continue;
+      notInLedger.push({
+        amount: amount < 0n ? -missing : missing,
+        item: {
+          lineId: l["id"],
+          bookingDate: l["booking_date"] ?? null,
+          reference: l["reference"] ?? null,
+          description: l["description"] ?? null,
+          kind: holders.length === 0 ? "unmatched" : "awaiting_completion",
+        },
+      });
+    }
+    const after: CauseItem[] = [...postedAfter.entries()]
+      .filter(([, u]) => u !== 0n)
+      .map(([paymentNumber, u]) => ({ amount: u, item: { paymentNumber } }));
+
+    const difference = statementUnits - ledgerUnits;
+    const explained =
+      notInLedger.reduce((s2, i) => s2 + i.amount, 0n) +
+      withoutLine.reduce((s2, i) => s2 + i.amount, 0n) +
+      after.reduce((s2, i) => s2 + i.amount, 0n) +
+      postedBefore.reduce((s2, i) => s2 + i.amount, 0n);
+    return json(200, {
+      ...base,
+      status: difference === 0n ? "agrees" : "differs",
+      ledgerAccount: ledgerView,
+      statement: statementView,
+      asOf: closingDate,
+      statementBalance: render(statementUnits),
+      ledgerBalance: render(ledgerUnits),
+      difference: render(difference),
+      causes: {
+        linesNotInLedger: cause(notInLedger, render),
+        ledgerWithoutLine: cause(withoutLine, render),
+        postedAfterStatementDate: cause(after, render),
+        postedBeforeStatementLine: cause(postedBefore, render),
+        otherCurrencyLines: cause(otherCurrency, (u) => renderMoney(u, functional === null ? undefined : currencyMinorUnits(functional))),
+      },
+      explained: render(explained),
+      unexplained: render(difference - explained),
     });
   });
 
@@ -1778,6 +2170,10 @@ export function buildBankStatementRoutes(
     {
       route: route(O.reconciliation, "GET", ["v1", "bank-statements", "reconciliation"]),
       handler: reconciliation,
+    },
+    {
+      route: route(O.ledgerReconciliation, "GET", ["v1", "bank-statements", "ledger-reconciliation"]),
+      handler: ledgerReconciliation,
     },
     {
       route: route(O.candidates, "GET", [

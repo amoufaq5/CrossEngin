@@ -511,6 +511,80 @@ export function bankStatementLineFixedGuard(): WriteGuard {
   };
 }
 
+// ---- a statement's stated balances (ADR-0594) ---------------------------------------------------
+
+export const BANK_STATEMENT_BALANCE_ENTITY = "BankStatementBalance";
+
+/** A statement's fields: what the bank stated, fixed once written, as a line's are. */
+export const BANK_STATEMENT_FIXED_FIELDS = [
+  "bank_account_id",
+  "statement_reference",
+  "opening_date",
+  "opening_balance",
+  "closing_date",
+  "closing_balance",
+  "currency",
+] as const;
+
+/** Whether the manifest declares statement balances with the fields the guard and the reconciliation read. */
+export function bankStatementsWired(manifest: Manifest): boolean {
+  const entity = (manifest.entities ?? []).find((e) => e.name === BANK_STATEMENT_BALANCE_ENTITY);
+  if (entity === undefined) return false;
+  const names = new Set(resolvedFields(entity, manifest.traits ?? []).map((f) => f.name));
+  return BANK_STATEMENT_FIXED_FIELDS.every((f) => names.has(f));
+}
+
+/**
+ * A statement's balances are what the bank stated: in the bank account's own currency, opening no
+ * later than closing, and fixed once written (`bank_statement_fixed`) — a reconciliation against a
+ * closing balance somebody edited would compare the ledger with a figure the bank never gave.
+ */
+export function bankStatementGuard(): WriteGuard {
+  return async (input) => {
+    if (input.entity !== BANK_STATEMENT_BALANCE_ENTITY) return null;
+    if (input.operation === "update") {
+      const moved = BANK_STATEMENT_FIXED_FIELDS.filter(
+        (f) => JSON.stringify(input.before?.[f] ?? null) !== JSON.stringify(input.after[f] ?? null),
+      );
+      if (moved.length > 0) {
+        return {
+          status: 409,
+          error: "bank_statement_fixed",
+          detail:
+            `${moved.join(", ")} of a bank statement cannot change: they are what the bank stated. ` +
+            "Delete the statement and import it again if the import was wrong",
+        };
+      }
+      return null;
+    }
+    if (input.operation !== "create") return null;
+    const opening = input.after["opening_date"];
+    const closing = input.after["closing_date"];
+    if (typeof opening === "string" && typeof closing === "string" && opening > closing) {
+      return {
+        status: 422,
+        error: "bank_statement_dates_invalid",
+        detail: "a statement's opening date is after its closing date",
+      };
+    }
+    const accountId = input.after[BANK_LINE_ACCOUNT_FIELD];
+    if (typeof accountId !== "string") return null;
+    const account = await input.store.get(input.tenantId, BANK_ACCOUNT_ENTITY, accountId);
+    if (account === null) return null;
+    const currencyOf = (v: unknown): string => (typeof v === "string" ? v.toUpperCase() : "");
+    const want = currencyOf(account["currency"]);
+    const got = currencyOf(input.after["currency"]);
+    if (want !== "" && got !== want) {
+      return {
+        status: 422,
+        error: "bank_statement_currency_mismatch",
+        detail: `the bank account is in ${want} and the statement is in ${got}`,
+      };
+    }
+    return null;
+  };
+}
+
 // ---- the bank account's own ledger account (ADR-0506) -------------------------------------------
 
 export const BANK_ACCOUNT_ENTITY = "BankAccount";

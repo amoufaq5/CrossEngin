@@ -1659,6 +1659,26 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The date, amount, currency and bank id of an imported line are what the bank reported and cannot be edited.",
     "Delete the line and import the statement again if the import was wrong.",
   ),
+  "bank_statement_fixed": e(
+    "A recorded statement's dates, balances and currency are what the bank reported and cannot be edited.",
+    "Delete the statement balance and import the statement again if the import was wrong.",
+  ),
+  "bank_statement_dates_invalid": e(
+    "A statement cannot open after it closes.",
+    "Correct the opening or closing date.",
+  ),
+  "inventory_opening_balance_exists": e(
+    "This item already has an opening stock value in this warehouse, so posting it again would count the stock twice.",
+    "Nothing to do: the opening stock is already in the ledger. To correct it, post a journal entry.",
+  ),
+  "inventory_opening_balance_fixed": e(
+    "A posted opening stock value cannot be changed or deleted; its journal entry is already in the ledger.",
+    "Reverse the journal entry it names and post a correcting one.",
+  ),
+  "inventory_opening_unavailable": e(
+    "Opening stock cannot be valued here right now.",
+    "Try again in a moment; if it persists, ask your administrator whether this deployment serves opening stock.",
+  ),
   "proposal_queue_full": e(
     "This agent already has the maximum number of requests waiting for a person.",
     "Approve, reject or withdraw some of its waiting requests under Agent requests.",

@@ -901,7 +901,7 @@ and what is not:
 | Where | What you can do |
 | --- | --- |
 | **Platform → Tenants** | List, filter by status, create. Open one to see its record and to suspend / archive / reactivate it — each needs a typed **reason**, which lands in the tenant's permanent lifecycle trail. |
-| **Platform → Tenants → one tenant** | Grant a membership (user id, primary role, optional secondary roles, and a status you must choose), activate or revoke one, and see every member of that tenant. The secondary roles are additive and take effect at that person's next login — they were accepted and inert before ADR-0369. **Create starter chart of accounts** gives an active tenant the ledger accounts of the 28-account chart it lacks (ADR-0521 added five sales and marketing expense accounts, 6210–6250, and ADR-0522 added 5200 Inventory write-offs; running it again on an older workspace adds just those) and points its unset finance account-code settings at them (ADR-0465). It never replaces an existing account or a chosen setting, and points a setting at an account the tenant already had only if that account has the chart's type and is active and postable; otherwise the report names the setting for the tenant's admin to choose. It is how a tenant created here or by `onboard-tenant.sh` with `NO_STARTER_CHART=1` gets a chart. It writes as `--job-actor-role`, which needs `LedgerAccount` create: a `403 forbidden` on every account means that flag, not your grant. |
+| **Platform → Tenants → one tenant** | Grant a membership (user id, primary role, optional secondary roles, and a status you must choose), activate or revoke one, and see every member of that tenant. The secondary roles are additive and take effect at that person's next login — they were accepted and inert before ADR-0369. **Create starter chart of accounts** gives an active tenant the ledger accounts of the 29-account chart it lacks (ADR-0521 added five sales and marketing expense accounts, 6210–6250, ADR-0522 added 5200 Inventory write-offs, and ADR-0594 added 3900 Opening balance equity; running it again on an older workspace adds just those) and points its unset finance account-code settings at them (ADR-0465). It never replaces an existing account or a chosen setting, and points a setting at an account the tenant already had only if that account has the chart's type and is active and postable; otherwise the report names the setting for the tenant's admin to choose. It is how a tenant created here or by `onboard-tenant.sh` with `NO_STARTER_CHART=1` gets a chart. It writes as `--job-actor-role`, which needs `LedgerAccount` create: a `403 forbidden` on every account means that flag, not your grant. |
 | **Platform → Users** | List every `meta.users` row with a per-status census, filter by status or by exact email address, provision a new one, and open one to suspend / reactivate / retire it. |
 | **Platform → Users → one user** | **Set their password.** This is the route that did not exist before ADR-0364 and the reason onboarding needed a shell. It cannot be aimed at yourself. |
 | **Platform → Design Reviews** | Approve or reject a manifest the Architect designed, with a field-level diff. This page used to 404: the routes behind it mount on `--design-review`, which the compose did not pass. It does now, via `--require-design-review`. Five of the manifest's **seventeen** sections get an itemised layer; the other twelve — `jobs` and `views` among them, and both *are* served — appear in the section census instead, which says *that* they changed and grades it, without saying what inside them changed. |
@@ -1383,6 +1383,76 @@ is moved for you when it is linked.
 The starter chart now includes **6100 Bank charges**. An existing workspace gets it, and the setting
 pointed at it, by running the starter chart again (Platform → tenant → **Starter chart**), which adds
 only what is missing; or set `bankChargesAccountCode` under Settings → Finance.
+
+### Comparing a bank account's ledger with its statement (ADR-0594)
+
+A CAMT.053 or MT940 statement states the balance the account opened and closed at, and the import
+now records it as a **Bank statement balance** beside the lines: one per statement, named by the
+statement's own id (CAMT `Stmt/Id`, MT940 `:20:` plus `:28C:`), so importing the file again records
+nothing new. CAMT's booked opening (`OPBD`, else `PRCD`) and booked closing (`CLBD`) are read and other
+balance codes are not; MT940's `:60F:`/`:60M:` and `:62F:`/`:62M:`. A balance that cannot be read
+refuses the whole file, as an unreadable line does. A statement whose own lines do not carry its
+opening balance to its closing one is still recorded and the import says so. A CSV export states no
+balance and records none.
+
+The **Ledger balance against the statement** panel on `/bank` (or
+`GET /v1/bank-statements/ledger-reconciliation?bankAccountId=<id>&asOf=YYYY-MM-DD`) takes the latest
+recorded closing balance on or before the date and compares it with the balance of the bank account's
+**own ledger account** up to the statement's closing date, counting posted (and reversed) journal
+entries only. Where they differ it lists what explains the difference:
+
+- statement lines no payment records yet, or whose payment is not completed;
+- postings to the ledger account that no statement line records (a payment entered by hand and never
+  linked, or a manual journal entry);
+- payments the statement records that were posted after its closing date, and the reverse;
+- lines in another currency, which are listed and not counted.
+
+What none of these explains is shown as unexplained; it is usually the balance the account held
+before the first imported statement, which the ledger never had: post it with an opening journal
+entry. The figures are in the bank account's currency at that currency's minor unit; a bank account in
+a currency other than the workspace's functional currency is compared in its own currency. A bank
+account with no ledger account of its own has nothing to compare (its cash is posted with every other
+bank's), and the panel says so. It is read-only and read as you: a person who cannot read the journal
+is refused, as they would be reading it by hand.
+
+### Valuing stock that predates inventory posting (ADR-0594)
+
+Stock typed into **Stock levels** before receipts and shipments posted their value (ADR-0431) has no
+value in the ledger, so the inventory account is short of what is on hand. Each item and warehouse can
+be given an **opening value** once: Dr inventory, Cr **opening balance equity**, at the item's standard
+cost, for the quantity on hand less what the movements since already posted.
+
+1. Make sure the setting `openingBalanceEquityAccountCode` names an equity account. The starter chart
+   now includes **3900 Opening balance equity** and points the setting at it; an existing workspace
+   gets it by running the starter chart again (Platform → tenant → **Starter chart**), which adds only
+   what is missing, or by setting the code under Settings → Finance. `inventoryAccountCode` must be set
+   too.
+2. Give each stocked item a **standard cost**.
+3. See what would be posted: `GET /v1/inventory/opening-balances/plan` lists every stock level with its
+   opening quantity, value and status (`ready`, `posted`, `no_standard_cost`, `nothing_to_value`,
+   `not_stocked`, `revalued`) and the total that would be posted per currency.
+4. Post it: `POST /v1/inventory/opening-balances/post` with `{}` posts every `ready` pair, or with
+   `{"pairs":[{"itemId":"…","warehouseId":"…"}]}` the ones named. Each is its own write, as you, through
+   the same checks as any record: one `InventoryOpeningBalance` and one posted journal entry
+   (`INV-OPEN-…`) per item and warehouse, each with an audit row naming you.
+
+```bash
+curl -s -H "x-api-key: <token>" https://api.example.com/v1/inventory/opening-balances/plan
+curl -s -X POST -H "x-api-key: <token>" -H 'content-type: application/json' -d '{}' \
+  https://api.example.com/v1/inventory/opening-balances/post
+```
+
+Only `erp_admin` may post (it is an admin route, not a job, so a person answers for the figure);
+`controller` and `inventory_manager` may read the plan and the posted values. It is posted once: a
+second attempt, or two at the same moment, is refused `409 inventory_opening_balance_exists` and posts
+nothing more, and a posted value cannot be edited or deleted (`409 inventory_opening_balance_fixed`;
+correct it with a journal entry). It is also refused by name when there is nothing to value
+(`inventory_opening_nothing_to_value`), when the item is not a stocked item, has no standard cost or
+was already revalued at a new standard cost (`inventory_opening_item_not_stocked`,
+`inventory_opening_standard_cost_unset`, `inventory_opening_item_revalued`), when either account
+setting is unset or names no usable account (`inventory_opening_account_unset`,
+`inventory_opening_account_unresolved`), and when today's period is closed (`period_locked`). A `207`
+answer lists each pair refused beside those posted.
 
 **Upgrading on `--store pg-columns`:** the two new tables and the new `Payment` columns
 (`bank_statement_line_id`, and `fee_amount` from ADR-0505) are created by the `column-schema` step,
@@ -2380,6 +2450,20 @@ mounted. `--allow-uncovered-settlement` does not waive it.
   again (Platform → tenant → **Starter chart**), or set the two codes under Settings → Finance.
 - **Before a rollback**, remove `sampleDisbursementAccountCode` and `inventoryWriteOffAccountCode` from
   the tenant settings: the older binary's finance settings are strict and refuse the whole document.
+
+### Upgrading to statement balances and opening stock (ADR-0594)
+
+Two new entities, `BankStatementBalance` and `InventoryOpeningBalance`, and a finance setting,
+`openingBalanceEquityAccountCode`.
+
+- **On `--store pg-columns`, the compose's `column-schema` step creates the two tables as the owner on
+  the next `docker compose up`** (ADR-0547); only a deployment that edited `--store` in the command
+  runs it by hand. On `--store pg`, the `document-indexes` step builds their unique indexes (one
+  balance per statement reference and bank account, one opening value per item and warehouse).
+- Statements imported before the upgrade have no recorded balance; import the statement file again
+  to record it, which adds no line twice.
+- **Before a rollback**, remove `openingBalanceEquityAccountCode` from the tenant settings: the older
+  binary's finance settings are strict and refuse the whole document.
 
 ### Upgrading to three-decimal currencies (ADR-0528)
 

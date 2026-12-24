@@ -239,6 +239,16 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/bank-statement-routes.ts`] }],
   },
+  // ADR-0594: the opening stock routes answer their own codes through `refuse`, and a pair refused
+  // while posting carries the create handler's own code, which that handler's guards declare.
+  [`${SERVER}/inventory-opening-routes.ts::error`]: {
+    occurrences: 1,
+    sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/inventory-opening-routes.ts`] }],
+  },
+  [`${SERVER}/inventory-opening-routes.ts::r.code`]: {
+    occurrences: 1,
+    sources: [{ kind: "forwarded", reason: "the refused opening-stock create's own code, relayed per pair by the post route" }],
+  },
   // ADR-0566: team chat's routes answer every refusal through `refuse(status, error, detail)`.
   [`${SERVER}/team-chat-routes.ts::error`]: {
     occurrences: 1,

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+import { BankLedgerReconciliation } from "@/components/BankLedgerReconciliation";
 import { Topbar } from "@/components/Topbar";
 import {
   BANK_FORMAT_LABEL,
@@ -628,6 +629,8 @@ export default function BankPage() {
   const [preview, setPreview] = useState<ImportResult | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState(false);
+  // Bumped after an import or a match, so the ledger comparison is asked again.
+  const [ledgerRefresh, setLedgerRefresh] = useState(0);
 
   useEffect(() => {
     listBankAccounts()
@@ -645,6 +648,7 @@ export default function BankPage() {
         setLines(r.data);
         setTotals(r.totals);
         setError(null);
+        setLedgerRefresh((n) => n + 1);
       })
       .catch((e: unknown) => setError(sentence(e)));
   }, [accountId, status]);
@@ -785,9 +789,18 @@ export default function BankPage() {
               {result !== null && (
                 <div className="mt-3 text-sm text-emerald-700">{trn("bank.importedNewLineSWere", { v0: result.imported ?? 0, v1: result.alreadyImported ?? 0, v2: (result.refused?.length ?? 0) > 0 && (
                     <span className="text-red-600">{trn("bank.refused", { length: result.refused?.length, error: result.refused?.[0]?.error })}</span>
-                  ) })}</div>
+                  ) })}
+                  {result.statements !== undefined && result.statements.stated > 0 && (
+                    <span>{tr("bank.statementsRecorded", { recorded: result.statements.recorded, already: result.statements.alreadyRecorded })}</span>
+                  )}
+                  {result.statements !== undefined && result.statements.notAddingUp.length > 0 && (
+                    <span className="text-amber-700">{tr("bank.statementsNotAddingUp", { v0: result.statements.notAddingUp.join(", ") })}</span>
+                  )}
+                </div>
               )}
             </div>
+
+            {accountId !== "" && <BankLedgerReconciliation bankAccountId={accountId} refreshKey={ledgerRefresh} />}
 
             <div className="rounded-xl border border-line bg-white p-5">
               <div className="flex flex-wrap items-center gap-2">

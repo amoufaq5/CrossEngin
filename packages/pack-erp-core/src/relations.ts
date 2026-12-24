@@ -280,6 +280,40 @@ export const LEAVE_REQUEST_EMPLOYEE_RELATION: Relation = {
   onDelete: "cascade",
 };
 
+/** A statement's balances belong to the account they were imported into (ADR-0594). */
+export const BANK_STATEMENT_BALANCE_ACCOUNT_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "BankStatementBalance",
+  field: "bank_account_id",
+  to: "BankAccount",
+  onDelete: "restrict",
+};
+
+/** An opening stock value names the item, the warehouse and the entry it posted (ADR-0594). */
+export const INVENTORY_OPENING_ITEM_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "InventoryOpeningBalance",
+  field: "item_id",
+  to: "Item",
+  onDelete: "restrict",
+};
+
+export const INVENTORY_OPENING_WAREHOUSE_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "InventoryOpeningBalance",
+  field: "warehouse_id",
+  to: "Warehouse",
+  onDelete: "restrict",
+};
+
+export const INVENTORY_OPENING_ENTRY_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "InventoryOpeningBalance",
+  field: "journal_entry_id",
+  to: "JournalEntry",
+  onDelete: "restrict",
+};
+
 export const ERP_CORE_RELATIONS: readonly Relation[] = [
   // CRM
   ACCOUNT_CONTACTS_RELATION,
@@ -295,6 +329,9 @@ export const ERP_CORE_RELATIONS: readonly Relation[] = [
   STOCK_MOVEMENT_RESPONSIBLE_RELATION,
   STOCK_MOVEMENT_WITNESS_RELATION,
   WAREHOUSE_CUSTODIAN_RELATION,
+  INVENTORY_OPENING_ITEM_RELATION,
+  INVENTORY_OPENING_WAREHOUSE_RELATION,
+  INVENTORY_OPENING_ENTRY_RELATION,
   // Procurement
   PURCHASE_ORDER_VENDOR_RELATION,
   PURCHASE_ORDER_WAREHOUSE_RELATION,
@@ -307,6 +344,7 @@ export const ERP_CORE_RELATIONS: readonly Relation[] = [
   PAYMENT_ACCOUNT_RELATION,
   BANK_ACCOUNT_LEDGER_RELATION,
   BANK_STATEMENT_LINE_ACCOUNT_RELATION,
+  BANK_STATEMENT_BALANCE_ACCOUNT_RELATION,
   PAYMENT_BANK_LINE_RELATION,
   PAYMENT_BANK_LINE_PAYMENT_RELATION,
   PAYMENT_BANK_LINE_LINE_RELATION,

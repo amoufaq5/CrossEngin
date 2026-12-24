@@ -30,6 +30,7 @@ import {
   type AgentProposalWiring,
 } from "./agent-proposals.js";
 import { buildBankStatementRoutes } from "./bank-statement-routes.js";
+import { buildInventoryOpeningRoutes } from "./inventory-opening-routes.js";
 import { buildCrmRoutes, crmRoutesWired } from "./crm-routes.js";
 import { buildRecruitingRoutes, type RecruitingCareersWiring } from "./recruiting-routes.js";
 import { buildEinvoiceRoutes, type EinvoiceRoutesWiring } from "./einvoice-routes.js";
@@ -76,6 +77,7 @@ import {
   type WriteMaskMode,
   bankLineMatchWired,
   entityAggregatorFor,
+  inventoryOpeningWired,
   recruitingWired,
 } from "@crossengin/operate-runtime";
 
@@ -1038,6 +1040,14 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
         () => bankDispatcherCell.value,
       )
     : [];
+  // Opening stock (ADR-0594), on every gateway whose manifest carries opening stock values; it
+  // dispatches as the caller through the same cell.
+  const inventoryOpeningRoutes = inventoryOpeningWired(options.manifest)
+    ? buildInventoryOpeningRoutes(
+        { ...(options.now !== undefined ? { now: options.now } : {}) },
+        () => bankDispatcherCell.value,
+      )
+    : [];
   // Lead conversion and the pipeline forecast (ADR-0565), on every gateway whose manifest declares
   // the sales entities; they dispatch as the caller through the same cell.
   const crmRoutes = crmRoutesWired(options.manifest)
@@ -1108,6 +1118,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     options.extraRoutes !== undefined ||
     agentProposalRoutes.length > 0 ||
     bankStatementRoutes.length > 0 ||
+    inventoryOpeningRoutes.length > 0 ||
     crmRoutes.length > 0 ||
     einvoiceRoutes.length > 0 ||
     teamChatRoutes.length > 0 ||
@@ -1117,6 +1128,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
           ...(options.extraRoutes ?? []),
           ...agentProposalRoutes,
           ...bankStatementRoutes,
+          ...inventoryOpeningRoutes,
           ...crmRoutes,
           ...einvoiceRoutes,
           ...teamChatRoutes,

@@ -36,7 +36,7 @@ export interface StarterAccount {
 }
 
 /** Recorded with each provisioning, so a later reader knows which chart a workspace was given. */
-export const STARTER_CHART_VERSION = "2026-12-2";
+export const STARTER_CHART_VERSION = "2026-12-3";
 
 export const STARTER_CHART_ENTITY = "LedgerAccount";
 
@@ -61,6 +61,9 @@ export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey,
   taxRecoverableAccountCode: { code: "1320", name: "Income tax recoverable", accountType: "asset" },
   accumulatedDepreciationAccountCode: { code: "1590", name: "Accumulated depreciation", accountType: "asset" },
   apAccountCode: { code: "2000", name: "Accounts payable", accountType: "liability" },
+  // Where stock that predates inventory posting is given its opening value, against inventory
+  // (ADR-0594); kept apart from owner's equity so the opening entries are one balance to review.
+  openingBalanceEquityAccountCode: { code: "3900", name: "Opening balance equity", accountType: "equity" },
   grniAccountCode: { code: "2100", name: "Goods received not invoiced", accountType: "liability" },
   taxPayableAccountCode: { code: "2200", name: "Output tax payable", accountType: "liability" },
   whtPayableAccountCode: { code: "2210", name: "Withholding tax payable", accountType: "liability" },
@@ -88,9 +91,9 @@ export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey,
 
 /**
  * Accounts no setting names. Nothing in the ERP posts to them automatically — there is no year-end
- * close and no opening-balance import — and they are in the chart because a workspace needs somewhere
- * to post its opening balances by manual journal entry, and a fixed-asset cost beside its accumulated
- * depreciation.
+ * close, and only opening stock has an opening-balance posting (to 3900, which a setting names) — and
+ * they are in the chart because a workspace needs somewhere to post its other opening balances by
+ * manual journal entry, and a fixed-asset cost beside its accumulated depreciation.
  *
  * The 62xx block is sales and marketing expense, one account per expense category, so finance sees
  * the split in its own ledger rather than only in the CRM (ADR-0521). The pharma CRM proposes these

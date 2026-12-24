@@ -212,8 +212,8 @@ describe("FINANCE_ACCOUNT_CODE_KEYS", () => {
   it("is exactly the finance settings ending AccountCode, read off the schema's shape", () => {
     const shapeKeys = Object.keys(FinanceSettingsSchema.shape);
     expect([...FINANCE_ACCOUNT_CODE_KEYS].sort()).toEqual(shapeKeys.filter((k) => k.endsWith("AccountCode")).sort());
-    expect(FINANCE_ACCOUNT_CODE_KEYS).toHaveLength(21);
-    expect(new Set(FINANCE_ACCOUNT_CODE_KEYS).size).toBe(21);
+    expect(FINANCE_ACCOUNT_CODE_KEYS).toHaveLength(22);
+    expect(new Set(FINANCE_ACCOUNT_CODE_KEYS).size).toBe(22);
   });
 
   it("includes the withholding-tax-payable code", () => {
@@ -308,8 +308,8 @@ describe("mergeUnsetFinanceAccountCodes", () => {
   it("returns a document the settings contract accepts", () => {
     const codes = Object.fromEntries(FINANCE_ACCOUNT_CODE_KEYS.map((k, i) => [k, String(1000 + i)]));
     const out = mergeUnsetFinanceAccountCodes(EMPTY_TENANT_SETTINGS, codes);
-    expect(out.filled).toHaveLength(21);
-    expect(Object.keys(out.inEffect)).toHaveLength(21);
+    expect(out.filled).toHaveLength(22);
+    expect(Object.keys(out.inEffect)).toHaveLength(22);
     expect(TenantSettingsSchema.safeParse(out.settings).success).toBe(true);
   });
 

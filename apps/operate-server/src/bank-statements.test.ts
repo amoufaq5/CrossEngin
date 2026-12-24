@@ -156,3 +156,68 @@ describe("parseBankCsv", () => {
     expect(s.lines).toHaveLength(1);
   });
 });
+
+describe("statement balances (ADR-0594)", () => {
+  const withBalances = (opening: string, closing: string, extra = "") =>
+    CAMT.replace(
+      "<Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>",
+      `<Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>
+      <Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">${opening}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-12-09</Dt></Dt></Bal>
+      <Bal><Tp><CdOrPrtry><Cd>CLAV</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-12-12</Dt></Dt></Bal>
+      <Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">${closing}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-12-12</Dt></Dt></Bal>${extra}`,
+    );
+
+  it("reads a CAMT statement's booked opening and closing, and whether its booked lines carry one to the other", () => {
+    const s = parseCamt053(withBalances("1000.00", "2169.50"));
+    expect(s.balances).toEqual([
+      {
+        statementReference: "S1",
+        openingDate: "2026-12-09",
+        openingBalance: "1000.00",
+        closingDate: "2026-12-12",
+        closingBalance: "2169.50",
+        currency: "EUR",
+        linesNet: "1169.50",
+        linesCount: 2,
+        addsUp: true,
+      },
+    ]);
+    // The pending entry is not a booked line, so it is not in the net either way.
+    expect(parseCamt053(withBalances("1000.00", "2164.50")).balances[0]).toMatchObject({ addsUp: false, linesNet: "1169.50" });
+  });
+
+  it("states no balance for a statement without a booked closing, and refuses an unreadable or doubled one", () => {
+    expect(parseCamt053(CAMT).balances).toEqual([]);
+    expect(() => parseCamt053(withBalances("1000.00", "2169.505"))).toThrow(BankStatementUnreadable);
+    expect(() => parseCamt053(withBalances("1000.00", "2169.50").replace(">2169.50</Amt><CdtDbtInd>CRDT</CdtDbtInd>", ">2169.50</Amt>"))).toThrow(
+      BankStatementUnreadable,
+    );
+    const doubled = withBalances(
+      "1000.00",
+      "2169.50",
+      `<Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">9.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-12-12</Dt></Dt></Bal>`,
+    );
+    expect(() => parseCamt053(doubled)).toThrow(/two booked closing/);
+  });
+
+  it("reads an MT940 statement's :60F: and :62F:, refusing a malformed one", () => {
+    const s = parseMt940(MT940);
+    expect(s.balances).toEqual([
+      expect.objectContaining({
+        statementReference: "STMT-1/00001/001",
+        openingDate: "2026-12-09",
+        openingBalance: "1000.00",
+        closingDate: "2026-12-31",
+        closingBalance: "2159.50",
+        currency: "EUR",
+        linesCount: 3,
+        addsUp: true,
+      }),
+    ]);
+    expect(() => parseMt940(MT940.replace(":62F:C261231EUR2159,50", ":62F:C2612EUR2159,50"))).toThrow(BankStatementUnreadable);
+  });
+
+  it("states no balance for a CSV export", () => {
+    expect(parseBankCsv("Date,Description,Amount\n2026-12-10,Acme,1.00\n").balances).toEqual([]);
+  });
+});
