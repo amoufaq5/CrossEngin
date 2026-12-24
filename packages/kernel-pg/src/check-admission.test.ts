@@ -498,8 +498,21 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       (d) => d.table === "meta.subject_access_requests" && d.expression !== instantRangeCheck(d.column),
     );
     expect(subjectAccessRequestChecks.map((d) => d.column).sort()).toEqual(["deadline_extension_reason"]);
+    // ADR-0616's bank-feed tables: text-length bounds and the result's JSON shape, named for the
+    // same reason.
+    const bankFeedChecks = unclassified.filter((d) => d.table.startsWith("meta.bank_feed_"));
+    expect(bankFeedChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.bank_feed_accounts.bank_account_id",
+      "meta.bank_feed_accounts.created_by",
+      "meta.bank_feed_accounts.last_result",
+      "meta.bank_feed_accounts.stop_reason",
+      "meta.bank_feed_accounts.sync_state",
+      "meta.bank_feed_connections.created_by",
+      "meta.bank_feed_connections.status_reason",
+    ]);
     expect(
       unclassified.length -
+        bankFeedChecks.length -
         subjectAccessRequestChecks.length -
         messageSenderChecks.length -
         savedReportChecks.length -

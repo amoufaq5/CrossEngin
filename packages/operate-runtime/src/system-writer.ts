@@ -62,6 +62,17 @@ export type SystemWriteOrigin =
       readonly operation: "job_application" | "consent_withdrawal" | "applicant_notice";
       /** The submission, so the candidate and the application it wrote join to one another. */
       readonly intakeId: string;
+    }
+  | {
+      /**
+       * A bank feed writing the statement lines its provider returned (ADR-0616), when a person asked
+       * for a sync now or a provider's webhook said something changed. Its own kind because neither is
+       * a job run (the scheduled sync writes under `job`) and the row must say which caused the write.
+       */
+      readonly kind: "bank_feed";
+      readonly operation: "sync_now" | "webhook";
+      /** The sync, so every line one sync wrote joins to it. */
+      readonly syncId: string;
     };
 
 /** The token a system write's minted request id carries, so a log line names the run or provisioning. */
@@ -75,6 +86,8 @@ function originToken(origin: SystemWriteOrigin): string {
       return origin.runId;
     case "intake":
       return origin.intakeId;
+    case "bank_feed":
+      return origin.syncId;
   }
 }
 
@@ -83,6 +96,7 @@ const ORIGIN_REQUEST_PREFIX: Readonly<Record<SystemWriteOrigin["kind"], string>>
   provisioning: "req_prov",
   maintenance: "req_maint",
   intake: "req_intake",
+  bank_feed: "req_feed",
 };
 
 /**

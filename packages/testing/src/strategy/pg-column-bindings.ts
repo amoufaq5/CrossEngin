@@ -1352,6 +1352,22 @@ export type BindingGap = z.infer<typeof BindingGapSchema>;
 
 export const BINDING_GAPS: readonly BindingGap[] = [
   {
+    file: "apps/operate-server/src/bank-feed-store.ts",
+    table: "bank_feed_connections",
+    kind: "value_not_a_parameter",
+    note:
+      "`updateConnection` is one statement whatever the patch names: `status = CASE WHEN $3::boolean THEN $4 ELSE status END`, " +
+      "so a status the patch leaves out keeps its value. `$4` is a `BankFeedConnectionStatus`, which the CHECK mirrors (ADR-0616).",
+  },
+  {
+    file: "apps/operate-server/src/bank-feed-store.ts",
+    table: "bank_feed_accounts",
+    kind: "value_not_a_parameter",
+    note:
+      "`releaseLink` is one statement whatever the release names: `status = CASE WHEN $7::boolean THEN $8 ELSE status END`. " +
+      "`$8` is a `BankFeedLinkStatus`, which the CHECK mirrors (ADR-0616).",
+  },
+  {
     file: "apps/operate-server/src/delivery-store.ts",
     table: "notification_deliveries",
     kind: "values_clause_absent",

@@ -45,6 +45,10 @@
         "GHSA-fc5q-39xc-vjpf",
         "GHSA-mrhx-c7xc-m3w5"
       ]
-    }
+    },
+    "ignoredOptionalDependencies": [
+      "cpu-features",
+      "nan"
+    ]
   }
 }

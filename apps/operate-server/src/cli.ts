@@ -761,6 +761,13 @@ export interface ServeOptions {
   readonly trackTraceRoles: readonly string[];
   readonly trackTraceDrainMs: number;
   /**
+   * Bank feeds (ADR-0616): Lean, TrueLayer, Yapily, Plaid, Tink and SFTP sources whose booked lines
+   * become statement lines. Off by default; needs a Postgres store and `BANK_FEED_SECRET`, with each
+   * provider's credentials from the environment. `bankFeedAdminRoles` may connect, link and sync.
+   */
+  readonly bankFeeds: boolean;
+  readonly bankFeedAdminRoles: readonly string[];
+  /**
    * Outbound integrations (ADR-0567) ── begin. Webhooks, Slack and Microsoft Teams: record events and
    * three user events queued in the write's own transaction, drained every `integrationsDrainMs`.
    * Needs a Postgres store and `WEBHOOK_SECRET`. `integrationsAllowLoopback` admits http and loopback
@@ -1276,6 +1283,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let trackTrace = false; // Drug track-and-trace (ADR-0543)
   const trackTraceRoles: string[] = []; // Drug track-and-trace (ADR-0543)
   let trackTraceDrainMs = 60_000; // Drug track-and-trace (ADR-0543)
+  let bankFeeds = false; // Bank feeds (ADR-0616)
+  const bankFeedAdminRoles: string[] = []; // Bank feeds (ADR-0616)
   let integrations = false; // Outbound integrations (ADR-0567)
   let messageSenders = false; // A company's own email domain and SMS sender (ADR-0587)
   let integrationsDrainMs = 5_000; // Outbound integrations (ADR-0567)
@@ -2177,6 +2186,11 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       industryPacks = true;
     } else if (arg === "--einvoicing") {
       einvoicing = true; // E-invoicing (ADR-0530, ADR-0531)
+    } else if (arg === "--bank-feeds") {
+      bankFeeds = true; // Bank feeds (ADR-0616)
+    } else if (arg === "--bank-feed-admin-role" || arg.startsWith("--bank-feed-admin-role=")) {
+      bankFeedAdminRoles.push(takeValue(arg, next, "--bank-feed-admin-role")); // Bank feeds (ADR-0616)
+      i += consumed();
     } else if (arg === "--track-trace") {
       trackTrace = true; // Drug track-and-trace (ADR-0543)
     } else if (arg === "--track-trace-role" || arg.startsWith("--track-trace-role=")) {
@@ -2870,6 +2884,13 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   }
   if (!trackTrace && trackTraceRoles.length > 0) {
     throw new CliUsageError("--track-trace-role needs --track-trace");
+  }
+  // Bank feeds (ADR-0616): their connections and links are tables.
+  if (bankFeeds && store === "memory") {
+    throw new CliUsageError("--bank-feeds requires a Postgres store (--store pg or pg-columns)");
+  }
+  if (!bankFeeds && bankFeedAdminRoles.length > 0) {
+    throw new CliUsageError("--bank-feed-admin-role needs --bank-feeds");
   }
   if ((aiDesign || perTenantManifests) && store === "memory") {
     throw new CliUsageError("--ai-design / --per-tenant-manifests require a Postgres store (--store pg or pg-columns)");
@@ -3961,6 +3982,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     trackTrace,
     trackTraceRoles: trackTraceRoles.length > 0 ? trackTraceRoles : ["qualified_person", "regulatory_affairs", "erp_admin"],
     trackTraceDrainMs,
+    bankFeeds,
+    bankFeedAdminRoles: bankFeedAdminRoles.length > 0 ? bankFeedAdminRoles : ["erp_admin"],
     integrations,
     messageSenders,
     integrationsDrainMs,
@@ -5349,6 +5372,16 @@ Options:
   --track-trace-role <role>  May read the reporting outbox and queue a failed event again (repeatable;
                        default qualified_person, regulatory_affairs, erp_admin)
   --track-trace-drain-ms <ms>  How often due events are submitted (default 60000, 1000..86400000)
+  --bank-feeds         Bank feeds: statement lines from Lean (Saudi Arabia, UAE), TrueLayer, Yapily,
+                       Plaid and Tink (UK open banking) or an SFTP drop with a pinned host key, synced
+                       hourly by erp-core-bank-statement-import and by Sync now on the Bank page,
+                       written as the file import writes them. Needs a Postgres store and
+                       BANK_FEED_SECRET; each provider's credentials come from the environment only
+                       (LEAN_CLIENT_ID/SECRET, TRUELAYER_CLIENT_ID/SECRET, YAPILY_APPLICATION_KEY/
+                       SECRET, PLAID_CLIENT_ID/PLAID_SECRET, TINK_CLIENT_ID/SECRET), and a redirect
+                       provider needs --console-url (ADR-0616)
+  --bank-feed-admin-role <role>  May connect, link, sync and disconnect bank feeds, and is told when a
+                       feed stops (repeatable; default erp_admin)
   --message-senders    A company's own sender: email from its verified domain in the platform's SES
                        account, SMS from a platform number assigned to it or from its own Twilio
                        subaccount (Settings → Email and SMS sender, --admin-role; the operator assigns

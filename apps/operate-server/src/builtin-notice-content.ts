@@ -88,6 +88,7 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   AUTOMATION_NOTICE_TEMPLATES.activityDue,
   AUTOMATION_NOTICE_TEMPLATES.reportDelivered,
   AUTOMATION_NOTICE_TEMPLATES.reportRunRefused,
+  AUTOMATION_NOTICE_TEMPLATES.bankFeed,
   RECRUITING_NOTICE_TEMPLATES.applicationReceived,
   APPLICANT_NOTICE_TEMPLATES.acknowledgement,
   APPLICANT_NOTICE_TEMPLATES.interview,
@@ -360,6 +361,31 @@ const LOT_DRIFT_KIND: BuiltinNoticeKind = {
         "وجدت المطابقة اليومية أرصدة دفعات مخزّنة لا تطابق ما تجمعه حركاتها. لم يُغيَّر شيء. افتح صفحة الأدوية لمعرفة التفاصيل.",
       href: en.href,
     };
+  },
+};
+
+const BANK_FEED_KIND: BuiltinNoticeKind = {
+  producer: "scheduled_job_notice",
+  reader: MEMBER,
+  copies: { email: true, sms: false, push_mobile: true },
+  read: (correlationId, language, ctx) => {
+    const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.bankFeed, correlationId, ctx);
+    if (en === null || language === "en") return en;
+    const [provider = "", event = ""] = parts(correlationId);
+    return event === "file_refused"
+      ? {
+          title: "رُفض ملف كشف حساب في مجلد SFTP",
+          detail: "تعذّر استيراد ملف كشف حساب التقطه مصدر SFTP، فلم تُكتب أي من حركاته. لن يُعاد تجربته حتى يتغير الملف. تذكر صفحة الربط المصرفي اسم الملف وسبب الرفض.",
+          href: en.href,
+        }
+      : {
+          title: "توقفت تغذية بنكية: أعد ربط البنك",
+          detail:
+            provider === "sftp"
+              ? "توقف مصدر SFTP لأن الخادم رفض بيانات الدخول أو قدّم مفتاح مضيف مختلفًا. لن يُستورد منه شيء حتى يُربط من جديد بإعدادات مصححة."
+              : "انتهت موافقة البنك على هذه التغذية أو سُحبت أو تحتاج إلى تسجيل دخول جديد إلى البنك. لن يُستورد منها شيء حتى يعيد شخص ربطها من صفحة الربط المصرفي.",
+          href: en.href,
+        };
   },
 };
 
@@ -728,6 +754,7 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [AUTOMATION_NOTICE_TEMPLATES.activityDue]: ACTIVITY_DUE_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.reportDelivered]: REPORT_DELIVERED_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.reportRunRefused]: REPORT_RUN_REFUSED_KIND,
+  [AUTOMATION_NOTICE_TEMPLATES.bankFeed]: BANK_FEED_KIND,
   [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: APPLICATION_RECEIVED_KIND,
   [APPLICANT_NOTICE_TEMPLATES.acknowledgement]: ACKNOWLEDGEMENT_KIND,
   [APPLICANT_NOTICE_TEMPLATES.interview]: INTERVIEW_KIND,

@@ -15502,6 +15502,127 @@ export const META_TENANT_MESSAGE_SENDERS: TableDefinition = {
   },
 };
 
+// ── Bank feeds (ADR-0616) ── begin ─────────────────────────────────────────────────────────────────
+
+/**
+ * A company's connection to one bank-feed source (ADR-0616): an open-banking consent held at Lean
+ * (Saudi Arabia, UAE), TrueLayer, Yapily, Plaid or Tink (UK), or an SFTP drop a bank leaves statement files
+ * in (Egypt and any bank with no API). One row per connection; a connection can serve several of the
+ * company's bank accounts, each a `meta.bank_feed_accounts` row.
+ *
+ * **Everything the provider issued is sealed**, never stored in the clear: the Lean customer and
+ * entity ids, TrueLayer's access and refresh tokens, Yapily's consent token, Plaid's access token, an
+ * SFTP password or private key with its pinned host key. AES-256-GCM under a key derived per tenant
+ * from `BANK_FEED_SECRET`, with the tenant, the connection and the provider as associated data, so a
+ * row copied to another tenant or another connection does not open.
+ *
+ * `lookup_digest` is a keyed digest (HMAC under a key derived from the same secret) of the provider's
+ * own handle for the connection — a Lean customer id, a Plaid item id — so a webhook naming that handle
+ * finds its row inside the tenant it was routed to without the handle being stored readable.
+ */
+export const META_BANK_FEED_CONNECTIONS: TableDefinition = {
+  schema: "meta",
+  name: "bank_feed_connections",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "connection_id", type: "TEXT", notNull: true, check: "connection_id ~ '^bfc_[0-9a-f]{32}$'" },
+    {
+      name: "provider",
+      type: "TEXT",
+      notNull: true,
+      check: "provider IN ('lean', 'truelayer', 'yapily', 'plaid', 'tink', 'sftp')",
+    },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('pending', 'active', 'consent_ended', 'disabled')",
+    },
+    {
+      name: "credentials_sealed",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(credentials_sealed) BETWEEN 1 AND 32768 AND credentials_sealed ~ '^[A-Za-z0-9_-]+$'",
+    },
+    { name: "lookup_digest", type: "TEXT", check: "lookup_digest ~ '^[0-9a-f]{64}$'" },
+    { name: "consent_expires_at", type: "TIMESTAMPTZ" },
+    { name: "status_reason", type: "TEXT", check: "char_length(status_reason) BETWEEN 1 AND 300" },
+    { name: "status_changed_at", type: "TIMESTAMPTZ" },
+    // Who connected it: a record of the past, so no foreign key (ADR-0335).
+    { name: "created_by", type: "TEXT", check: "char_length(created_by) BETWEEN 1 AND 200" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["tenant_id", "connection_id"],
+  indexes: [
+    {
+      name: "idx_bank_feed_connections_lookup",
+      columns: ["tenant_id", "provider", "lookup_digest"],
+      where: "lookup_digest IS NOT NULL",
+    },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "bank_feed_connections_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * One of the company's `BankAccount` records fed by a connection (ADR-0616): the provider's account,
+ * sealed, and the `BankAccount` record its lines are written into. One provider account to one bank
+ * account, both ways, by the two unique constraints — a second feed for an account would write the same
+ * money twice under two sets of external ids.
+ *
+ * `sync_state` is the provider's own cursor, opaque here: a date for Lean and TrueLayer, an offset
+ * window for Yapily, Plaid's `/transactions/sync` cursor, and for an SFTP drop the files already
+ * picked up (name, size and modification time) with their outcomes. `sync_lease_until` is held while a
+ * sync runs, so the hourly job, a webhook and a person's "Sync now" never run one account at once.
+ */
+export const META_BANK_FEED_ACCOUNTS: TableDefinition = {
+  schema: "meta",
+  name: "bank_feed_accounts",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "link_id", type: "TEXT", notNull: true, check: "link_id ~ '^bfl_[0-9a-f]{32}$'" },
+    { name: "connection_id", type: "TEXT", notNull: true, check: "connection_id ~ '^bfc_[0-9a-f]{32}$'" },
+    { name: "bank_account_id", type: "TEXT", notNull: true, check: "char_length(bank_account_id) BETWEEN 1 AND 200" },
+    {
+      name: "provider_account_digest",
+      type: "TEXT",
+      notNull: true,
+      check: "provider_account_digest ~ '^[0-9a-f]{64}$'",
+    },
+    {
+      name: "provider_account_sealed",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(provider_account_sealed) BETWEEN 1 AND 4096 AND provider_account_sealed ~ '^[A-Za-z0-9_-]+$'",
+    },
+    { name: "currency", type: "TEXT", notNull: true, check: "currency ~ '^[A-Z]{3}$'" },
+    { name: "status", type: "TEXT", notNull: true, check: "status IN ('active', 'stopped')" },
+    { name: "stop_reason", type: "TEXT", check: "char_length(stop_reason) BETWEEN 1 AND 300" },
+    { name: "sync_state", type: "TEXT", check: "char_length(sync_state) BETWEEN 1 AND 262144" },
+    { name: "sync_lease_until", type: "TIMESTAMPTZ" },
+    { name: "last_synced_at", type: "TIMESTAMPTZ" },
+    { name: "last_result", type: "JSONB", check: "jsonb_typeof(last_result) = 'object'" },
+    { name: "created_by", type: "TEXT", check: "char_length(created_by) BETWEEN 1 AND 200" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["tenant_id", "link_id"],
+  uniqueConstraints: [
+    { name: "bank_feed_accounts_bank_account_key", columns: ["tenant_id", "bank_account_id"] },
+    { name: "bank_feed_accounts_provider_account_key", columns: ["tenant_id", "provider_account_digest"] },
+  ],
+  indexes: [{ name: "idx_bank_feed_accounts_connection", columns: ["tenant_id", "connection_id"] }],
+  rls: {
+    enabled: true,
+    policies: [{ name: "bank_feed_accounts_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+// ── Bank feeds ── end ───────────────────────────────────────────────────────────────────────────────
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -15682,6 +15803,8 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_SCIM_GROUP_ROLES,
   META_SCIM_GROUP_CHILDREN,
   META_TENANT_MESSAGE_SENDERS,
+  META_BANK_FEED_CONNECTIONS,
+  META_BANK_FEED_ACCOUNTS,
 ];
 
 /**

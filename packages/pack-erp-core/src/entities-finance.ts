@@ -148,7 +148,7 @@ export const BANK_STATEMENT_BALANCE_ENTITY: Entity = {
     },
     {
       name: "file_format",
-      type: { kind: "enum", values: ["camt053", "mt940", "manual"] },
+      type: { kind: "enum", values: ["camt053", "mt940", "manual", "open_banking"] },
       required: true,
       default: { kind: "literal", value: "manual" },
     },

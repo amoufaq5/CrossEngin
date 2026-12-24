@@ -66,6 +66,8 @@ export const ROLE_OPTION_IS_PLATFORM_AUTHORITY: Readonly<Record<RoleListOption, 
     subjectAccessRoles: false,
     // Read-only, and every row read through the caller's own grants on their own tenant (ADR-0499).
     unusualEntriesRoles: false,
+    // Connects and links one company's own bank feeds and syncs them (ADR-0616); tenant-scoped.
+    bankFeedAdminRoles: false,
     preferenceAdminRoles: false,
     adminRoles: false,
     packAdminRoles: false,

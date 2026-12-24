@@ -106,6 +106,7 @@ describe("the push copy policy", () => {
     expect(pushed).toEqual(
       [
         "automation.activity_due",
+        "automation.bank_feed",
         "automation.einvoice_rejected",
         "automation.job_failed",
         "automation.lot_balance_drift",

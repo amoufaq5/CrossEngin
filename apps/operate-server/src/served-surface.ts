@@ -41,6 +41,7 @@ export const OUT_OF_REGISTRY_SURFACE_KINDS = [
   "careers_consent_withdrawal",
   "notification_unsubscribe",
   "scim",
+  "bank_feed_webhook",
 ] as const;
 export type OutOfRegistrySurfaceKind = (typeof OUT_OF_REGISTRY_SURFACE_KINDS)[number];
 
@@ -307,6 +308,20 @@ export const OUT_OF_REGISTRY_SURFACES: Readonly<
       "the gateway would read it as a JWT; the token names its company, so one base URL serves every " +
       "company. Self-describing through its own discovery documents.",
   },
+  bank_feed_webhook: {
+    methods: ["POST"],
+    path: "/v1/webhooks/bank-feeds/",
+    pathKind: "prefix",
+    mountedBy: "--bank-feeds",
+    mountSymbol: "buildBankFeedWebhookInterceptor",
+    describable: true,
+    note:
+      "Provider webhooks for bank feeds (ADR-0616): `lean`, `plaid/{token}` and `tink`, each authenticated " +
+      "by the provider's own signature — Lean's HMAC-SHA512 `lean-signature`, Plaid's ES256 " +
+      "`Plaid-Verification` JWT over the body's SHA-256, Tink's HMAC-SHA256 `X-Tink-Signature` — and " +
+      "refused 401 when it does not verify. A verified event answers 200 at once; the sync it causes " +
+      "runs after, written by the system writer as the scheduled sync writes.",
+  },
 };
 
 /** Every out-of-registry surface the deployment mounted, as `(method, path)` pairs. */
@@ -411,6 +426,7 @@ const INTERCEPTOR_KINDS: readonly OutOfRegistrySurfaceKind[] = [
   "careers_application",
   "notification_unsubscribe",
   "scim",
+  "bank_feed_webhook",
 ];
 // Derived rather than restated: three slices each added a wrapper and each raised a hand-written
 // count to the same figure, which a merge then took as agreement.

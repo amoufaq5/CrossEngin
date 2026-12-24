@@ -8,6 +8,7 @@ import {
   buildEinvoiceRejectionDispatch,
   buildJobFailureDispatch,
   buildLotBalanceDriftDispatches,
+  buildBankFeedDispatches,
   buildPvDeadlineDispatches,
   buildReportDeliveredDispatch,
   buildReportRunRefusedDispatch,
@@ -116,6 +117,12 @@ function samples(): Record<string, DispatchInput> {
     [AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift]: buildLotBalanceDriftDispatches(
       TENANT,
       [{ lotId: "lot_1", warehouseId: "wh_1", stored: null, derived: { onHand: "1", allocated: "0" } }],
+      NOW,
+    )[0] as DispatchInput,
+    [AUTOMATION_NOTICE_TEMPLATES.bankFeed]: buildBankFeedDispatches(
+      TENANT,
+      { provider: "truelayer", event: "consent_ended", connectionId: "bfc_0123456789abcdef0123456789abcdef", discriminator: NOW },
+      ["erp_admin"],
       NOW,
     )[0] as DispatchInput,
     [AUTOMATION_NOTICE_TEMPLATES.activityDue]: buildActivityDueDispatch(

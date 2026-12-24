@@ -75,8 +75,6 @@ export interface JobHandlerAbsence {
 export const ERP_JOB_ABSENCES: Readonly<Record<string, string>> = Object.freeze({
   "erp-core-payment-gateway-sync":
     "polls a payment gateway (Stripe/Adyen) for settled transactions; no gateway reconciliation client exists in this repository",
-  "erp-core-bank-statement-import":
-    "pulls bank statement lines from a bank on a schedule; no banking client exists in this repository — a person imports the bank's CAMT.053, MT940 or CSV export through POST /v1/bank-statements/import (ADR-0504) instead",
   "erp-core-shipment-tracking-sync":
     "polls carrier APIs (FedEx/DHL/UPS); no carrier client exists in this repository",
   "erp-core-tax-calculation":
@@ -121,12 +119,15 @@ export const ERP_JOB_SOURCE_ABSENCES: Readonly<Record<string, string>> = Object.
     "pulls daily rates from an outside source and none is configured; pass --fx-rates-source ecb to record the European Central Bank's reference rates, and --fx-rates-source openexchangerates (with OPENEXCHANGERATES_APP_ID) for the currencies the ECB does not quote",
   "erp-core-einvoice-submission":
     "submits e-invoices to ZATCA or a UAE accredited service provider, and e-invoicing is not configured; pass --einvoicing with EINVOICE_SECRET set (ADR-0530, ADR-0531)",
+  "erp-core-bank-statement-import":
+    "syncs bank statement lines from each linked bank feed, and bank feeds are not configured; pass --bank-feeds with BANK_FEED_SECRET set (ADR-0616) — until then a person imports the bank's CAMT.053, MT940 or CSV export through POST /v1/bank-statements/import (ADR-0504)",
 });
 
 /** Whether the outside source a {@link ERP_JOB_SOURCE_ABSENCES} declaration needs is configured. */
 function sourceConfigured(jobId: string, options: ErpJobCoverageOptions): boolean {
   if (jobId === "erp-core-fx-rate-refresh") return options.fxRatesSources.length > 0;
   if (jobId === "erp-core-einvoice-submission") return options.einvoicing === true;
+  if (jobId === "erp-core-bank-statement-import") return options.bankFeeds === true;
   return false;
 }
 
@@ -199,6 +200,17 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
     fields: { Activity: ["state", "due_at", "owner_user_id", "created_by"] },
     transitions: [],
     creates: [],
+  },
+  // Syncs every linked bank feed of the run's company (ADR-0616): the provider's booked lines become
+  // statement lines through the same create a file import makes, and a booked closing balance a
+  // statement record.
+  "erp-core-bank-statement-import": {
+    fields: {
+      BankAccount: ["currency", "account_identifier"],
+      BankStatementLine: ["bank_account_id", "external_id", "booking_date", "amount", "currency"],
+    },
+    transitions: [],
+    creates: ["BankStatementLine"],
   },
   "erp-core-fx-rate-refresh": {
     fields: {
@@ -296,6 +308,8 @@ export interface ErpJobCoverageOptions {
    * safe direction, since a run with nowhere to submit would only fail.
    */
   readonly einvoicing?: boolean;
+  /** `--bank-feeds` (ADR-0616). Absent or false declines the bank-statement sync by name. */
+  readonly bankFeeds?: boolean;
 }
 
 /**
@@ -463,7 +477,25 @@ export interface ErpJobProvidersInput {
    * deployment has no notification store, and the pharmacovigilance deadline job then only counts.
    */
   readonly notices?: NoticeRecorder | null;
+  /** The bank-feed service the statement sync drives; null or absent when `--bank-feeds` is off. */
+  readonly bankFeeds?: BankFeedSyncer | null;
   readonly now?: () => Date;
+}
+
+/** The slice of the bank-feed service the statement sync drives (ADR-0616). */
+export interface BankFeedSyncer {
+  syncTenant(
+    access: TenantEntityAccess,
+    reason: "schedule",
+  ): Promise<{
+    readonly links: number;
+    readonly imported: number;
+    readonly alreadyImported: number;
+    readonly refusedLines: number;
+    readonly failedLinks: number;
+    readonly stoppedLinks: number;
+    readonly skippedLinks: number;
+  }>;
 }
 
 /** The slice of the e-invoicing service the submission job drives (ADR-0530). */
@@ -479,6 +511,7 @@ interface Run {
   readonly fxRates: FxRatesPlan | null;
   readonly einvoicing: EinvoiceSubmitter | null;
   readonly notices: NoticeRecorder | null;
+  readonly bankFeeds: BankFeedSyncer | null;
   readonly tally: Tally;
 }
 
@@ -514,6 +547,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, Impl>> = Object.freeze({
   "erp-pharma-pv-deadlines": pharmaPvDeadlines,
   "erp-core-einvoice-submission": einvoiceSubmission,
   "erp-core-activity-due-reminder": activityDueReminder,
+  "erp-core-bank-statement-import": bankStatementSync,
 });
 
 /** The job ids this module has an implementation for — the domain `erpJobCoverage` decides over. */
@@ -577,6 +611,7 @@ export function buildErpJobProviders(input: ErpJobProvidersInput): readonly JobH
             fxRates: input.fxRates,
             einvoicing: input.einvoicing ?? null,
             notices: input.notices ?? null,
+            bankFeeds: input.bankFeeds ?? null,
             tally,
           });
           return early ?? conclude(tally);
@@ -718,6 +753,25 @@ async function readAll(run: Run, entity: string, filters: readonly ListFilter[],
  * window, so ADR-0500's failure notice tells someone the deadline was missed. Not retried as a run:
  * the next scheduled run submits again.
  */
+/**
+ * Every linked bank feed of the company (ADR-0616). One account that failed or stopped is recorded on
+ * its own link and told to the bank-feed admins; the run completes with the counts, because the next
+ * run is the retry and a failed run would page the job's failure notice for a fault the feed already
+ * reported.
+ */
+async function bankStatementSync(run: Run): Promise<JobHandlerResult | null> {
+  if (run.bankFeeds === null) return failed("bank_feeds_unconfigured", "--bank-feeds is not configured", false);
+  const sum = await run.bankFeeds.syncTenant(run.access, "schedule");
+  run.tally.count("bank_feed_links", sum.links);
+  run.tally.count("bank_statement_lines_imported", sum.imported);
+  run.tally.count("bank_statement_lines_already_imported", sum.alreadyImported);
+  run.tally.count("bank_statement_lines_refused", sum.refusedLines);
+  run.tally.count("bank_feed_links_failed", sum.failedLinks);
+  run.tally.count("bank_feed_links_stopped", sum.stoppedLinks);
+  run.tally.count("bank_feed_links_busy", sum.skippedLinks);
+  return null;
+}
+
 async function einvoiceSubmission(run: Run): Promise<JobHandlerResult | null> {
   if (run.einvoicing === null) return failed("einvoicing_unconfigured", "--einvoicing is not configured", false);
   const result = await run.einvoicing.submitPending(run.ctx.tenantId);

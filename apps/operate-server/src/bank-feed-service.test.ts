@@ -1,0 +1,371 @@
+import { randomBytes } from "node:crypto";
+
+import type { TenantEntityAccess } from "@crossengin/operate-runtime";
+import { describe, expect, it } from "vitest";
+
+import {
+  BankFeedError,
+  type BankFeedConnectContext,
+  type BankFeedProvider,
+  type BankFeedSyncPage,
+  type CredentialHolder,
+  type FeedAccount,
+  type ProviderCredentials,
+} from "./bank-feed-model.js";
+import { BankFeedRefusal, BankFeedService } from "./bank-feed-service.js";
+import {
+  BankFeedLinkTaken,
+  type BankFeedConnection,
+  type BankFeedConnectionInsert,
+  type BankFeedConnectionPatch,
+  type BankFeedLink,
+  type BankFeedLinkInsert,
+  type BankFeedLinkRelease,
+  type BankFeedStorePort,
+} from "./bank-feed-store.js";
+
+const TENANT = "11111111-1111-4111-8111-111111111111";
+const SECRET = randomBytes(32);
+const NOW = new Date("2026-12-20T09:00:00Z");
+
+class MemoryStore implements BankFeedStorePort {
+  readonly conns = new Map<string, BankFeedConnection>();
+  readonly links_ = new Map<string, BankFeedLink>();
+  async insertConnection(i: BankFeedConnectionInsert): Promise<BankFeedConnection> {
+    const c: BankFeedConnection = { ...i, consentExpiresAt: null, statusReason: null, statusChangedAt: null, createdAt: NOW.toISOString(), updatedAt: NOW.toISOString() };
+    this.conns.set(i.connectionId, c);
+    return c;
+  }
+  async connection(_t: string, id: string): Promise<BankFeedConnection | null> {
+    return this.conns.get(id) ?? null;
+  }
+  async connections(): Promise<readonly BankFeedConnection[]> {
+    return [...this.conns.values()];
+  }
+  async connectionByDigest(_t: string, provider: string, digest: string): Promise<BankFeedConnection | null> {
+    return [...this.conns.values()].find((c) => c.provider === provider && c.lookupDigest === digest && c.status !== "disabled") ?? null;
+  }
+  async updateConnection(_t: string, id: string, p: BankFeedConnectionPatch): Promise<BankFeedConnection | null> {
+    const c = this.conns.get(id);
+    if (c === undefined) return null;
+    const next: BankFeedConnection = { ...c, ...p, ...(p.status !== undefined ? { statusChangedAt: NOW.toISOString() } : {}) } as BankFeedConnection;
+    this.conns.set(id, next);
+    return next;
+  }
+  async insertLink(i: BankFeedLinkInsert): Promise<BankFeedLink> {
+    for (const l of this.links_.values()) {
+      if (l.bankAccountId === i.bankAccountId) throw new BankFeedLinkTaken("bank_account");
+      if (l.providerAccountDigest === i.providerAccountDigest) throw new BankFeedLinkTaken("provider_account");
+    }
+    const l: BankFeedLink = {
+      ...i,
+      status: "active",
+      stopReason: null,
+      syncState: null,
+      syncLeaseUntil: null,
+      lastSyncedAt: null,
+      lastResult: null,
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    };
+    this.links_.set(i.linkId, l);
+    return l;
+  }
+  async link(_t: string, id: string): Promise<BankFeedLink | null> {
+    return this.links_.get(id) ?? null;
+  }
+  async links(): Promise<readonly BankFeedLink[]> {
+    return [...this.links_.values()];
+  }
+  async deleteLink(_t: string, id: string): Promise<boolean> {
+    return this.links_.delete(id);
+  }
+  async setLinksStatus(_t: string, connectionId: string, status: "active" | "stopped", stopReason: string | null): Promise<number> {
+    let n = 0;
+    for (const [id, l] of this.links_) {
+      if (l.connectionId === connectionId) {
+        this.links_.set(id, { ...l, status, stopReason });
+        n += 1;
+      }
+    }
+    return n;
+  }
+  async claimLink(_t: string, id: string): Promise<BankFeedLink | null> {
+    const l = this.links_.get(id);
+    if (l === undefined || l.syncLeaseUntil !== null) return null;
+    const leased = { ...l, syncLeaseUntil: "leased" };
+    this.links_.set(id, leased);
+    return leased;
+  }
+  async renewLink(): Promise<boolean> {
+    return true;
+  }
+  async releaseLink(_t: string, id: string, r: BankFeedLinkRelease): Promise<void> {
+    const l = this.links_.get(id);
+    if (l === undefined) return;
+    this.links_.set(id, {
+      ...l,
+      syncLeaseUntil: null,
+      lastResult: r.lastResult,
+      ...(r.syncState !== undefined ? { syncState: r.syncState } : {}),
+      ...(r.synced ? { lastSyncedAt: NOW.toISOString() } : {}),
+      ...(r.status !== undefined ? { status: r.status, stopReason: r.stopReason ?? null } : {}),
+    });
+  }
+}
+
+/** A provider whose next answer the test decides. */
+class ScriptedProvider implements BankFeedProvider {
+  readonly name = "truelayer" as const;
+  readonly baseUrl = "http://tl.test";
+  readonly environment = "sandbox" as const;
+  accountsList: FeedAccount[] = [{ providerAccountId: "a1", name: "Current", currency: "GBP", identifiers: { iban: "GB33BUKB20201555555555" } }];
+  next: (state: string | null) => BankFeedSyncPage = () => ({ transactions: [], balances: [], state: null, more: false });
+  async start(ctx: BankFeedConnectContext) {
+    return { credentials: { started: ctx.connectionId }, lookupHandle: "handle-1", action: { kind: "redirect" as const, url: "http://bank.test/consent" } };
+  }
+  async complete(pending: ProviderCredentials, returned: Readonly<Record<string, string>>) {
+    if (returned["code"] !== "good") throw new BankFeedError("rejected", "bad_code", "bad code");
+    return { credentials: { ...pending, token: "t" }, lookupHandle: "handle-1", consentExpiresAt: "2027-03-20T00:00:00Z" };
+  }
+  async accounts(_c: CredentialHolder) {
+    return this.accountsList;
+  }
+  async sync(_c: CredentialHolder, _a: unknown, state: string | null) {
+    return this.next(state);
+  }
+}
+
+/** The company's bank lines and balances, as the system writer would keep them. */
+function fakeAccess(bankAccounts: Record<string, Record<string, unknown>>) {
+  const lines: Record<string, unknown>[] = [];
+  const balances: Record<string, unknown>[] = [];
+  let refuseWith: { status: number; error: string } | null = null;
+  const access = {
+    tenantId: TENANT,
+    assertWritable: async () => undefined,
+    read: async (entity: string, id: string) => (entity === "BankAccount" ? (bankAccounts[id] ?? null) : null),
+    readAll: async (entity: string) => (entity === "BankStatementLine" ? lines : balances),
+    create: async (entity: string, body: Record<string, unknown>) => {
+      if (refuseWith !== null) return { kind: "refused" as const, ...refuseWith, detail: "refused" };
+      if (entity === "BankStatementLine") {
+        if (lines.some((l) => l["external_id"] === body["external_id"])) return { kind: "refused" as const, status: 409, error: "unique_violation", detail: "dup" };
+        lines.push(body);
+      } else balances.push(body);
+      return { kind: "written" as const, status: 201, record: { id: `r${(lines.length + balances.length).toString()}`, ...body } };
+    },
+  } as unknown as TenantEntityAccess;
+  return { access, lines, balances, refuse: (r: { status: number; error: string } | null) => void (refuseWith = r) };
+}
+
+function setup() {
+  const store = new MemoryStore();
+  const provider = new ScriptedProvider();
+  const notices: Record<string, unknown>[] = [];
+  const bank = fakeAccess({ ba1: { id: "ba1", currency: "GBP", account_identifier: "GB33 BUKB 2020 1555 5555 55" }, ba2: { id: "ba2", currency: "EUR" } });
+  const service = new BankFeedService({
+    store,
+    secret: SECRET,
+    providers: new Map([["truelayer", provider]]),
+    returnUrl: "https://erp.example/bank/feeds/return",
+    accessFor: async () => ({ kind: "access", access: bank.access }),
+    notices: { record: async (d: Record<string, unknown>) => void notices.push(d) } as never,
+    adminRoles: ["erp_admin"],
+    now: () => NOW,
+    log: () => undefined,
+  });
+  return { store, provider, notices, bank, service };
+}
+
+async function connectedLink(s: ReturnType<typeof setup>): Promise<string> {
+  const { connection } = await s.service.connect(TENANT, "truelayer", {}, "person-1");
+  await s.service.complete(TENANT, connection.connectionId, { code: "good" });
+  const link = await s.service.link({ tenantId: TENANT, connectionId: connection.connectionId, providerAccountId: "a1", bankAccountId: "ba1", bankAccount: { currency: "GBP", account_identifier: "GB33BUKB20201555555555" }, createdBy: "person-1" });
+  return link.linkId;
+}
+
+const tx = (id: string, amount: string, date = "2026-12-18") => ({ externalId: id, bookingDate: date, valueDate: null, amount, currency: "GBP", description: "x", counterparty: null, reference: null });
+
+describe("BankFeedService", () => {
+  it("connects, completes and never shows a credential", async () => {
+    const s = setup();
+    const started = await s.service.connect(TENANT, "truelayer", {}, "p");
+    expect(started.connection.status).toBe("pending");
+    await expect(s.service.complete(TENANT, started.connection.connectionId, { code: "bad" })).rejects.toMatchObject({ code: "bank_feed_consent_failed" });
+    const done = await s.service.complete(TENANT, started.connection.connectionId, { code: "good" });
+    expect(done).toMatchObject({ status: "active", consentExpiresAt: "2027-03-20T00:00:00Z" });
+    expect(JSON.stringify(await s.service.overview(TENANT))).not.toContain('"token"');
+    await expect(s.service.connect(TENANT, "plaid", {}, "p")).rejects.toMatchObject({ code: "bank_feed_provider_unknown" });
+  });
+
+  it("links one feed account to one bank account whose currency and identifier match", async () => {
+    const s = setup();
+    const { connection } = await s.service.connect(TENANT, "truelayer", {}, "p");
+    await s.service.complete(TENANT, connection.connectionId, { code: "good" });
+    const base = { tenantId: TENANT, connectionId: connection.connectionId, providerAccountId: "a1", createdBy: null };
+    await expect(s.service.link({ ...base, bankAccountId: "ba2", bankAccount: { currency: "EUR" } })).rejects.toMatchObject({ code: "bank_feed_currency_mismatch" });
+    await expect(s.service.link({ ...base, bankAccountId: "ba1", bankAccount: { currency: "GBP" } })).rejects.toMatchObject({ code: "bank_feed_account_identifier_unset" });
+    await expect(s.service.link({ ...base, bankAccountId: "ba1", bankAccount: { currency: "GBP", account_identifier: "GB00OTHER" } })).rejects.toMatchObject({ code: "bank_feed_account_mismatch" });
+    await expect(s.service.link({ ...base, providerAccountId: "nope", bankAccountId: "ba1", bankAccount: { currency: "GBP" } })).rejects.toMatchObject({ code: "bank_feed_account_unknown" });
+    await s.service.link({ ...base, bankAccountId: "ba1", bankAccount: { currency: "GBP", account_identifier: "gb33 bukb 2020 1555 5555 55" } });
+    const again = await s.service.link({ ...base, bankAccountId: "ba3", bankAccount: { currency: "GBP", account_identifier: "GB33BUKB20201555555555" } }).catch((e: unknown) => e);
+    expect(again).toBeInstanceOf(BankFeedRefusal);
+    expect((again as BankFeedRefusal).code).toBe("bank_feed_account_linked");
+  });
+
+  it("writes booked lines once, keeps the cursor, and writes nothing on a re-sync", async () => {
+    const s = setup();
+    const linkId = await connectedLink(s);
+    s.provider.next = () => ({ transactions: [tx("tl:1", "10.00"), tx("tl:2", "-3.00")], balances: [{ statementReference: "tl:closing:2026-12-18", closingDate: "2026-12-18", closingBalance: "7.00", currency: "GBP" }], state: "2026-12-20", more: false });
+    const first = await s.service.syncNow(TENANT, linkId);
+    expect(first.lastResult).toMatchObject({ outcome: "synced", imported: 2, alreadyImported: 0, balancesRecorded: 1 });
+    expect(s.bank.lines.map((l) => [l["external_id"], l["amount"], l["currency"]])).toEqual([
+      ["tl:1", "10.00", "GBP"],
+      ["tl:2", "-3.00", "GBP"],
+    ]);
+    expect(s.bank.balances[0]).toMatchObject({ statement_reference: "tl:closing:2026-12-18", file_format: "open_banking" });
+    expect(s.store.links_.get(linkId)?.syncState).toBe("2026-12-20");
+    const second = await s.service.syncNow(TENANT, linkId);
+    expect(second.lastResult).toMatchObject({ outcome: "no_change", imported: 0, alreadyImported: 2, balancesRecorded: 0 });
+    expect(s.bank.lines).toHaveLength(2);
+  });
+
+  it("keeps the cursor where it was when every line is refused for a shared reason", async () => {
+    const s = setup();
+    const linkId = await connectedLink(s);
+    s.provider.next = () => ({ transactions: [tx("tl:9", "1.00")], balances: [], state: "2026-12-20", more: false });
+    s.bank.refuse({ status: 403, error: "forbidden" });
+    const out = await s.service.syncNow(TENANT, linkId);
+    expect(out.lastResult).toMatchObject({ imported: 0, refused: [{ externalId: "tl:9", error: "forbidden" }] });
+    expect(s.store.links_.get(linkId)?.syncState).toBeNull();
+  });
+
+  it("reports removed and modified lines and never deletes one", async () => {
+    const s = setup();
+    const linkId = await connectedLink(s);
+    s.provider.next = () => ({ transactions: [], balances: [], state: "c2", more: false, removedExternalIds: ["plaid:old"], modifiedExternalIds: ["plaid:changed"] });
+    const out = await s.service.syncNow(TENANT, linkId);
+    expect(out.lastResult).toMatchObject({ removedReported: ["plaid:old"], modifiedReported: ["plaid:changed"] });
+  });
+
+  it("stops the connection and its links when the consent ends, and tells the admins once", async () => {
+    const s = setup();
+    const linkId = await connectedLink(s);
+    s.provider.next = () => {
+      throw new BankFeedError("consent_ended", "truelayer_access_denied", "consent ended");
+    };
+    const out = await s.service.syncNow(TENANT, linkId);
+    expect(out).toMatchObject({ status: "stopped" });
+    expect(out.lastResult).toMatchObject({ outcome: "consent_ended" });
+    const c = [...s.store.conns.values()][0];
+    expect(c?.status).toBe("consent_ended");
+    expect(s.notices).toHaveLength(1);
+    expect(s.notices[0]).toMatchObject({ templateId: "automation.bank_feed" });
+    // A second run finds nothing active and tells nobody again.
+    const summary = await s.service.syncTenant(s.bank.access, "schedule");
+    expect(summary.links).toBe(0);
+    expect(s.notices).toHaveLength(1);
+  });
+
+  it("treats a consent past its stored expiry as ended without asking the provider", async () => {
+    const s = setup();
+    const linkId = await connectedLink(s);
+    const c = [...s.store.conns.values()][0]!;
+    await s.store.updateConnection(TENANT, c.connectionId, { consentExpiresAt: "2026-12-01T00:00:00Z" });
+    let asked = false;
+    s.provider.next = () => {
+      asked = true;
+      return { transactions: [], balances: [], state: null, more: false };
+    };
+    const out = await s.service.syncNow(TENANT, linkId);
+    expect(asked).toBe(false);
+    expect(out.lastResult).toMatchObject({ outcome: "consent_ended", error: { code: "consent_expired" } });
+  });
+
+  it("records a retryable provider failure without stopping the link", async () => {
+    const s = setup();
+    const linkId = await connectedLink(s);
+    s.provider.next = () => {
+      throw new BankFeedError("retryable", "truelayer_http_503", "down");
+    };
+    const out = await s.service.syncNow(TENANT, linkId);
+    expect(out).toMatchObject({ status: "active" });
+    expect(out.lastResult).toMatchObject({ outcome: "failed", error: { code: "truelayer_http_503" } });
+  });
+
+  it("reconnects an ended consent and gives its links their sync back", async () => {
+    const s = setup();
+    const linkId = await connectedLink(s);
+    const c = [...s.store.conns.values()][0]!;
+    s.provider.next = () => {
+      throw new BankFeedError("consent_ended", "truelayer_access_denied", "consent ended");
+    };
+    await s.service.syncNow(TENANT, linkId);
+    expect(s.store.links_.get(linkId)?.status).toBe("stopped");
+    const again = await s.service.reconnect(TENANT, c.connectionId);
+    expect(again.action).toMatchObject({ kind: "redirect" });
+    await s.service.complete(TENANT, c.connectionId, { code: "good" });
+    expect(s.store.conns.get(c.connectionId)?.status).toBe("active");
+    expect(s.store.links_.get(linkId)?.status).toBe("active");
+    s.provider.next = () => ({ transactions: [tx("tl:5", "5.00")], balances: [], state: null, more: false });
+    expect((await s.service.syncNow(TENANT, linkId)).lastResult).toMatchObject({ outcome: "synced", imported: 1 });
+  });
+
+  it("disconnects by forgetting the credentials and stopping the links, and refuses to reconnect it", async () => {
+    const s = setup();
+    const linkId = await connectedLink(s);
+    const c = [...s.store.conns.values()][0]!;
+    const out = await s.service.disconnect(TENANT, c.connectionId);
+    expect(out.status).toBe("disabled");
+    expect(s.store.links_.get(linkId)?.status).toBe("stopped");
+    expect(s.store.conns.get(c.connectionId)?.lookupDigest).toBeNull();
+    await expect(s.service.accounts(TENANT, c.connectionId)).rejects.toMatchObject({ code: "bank_feed_connection_not_active" });
+    await expect(s.service.reconnect(TENANT, c.connectionId)).rejects.toMatchObject({ code: "bank_feed_connection_not_active" });
+    expect((await s.service.syncNow(TENANT, linkId)).lastResult).toMatchObject({ outcome: "skipped" });
+  });
+
+  it("unlinks, leaving the lines written, so the feed account can be linked again", async () => {
+    const s = setup();
+    const linkId = await connectedLink(s);
+    s.provider.next = () => ({ transactions: [tx("tl:7", "7.00")], balances: [], state: null, more: false });
+    await s.service.syncNow(TENANT, linkId);
+    await s.service.unlink(TENANT, linkId);
+    await expect(s.service.unlink(TENANT, linkId)).rejects.toMatchObject({ code: "bank_feed_link_unknown" });
+    expect(s.bank.lines).toHaveLength(1);
+    const c = [...s.store.conns.values()][0]!;
+    const relinked = await s.service.link({ tenantId: TENANT, connectionId: c.connectionId, providerAccountId: "a1", bankAccountId: "ba1", bankAccount: { currency: "GBP", account_identifier: "GB33BUKB20201555555555" }, createdBy: null });
+    expect(relinked.status).toBe("active");
+  });
+
+  it("refuses a second sync while one holds the lease", async () => {
+    const s = setup();
+    const linkId = await connectedLink(s);
+    await s.store.claimLink(TENANT, linkId);
+    await expect(s.service.syncNow(TENANT, linkId)).rejects.toMatchObject({ code: "bank_feed_sync_in_progress" });
+  });
+
+  it("tells the admins once per refused statement file, and once again only when the file changes", async () => {
+    const s = setup();
+    const linkId = await connectedLink(s);
+    const file = { name: "bad.xml", size: 10, mtime: 1, outcome: "refused" as const, detail: "unreadable" };
+    s.provider.next = () => ({ transactions: [], balances: [], state: "s", more: false, files: [file] });
+    await s.service.syncNow(TENANT, linkId);
+    await s.service.syncNow(TENANT, linkId);
+    const keys = new Set(s.notices.map((n) => n["idempotencyKey"]));
+    expect(keys.size).toBe(1);
+    s.provider.next = () => ({ transactions: [], balances: [], state: "s", more: false, files: [{ ...file, mtime: 2 }] });
+    await s.service.syncNow(TENANT, linkId);
+    expect(new Set(s.notices.map((n) => n["idempotencyKey"])).size).toBe(2);
+  });
+
+  it("routes a provider event to its connection by the handle's digest and syncs or stops it", async () => {
+    const s = setup();
+    const linkId = await connectedLink(s);
+    s.provider.next = () => ({ transactions: [tx("tl:w", "5.00")], balances: [], state: "w", more: false });
+    expect(await s.service.onProviderEvent(TENANT, "truelayer", "someone-else", "changed", "x")).toBe("unknown");
+    expect(await s.service.onProviderEvent(TENANT, "truelayer", "handle-1", "changed", "x")).toBe("accepted");
+    expect(s.bank.lines.map((l) => l["external_id"])).toContain("tl:w");
+    await s.service.onProviderEvent(TENANT, "truelayer", "handle-1", "consent_ended", "revoked");
+    expect(s.store.links_.get(linkId)?.status).toBe("stopped");
+  });
+});

@@ -2,7 +2,14 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { LOGIN_PATH, NEXT_PARAM, SESSION_COOKIE, safeNextPath } from "@/lib/session";
 
-import { FILE_STORAGE_ORIGIN_ENV, contentSecurityPolicy, parseFileStorageOrigins } from "./security-headers.mjs";
+import {
+  BANK_FEED_SDKS_ENV,
+  type BankFeedSdk,
+  FILE_STORAGE_ORIGIN_ENV,
+  contentSecurityPolicy,
+  parseBankFeedSdks,
+  parseFileStorageOrigins,
+} from "./security-headers.mjs";
 
 /**
  * The page CSP with the file-storage origin added to `connect-src`, or null when none is configured
@@ -14,13 +21,20 @@ import { FILE_STORAGE_ORIGIN_ENV, contentSecurityPolicy, parseFileStorageOrigins
  */
 function storageAwarePolicy(): string | null {
   let origins: string[];
+  let bankFeedSdks: BankFeedSdk[];
   try {
     origins = parseFileStorageOrigins(process.env[FILE_STORAGE_ORIGIN_ENV]);
   } catch {
-    return null;
+    origins = [];
   }
-  if (origins.length === 0) return null;
-  return contentSecurityPolicy({ development: process.env.NODE_ENV !== "production", fileStorageOrigins: origins });
+  // The bank-feed widgets' sources (ADR-0616), on the same per-request header for the same reason.
+  try {
+    bankFeedSdks = parseBankFeedSdks(process.env[BANK_FEED_SDKS_ENV]);
+  } catch {
+    bankFeedSdks = [];
+  }
+  if (origins.length === 0 && bankFeedSdks.length === 0) return null;
+  return contentSecurityPolicy({ development: process.env.NODE_ENV !== "production", fileStorageOrigins: origins, bankFeedSdks });
 }
 
 const STORAGE_AWARE_POLICY = storageAwarePolicy();

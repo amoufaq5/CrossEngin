@@ -200,6 +200,8 @@ function originReason(origin: SystemWriteOrigin): string {
       return `maintenance:${origin.operation} run:${origin.runId}`;
     case "intake":
       return `intake:${origin.operation} id:${origin.intakeId}`;
+    case "bank_feed":
+      return `bank_feed:${origin.operation} sync:${origin.syncId}`;
   }
 }
 
