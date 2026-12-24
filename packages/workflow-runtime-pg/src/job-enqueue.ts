@@ -52,7 +52,7 @@ export interface EnqueuedJobRun {
 export interface EnqueueJobsForEventOptions {
   readonly event: DomainEvent;
   readonly jobs: readonly JobDeclaration[];
-  /** Enqueue time; becomes `started_at` (the due column), so event runs are immediately claimable. */
+  /** Enqueue time; becomes `due_at`, so event runs are immediately claimable. */
   readonly now: string;
   readonly schema?: string;
 }
@@ -62,7 +62,7 @@ export interface EnqueueJobsForEventOptions {
  * `planJobRunsForEvent`), inserts a `pending` `job_runs` row a worker will then claim + execute. The
  * `run_id` is derived deterministically from the plan's idempotency key, so the insert is
  * `ON CONFLICT (tenant_id, run_id) DO NOTHING` — a re-delivered event never enqueues a duplicate run
- * (`inserted: false`). `started_at` is set to `now`, so the run is immediately due. All values are
+ * (`inserted: false`). `due_at` is set to `now`, so the run is immediately due. All values are
  * bound; the validated schema is the only interpolated identifier.
  *
  * The clause this replaced claimed "the connection is platform-scoped (RLS-bypassing), with
@@ -90,7 +90,7 @@ export async function enqueueJobsForEvent(
  * Inserts a `pending` `job_runs` row per planned run (shared by the event / delayed / userInvoked
  * producers). The `run_id` is deterministic from the plan's `runKey`, so the insert is
  * `ON CONFLICT (tenant_id, run_id) DO NOTHING` — a duplicate producer pass is a no-op
- * (`inserted: false`). `started_at` is `now + delayMs` (a delayed trigger defers past the enqueue
+ * (`inserted: false`). `due_at` is `now + delayMs` (a delayed trigger defers past the enqueue
  * time; every other kind has `delayMs 0` → `now`, immediately due). All values are bound; the caller
  * has already validated the schema identifier.
  *
@@ -123,11 +123,11 @@ async function insertPlannedRunsWithin(
   const results: EnqueuedJobRun[] = [];
   for (const plan of planned) {
     const runId = deterministicRunId(plan.runKey);
-    const startedAt =
+    const dueAt =
       plan.delayMs > 0 ? new Date(new Date(now).getTime() + plan.delayMs).toISOString() : now;
     const result = await conn.query<{ run_id: unknown }>(
       `INSERT INTO ${schema}.job_runs
-         (tenant_id, job_id, job_kind, run_id, trigger, started_at, status,
+         (tenant_id, job_id, job_kind, run_id, trigger, due_at, status,
           input_redacted, input_data_class, output_data_class, attempts)
        VALUES ($1::uuid, $2, $3, $4::uuid, $5::jsonb, $6::timestamptz, 'pending',
                $7::jsonb, $8, $9, 1)
@@ -139,7 +139,7 @@ async function insertPlannedRunsWithin(
         plan.jobKind,
         runId,
         JSON.stringify(plan.trigger),
-        startedAt,
+        dueAt,
         JSON.stringify(plan.input),
         plan.inputDataClass,
         plan.outputDataClass,
@@ -186,7 +186,7 @@ export interface EnqueueScheduledJobsOptions {
  * the current cron tick), inserts a `pending` `job_runs` row a worker will claim + execute. The
  * `run_id` is derived deterministically from `(tenant, job, fireAt)`, so every scheduler pass within
  * the same tick window computes the same id — the `ON CONFLICT (tenant_id, run_id) DO NOTHING` insert
- * fires the tick exactly once with no last-fired state table (the row *is* the state). `started_at`
+ * fires the tick exactly once with no last-fired state table (the row *is* the state). `due_at`
  * is the tick instant (≤ now), so the run is immediately due for the claim. Overlapping schedulers /
  * multiple replicas are safe: they race on the same run id and only one wins.
  *
@@ -226,15 +226,17 @@ async function insertDueScheduledRuns(
     const runKey = `scheduled::${options.tenantId}::${jobId}::${fireAt}`;
     const runId = deterministicRunId(runKey);
     const trigger = { kind: "scheduled", cron: job.trigger.cron, fireAt };
+    // The tick is the run's due instant; `started_at` stays NULL until a handler begins (ADR-0611).
+    const dueAt = fireAt;
     const result = await conn.query<{ run_id: unknown }>(
       `INSERT INTO ${schema}.job_runs
-         (tenant_id, job_id, job_kind, run_id, trigger, started_at, status,
+         (tenant_id, job_id, job_kind, run_id, trigger, due_at, status,
           input_redacted, input_data_class, output_data_class, attempts)
        VALUES ($1::uuid, $2, 'scheduled', $3::uuid, $4::jsonb, $5::timestamptz, 'pending',
                '{}'::jsonb, $6, $7, 1)
        ON CONFLICT (tenant_id, run_id) DO NOTHING
        RETURNING run_id`,
-      [options.tenantId, jobId, runId, JSON.stringify(trigger), fireAt, job.inputDataClass, job.outputDataClass],
+      [options.tenantId, jobId, runId, JSON.stringify(trigger), dueAt, job.inputDataClass, job.outputDataClass],
     );
     results.push({ jobId, runId, inserted: (result.rowCount ?? 0) > 0 });
   }

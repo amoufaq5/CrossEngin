@@ -127,28 +127,25 @@ describe("the vocabulary", () => {
     }
   });
 
-  it("ranks the transposition signature first, and its two escape hatches next", () => {
-    expect(BINDING_NAME_FINDING_KINDS.slice(0, 4)).toEqual([
+  it("ranks the transposition signature first, and its escape hatch next", () => {
+    expect(BINDING_NAME_FINDING_KINDS.slice(0, 3)).toEqual([
       "transposed_pair",
       "property_names_sibling_column",
       "sibling_unaddressed",
-      "overload_uncommented",
     ]);
   });
 
   it("says, per divergence kind, what believing a declaration of it requires", () => {
-    // A total map, so a sixth kind cannot land without stating its own check. Exactly one kind
-    // asks for something outside this directory, and it is the one that admits the column's name
-    // is wrong rather than merely vaguer.
+    // A total map, so a new kind cannot land without stating its own check.
     expect([...NAME_DIVERGENCE_KINDS].sort()).toEqual(
       Object.keys(DIVERGENCE_KIND_RULES).sort(),
     );
     for (const kind of NAME_DIVERGENCE_KINDS) {
       expect(DIVERGENCE_KIND_RULES[kind].check.length).toBeGreaterThan(30);
     }
-    expect(
-      NAME_DIVERGENCE_KINDS.filter((k) => DIVERGENCE_KIND_RULES[k].requiresCatalogComment),
-    ).toEqual(["column_overloaded"]);
+    // ADR-0611 retired `column_overloaded` with its one member (`job_runs.started_at`), rather than
+    // keeping a kind no declaration can name.
+    expect(NAME_DIVERGENCE_KINDS as readonly string[]).not.toContain("column_overloaded");
   });
 
   it("requires a divergence declaration to carry evidence, not just a kind", () => {
@@ -176,7 +173,7 @@ describe("the vocabulary", () => {
 
   it("has a member for every kind, so none was invented and left empty", () => {
     // The vocabulary was settled *from* the adjudications — 17 convention names came back and
-    // these five are what they collapse onto — so an empty kind would mean one was invented first
+    // the kinds are what they collapse onto — so an empty kind would mean one was invented first
     // after all. Four of the six this module was drafted with had no member and are gone.
     const used = new Set(BINDING_NAME_DIVERGENCES.map((d) => d.kind));
     expect([...NAME_DIVERGENCE_KINDS].filter((k) => !used.has(k))).toEqual([]);
@@ -318,40 +315,6 @@ describe("auditBindingNames", () => {
         declare("a sub-record's field; the top-level `kind` column takes decision.kind instead."),
       ),
     ).toEqual([]);
-  });
-
-  it("requires the catalog itself to carry an overload the declaration admits", () => {
-    const widgets = table([column({ name: "started_at", type: "TIMESTAMPTZ" })]);
-    const bindings = [
-      binding({ column: "started_at", kind: "local", receiver: null, property: "fireAt" }),
-    ];
-    const divergences = [
-      {
-        table: "widgets",
-        column: "started_at",
-        property: "fireAt",
-        kind: "column_overloaded" as const,
-        note: "the queue's visibility column; the claim predicate filters and orders on it.",
-      },
-    ];
-    expect(auditBindingNames({ catalog: [widgets], bindings, divergences })).toMatchObject([
-      { kind: "overload_uncommented", column: "started_at" },
-    ]);
-    // The comment must name the column, so prose attributed from the line above cannot satisfy it.
-    const neighbour = table([
-      column({ name: "started_at", type: "TIMESTAMPTZ", comment: "a note about something else" }),
-    ]);
-    expect(auditBindingNames({ catalog: [neighbour], bindings, divergences })).toMatchObject([
-      { kind: "overload_uncommented" },
-    ]);
-    const commented = table([
-      column({
-        name: "started_at",
-        type: "TIMESTAMPTZ",
-        comment: "`started_at` is the queue's visibility column and not a start time",
-      }),
-    ]);
-    expect(auditBindingNames({ catalog: [commented], bindings, divergences })).toEqual([]);
   });
 
   it("requires every other divergence to be declared, and reports a stale declaration", () => {

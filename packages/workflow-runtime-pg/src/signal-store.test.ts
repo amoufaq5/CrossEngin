@@ -36,15 +36,21 @@ function mockConnection(
   capture?: Array<{ sql: string; params: readonly unknown[] | undefined }>,
   rows: readonly Record<string, unknown>[] = [],
 ): PgConnection {
-  return {
+  const conn: PgConnection = {
     query: vi.fn(async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
       if (capture !== undefined) capture.push({ sql, params });
+      // The tenant context statement answers no rows of its own (ADR-0363: a shape match must be
+      // specific to the statement, so it never receives the read's rows).
+      if (sql.includes("set_config")) return { rows: [], rowCount: 1 };
       return { rows: [...rows], rowCount: rows.length };
     }) as PgConnection["query"],
-    transaction: vi.fn() as PgConnection["transaction"],
+    // Runs its callback, so a statement issued inside a transaction is observable (ADR-0389).
+    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+      fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
+  return conn;
 }
 
 /** A node-postgres unique violation, as the driver shapes it. */
@@ -235,11 +241,22 @@ describe("PostgresSignalDeduplicator", () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     const dedup = new PostgresSignalDeduplicator(mockConnection(capture, []));
     await dedup.lookup({ tenantId: TENANT, signalName: "external.approve", idempotencyKey: "evt-1" });
-    const sql = capture[0]?.sql ?? "";
+    const sql = capture[1]?.sql ?? "";
     expect(sql).toContain("s.tenant_id = $1");
     expect(sql).toContain("s.signal_name = $2");
     expect(sql).toContain("s.idempotency_key = $3");
-    expect(capture[0]?.params).toEqual([TENANT, "external.approve", "evt-1"]);
+    expect(capture[1]?.params).toEqual([TENANT, "external.approve", "evt-1"]);
+  });
+
+  it("reads under the key's own tenant context, set before the read (ADR-0611)", async () => {
+    // The table carries only an isolation policy, so an unscoped read answered "never seen" to a
+    // confined role for a key it had — which lets a retried webhook deliver twice.
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    const dedup = new PostgresSignalDeduplicator(mockConnection(capture, []));
+    await dedup.lookup({ tenantId: TENANT, signalName: "external.approve", idempotencyKey: "evt-1" });
+    expect(capture[0]?.sql).toContain("set_config('app.current_tenant_id'");
+    expect(capture[0]?.params).toEqual([TENANT]);
+    expect(capture).toHaveLength(2);
   });
 
   it("returns every prior delivery, with the textual instance id", async () => {

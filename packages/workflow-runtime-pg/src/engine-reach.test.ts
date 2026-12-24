@@ -12,16 +12,15 @@ describe("formatWorkflowEngineReach", () => {
     expect(lines[0]!.line).toContain("no route publishes a definition, starts an instance or submits a signal");
   });
 
-  it("warns when the engine's own reads cannot see the log as this connection", () => {
+  it("does not warn about a confined connection, which reads as each instance's tenant (ADR-0611)", () => {
     const lines = formatWorkflowEngineReach({ cancellationRoute: true, workers: false, eventsVisibility: "confined_by_rls" });
-    expect(lines.map((l) => l.level)).toEqual(["info", "warn"]);
-    expect(lines[1]!.line).toContain("every instance read answers not found");
+    expect(lines.map((l) => l.level)).toEqual(["info"]);
   });
 
-  it("answers for every visibility, warning on all but visible", () => {
+  it("answers for every visibility, warning on a table with no row security or none at all", () => {
     for (const v of JOB_QUEUE_VISIBILITY) {
       const lines = formatWorkflowEngineReach({ cancellationRoute: false, workers: true, eventsVisibility: v });
-      expect(lines.length).toBe(v === "visible" ? 1 : 2);
+      expect(lines.length).toBe(v === "visible" || v === "confined_by_rls" ? 1 : 2);
     }
   });
 
@@ -29,7 +28,7 @@ describe("formatWorkflowEngineReach", () => {
     expect(formatWorkflowEngineReach({ cancellationRoute: true, workers: false, eventsVisibility: null })).toHaveLength(1);
   });
 
-  it("states two reasons, each a fact about the binary rather than a missing feature flag", () => {
-    expect(WORKFLOW_ENGINE_UNREACHABLE_REASONS).toEqual(["definitions_load_at_boot", "engine_reads_are_unscoped"]);
+  it("states the one reason left, a fact about the binary rather than a missing feature flag", () => {
+    expect(WORKFLOW_ENGINE_UNREACHABLE_REASONS).toEqual(["definitions_load_at_boot"]);
   });
 });

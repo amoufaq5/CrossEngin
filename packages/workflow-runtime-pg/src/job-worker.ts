@@ -23,8 +23,8 @@ import {
   releaseJobClaim,
   renewJobClaim,
   type JobClaimScope,
-  type TenantClaimFailure,
 } from "./job-claim.js";
+import type { TenantClaimFailure } from "./per-tenant-claim.js";
 import type { PostgresJobRunEngine } from "./job-engine.js";
 
 /** The engine surface a job processor needs — the log-driven, targeted execute. */
@@ -53,8 +53,8 @@ export interface BuildJobClaimerOptions {
    */
   readonly limitsFor?: (tenantId: string) => readonly JobClaimLimit[] | Promise<readonly JobClaimLimit[]>;
   /**
-   * A tenant whose claim raised. Required, because the claim rolls that tenant back to a savepoint
-   * and goes on to the next one (ADR-0469): the failure is otherwise invisible, since the poll still
+   * A tenant whose claim raised. Required, because the claim rolls that tenant's own transaction
+   * back and goes on to the next one (ADR-0469, ADR-0611): the failure is otherwise invisible, since the poll still
    * returns the other tenants' runs and an empty share reads exactly like an empty queue. Any run the
    * reap swept for that tenant is rolled back with it and is not reported as reaped.
    */
@@ -111,7 +111,7 @@ export function buildJobClaimer(conn: PgConnection, opts: BuildJobClaimerOptions
           : {}),
       });
       startIndex = result.nextStartIndex;
-      // A reap inside a tenant whose claim then failed was rolled back to the savepoint with it, so
+      // A reap inside a tenant whose claim then failed was rolled back with that tenant's transaction, so
       // reporting those runs as reaped would claim a terminal state the database does not hold.
       const committed = reaped.filter((run) => !reapRolledBack.has(run.tenantId));
       if (committed.length > 0) opts.onReaped?.(committed);

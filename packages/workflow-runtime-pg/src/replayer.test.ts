@@ -6,7 +6,14 @@ import {
   WorkflowDefinitionIdResolver,
   WorkflowInstanceIdResolver,
 } from "./id-mapping.js";
-import { RESYNC_REFUSALS, SNAPSHOT_SQL, WorkflowReplayer, timerProjectionSignature } from "./replayer.js";
+import {
+  RESYNC_REFUSALS,
+  SNAPSHOT_SQL,
+  WorkflowReplayer,
+  describeVerifyReport,
+  timerProjectionSignature,
+} from "./replayer.js";
+import { SET_TENANT_CONTEXT_SQL } from "./tenant-context.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const INSTANCE_UUID = "00000000-0000-4000-8000-000000000111";
@@ -1532,5 +1539,68 @@ describe("WorkflowReplayer.bulkResync — one bad instance does not end the swee
       "rls_would_confine_this_session",
     ]);
     expect(state.updates).toEqual([]);
+  });
+});
+
+describe("WorkflowReplayer.verifyTenant — the replay runner's read (ADR-0611)", () => {
+  it("lists under the tenant's context and verifies each instance in a snapshot under it", async () => {
+    const state = emptyState([startedEvent()]);
+    state.instanceRow = storedRow();
+    state.instanceListing = ["wfi_inst0001"];
+    const replayer = buildReplayer(state);
+    const result = await replayer.verifyTenant(TENANT);
+    expect(result.complete).toBe(true);
+    expect(result.reports).toHaveLength(1);
+    expect(result.reports[0]!.drifted).toBe(false);
+    // The listing transaction sets the context first; the verify transaction sets the snapshot
+    // first (Postgres refuses an isolation level after any query) and the context second.
+    expect(state.txStatements[0]).toBe(SET_TENANT_CONTEXT_SQL);
+    const snapshotAt = state.txStatements.indexOf(SNAPSHOT_SQL);
+    expect(snapshotAt).toBeGreaterThan(0);
+    expect(state.txStatements[snapshotAt + 1]).toBe(SET_TENANT_CONTEXT_SQL);
+    // No confinement probe: under the tenant's own context the rows are this session's to read.
+    expect(state.txStatements.some((q) => q.includes("FROM pg_class c"))).toBe(false);
+  });
+
+  it("says a listing cut at the limit is incomplete rather than reporting a clean tenant", async () => {
+    const state = emptyState([startedEvent()]);
+    state.instanceRow = storedRow();
+    state.instanceListing = ["wfi_inst0001", "wfi_inst0002"];
+    const result = await buildReplayer(state).verifyTenant(TENANT, { limit: 1 });
+    expect(result.reports).toHaveLength(1);
+    expect(result.complete).toBe(false);
+  });
+
+  it("refuses a malformed tenant id and a non-positive limit", async () => {
+    const replayer = buildReplayer(emptyState());
+    await expect(replayer.verifyTenant("x'; --")).rejects.toThrow(/invalid tenantId/);
+    await expect(replayer.verifyTenant(TENANT, { limit: 0 })).rejects.toThrow(/invalid limit/);
+  });
+});
+
+describe("describeVerifyReport", () => {
+  it("says nothing about a healthy instance", async () => {
+    const state = emptyState([startedEvent()]);
+    state.instanceRow = storedRow();
+    const report = await buildReplayer(state).verifyInstance("wfi_inst0001");
+    expect(describeVerifyReport(report)).toEqual([]);
+  });
+
+  it("names a drifted field by name and never prints a stored value", async () => {
+    const state = emptyState([startedEvent()]);
+    state.instanceRow = storedRow({ status: "completed", variables: { secret: "do-not-print" } });
+    const report = await buildReplayer(state).verifyInstance("wfi_inst0001");
+    const lines = describeVerifyReport(report);
+    expect(lines.some((l) => l.startsWith("instance_fields [wfi_inst0001]:") && l.includes("status"))).toBe(true);
+    expect(lines.join("\n")).not.toContain("do-not-print");
+    expect(lines.join("\n")).not.toContain("completed");
+  });
+
+  it("names a missing instance row", async () => {
+    const state = emptyState([startedEvent()]);
+    const report = await buildReplayer(state).verifyInstance("wfi_inst0001");
+    expect(describeVerifyReport(report)).toContain(
+      "instance_missing [wfi_inst0001]: the log has events and no instance row",
+    );
   });
 });

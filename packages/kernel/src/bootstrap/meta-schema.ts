@@ -973,13 +973,23 @@ export const META_JOB_RUNS: TableDefinition = {
     },
     { name: "run_id", type: "UUID", notNull: true },
     { name: "trigger", type: "JSONB", notNull: true },
-    // `started_at` is the queue's **visibility** column and not a start time, which the name does
-    // not say (ADR-0355): the enqueuer writes the cron tick, `claimDueJobs` filters
-    // `started_at <= now` and orders by it, and a retry pushes it *forward* to `now + backoff` — a
-    // future instant relative to any start. Nothing records when a handler actually began;
-    // `duration_ms` comes from an in-process `execStart`, and the tick is preserved under its own
-    // name inside `trigger`. `idx_job_runs_due` on `(status, started_at)` is the due reading.
-    { name: "started_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // `due_at` is the queue's visibility column (ADR-0611): the instant a run becomes claimable. The
+    // enqueuer writes the cron tick, `now` or `now + delay`, `claimDueJobs` filters `due_at <= now`
+    // and orders by it, and a retry pushes it forward to `now + backoff`. Until ADR-0611 this meaning
+    // was carried by `started_at` under a name that said otherwise (ADR-0355). `backfillFrom` is how a
+    // populated table gets it: every existing row takes its old `started_at`, which is exactly the due
+    // instant that column held, rather than the moment the migration ran.
+    {
+      name: "due_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      default: "now()",
+      backfillFrom: "started_at",
+    },
+    // When the latest attempt's handler began, stamped by `executeJobRun` immediately before it calls
+    // the handler; NULL for a run no handler has begun. A row written before ADR-0611 still holds its
+    // due instant here, because nothing records when those handlers began.
+    { name: "started_at", type: "TIMESTAMPTZ" },
     { name: "completed_at", type: "TIMESTAMPTZ" },
     { name: "duration_ms", type: "INTEGER", check: "duration_ms IS NULL OR duration_ms >= 0" },
     {
@@ -1041,9 +1051,13 @@ export const META_JOB_RUNS: TableDefinition = {
   uniqueConstraints: [{ name: "job_runs_run_id_key", columns: ["tenant_id", "run_id"] }],
   indexes: [
     { name: "idx_job_runs_tenant_started_at", columns: ["tenant_id", "started_at"] },
+    // Backs the retention sweep, which ages and orders runs by when they were due (ADR-0611).
+    { name: "idx_job_runs_tenant_due_at", columns: ["tenant_id", "job_id", "due_at"] },
     { name: "idx_job_runs_job_id", columns: ["tenant_id", "job_id"] },
     { name: "idx_job_runs_status", columns: ["tenant_id", "status"] },
-    { name: "idx_job_runs_due", columns: ["status", "started_at"] },
+    // The claim's reading: pending runs by due instant. The name is kept, so an existing deployment
+    // gets the definition replaced in place rather than a second index beside the old one.
+    { name: "idx_job_runs_due", columns: ["status", "due_at"] },
     {
       // Backs the rate-limit count in the claim (ADR-0554): starts of one job for one company in a
       // window. Partial, because a never-claimed row cannot be a start.

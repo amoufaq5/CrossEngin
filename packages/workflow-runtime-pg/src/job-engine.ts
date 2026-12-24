@@ -52,7 +52,7 @@ export type JobHandler = (ctx: JobHandlerContext) => Promise<JobHandlerResult>;
 /**
  * A registered handler plus its retry configuration (from the job definition). The ceiling is
  * `retry.maxAttempts` when a `retry` policy is supplied, else `maxAttempts`, else 1 (no retry). A
- * `retry.backoff` defers each re-attempt via `started_at` (see `executeJobRun`); without one, retries
+ * `retry.backoff` defers each re-attempt via `due_at` (see `executeJobRun`); without one, retries
  * are immediate. An optional `jitterRng` (`[0,1)` sampler) enables jitter on the backoff.
  */
 export interface JobHandlerRegistration {
@@ -362,6 +362,21 @@ export class PostgresJobRunEngine {
         },
       };
     } else {
+      // `started_at` is when this attempt's handler began (ADR-0611), so it is written here and
+      // nowhere else: after the run was read, its handler resolved and its governance asked, and
+      // immediately before the call. Its own short transaction for the read's reason above. The same
+      // fence as every finalize, so a worker whose lease was taken does not stamp another worker's
+      // attempt — and a stamp that matches nothing is that lost lease, answered as the finalizes do.
+      const startedAt = this.now().toISOString();
+      const stamped = await withTenantContext(this.conn, tenantId, async (tx) =>
+        tx.query(
+          `UPDATE ${this.schema}.job_runs
+              SET started_at = $3::timestamptz
+            WHERE run_id = $1 AND tenant_id = $2::uuid AND status = 'pending'${fenceClause(claimedBy, 4)}`,
+          [runId, tenantId, startedAt, ...fenceParam(claimedBy)],
+        ),
+      );
+      if ((stamped.rowCount ?? 0) === 0) return { runId, executed: false, disposition: "not_claimable" };
       try {
         const handled = await governed.handler({
           runId,
@@ -438,15 +453,15 @@ export class PostgresJobRunEngine {
     const willRetry = result.retryable === true && attempts < maxAttempts;
 
     if (willRetry) {
-      // Defer the re-claim by the policy's backoff: started_at = now + delay (>= now = immediate).
-      const startedAt = nextRetryAt(governed.retry, attempts, this.now().toISOString(), governed.jitterRng);
+      // Defer the re-claim by the policy's backoff: due_at = now + delay (>= now = immediate).
+      const dueAt = nextRetryAt(governed.retry, attempts, this.now().toISOString(), governed.jitterRng);
       const updated = await withTenantContext(this.conn, tenantId, async (tx) =>
         tx.query(
           `UPDATE ${this.schema}.job_runs
-            SET attempts = attempts + 1, error = $3::jsonb, started_at = $4::timestamptz,
+            SET attempts = attempts + 1, error = $3::jsonb, due_at = $4::timestamptz,
                 claimed_by = NULL, claim_expires_at = NULL
           WHERE run_id = $1 AND tenant_id = $2::uuid AND status = 'pending'${fenceClause(claimedBy, 5)}`,
-          [runId, tenantId, JSON.stringify(result.error), startedAt, ...fenceParam(claimedBy)],
+          [runId, tenantId, JSON.stringify(result.error), dueAt, ...fenceParam(claimedBy)],
         ),
       );
       if ((updated.rowCount ?? 0) === 0) return { runId, executed: false, disposition: "not_claimable" };

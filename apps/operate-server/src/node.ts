@@ -563,9 +563,13 @@ import {
   PostgresWorkflowDefinitionStore,
   buildJobHandlerRegistry,
   buildPersistentEngine,
+  WorkflowReplayer,
+  describeVerifyReport,
   formatWorkflowEngineReach,
+  listClaimTenants,
   probeJobQueueVisibility,
   requestJobCancellation,
+  runInWorkflowTenant,
   surveyManifestWorkflows,
   type JobHandlerProvider,
   type PersistentEngineBundle,
@@ -4815,38 +4819,56 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     if (conn === undefined) {
       console.warn("[workflow] the workflow engine requires a Postgres store; skipping");
     } else {
-      // Loaded with no tenant filter, because the engine's map is keyed by `definitionId`, which is
-      // unique table-wide: an instance's definition is determined by the id on its `instance_started`
-      // event, and tenant isolation on *instances* is enforced by the route and the canceller, not
-      // by narrowing this map. Every status is loaded, not only `published` — a missing definition
-      // makes the engine go quiet rather than raise (a due timer is skipped, a signal declined), so
-      // a map narrowed to `published` would silently strand in-flight instances of a `deprecated`
-      // definition; `startInstance` already refuses a non-published one by name.
+      // Keyed by `definitionId`, which is unique table-wide: an instance's definition is determined
+      // by the id on its `instance_started` event, and tenant isolation on *instances* is enforced
+      // by the route, the canceller and the per-tenant claims, not by narrowing this map. Every
+      // status is loaded, not only `published` — a missing definition makes the engine go quiet
+      // rather than raise (a due timer is skipped, a signal declined), so a map narrowed to
+      // `published` would silently strand in-flight instances of a `deprecated` definition;
+      // `startInstance` already refuses a non-published one by name.
+      //
+      // Read **once per tenant**, under that tenant's context, plus once with no tenant for the
+      // platform-wide rows (ADR-0611). The table's isolation arm confines the serving role, so the
+      // single unscoped read this replaced saw only platform-wide definitions and every
+      // tenant-scoped instance went quiet; a session Postgres exempts gets the same map either way,
+      // because each read is a subset of the whole and the merge keys by id.
       const definitionStore = new PostgresWorkflowDefinitionStore(conn, schemaOpt);
-      const definitions = await definitionStore.loadEngineDefinitions({
+      const onUnreadableDefinition = (row: { readonly identity: string | null; readonly detail: string }): void => {
         // Required, which is what made this get written rather than remembered. A refused row costs
         // exactly the instances of that one definition — they go quiet, because a missing
         // definition makes the engine skip a due timer and decline a signal — where the throw it
         // replaces cost every instance in the deployment its engine. Narrowing the blast radius is
         // only honest if the absence is said.
-        onUnreadable: (row) => {
-          console.error(
-            `[workflow] a stored definition could not be read` +
-              ` (${row.identity ?? "unidentified"}): ${row.detail};` +
-              ` its instances will report an unknown definition`,
-          );
-        },
-      });
-      // Said out loud, because this is the degradation ADR-0329 refused to mount for. Under RLS as
-      // a non-owner role with no tenant context the load sees only platform-wide rows, so a
-      // deployment whose definitions are all tenant-scoped gets an empty map — and the route would
-      // then answer 404 for every instance, which reads as "no such instance" rather than as "this
-      // server loaded no definitions".
+        console.error(
+          `[workflow] a stored definition could not be read` +
+            ` (${row.identity ?? "unidentified"}): ${row.detail};` +
+            ` its instances will report an unknown definition`,
+        );
+      };
+      type EngineDefinitions = Awaited<ReturnType<PostgresWorkflowDefinitionStore["loadEngineDefinitions"]>>;
+      const loadedDefinitions = new Map<string, EngineDefinitions extends ReadonlyMap<string, infer D> ? D : never>();
+      const definitionTenants: readonly (string | null)[] = [
+        null,
+        ...(await listClaimTenants(conn, schemaOpt)),
+      ];
+      for (const scopeTenant of definitionTenants) {
+        const scoped = await definitionStore.loadEngineDefinitions({
+          ...(scopeTenant !== null ? { tenantId: scopeTenant } : {}),
+          onUnreadable: onUnreadableDefinition,
+        });
+        for (const [id, definition] of scoped) {
+          if (!loadedDefinitions.has(id)) loadedDefinitions.set(id, definition);
+        }
+      }
+      const definitions: EngineDefinitions = loadedDefinitions;
+      // Said out loud, because this is the degradation ADR-0329 refused to mount for: with no
+      // definitions the route answers 404 for every instance, which reads as "no such instance"
+      // rather than as "this server loaded no definitions".
       if (definitions.size === 0) {
         console.warn(
           "[workflow] no workflow definitions loaded: every cancellation will report an unknown" +
-            " instance, and every worker will refuse to start. meta.workflow_definitions may be" +
-            " empty, or this connection's role may see only platform-wide rows under RLS",
+            " instance, and every worker will refuse to start. meta.workflow_definitions is empty" +
+            " for every tenant this connection can enumerate",
         );
       } else {
         console.log(`[workflow] ${definitions.size.toString()} definition(s) loaded`);
@@ -4878,6 +4900,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         extraRouteList.push(
           ...buildWorkflowCancellationRoutes({
             canceller: bundle.engine,
+            inTenant: runInWorkflowTenant,
             principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
             allowedRoles: new Set(options.workflowCancelRoles),
             onDecided: (result, tenantId, instanceId) =>
@@ -10599,19 +10622,18 @@ export async function runReplay(options: ReplayOptions): Promise<ReplayReport> {
  * into one enum would either lose those distinctions or grow to forty-odd members. So each
  * package keeps its own enum and only the *presentation* is uniform.
  *
- * `workflow` is absent, deliberately. `WorkflowReplayer` needs a definition map, which means
- * `PostgresWorkflowDefinitionStore` + `loadEngineDefinitions`, and under RLS as a non-owner with no
- * tenant context that map loads **empty** — whereupon the replayer refuses every instance by name
- * (`definition_unresolved`) rather than reporting drift, which is correct but means the section
- * would consist entirely of refusals. It also requires an RLS-bypassing session by its own
- * account. Reporting `no runner wired` with that reason is more honest than a section of refusals
- * that reads like a failure of the instances rather than of the session.
+ * `workflow` is served per tenant (ADR-0611), which is what made it wireable. Its replayer needs a
+ * definition map and its five tables carry only a tenant-isolation policy, so the cross-tenant form
+ * loaded an empty map and read no instance as the confined serving role. Under one tenant's context
+ * the confinement is the scope: the definitions that tenant can see (its own and the platform's)
+ * are loaded, and each of its instances is verified under that context in its own snapshot
+ * (`WorkflowReplayer.verifyTenant`). A definition row the contract refuses is a finding here rather
+ * than a log line, because a sweep is where an operator reads it.
  */
 function buildReplayRunners(
   schema: string | null,
 ): Readonly<Partial<Record<ReplaySubsystem, ReplaySubsystemRunner>>> {
   const schemaOpt = schema !== null ? { schema } : {};
-  void schemaOpt;
   return {
     dr: {
       run: async (conn, coverage, limit) => {
@@ -10700,6 +10722,29 @@ function buildReplayRunners(
           findings: drifted.flatMap((r) =>
             r.issues.map((i) => `${i.code} [${r.requestId}]: ${i.detail}`),
           ),
+        };
+      },
+    },
+    workflow: {
+      run: async (conn, coverage, limit) => {
+        // Guarded by `scopeRefusal` before this runs (`SCOPE_TENANT_ONLY`), and asserted rather than
+        // assumed: the tenant id is the only thing that makes these reads return a row at all.
+        if (coverage.kind !== "tenant") throw new Error("workflow requires a tenant scope");
+        const unreadableDefinitions: string[] = [];
+        const definitions = await new PostgresWorkflowDefinitionStore(conn, schemaOpt).loadEngineDefinitions({
+          tenantId: coverage.tenantId,
+          onUnreadable: (row) =>
+            unreadableDefinitions.push(
+              `definition_unreadable [${row.identity ?? "unidentified"}]: ${row.detail}`,
+            ),
+        });
+        const replayer = new WorkflowReplayer({ conn, definitions });
+        const verified = await replayer.verifyTenant(coverage.tenantId, { limit });
+        return {
+          complete: verified.complete,
+          scanned: verified.reports.length,
+          refusal: null,
+          findings: [...unreadableDefinitions, ...verified.reports.flatMap(describeVerifyReport)],
         };
       },
     },

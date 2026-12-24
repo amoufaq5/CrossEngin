@@ -9,6 +9,7 @@ import type { EventLog } from "@crossengin/workflow-runtime";
 import { EVENT_KINDS, type WorkflowEvent } from "@crossengin/workflow-engine";
 
 import type { WorkflowInstanceIdResolver } from "./id-mapping.js";
+import { readInWorkflowTenant } from "./workflow-tenant-scope.js";
 
 const SCHEMA = "meta";
 const TABLE = "workflow_events";
@@ -161,15 +162,23 @@ export class UnreadableEventRowsError extends Error {
 export interface PostgresEventLogOptions {
   readonly conn: PgConnection;
   readonly instanceResolver: WorkflowInstanceIdResolver;
+  /**
+   * Whether a read may open its own transaction to set the ambient workflow tenant
+   * (`readInWorkflowTenant`, ADR-0611). Default `true`; `false` for a log bound to an append's
+   * transaction, which already carries the tenant's context and cannot open a nested one.
+   */
+  readonly ambientTenantScope?: boolean;
 }
 
 export class PostgresEventLog implements EventLog {
   private readonly conn: PgConnection;
   private readonly resolver: WorkflowInstanceIdResolver;
+  private readonly ambient: boolean;
 
   constructor(opts: PostgresEventLogOptions) {
     this.conn = opts.conn;
     this.resolver = opts.instanceResolver;
+    this.ambient = opts.ambientTenantScope ?? true;
   }
 
   async append(event: WorkflowEvent): Promise<void> {
@@ -244,7 +253,7 @@ export class PostgresEventLog implements EventLog {
   private async selectByInstance(instanceId: string): Promise<readonly Row[]> {
     const instanceUuid = await this.resolver.resolve(instanceId);
     if (instanceUuid === null) return [];
-    const result = await this.conn.query<Row>(
+    const result = await readInWorkflowTenant(this.conn, this.ambient, (db) => db.query<Row>(
       `SELECT e.event_id, e.tenant_id, e.sequence_number, e.kind, e.occurred_at,
               e.actor_principal_id, e.actor_system_id, e.previous_state, e.new_state,
               e.activity_id, e.signal_id, e.timer_id, e.child_instance_id, e.variable_name,
@@ -254,16 +263,18 @@ export class PostgresEventLog implements EventLog {
         WHERE e.instance_id = $2
         ORDER BY e.sequence_number ASC`,
       [instanceId, instanceUuid],
-    );
+    ));
     return result.rows;
   }
 
   async latestSequence(instanceId: string): Promise<number | null> {
     const instanceUuid = await this.resolver.resolve(instanceId);
     if (instanceUuid === null) return null;
-    const result = await this.conn.query<{ max: number | null }>(
-      `SELECT MAX(sequence_number) AS max FROM ${SCHEMA}.${TABLE} WHERE instance_id = $1`,
-      [instanceUuid],
+    const result = await readInWorkflowTenant(this.conn, this.ambient, (db) =>
+      db.query<{ max: number | null }>(
+        `SELECT MAX(sequence_number) AS max FROM ${SCHEMA}.${TABLE} WHERE instance_id = $1`,
+        [instanceUuid],
+      ),
     );
     const row = result.rows[0];
     if (row === undefined || row.max === null) return null;
@@ -271,8 +282,8 @@ export class PostgresEventLog implements EventLog {
   }
 
   async count(): Promise<number> {
-    const result = await this.conn.query<{ count: string }>(
-      `SELECT COUNT(*)::TEXT AS count FROM ${SCHEMA}.${TABLE}`,
+    const result = await readInWorkflowTenant(this.conn, this.ambient, (db) =>
+      db.query<{ count: string }>(`SELECT COUNT(*)::TEXT AS count FROM ${SCHEMA}.${TABLE}`),
     );
     const row = result.rows[0];
     return row === undefined ? 0 : Number.parseInt(row.count, 10);

@@ -1,4 +1,10 @@
-import type { PgConnection } from "@crossengin/kernel-pg";
+import { assertScopeTenantId, type PgConnection } from "@crossengin/kernel-pg";
+
+import {
+  claimAcrossTenants,
+  type ClaimAcrossTenantsResult,
+  type TenantClaimFailure,
+} from "./per-tenant-claim.js";
 import { withTenantContext } from "./tenant-context.js";
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
@@ -39,6 +45,14 @@ export interface ClaimDueTimersOptions {
   /** Lease duration in ms; another worker may re-claim after it lapses (default 30s). */
   readonly leaseMs?: number;
   readonly schema?: string;
+  /**
+   * Confines the claim to one tenant (`tenant_id = …` inside the `due` CTE). Absent, the claim spans
+   * every tenant the session can see, which is every tenant only for a session Postgres exempts from
+   * the table's policy and **none** for the confined serving role (ADR-0424). The per-tenant claimer
+   * passes it under that tenant's own context; the predicate is the second belt beside the context,
+   * and the one that keeps an exempt session from claiming another tenant's rows under it (ADR-0611).
+   */
+  readonly tenantId?: string;
 }
 
 interface ClaimRow {
@@ -62,8 +76,9 @@ function str(v: unknown): string {
  * disjoint batch, and locked rows are skipped rather than blocked on. A timer is claimable when it
  * is unclaimed **or** its previous claim's lease has expired (so a crashed worker's timers are
  * recovered). The lease is advisory: firing the timer flips its status to `fired`, which removes it
- * from the `scheduled` claim set entirely. The worker connection is platform-scoped (RLS-bypassing),
- * so one fleet serves every tenant; `tenant_id` rides back on each claimed row.
+ * from the `scheduled` claim set entirely. With `tenantId` it is confined to one tenant and meant to
+ * run under that tenant's context — the form `claimDueTimersPerTenant` uses; without it, it spans
+ * every tenant only for a session exempt from the table's policy and **none** for a confined one.
  */
 export async function claimDueTimers(
   conn: PgConnection,
@@ -77,13 +92,20 @@ export async function claimDueTimers(
   if (!Number.isInteger(leaseMs) || leaseMs < 1) throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
   const claimExpiresAt = new Date(new Date(options.now).getTime() + leaseMs).toISOString();
 
+  let tenantPredicate = "";
+  const tenantParam: string[] = [];
+  if (options.tenantId !== undefined) {
+    assertScopeTenantId(options.tenantId);
+    tenantParam.push(options.tenantId);
+    tenantPredicate = "\n          AND tenant_id = $5::uuid";
+  }
   const result = await conn.query<ClaimRow>(
     `WITH due AS (
        SELECT id
          FROM ${schema}.workflow_timers
         WHERE status = 'scheduled'
           AND fire_at <= $1::timestamptz
-          AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1::timestamptz)
+          AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1::timestamptz)${tenantPredicate}
         ORDER BY fire_at ASC
         LIMIT $2
         FOR UPDATE SKIP LOCKED
@@ -94,7 +116,7 @@ export async function claimDueTimers(
       WHERE t.id = due.id AND i.id = t.instance_id
      RETURNING t.timer_id, i.instance_id, t.tenant_id, t.timer_name, t.fire_at,
                t.transition_to_trigger, t.claim_expires_at`,
-    [options.now, limit, options.workerId, claimExpiresAt],
+    [options.now, limit, options.workerId, claimExpiresAt, ...tenantParam],
   );
 
   return result.rows.map((r) => ({
@@ -172,3 +194,37 @@ export async function renewTimerClaim(
   );
   return (result.rowCount ?? 0) > 0;
 }
+
+export interface ClaimDueTimersPerTenantOptions extends Omit<ClaimDueTimersOptions, "tenantId"> {
+  /** The tenants to visit — `listClaimTenants`, read once per poll. */
+  readonly tenantIds: readonly string[];
+  /** Where in `tenantIds` this poll starts; the caller carries `nextStartIndex` between polls. */
+  readonly startIndex?: number;
+  /** Told about each tenant whose visit failed and was rolled back. Required, for the job claim's reason. */
+  readonly onTenantClaimFailed: (failure: TenantClaimFailure) => void;
+}
+
+/**
+ * Claims due timer rows one tenant at a time, each in its own transaction under that tenant's context
+ * (ADR-0611), so the confined serving role claims at all.
+ *
+ * The table carries one tenant-isolation policy and nothing else, so the unscoped `claimDueTimers` matched
+ * **0 rows** as that role — silently, which reads exactly like a queue with nothing due — and
+ * `--workflow-workers` advanced nothing in any deployment that does not connect as the table's owner.
+ * The tenant is a fact about the row, enumerated from `meta.tenants` (no row security), the job
+ * queue's answer for the same reason; see `claimAcrossTenants` for why each tenant commits alone.
+ */
+export async function claimDueTimersPerTenant(
+  conn: PgConnection,
+  options: ClaimDueTimersPerTenantOptions,
+): Promise<ClaimAcrossTenantsResult<ClaimedTimer>> {
+  const { tenantIds, startIndex, onTenantClaimFailed, ...claimOpts } = options;
+  return claimAcrossTenants<ClaimedTimer>(conn, {
+    tenantIds,
+    limit: options.limit ?? DEFAULT_LIMIT,
+    ...(startIndex !== undefined ? { startIndex } : {}),
+    onTenantClaimFailed,
+    claimFor: (tx, tenantId, cap) => claimDueTimers(tx, { ...claimOpts, limit: cap, tenantId }),
+  });
+}
+

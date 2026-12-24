@@ -155,6 +155,7 @@ describe("RECONCILE_STEP_KINDS", () => {
       "create_table",
       "rename_column",
       "add_column",
+      "add_column_with_backfill",
       "create_index",
       "add_unique_constraint",
       "enable_rls",
@@ -193,6 +194,7 @@ describe("UNRECONCILED_REASONS", () => {
       "column_type_changed",
       "column_now_not_null",
       "column_needs_backfill",
+      "column_backfill_source_invalid",
       "column_rename_ambiguous",
       "depends_on_unreconciled",
       "index_removed",
@@ -1880,6 +1882,125 @@ describe("allowLoosening — what it does not reach", () => {
     expect(reasons).toContain("constraint_removed");
     expect(reasons).toContain("table_removed");
     expect(reasons).toContain("rls_unexpectedly_enabled");
+  });
+});
+
+describe("adding a column filled from another (ADR-0611)", () => {
+  /** `due_at` takes `started_at`'s value on every existing row, as `meta.job_runs` does. */
+  const QUEUE: TableDefinition = {
+    schema: "meta",
+    name: "runs",
+    columns: [
+      { name: "id", type: "UUID", notNull: true },
+      { name: "due_at", type: "TIMESTAMPTZ", notNull: true, default: "now()", backfillFrom: "started_at" },
+      { name: "started_at", type: "TIMESTAMPTZ" },
+    ],
+    primaryKey: ["id"],
+  };
+  function liveQueue(): LiveTable {
+    return {
+      schema: "meta",
+      name: "runs",
+      columns: [
+        { name: "id", dataType: "uuid", isNullable: false, defaultExpr: null },
+        // The live source as an old binary left it: NOT NULL with a default, which the same plan relaxes.
+        { name: "started_at", dataType: "timestamp with time zone", isNullable: false, defaultExpr: "now()" },
+      ],
+      indexes: [{ name: "runs_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true }],
+      policies: [],
+      foreignKeys: [],
+      checkConstraints: [],
+      rlsEnabled: false,
+    };
+  }
+  function planWith(target: TableDefinition, rows: number | null, confined = false) {
+    const probe =
+      rows === null && !confined
+        ? undefined
+        : probeOf(new Map(rows === null ? [] : [["runs", rows]]), new Map(), confined ? new Set(["runs"]) : new Set());
+    return planSchemaReconciliation(diffSchema([target], live([liveQueue()])), [target], probe);
+  }
+
+  it("copies the source into every existing row before the default and NOT NULL land, in one guarded step", () => {
+    const plan = planWith(QUEUE, 5);
+    const step = plan.steps.find((s) => s.target === "due_at");
+    expect(step?.kind).toBe("add_column_with_backfill");
+    expect(step?.guarded).toBe(true);
+    const sql = step?.sql ?? "";
+    expect(sql).toContain("row_security_active");
+    expect(sql).toContain('ADD COLUMN IF NOT EXISTS "due_at" TIMESTAMPTZ;');
+    expect(sql).not.toContain('"due_at" TIMESTAMPTZ NOT NULL');
+    const copy = sql.indexOf('UPDATE "meta"."runs" SET "due_at" = "started_at" WHERE "due_at" IS NULL;');
+    const dflt = sql.indexOf('ALTER COLUMN "due_at" SET DEFAULT now();');
+    const notNull = sql.indexOf('ALTER COLUMN "due_at" SET NOT NULL;');
+    expect(copy).toBeGreaterThan(0);
+    expect(dflt).toBeGreaterThan(copy);
+    expect(notNull).toBeGreaterThan(dflt);
+    // The source is relaxed by the same plan, after the copy has read it.
+    expect(plan.steps.map((s) => s.kind)).toContain("drop_column_not_null");
+    expect(plan.steps.findIndex((s) => s.kind === "add_column_with_backfill")).toBeLessThan(
+      plan.steps.findIndex((s) => s.kind === "drop_column_not_null"),
+    );
+    expect(plan.unreconciled).toEqual([]);
+  });
+
+  it("treats an unknown row count as populated, because the copy is right on an empty table too", () => {
+    expect(planWith(QUEUE, null).steps.find((s) => s.target === "due_at")?.kind).toBe("add_column_with_backfill");
+  });
+
+  it("adds the column plainly on a table known to be empty", () => {
+    const step = planWith(QUEUE, 0).steps.find((s) => s.target === "due_at");
+    expect(step?.kind).toBe("add_column");
+    expect(step?.sql).toContain('"due_at" TIMESTAMPTZ NOT NULL DEFAULT now()');
+  });
+
+  it("reports rather than copies on a session row security confines", () => {
+    const plan = planWith(QUEUE, 5, true);
+    expect(plan.steps.some((s) => s.target === "due_at")).toBe(false);
+    const item = plan.unreconciled.find((u) => u.target === "due_at");
+    expect(item?.reason).toBe("column_backfill_source_invalid");
+    expect(item?.detail).toContain("row-level security confines");
+  });
+
+  it.each([
+    ["a column the table does not declare", { backfillFrom: "nowhere" }, "declares no column 'nowhere'"],
+    ["the column itself", { backfillFrom: "due_at" }, "cannot be filled from itself"],
+    ["a column of another type", { type: "TEXT" }, "would be a cast"],
+  ])("refuses a backfill from %s", (_label, over, needle) => {
+    const target: TableDefinition = {
+      ...QUEUE,
+      columns: QUEUE.columns.map((c) => (c.name === "due_at" ? { ...c, ...over } : c)),
+    };
+    const plan = planWith(target, 5);
+    expect(plan.steps.some((s) => s.target === "due_at")).toBe(false);
+    const item = plan.unreconciled.find((u) => u.target === "due_at");
+    expect(item?.reason).toBe("column_backfill_source_invalid");
+    expect(item?.detail).toContain(needle);
+  });
+
+  it("refuses a nullable live source for a NOT NULL target, reading the database and not the catalog", () => {
+    const liveNullable = liveQueue();
+    const nullableSource: LiveTable = {
+      ...liveNullable,
+      columns: liveNullable.columns.map((c) => (c.name === "started_at" ? { ...c, isNullable: true } : c)),
+    };
+    const plan = planSchemaReconciliation(
+      diffSchema([QUEUE], live([nullableSource])),
+      [QUEUE],
+      probeOf(new Map([["runs", 5]])),
+    );
+    expect(plan.unreconciled.find((u) => u.target === "due_at")?.detail).toContain("is nullable");
+  });
+
+  it("refuses a source this same plan is adding", () => {
+    const target: TableDefinition = {
+      ...QUEUE,
+      columns: [...QUEUE.columns, { name: "fresh", type: "TIMESTAMPTZ" }].map((c) =>
+        c.name === "due_at" ? { ...c, backfillFrom: "fresh", notNull: false } : c,
+      ),
+    };
+    const item = planWith(target, 5).unreconciled.find((u) => u.target === "due_at");
+    expect(item?.detail).toContain("being added by this same plan");
   });
 });
 

@@ -1,7 +1,7 @@
 import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
 import { describe, expect, it } from "vitest";
 
-import { claimDueActivities, releaseActivityClaim, renewActivityClaim } from "./activity-claim.js";
+import { claimDueActivities, releaseActivityClaim, renewActivityClaim, claimDueActivitiesPerTenant } from "./activity-claim.js";
 import { SET_TENANT_CONTEXT_SQL } from "./tenant-context.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
@@ -138,5 +138,69 @@ describe("renewActivityClaim", () => {
     expect(
       await renewActivityClaim(mockConnection([]), { activityId: "wfa_act00001", workerId: "w", tenantId: TENANT, now: NOW }),
     ).toBe(false);
+  });
+});
+
+describe("claimDueActivities — confined to one tenant (ADR-0611)", () => {
+  const OTHER = "00000000-0000-4000-8000-000000000002";
+  const row = (tenantId: string): Record<string, unknown> => ({
+    activity_id: "wfa_act00001",
+    instance_id: "wfi_inst0001",
+    tenant_id: tenantId,
+    definition_activity_key: "charge_card",
+    kind: "integration_call",
+    attempt_number: 1,
+    max_attempts: 3,
+    claim_expires_at: "2026-05-17T12:00:30.000Z",
+  });
+
+  it("adds the tenant to the due predicate when one is named, bound as the fifth parameter", async () => {
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    await claimDueActivities(mockConnection([row(TENANT)], capture), { workerId: "w", now: NOW, tenantId: TENANT });
+    expect(capture[0]!.sql).toContain("AND tenant_id = $5::uuid");
+    expect(capture[0]!.params?.[4]).toBe(TENANT);
+  });
+
+  it("issues the unconfined form unchanged when no tenant is named", async () => {
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    await claimDueActivities(mockConnection([], capture), { workerId: "w", now: NOW });
+    expect(capture[0]!.sql).not.toContain("$5");
+    expect(capture[0]!.params).toHaveLength(4);
+  });
+
+  it("refuses a malformed tenant id before any SQL", async () => {
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    await expect(
+      claimDueActivities(mockConnection([], capture), { workerId: "w", now: NOW, tenantId: "x'; --" }),
+    ).rejects.toThrow(/invalid tenantId/);
+    expect(capture).toHaveLength(0);
+  });
+
+  it("claims per tenant, each under its own context, and reports a failing tenant without losing the rest", async () => {
+    contexts.length = 0;
+    const failures: string[] = [];
+    let call = 0;
+    const base = mockConnection([]);
+    const conn: PgConnection = {
+      ...base,
+      query: (async (sql: string, params?: readonly unknown[]) => {
+        if (sql === SET_TENANT_CONTEXT_SQL) return base.query(sql, params);
+        call += 1;
+        if (params?.[4] === OTHER) throw new Error("boom");
+        return { rows: [row(String(params?.[4]))], rowCount: 1 };
+      }) as PgConnection["query"],
+      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => fn(conn)) as PgConnection["transaction"],
+    };
+    const result = await claimDueActivitiesPerTenant(conn, {
+      workerId: "w",
+      now: NOW,
+      limit: 10,
+      tenantIds: [TENANT, OTHER],
+      onTenantClaimFailed: (f) => failures.push(f.tenantId),
+    });
+    expect(result.claimed.map((c) => c.tenantId)).toEqual([TENANT]);
+    expect(failures).toEqual([OTHER]);
+    expect(contexts).toEqual([TENANT, OTHER]);
+    expect(call).toBe(2);
   });
 });

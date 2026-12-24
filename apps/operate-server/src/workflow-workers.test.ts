@@ -36,6 +36,11 @@ function fakeConn(respond: Responder): { conn: PgConnection; calls: Recorded[] }
     query: async <T>(sql: string, params?: readonly unknown[]): Promise<PgQueryResult<T>> => {
       calls.push({ sql, params: params ?? [] });
       const rows = respond(sql, params ?? []);
+      // Each poll lists the tenants it claims for (ADR-0611); a test that does not answer the list
+      // itself gets this one tenant, as a deployment with one company would.
+      if (/FROM [a-z_]+\.tenants WHERE status/.test(sql) && rows.length === 0) {
+        return { rows: [{ id: TENANT }] as unknown as readonly T[], rowCount: 1 };
+      }
       // The pre-start reaffirmation renews the claim this fake handed out, which is still this
       // worker's — once. Every later renew of the same id answers *lease lost*, which ends the
       // in-flight heartbeat: with the tests' immediate `sleep`, a heartbeat whose every renew
@@ -126,6 +131,7 @@ function recordingEvents(): { events: WorkflowWorkerEvents; log: string[] } {
       onBacklog: (k, c, s) => log.push(`backlog:${k}:${c}:${s}`),
       onNoProgress: (k, ids, s) => log.push(`no-progress:${k}:${ids.join(",")}:${s}`),
       onLeaseLost: (k, id) => log.push(`lease-lost:${k}:${id}`),
+      onTenantClaimFailed: (k, t, _e, s) => log.push(`tenant-claim-failed:${k}:${t}:${s}`),
       onDrained: (r) =>
         log.push(
           `drained:${r.outcome}:${r.workers.map((w) => `${w.kind}=${w.released}`).join(",")}`,
@@ -406,14 +412,18 @@ describe("WorkflowWorkerSupervisor.pollOnce (timer)", () => {
     const result = await supervisor.pollOnce("timer");
     expect(result).toEqual({ kind: "timer", claimed: 1, succeeded: 1, failed: 0, skipped: 0 });
     expect(firedFor).toEqual(["wfi_inst1"]);
-    const claim = calls[0];
-    expect(claim?.sql).toContain("FOR UPDATE SKIP LOCKED");
+    // The tenants first, then that tenant's context, then a claim confined to it (ADR-0611).
+    expect(calls[0]?.sql).toContain("FROM meta.tenants");
+    expect(calls[1]?.sql).toContain("set_config('app.current_tenant_id'");
+    expect(calls[1]?.params).toEqual([TENANT]);
+    const claim = calls.find((c) => c.sql.includes("FOR UPDATE SKIP LOCKED"));
     expect(claim?.sql).toContain("meta.workflow_timers");
     expect(claim?.params).toEqual([
       NOW.toISOString(),
       5,
       "operate-server-1",
       "2026-10-05T12:00:30.000Z",
+      TENANT,
     ]);
     expect(log).toContain("progress:timer:1/1/0/0");
     expect(log.filter((l) => l.startsWith("no-progress"))).toEqual([]);
@@ -543,12 +553,11 @@ describe("WorkflowWorkerSupervisor.pollOnce (timer)", () => {
   });
 
   it("collapses repeated claim failures and announces the recovery", async () => {
+    // A poll fails as a whole when it cannot list the tenants it claims for; one tenant's failed
+    // claim is that tenant's, reported separately (below).
     let fail = true;
     const { conn } = fakeConn((sql) => {
-      if (sql.includes("workflow_timers") && sql.includes("SET claimed_by = $3")) {
-        if (fail) throw new Error("connection refused");
-        return [];
-      }
+      if (/FROM meta\.tenants WHERE status/.test(sql) && fail) throw new Error("connection refused");
       return [];
     });
     const { engine } = fakeEngine();
@@ -560,6 +569,26 @@ describe("WorkflowWorkerSupervisor.pollOnce (timer)", () => {
     fail = false;
     await supervisor.pollOnce("timer");
     expect(log.filter((l) => l.startsWith("claim-recovered"))).toEqual([]);
+  });
+
+  it("reports one tenant's failed claim and still claims for the others (ADR-0611)", async () => {
+    const OTHER = "00000000-0000-4000-8000-000000000002";
+    const { conn } = fakeConn((sql, params) => {
+      if (/FROM meta\.tenants WHERE status/.test(sql)) return [{ id: TENANT }, { id: OTHER }];
+      if (sql.includes("workflow_timers") && sql.includes("SET claimed_by = $3")) {
+        if (params[4] === TENANT) throw new Error("tenant queue unreadable");
+        return [timerRow("wft_b")];
+      }
+      return [];
+    });
+    const { engine, firedFor } = fakeEngine({ fired: () => ["wft_b"] });
+    const { events, log } = recordingEvents();
+    const supervisor = buildWorkflowWorkerSupervisor({ ...BASE, conn, engine, events });
+    const result = await supervisor.pollOnce("timer");
+    expect(result).toMatchObject({ kind: "timer", claimed: 1, succeeded: 1 });
+    expect(firedFor).toEqual(["wfi_inst1"]);
+    expect(log).toContain(`tenant-claim-failed:timer:${TENANT}:0`);
+    expect(log.filter((l) => l.startsWith("claim-error"))).toEqual([]);
   });
 });
 
@@ -576,8 +605,9 @@ describe("WorkflowWorkerSupervisor.pollOnce (activity)", () => {
     const result = await supervisor.pollOnce("activity");
     expect(result).toEqual({ kind: "activity", claimed: 1, succeeded: 1, failed: 0, skipped: 0 });
     expect(executedFor).toEqual(["wfa_a"]);
-    expect(calls[0]?.sql).toContain("FOR UPDATE SKIP LOCKED");
-    expect(calls[0]?.sql).toContain("meta.workflow_activities");
+    const claim = calls.find((c) => c.sql.includes("FOR UPDATE SKIP LOCKED"));
+    expect(claim?.sql).toContain("meta.workflow_activities");
+    expect(claim?.params?.[4]).toBe(TENANT);
     expect(log).toContain("progress:activity:1/1/0/0");
   });
 
@@ -930,7 +960,9 @@ describe("WorkflowWorkerSupervisor loop", () => {
     let resolveSeen!: () => void;
     const seen = new Promise<void>((r) => (resolveSeen = r));
     const { conn } = fakeConn((sql) => {
-      if (sql.includes("workflow_timers") && sql.includes("SET claimed_by = $3")) {
+      // The poll-level failure is the tenant list (ADR-0611): a failed tenant claim is reported per
+      // tenant and does not fail the poll.
+      if (/FROM meta\.tenants WHERE status/.test(sql)) {
         calls += 1;
         if (calls <= 2) throw new Error("db blip");
         resolveSeen();

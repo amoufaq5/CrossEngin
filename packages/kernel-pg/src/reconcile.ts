@@ -1,5 +1,6 @@
 import {
   emitAddColumn,
+  emitAddColumnWithBackfill,
   emitAddForeignKey,
   emitAddTableConstraint,
   emitAddTableConstraintIfEmpty,
@@ -64,6 +65,12 @@ export const RECONCILE_STEP_KINDS = [
   "create_table",
   "rename_column",
   "add_column",
+  /**
+   * A column added to a table that holds rows, each existing row taking the value of the column the
+   * declaration names in `backfillFrom` (ADR-0611): add nullable, copy, then default and `NOT NULL`,
+   * in one guarded statement.
+   */
+  "add_column_with_backfill",
   "create_index",
   "add_unique_constraint",
   "enable_rls",
@@ -107,6 +114,15 @@ export const UNRECONCILED_REASONS = [
   "column_type_changed",
   "column_now_not_null",
   "column_needs_backfill",
+  /**
+   * A column declares `backfillFrom` and the source cannot honestly fill it: it is not a column the
+   * catalog declares on this table, is the column itself, is being added by this same plan (so it
+   * holds nothing to copy), has a different type, or is nullable where the target is `NOT NULL`, so
+   * the copy would put NULLs into a column that refuses them (ADR-0611). Reported rather than
+   * planned, because each of those is a statement that would fail or would fill the column with
+   * values the declaration does not mean.
+   */
+  "column_backfill_source_invalid",
   "column_rename_ambiguous",
   "depends_on_unreconciled",
   "index_removed",
@@ -425,6 +441,50 @@ function planTable(
     // Postgres has nothing to put in them. ADR-0290 noted that Postgres refuses it and then planned
     // the step anyway, so a live upgrade halted on statement #1 with six more left unapplied. What
     // fills those rows is a decision, so it is refused with the SQL rather than attempted.
+    // A declared backfill on a table that may hold rows: the column takes its source's values rather
+    // than its default (ADR-0611). On an empty table there is nothing to copy, so the ordinary
+    // addition below is exact and cheaper; an unknown count is treated as populated, because the
+    // guarded copy is correct on an empty table too and the plain addition is not on a full one.
+    if (col.backfillFrom !== undefined && rowCount !== 0) {
+      const sourceProblem = backfillSourceProblem(col, columns, tableDiff);
+      if (sourceProblem !== null) {
+        unreconciled.push({
+          reason: "column_backfill_source_invalid",
+          table: table.name,
+          target: name,
+          detail: `column '${name}' declares backfillFrom '${col.backfillFrom}', but ${sourceProblem}`,
+          manualSql:
+            `ALTER TABLE ${quoted(table.schema, table.name)} ADD COLUMN "${name}" ${col.type};\n` +
+            `-- fill every row from a column that holds the value, then:\n` +
+            `ALTER TABLE ${quoted(table.schema, table.name)} ALTER COLUMN "${name}" SET NOT NULL;`,
+        });
+        refusedColumns.add(name);
+        continue;
+      }
+      if (probe?.confinedTables.has(table.name) === true) {
+        unreconciled.push({
+          reason: "column_backfill_source_invalid",
+          table: table.name,
+          target: name,
+          detail:
+            `column '${name}' is filled from '${col.backfillFrom}', and row-level security confines ` +
+            "this session on the table, so the copy would reach only the rows it can see — re-run as " +
+            "the table owner without FORCE ROW LEVEL SECURITY, or from a role holding BYPASSRLS",
+          manualSql: emitAddColumnWithBackfill(table, col, col.backfillFrom),
+        });
+        refusedColumns.add(name);
+        continue;
+      }
+      addedColumns.add(name);
+      steps.push({
+        kind: "add_column_with_backfill",
+        table: table.name,
+        target: name,
+        sql: emitAddColumnWithBackfill(table, col, col.backfillFrom),
+        guarded: true,
+      });
+      continue;
+    }
     if (col.notNull === true && col.default === undefined && rowCount !== 0) {
       unreconciled.push({
         reason: "column_needs_backfill",
@@ -741,6 +801,41 @@ function planTable(
       manualSql: `ALTER TABLE ${quoted(table.schema, table.name)} DROP CONSTRAINT "${removed.name}";`,
     });
   }
+}
+
+/**
+ * Why a declared `backfillFrom` cannot fill its column, or `null` when it can (ADR-0611).
+ *
+ * The source must be a column this table still declares, other than the target, already live (one
+ * this same plan adds holds nothing to copy), of the same declared type, and `NOT NULL` whenever the
+ * target is — otherwise the copy either fails or fills a `NOT NULL` column with NULLs.
+ *
+ * The source's nullability is read from the **database**, not the catalog: the copy runs before any
+ * later step in the plan relaxes the source, so what decides whether it can hold a NULL is the column
+ * as it stands. That is the ordinary case for a column that is taking over a meaning another one
+ * carried — `meta.job_runs.due_at` from `started_at`, which the same plan makes nullable.
+ */
+function backfillSourceProblem(
+  col: ColumnDefinition,
+  columns: ReadonlyMap<string, ColumnDefinition>,
+  tableDiff: TableDiff,
+): string | null {
+  const addedColumns = tableDiff.addedColumns;
+  const from = col.backfillFrom;
+  if (from === undefined) return null;
+  if (from === col.name) return "a column cannot be filled from itself";
+  const source = columns.get(from);
+  if (source === undefined) return `the catalog declares no column '${from}' on this table`;
+  if (addedColumns.includes(from)) return `'${from}' is being added by this same plan, so it holds nothing to copy`;
+  if (source.type.toUpperCase() !== col.type.toUpperCase()) {
+    return `'${from}' is ${source.type} and '${col.name}' is ${col.type}, so the copy would be a cast the catalog does not declare`;
+  }
+  const liveNullable =
+    tableDiff.changedColumns.find((d) => d.column === from)?.live.nullable ?? source.notNull !== true;
+  if (col.notNull === true && liveNullable) {
+    return `'${from}' is nullable and '${col.name}' is NOT NULL, so a row whose source is NULL could not be filled`;
+  }
+  return null;
 }
 
 /**

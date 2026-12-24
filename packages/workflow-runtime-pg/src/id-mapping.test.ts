@@ -5,6 +5,7 @@ import {
   WorkflowDefinitionIdResolver,
   WorkflowInstanceIdResolver,
 } from "./id-mapping.js";
+import { runInWorkflowTenant } from "./workflow-tenant-scope.js";
 
 function mockConnection(
   capture?: Array<{ sql: string; params: readonly unknown[] | undefined }>,
@@ -101,5 +102,43 @@ describe("WorkflowDefinitionIdResolver", () => {
   it("requireResolve throws when unknown", async () => {
     const r = new WorkflowDefinitionIdResolver(mockConnection());
     await expect(r.requireResolve("wfd_unknown")).rejects.toThrow(/workflow definition not found/);
+  });
+});
+
+describe("WorkflowInstanceIdResolver — the ambient tenant scope (ADR-0611)", () => {
+  const TENANT = "00000000-0000-4000-8000-0000000000aa";
+
+  function txConnection(log: string[]): PgConnection {
+    const conn: PgConnection = {
+      query: (async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
+        log.push(sql.includes("set_config") ? `ctx ${String(params?.[0])}` : "lookup");
+        return sql.includes("set_config")
+          ? { rows: [], rowCount: 1 }
+          : { rows: [{ id: "00000000-0000-4000-8000-000000000111" }], rowCount: 1 };
+      }) as PgConnection["query"],
+      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+        log.push("BEGIN");
+        const out = await fn(conn);
+        log.push("COMMIT");
+        return out;
+      }) as PgConnection["transaction"],
+      withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
+      close: vi.fn() as PgConnection["close"],
+    };
+    return conn;
+  }
+
+  it("looks an instance up under the worker's tenant, so a confined role can resolve it", async () => {
+    const log: string[] = [];
+    const r = new WorkflowInstanceIdResolver(txConnection(log));
+    await runInWorkflowTenant(TENANT, () => r.resolve("wfi_inst0001"));
+    expect(log).toEqual(["BEGIN", `ctx ${TENANT}`, "lookup", "COMMIT"]);
+  });
+
+  it("a resolver bound to a transaction never opens a second one, even inside a scope", async () => {
+    const log: string[] = [];
+    const bound = new WorkflowInstanceIdResolver(txConnection([])).boundTo(txConnection(log));
+    await runInWorkflowTenant(TENANT, () => bound.resolve("wfi_inst0001"));
+    expect(log).toEqual(["lookup"]);
   });
 });

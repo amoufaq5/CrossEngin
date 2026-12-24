@@ -9,16 +9,49 @@ import {
   type TimerProcessor,
 } from "@crossengin/workflow-worker";
 
-import { claimDueTimers, releaseTimerClaim, renewTimerClaim } from "./timer-claim.js";
+import { claimDueTimersPerTenant, releaseTimerClaim, renewTimerClaim } from "./timer-claim.js";
+import { listClaimTenants, type TenantClaimFailure } from "./per-tenant-claim.js";
+import { runInWorkflowTenant } from "./workflow-tenant-scope.js";
 
 /** The engine surface a timer processor needs — the log-driven, targeted fire from ADR-0177. */
 export type TimerFiringEngine = Pick<WorkflowEngine, "fireDueTimersForInstance">;
 
 /** Adapts the Postgres `claimDueTimers` / `releaseTimerClaim` SQL to the worker's `TimerClaimer`. */
-export function buildTimerClaimer(conn: PgConnection, opts: { readonly schema?: string } = {}): TimerClaimer {
+export interface BuildTimerClaimerOptions {
+  readonly schema?: string;
+  /**
+   * A tenant whose claim raised. Required: the claim rolls that tenant's transaction back and goes
+   * on to the next one, so the failure is otherwise invisible — the poll still returns the other
+   * tenants' rows, and an empty share reads exactly like nothing due (ADR-0611).
+   */
+  readonly onTenantClaimFailed: (failure: TenantClaimFailure) => void;
+}
+
+/**
+ * Adapts the Postgres claim / release SQL to the worker's `TimerClaimer`.
+ *
+ * The claim is **per tenant** (`claimDueTimersPerTenant`), each tenant in its own transaction under its own
+ * context, the job claimer's shape and for its reason: the table carries only a tenant-isolation
+ * policy, so the unscoped single statement this replaced claimed nothing for the confined serving
+ * role (ADR-0424). Per tenant works for that role and for an exempt one alike, so there is one path.
+ * The rotation index lives here, so successive polls start with successive tenants.
+ */
+export function buildTimerClaimer(conn: PgConnection, opts: BuildTimerClaimerOptions): TimerClaimer {
   const schemaOpt = opts.schema !== undefined ? { schema: opts.schema } : {};
+  let startIndex = 0;
   return {
-    claim: (o) => claimDueTimers(conn, { ...o, ...schemaOpt }),
+    claim: async (o) => {
+      const tenantIds = await listClaimTenants(conn, schemaOpt);
+      const result = await claimDueTimersPerTenant(conn, {
+        ...o,
+        ...schemaOpt,
+        tenantIds,
+        startIndex,
+        onTenantClaimFailed: opts.onTenantClaimFailed,
+      });
+      startIndex = result.nextStartIndex;
+      return result.claimed;
+    },
     release: (o) => releaseTimerClaim(conn, { ...o, ...schemaOpt }),
   };
 }
@@ -49,9 +82,9 @@ export interface TimerRenewalConfig {
 
 /**
  * A `TimerProcessor` that fires a claimed timer by advancing its instance from the durable event
- * log (`engine.fireDueTimersForInstance`). The worker connection is platform-scoped (RLS-bypassing,
- * per ADR-0175), so one engine serves every tenant and the correct `tenant_id` rides on each
- * appended event from the projected instance state. Firing is idempotent — an already-fired timer
+ * log (`engine.fireDueTimersForInstance`). One engine serves every tenant: the fire runs inside
+ * `runInWorkflowTenant` as the claimed row's tenant, so the engine's reads are made under that
+ * tenant's context (ADR-0611), and the correct `tenant_id` rides on each appended event. Firing is idempotent — an already-fired timer
  * is a no-op — which is exactly what the worker's at-least-once retry semantics require.
  */
 export function buildTimerProcessor(
@@ -62,7 +95,7 @@ export function buildTimerProcessor(
   const renewal = opts.renewal;
   return {
     process: async (timer: ClaimedTimer) => {
-      const fire = engine.fireDueTimersForInstance(timer.instanceId, now().getTime());
+      const fire = runInWorkflowTenant(timer.tenantId, () => engine.fireDueTimersForInstance(timer.instanceId, now().getTime()));
       if (renewal === undefined) {
         await fire;
         return;
@@ -93,6 +126,8 @@ export interface BuildWorkflowTimerWorkerInput {
   readonly now?: () => Date;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly onError?: (err: unknown) => void;
+  /** A tenant whose claim raised and was rolled back alone; see `buildTimerClaimer`. */
+  readonly onTenantClaimFailed: (failure: TenantClaimFailure) => void;
   readonly onBatch?: (result: { claimed: number }) => void;
   /** Enable lease renewal during a fire, heartbeating every N ms (default: off). Needs `leaseMs`. */
   readonly renewIntervalMs?: number;
@@ -105,7 +140,10 @@ export interface BuildWorkflowTimerWorkerInput {
  * its instances. `now` drives both the claim's due-check and the fire's clock so they agree.
  */
 export function buildWorkflowTimerWorker(input: BuildWorkflowTimerWorkerInput): WorkflowTimerWorker {
-  const claimer = buildTimerClaimer(input.conn, input.schema !== undefined ? { schema: input.schema } : {});
+  const claimer = buildTimerClaimer(input.conn, {
+    ...(input.schema !== undefined ? { schema: input.schema } : {}),
+    onTenantClaimFailed: input.onTenantClaimFailed,
+  });
   // Optional lease renewal: heartbeat the claim while a fire runs so a slow advance isn't stolen.
   // Built whether or not the heartbeat is on: the batch reaffirms every claim before its item starts,
   // which is what keeps an item queued behind a slow one from running on a lease it no longer holds.
