@@ -446,6 +446,23 @@ describe("parseServeArgs", () => {
     );
   });
 
+  it("parses --marketplace-tenancy-revisit-ms within its range, and refuses it with no catalog (ADR-0601)", () => {
+    const key = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
+    const catalog = ["--store", "pg", "--pack-catalog", "./c.json", "--pack-publisher-key", key];
+    expect(parseServeArgs(["--pack", "erp-core", ...catalog]).marketplaceTenancyRevisitMs).toBeNull();
+    expect(
+      parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy-revisit-ms", "5000"]).marketplaceTenancyRevisitMs,
+    ).toBe(5000);
+    for (const bad of ["999", "3600001", "1.5", "soon"]) {
+      expect(() => parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy-revisit-ms", bad])).toThrow(
+        /invalid --marketplace-tenancy-revisit-ms/,
+      );
+    }
+    expect(() => parseServeArgs(["--pack", "erp-core", "--marketplace-tenancy-revisit-ms", "5000"])).toThrow(
+      /--marketplace-tenancy-revisit-ms configures a marketplace surface and none is mounted/,
+    );
+  });
+
   it("refuses the marketplace's configuration flags when no surface reads them", () => {
     const key = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
     expect(() => parseServeArgs(["--pack", "erp-core", "--pack-admin-role", "pack_admin"])).toThrow(

@@ -1,5 +1,5 @@
 import { COMPLIANCE_PACKS, TENANT_FACTS, type CompliancePackId, type PlanTier, type TenantContext, type TenantFact } from "@crossengin/marketplace";
-import type { EntitlementStatus } from "@crossengin/operate-runtime";
+import type { EntitlementStatus, SubscriptionLine, UserBandId } from "@crossengin/operate-runtime";
 import type { Region } from "@crossengin/residency";
 import type { TenantResidencyDirectory } from "@crossengin/residency-runtime";
 
@@ -21,9 +21,9 @@ export const MARKETPLACE_LIVE_TENANT_STATUSES: readonly string[] = TENANT_STATUS
  */
 export interface MarketplaceTenantFactSources {
   /**
-   * `--marketplace-platform-version`. The binary has no version of its own to fall back to: the
-   * package version and the `--version` string are both the placeholder `0.0.0`, and comparing a
-   * pack's range against a placeholder would refuse or admit on a number nobody chose.
+   * The platform version a pack's range is compared against: `--marketplace-platform-version` when the
+   * operator passed it, else the version stamped into this build from the repository root's
+   * `package.json` (ADR-0601). `null` only for a caller that has neither.
    */
   readonly platformVersion: string | null;
   /** `--region`: where a tenant's data lives when no residency profile says otherwise. */
@@ -36,10 +36,11 @@ export interface MarketplaceTenantFactSources {
    */
   readonly servedManifest: (tenantId: string) => Promise<ServedComplianceDeclaration | null>;
   /**
-   * The company's stored module-billing subscription (ADR-0524), or `null` as the whole source when
-   * `--module-billing` is off — then the plan tier is unknown for every company.
+   * The company's stored module-billing subscription (ADR-0524) and the module catalog's plan tier for
+   * an ERP Core band (ADR-0601), or `null` as the whole source when `--module-billing` is off — then
+   * the plan tier is unknown for every company.
    */
-  readonly entitlement: ((tenantId: string) => Promise<{ readonly status: EntitlementStatus } | null>) | null;
+  readonly entitlement: MarketplaceEntitlementSource | null;
   /** `--marketplace-tenancy`: the operator's declaration, or `null` when they made none. */
   readonly tenancy: MarketplaceTenancy | null;
   /**
@@ -47,6 +48,14 @@ export interface MarketplaceTenantFactSources {
    * declared `dedicated`, to check the declaration against the tenants the deployment actually holds.
    */
   readonly liveTenantIds: () => Promise<readonly string[]>;
+}
+
+export interface MarketplaceEntitlementSource {
+  readonly resolve: (
+    tenantId: string,
+  ) => Promise<{ readonly status: EntitlementStatus; readonly lines?: readonly SubscriptionLine[] | undefined } | null>;
+  /** The marketplace plan tier the module catalog says an ERP Core band grants. */
+  readonly planTierForBand: (band: UserBandId) => PlanTier;
 }
 
 /** The part of a served manifest this module reads. */
@@ -59,10 +68,17 @@ export type MarketplaceTenancy = (typeof MARKETPLACE_TENANCIES)[number];
 
 /**
  * The spellings a manifest's `meta.compliancePacks` may use for each marketplace compliance id. A
- * total map, so a sixth marketplace id is a compile error until it says what a manifest calls it.
+ * total map, so a new marketplace id is a compile error until it says what a manifest calls it.
  * The two vocabularies were written apart — the compliance definitions spell `uae-moh` where the
- * marketplace spells `uae_moh` — and a manifest id with no entry here (`pci`, `haccp`, `osha`, …)
- * can satisfy no marketplace requirement, because no marketplace id means it.
+ * marketplace spells `uae_moh`, and the government pack declares `nist-800-53` where the marketplace
+ * spells `nist_800_53` — and a manifest id with no entry here can satisfy no marketplace requirement,
+ * because no marketplace id means it. Since ADR-0601 every id a shipped industry pack declares has
+ * one.
+ *
+ * What a match proves is the **declaration** and nothing more: the company's served manifest says it
+ * is under the regime. No compliance-pack resolver applies a regime's contributions in the serving
+ * path (applying them was measured to add inert, unprotected entities — ADR-0337, register P0.8), so
+ * a match is not evidence that the regime's controls are installed or enforced.
  */
 export const MARKETPLACE_COMPLIANCE_MANIFEST_IDS: Readonly<Record<CompliancePackId, readonly string[]>> = Object.freeze({
   hipaa: ["hipaa"],
@@ -70,6 +86,11 @@ export const MARKETPLACE_COMPLIANCE_MANIFEST_IDS: Readonly<Record<CompliancePack
   uae_moh: ["uae_moh", "uae-moh"],
   soc2: ["soc2"],
   iso_27001: ["iso_27001", "iso-27001"],
+  pci: ["pci"],
+  haccp: ["haccp"],
+  osha: ["osha"],
+  ferpa: ["ferpa"],
+  nist_800_53: ["nist_800_53", "nist-800-53"],
 });
 
 /** The marketplace compliance ids a served manifest declares, in the marketplace's order. */
@@ -79,27 +100,31 @@ export function marketplaceCompliancePacksOf(declaration: ServedComplianceDeclar
 }
 
 /**
- * The marketplace plan tier a module-billing subscription status implies, or `null` when it implies
- * none. A total map over the statuses, so a new one is a compile error until it is decided.
+ * Where a company's marketplace plan tier comes from, by its module-billing subscription status. A
+ * total map over the statuses, so a new one is a compile error until it is decided.
  *
- * Only `trialing` has an answer. The module catalog prices a company by **module and user band**
- * (`u10` … `u200`, `quoted`) and the marketplace's `base` / `professional` / `enterprise` are feature
- * tiers; a band is a head count, so no band says which feature tier a company bought, and mapping
- * one would be a guess. `non_profit` is not a status either but a coupon, and `PLAN_TIER_RANK` ranks it
- * below `base`, so reading the coupon as the tier would refuse a non-profit company paying for 200
- * users a pack a 10-user `base` company installs. A trialing company is a trial whatever it later
- * buys, and `trial` is the bottom rank, which is what makes it useful: every requirement above it is
- * then decided rather than unknown.
+ * - `trialing` → `trial`, whatever band the trial line names: a trialing company is a trial whatever
+ *   it later buys, and `trial` is the bottom rank, so every requirement above it is decided.
+ * - `active` and `past_due` → the tier the module catalog grants the company's **ERP Core band**
+ *   (ADR-0601). A `past_due` company still holds the band it bought — whether it may write during the
+ *   lapse is the entitlement gate's question, not the plan tier's.
+ * - every other status → unknown. A paused, cancelled, unpaid or incomplete subscription holds no
+ *   band the company is paying for, and calling it any paid tier would be a guess.
+ *
+ * `non_profit` is never answered: it is a coupon, not a status or a band, and `PLAN_TIER_RANK` ranks
+ * it below `base`, so reading the coupon as the tier would refuse a non-profit company paying for 200
+ * users a pack a 10-user company installs.
  */
-export const ENTITLEMENT_STATUS_PLAN_TIER: Readonly<Record<EntitlementStatus, PlanTier | null>> = Object.freeze({
-  trialing: "trial",
-  active: null,
-  past_due: null,
-  paused: null,
-  canceled: null,
-  unpaid: null,
-  incomplete: null,
-});
+export const ENTITLEMENT_STATUS_PLAN_TIER_SOURCE: Readonly<Record<EntitlementStatus, "trial" | "erp_core_band" | null>> =
+  Object.freeze({
+    trialing: "trial",
+    active: "erp_core_band",
+    past_due: "erp_core_band",
+    paused: null,
+    canceled: null,
+    unpaid: null,
+    incomplete: null,
+  });
 
 /**
  * What an operator does about each fact being unknown, sent beside a `compatibility_fact_unknown`
@@ -107,10 +132,10 @@ export const ENTITLEMENT_STATUS_PLAN_TIER: Readonly<Record<EntitlementStatus, Pl
  */
 export const MARKETPLACE_FACT_REMEDIES: Readonly<Record<TenantFact, string>> = Object.freeze({
   platformVersion:
-    "declare the platform version with --marketplace-platform-version <semver>; this binary carries no version of its own (its package version 0.0.0 is a placeholder)",
+    "declare the platform version with --marketplace-platform-version <semver>; a release build carries its own version, stamped from the repository root's package.json",
   region: "pass --region, or give the company a residency profile that names its primary region",
   planTier:
-    "the plan tier is known only for a company whose module-billing subscription is trialing (--module-billing); a paid user band does not say which plan tier was bought",
+    "the plan tier comes from the company's module-billing subscription (--module-billing): trial while trialing, else the tier the module catalog grants its ERP Core band; a company with no ERP Core line, or whose subscription is paused, cancelled, unpaid or incomplete, has none",
   compliancePacks:
     "the company's served manifest could not be read; once it can, its meta.compliancePacks decides",
   isDedicatedTenant:
@@ -163,25 +188,46 @@ async function compliancePacksFor(
 }
 
 async function planTierFor(sources: MarketplaceTenantFactSources, tenantId: string): Promise<PlanTier | null> {
-  if (sources.entitlement === null) return null;
+  const source = sources.entitlement;
+  if (source === null) return null;
   try {
-    const entitlement = await sources.entitlement(tenantId);
-    return entitlement === null ? null : ENTITLEMENT_STATUS_PLAN_TIER[entitlement.status];
+    const entitlement = await source.resolve(tenantId);
+    if (entitlement === null) return null;
+    const from = ENTITLEMENT_STATUS_PLAN_TIER_SOURCE[entitlement.status];
+    if (from === null) return null;
+    if (from === "trial") return "trial";
+    // The first ERP Core line, as the AI allowance reads it (`aiBillingTerms`): one subscription
+    // carries one ERP Core line, and a second spelling of "which line" would be two answers.
+    const core = (entitlement.lines ?? []).find((l) => l.kind === "module" && l.module === "erp_core");
+    return core === undefined || core.band === null ? null : source.planTierForBand(core.band);
   } catch {
     return null;
   }
 }
 
+/**
+ * Whether the company is the only one on a deployment, from the operator's declaration checked against
+ * the tenants it holds. Shared with the dedicated-tenancy revisit (ADR-0601), so an install and the
+ * revisit of it cannot read the fact two ways.
+ */
+export function dedicatedTenantFact(
+  tenancy: MarketplaceTenancy | null,
+  liveTenantIds: readonly string[],
+  tenantId: string,
+): boolean | null {
+  if (tenancy === null) return null;
+  if (tenancy === "shared") return false;
+  const self = tenantId.toLowerCase();
+  return liveTenantIds.every((id) => id.toLowerCase() === self);
+}
+
 async function dedicatedFor(sources: MarketplaceTenantFactSources, tenantId: string): Promise<boolean | null> {
-  if (sources.tenancy === null) return null;
-  if (sources.tenancy === "shared") return false;
+  if (sources.tenancy !== "dedicated") return dedicatedTenantFact(sources.tenancy, [], tenantId);
   // A dedicated declaration is a claim the deployment can partly check: another live tenant on it
   // proves the claim false, so the measurement wins. No other tenant does not prove it true — only the
   // operator knows the deployment will stay single-company — which is why the declaration is needed.
   try {
-    const self = tenantId.toLowerCase();
-    const others = (await sources.liveTenantIds()).filter((id) => id.toLowerCase() !== self);
-    return others.length === 0;
+    return dedicatedTenantFact(sources.tenancy, await sources.liveTenantIds(), tenantId);
   } catch {
     return null;
   }
@@ -189,7 +235,10 @@ async function dedicatedFor(sources: MarketplaceTenantFactSources, tenantId: str
 
 /** The summary the boot line is built from: the declarations, not any one company's answers. */
 export interface MarketplaceTenantFactSummary {
-  readonly platformVersion: string | null;
+  /** The version stamped into this build (ADR-0601). */
+  readonly buildVersion: string | null;
+  /** `--marketplace-platform-version`, which overrides the build's version when given. */
+  readonly platformVersionOverride: string | null;
   readonly deploymentRegion: Region | null;
   readonly residencyConfigured: boolean;
   readonly moduleBilling: boolean;
@@ -202,9 +251,18 @@ type FactStanding = { readonly fact: TenantFact; readonly known: "yes" | "per_co
 export function marketplaceFactStandings(summary: MarketplaceTenantFactSummary): readonly FactStanding[] {
   const standing: Record<TenantFact, FactStanding> = {
     platformVersion:
-      summary.platformVersion !== null
-        ? { fact: "platformVersion", known: "yes", detail: summary.platformVersion }
-        : { fact: "platformVersion", known: "no", detail: "no --marketplace-platform-version" },
+      summary.platformVersionOverride !== null
+        ? {
+            fact: "platformVersion",
+            known: "yes",
+            detail:
+              summary.buildVersion !== null && summary.buildVersion !== summary.platformVersionOverride
+                ? `${summary.platformVersionOverride} from --marketplace-platform-version, overriding this build's ${summary.buildVersion}`
+                : `${summary.platformVersionOverride} from --marketplace-platform-version`,
+          }
+        : summary.buildVersion !== null
+          ? { fact: "platformVersion", known: "yes", detail: `${summary.buildVersion}, this build's version` }
+          : { fact: "platformVersion", known: "no", detail: "no --marketplace-platform-version and no build version" },
     region: summary.residencyConfigured
       ? {
           fact: "region",
@@ -215,7 +273,11 @@ export function marketplaceFactStandings(summary: MarketplaceTenantFactSummary):
         ? { fact: "region", known: "yes", detail: summary.deploymentRegion }
         : { fact: "region", known: "no", detail: "no --region and no residency profiles" },
     planTier: summary.moduleBilling
-      ? { fact: "planTier", known: "per_company", detail: "trial for a trialing subscription, otherwise unknown" }
+      ? {
+          fact: "planTier",
+          known: "per_company",
+          detail: "trial while trialing, else the tier the module catalog grants the company's ERP Core band",
+        }
       : { fact: "planTier", known: "no", detail: "no --module-billing" },
     compliancePacks: {
       fact: "compliancePacks",

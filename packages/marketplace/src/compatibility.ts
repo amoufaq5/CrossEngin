@@ -15,12 +15,26 @@ export const PLAN_TIERS = [
 export type PlanTier = (typeof PLAN_TIERS)[number];
 export const PlanTierSchema = z.enum(PLAN_TIERS);
 
+/**
+ * The compliance regimes a pack may require. A requirement is satisfied by the installing company's
+ * served manifest **declaring** the regime in `meta.compliancePacks` (ADR-0593, ADR-0601): a
+ * declaration is what the deployment states about the company, and nothing applies a compliance
+ * pack's contributions in the serving path, so it is not evidence that the regime's controls are
+ * installed. The last five are the regimes the shipped industry packs declare (retail `pci`, grocery
+ * `haccp`, construction `osha`, education `ferpa`, government `nist-800-53`), spelled in this
+ * vocabulary's snake case; a manifest's own spelling is translated by the deployment.
+ */
 export const COMPLIANCE_PACKS = [
   "hipaa",
   "gdpr",
   "uae_moh",
   "soc2",
   "iso_27001",
+  "pci",
+  "haccp",
+  "osha",
+  "ferpa",
+  "nist_800_53",
 ] as const;
 export type CompliancePackId = (typeof COMPLIANCE_PACKS)[number];
 

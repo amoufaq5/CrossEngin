@@ -50,6 +50,8 @@ const PRODUCER_DESCRIPTION: Readonly<Record<DispatchProducer, string>> = {
   scheduled_job_notice:
     "a job that raises a notice (a pharmacovigilance deadline, a batch-balance drift, an activity due), mounted by --workflow-workers",
   scheduled_report: "a scheduled saved report's result or refusal, mounted by --report-schedules (ADR-0582)",
+  marketplace_tenancy_revisit:
+    "an installed pack the deployment's tenancy no longer admits, mounted by --pack-catalog when a catalogued pack requires a dedicated tenant (ADR-0601)",
 };
 
 /** The channels a notice is copied to, rather than originally written on (ADR-0568). */

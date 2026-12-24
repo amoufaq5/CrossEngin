@@ -5,7 +5,9 @@ import {
   ACCEPTED_MODULE_CATALOG_DOCUMENT,
   ANNUAL_PRICE_MONTHS,
   BILLING_INTERVALS,
+  DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND,
   INDUSTRY_PACK_ITEM_METADATA_KEY,
+  MARKETPLACE_PAID_PLAN_TIERS,
   ModuleCatalog,
   SubscriptionLineSchema,
   USER_BAND_IDS,
@@ -272,5 +274,51 @@ describe("the catalog's coupons", () => {
         .coupons[1],
     ).toMatchObject({ durationInMonths: 3, metadata: {} });
     expect(() => buildModuleCatalog(withCoupons([{ id: "n", name: "x".repeat(41), percentOff: 10, duration: "once" }]))).toThrow();
+  });
+});
+
+describe("the marketplace plan tier an ERP Core band grants (ADR-0601)", () => {
+  it("is the product default, by band size, on the accepted catalog", () => {
+    expect(USER_BAND_IDS.map((b) => [b, ACCEPTED_MODULE_CATALOG.marketplacePlanTier(b)])).toEqual([
+      ["u10", "base"],
+      ["u25", "base"],
+      ["u50", "professional"],
+      ["u100", "professional"],
+      ["u200", "enterprise"],
+      ["quoted", "enterprise"],
+    ]);
+  });
+
+  it("never grants trial or non_profit from a band", () => {
+    for (const b of USER_BAND_IDS) {
+      expect(MARKETPLACE_PAID_PLAN_TIERS).toContain(DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND[b]);
+    }
+    expect([...MARKETPLACE_PAID_PLAN_TIERS]).toEqual(["base", "professional", "enterprise"]);
+  });
+
+  it("applies the default to a catalog document written before the field existed", () => {
+    const { marketplacePlanTierByErpCoreBand: _dropped, ...older } = ACCEPTED_MODULE_CATALOG_DOCUMENT;
+    void _dropped;
+    expect(buildModuleCatalog(older).marketplacePlanTier("u50")).toBe("professional");
+  });
+
+  it("reads a catalog's own mapping", () => {
+    const doc = {
+      ...ACCEPTED_MODULE_CATALOG_DOCUMENT,
+      marketplacePlanTierByErpCoreBand: { ...DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND, u10: "enterprise" },
+    };
+    expect(buildModuleCatalog(doc).marketplacePlanTier("u10")).toBe("enterprise");
+  });
+
+  it("refuses a mapping that leaves a band out, or grants a tier a band cannot", () => {
+    const { u10: _u10, ...missing } = DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND;
+    void _u10;
+    expect(() => buildModuleCatalog({ ...ACCEPTED_MODULE_CATALOG_DOCUMENT, marketplacePlanTierByErpCoreBand: missing })).toThrow();
+    expect(() =>
+      buildModuleCatalog({
+        ...ACCEPTED_MODULE_CATALOG_DOCUMENT,
+        marketplacePlanTierByErpCoreBand: { ...DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND, u10: "non_profit" },
+      }),
+    ).toThrow();
   });
 });

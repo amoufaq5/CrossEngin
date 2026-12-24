@@ -1,18 +1,59 @@
 import { COMPLIANCE_PACKS, PLAN_TIERS, PackCompatibilitySchema, TENANT_FACTS, checkCompatibility } from "@crossengin/marketplace";
+import {
+  ACCEPTED_MODULE_CATALOG,
+  MARKETPLACE_PAID_PLAN_TIERS,
+  type EntitlementStatus,
+  type SubscriptionLine,
+  type UserBandId,
+} from "@crossengin/operate-runtime";
 import type { TenantResidencyDirectory } from "@crossengin/residency-runtime";
 import { describe, expect, it } from "vitest";
 
 import {
-  ENTITLEMENT_STATUS_PLAN_TIER,
+  ENTITLEMENT_STATUS_PLAN_TIER_SOURCE,
   MARKETPLACE_COMPLIANCE_MANIFEST_IDS,
   MARKETPLACE_FACT_REMEDIES,
   MARKETPLACE_LIVE_TENANT_STATUSES,
   buildMarketplaceTenantContext,
+  dedicatedTenantFact,
   formatMarketplaceTenantFacts,
   marketplaceCompliancePacksOf,
   marketplaceFactStandings,
+  type MarketplaceEntitlementSource,
   type MarketplaceTenantFactSources,
+  type MarketplaceTenantFactSummary,
 } from "./marketplace-tenant-context.js";
+
+function moduleLine(module: SubscriptionLine["module"], band: UserBandId): SubscriptionLine {
+  return {
+    itemId: `si_${module ?? "x"}`,
+    priceId: null,
+    lookupKey: null,
+    kind: "module",
+    module,
+    band,
+    interval: "month",
+    quantity: 1,
+    maxUsers: null,
+    currentPeriodEnd: null,
+  };
+}
+
+function entitlement(status: EntitlementStatus, lines?: readonly SubscriptionLine[]): MarketplaceEntitlementSource {
+  return {
+    resolve: async () => ({ status, ...(lines !== undefined ? { lines } : {}) }),
+    planTierForBand: (band) => ACCEPTED_MODULE_CATALOG.marketplacePlanTier(band),
+  };
+}
+
+const SUMMARY: MarketplaceTenantFactSummary = {
+  buildVersion: null,
+  platformVersionOverride: null,
+  deploymentRegion: null,
+  residencyConfigured: false,
+  moduleBilling: false,
+  tenancy: null,
+};
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const OTHER = "00000000-0000-4000-8000-000000000002";
@@ -95,12 +136,12 @@ describe("compliancePacks — the company's served manifest", () => {
       sources({
         servedManifest: async (id) => {
           asked.push(id);
-          return { meta: { compliancePacks: ["uae-moh", "pci", "hipaa"] } };
+          return { meta: { compliancePacks: ["uae-moh", "pci", "hipaa", "made-up"] } };
         },
       }),
     )(TENANT);
     expect(asked).toEqual([TENANT]);
-    expect(ctx.compliancePacks).toEqual(["hipaa", "uae_moh"]);
+    expect(ctx.compliancePacks).toEqual(["hipaa", "uae_moh", "pci"]);
   });
 
   it("a manifest declaring none is known and empty, not unknown", async () => {
@@ -123,6 +164,19 @@ describe("compliancePacks — the company's served manifest", () => {
       "iso_27001",
     ]);
   });
+
+  it("names every regime the shipped industry packs declare (ADR-0601)", () => {
+    // The packs' own spellings, as `DEFAULT_*_COMPLIANCE_PACKS` declare them.
+    const shipped = ["hipaa", "pci", "haccp", "osha", "ferpa", "nist-800-53"];
+    expect(marketplaceCompliancePacksOf({ meta: { compliancePacks: shipped } })).toEqual([
+      "hipaa",
+      "pci",
+      "haccp",
+      "osha",
+      "ferpa",
+      "nist_800_53",
+    ]);
+  });
 });
 
 describe("planTier — the module-billing subscription", () => {
@@ -130,8 +184,10 @@ describe("planTier — the module-billing subscription", () => {
     expect((await buildMarketplaceTenantContext(sources())(TENANT)).planTier).toBeNull();
   });
 
-  it("is trial for a trialing subscription, and decides any requirement above trial", async () => {
-    const ctx = await buildMarketplaceTenantContext(sources({ entitlement: async () => ({ status: "trialing" }) }))(TENANT);
+  it("is trial for a trialing subscription, whatever its band, and decides any requirement above trial", async () => {
+    const ctx = await buildMarketplaceTenantContext(
+      sources({ entitlement: entitlement("trialing", [moduleLine("erp_core", "u200")]) }),
+    )(TENANT);
     expect(ctx.planTier).toBe("trial");
     const r = checkCompatibility(
       PackCompatibilitySchema.parse({ minPlatformVersion: "0.0.0", requiredPlanTier: "base" }),
@@ -140,25 +196,73 @@ describe("planTier — the module-billing subscription", () => {
     expect(r.definite).toEqual(["plan tier 'trial' is below required 'base'"]);
   });
 
-  it("is unknown for a paid subscription, because no user band names a plan tier", async () => {
-    for (const status of ["active", "past_due", "paused", "canceled", "unpaid", "incomplete"] as const) {
-      const ctx = await buildMarketplaceTenantContext(sources({ entitlement: async () => ({ status }) }))(TENANT);
+  it("is the tier the module catalog grants the ERP Core band, for an active or past-due company (ADR-0601)", async () => {
+    for (const status of ["active", "past_due"] as const) {
+      for (const [band, tier] of [
+        ["u10", "base"],
+        ["u25", "base"],
+        ["u50", "professional"],
+        ["u100", "professional"],
+        ["u200", "enterprise"],
+        ["quoted", "enterprise"],
+      ] as const) {
+        const ctx = await buildMarketplaceTenantContext(
+          sources({ entitlement: entitlement(status, [moduleLine("crm_pharma", "u200"), moduleLine("erp_core", band)]) }),
+        )(TENANT);
+        expect(ctx.planTier).toBe(tier);
+      }
+    }
+  });
+
+  it("decides a requirement from a paid company's band, in both directions", async () => {
+    const compat = PackCompatibilitySchema.parse({ minPlatformVersion: "0.0.0", requiredPlanTier: "professional" });
+    const small = await buildMarketplaceTenantContext(
+      sources({ entitlement: entitlement("active", [moduleLine("erp_core", "u10")]) }),
+    )(TENANT);
+    expect(checkCompatibility(compat, small).definite).toEqual(["plan tier 'base' is below required 'professional'"]);
+    const large = await buildMarketplaceTenantContext(
+      sources({ entitlement: entitlement("active", [moduleLine("erp_core", "u100")]) }),
+    )(TENANT);
+    expect(checkCompatibility(compat, large).compatible).toBe(true);
+  });
+
+  it("is unknown for a paid company with no ERP Core line, or lines not recorded", async () => {
+    const crmOnly = await buildMarketplaceTenantContext(
+      sources({ entitlement: entitlement("active", [moduleLine("crm_pharma", "u50")]) }),
+    )(TENANT);
+    expect(crmOnly.planTier).toBeNull();
+    const noLines = await buildMarketplaceTenantContext(sources({ entitlement: entitlement("active") }))(TENANT);
+    expect(noLines.planTier).toBeNull();
+  });
+
+  it("is unknown for a subscription the company is not paying on, whatever its band", async () => {
+    for (const status of ["paused", "canceled", "unpaid", "incomplete"] as const) {
+      const ctx = await buildMarketplaceTenantContext(
+        sources({ entitlement: entitlement(status, [moduleLine("erp_core", "u200")]) }),
+      )(TENANT);
       expect(ctx.planTier).toBeNull();
     }
   });
 
   it("is unknown with no stored subscription or a failed read", async () => {
-    expect((await buildMarketplaceTenantContext(sources({ entitlement: async () => null }))(TENANT)).planTier).toBeNull();
-    const failed = await buildMarketplaceTenantContext(
-      sources({ entitlement: async () => Promise.reject(new Error("down")) }),
-    )(TENANT);
-    expect(failed.planTier).toBeNull();
+    const none: MarketplaceEntitlementSource = { resolve: async () => null, planTierForBand: () => "base" };
+    expect((await buildMarketplaceTenantContext(sources({ entitlement: none }))(TENANT)).planTier).toBeNull();
+    const down: MarketplaceEntitlementSource = {
+      resolve: async () => Promise.reject(new Error("down")),
+      planTierForBand: () => "base",
+    };
+    expect((await buildMarketplaceTenantContext(sources({ entitlement: down }))(TENANT)).planTier).toBeNull();
   });
 
-  it("maps only trialing, and only to the bottom tier", () => {
-    const mapped = Object.entries(ENTITLEMENT_STATUS_PLAN_TIER).filter(([, tier]) => tier !== null);
-    expect(mapped).toEqual([["trialing", "trial"]]);
-    expect(PLAN_TIERS).toContain("trial");
+  it("never answers non_profit, and every tier a band grants is a marketplace tier", () => {
+    expect(Object.entries(ENTITLEMENT_STATUS_PLAN_TIER_SOURCE).filter(([, s]) => s !== null)).toEqual([
+      ["trialing", "trial"],
+      ["active", "erp_core_band"],
+      ["past_due", "erp_core_band"],
+    ]);
+    for (const tier of MARKETPLACE_PAID_PLAN_TIERS) expect(PLAN_TIERS).toContain(tier);
+    expect(MARKETPLACE_PAID_PLAN_TIERS).not.toContain("non_profit");
+    expect(MARKETPLACE_PAID_PLAN_TIERS).not.toContain("trial");
   });
 });
 
@@ -192,6 +296,14 @@ describe("isDedicatedTenant — the operator's declaration, checked", () => {
     expect(ctx.isDedicatedTenant).toBeNull();
   });
 
+  it("is one rule for an install and for the revisit of it", () => {
+    expect(dedicatedTenantFact(null, [TENANT, OTHER], TENANT)).toBeNull();
+    expect(dedicatedTenantFact("shared", [TENANT], TENANT)).toBe(false);
+    expect(dedicatedTenantFact("dedicated", [TENANT], TENANT)).toBe(true);
+    expect(dedicatedTenantFact("dedicated", [], TENANT)).toBe(true);
+    expect(dedicatedTenantFact("dedicated", [TENANT, OTHER], TENANT)).toBe(false);
+  });
+
   it("counts every status but deleted as a company still on the deployment", () => {
     expect(MARKETPLACE_LIVE_TENANT_STATUSES).not.toContain("deleted");
     expect(MARKETPLACE_LIVE_TENANT_STATUSES).toEqual(
@@ -208,13 +320,10 @@ describe("remedies", () => {
 
 describe("formatMarketplaceTenantFacts", () => {
   it("says every fact is unknown on a deployment that declares nothing, and what refuses", () => {
-    const out = formatMarketplaceTenantFacts(
-      { platformVersion: null, deploymentRegion: null, residencyConfigured: false, moduleBilling: false, tenancy: null },
-      [],
-    );
+    const out = formatMarketplaceTenantFacts(SUMMARY, []);
     const facts = out.split("\n")[0] ?? "";
     expect(facts).toContain("known: none");
-    expect(facts).toContain("platformVersion (no --marketplace-platform-version)");
+    expect(facts).toContain("platformVersion (no --marketplace-platform-version and no build version)");
     expect(facts).toContain("planTier (no --module-billing)");
     expect(facts).toContain("isDedicatedTenant (no --marketplace-tenancy)");
     expect(facts).toContain("refused compatibility_fact_unknown");
@@ -223,7 +332,8 @@ describe("formatMarketplaceTenantFacts", () => {
 
   it("puts each fact in exactly one bucket", () => {
     const standings = marketplaceFactStandings({
-      platformVersion: "1.4.0",
+      ...SUMMARY,
+      buildVersion: "0.4.0",
       deploymentRegion: "us-east",
       residencyConfigured: false,
       moduleBilling: true,
@@ -241,11 +351,20 @@ describe("formatMarketplaceTenantFacts", () => {
 
   it("omits the refusal clause when nothing is unknown", () => {
     const out = formatMarketplaceTenantFacts(
-      { platformVersion: "1.4.0", deploymentRegion: "us-east", residencyConfigured: true, moduleBilling: true, tenancy: "dedicated" },
-      ["hipaa", "pci", "uae-moh"],
+      { ...SUMMARY, buildVersion: "0.4.0", deploymentRegion: "us-east", residencyConfigured: true, moduleBilling: true, tenancy: "dedicated" },
+      ["hipaa", "pci", "uae-moh", "made-up"],
     );
     expect(out).toContain("unknown: none");
     expect(out).not.toContain("refused compatibility_fact_unknown");
-    expect(out).toContain("1 the marketplace vocabulary cannot name, so they satisfy no requirement: pci");
+    expect(out).toContain("1 the marketplace vocabulary cannot name, so they satisfy no requirement: made-up");
+  });
+
+  it("names the build's version as the platform version, and says when the flag overrides it (ADR-0601)", () => {
+    const built = formatMarketplaceTenantFacts({ ...SUMMARY, buildVersion: "0.4.0" }, []);
+    expect(built).toContain("platformVersion (0.4.0, this build's version)");
+    const overridden = formatMarketplaceTenantFacts({ ...SUMMARY, buildVersion: "0.4.0", platformVersionOverride: "1.4.0" }, []);
+    expect(overridden).toContain("platformVersion (1.4.0 from --marketplace-platform-version, overriding this build's 0.4.0)");
+    const same = formatMarketplaceTenantFacts({ ...SUMMARY, buildVersion: "0.4.0", platformVersionOverride: "0.4.0" }, []);
+    expect(same).toContain("platformVersion (0.4.0 from --marketplace-platform-version)");
   });
 });

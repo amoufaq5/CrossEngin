@@ -109,6 +109,7 @@ describe("the push copy policy", () => {
         "automation.einvoice_rejected",
         "automation.job_failed",
         "automation.lot_balance_drift",
+        "automation.pack_tenancy_lapsed",
         "automation.pv_deadline",
         "automation.report_run_refused",
         "chat.mention",

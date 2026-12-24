@@ -7,6 +7,10 @@ name: crossengin
 x-app-build: &app-build
   context: ..
   dockerfile: deploy/Dockerfile
+  # Labels the image with its release (ADR-0601). The binary carries its version either way; set
+  # CROSSENGIN_VERSION to the root package.json version to label it, and the build refuses another.
+  args:
+    CROSSENGIN_VERSION: ${CROSSENGIN_VERSION:-}
 
 # Memory: every long-running service carries a `mem_limit`, overridable from .env (DB_, API_, WEB_,
 # BACKUP_, CADDY_MEMORY_LIMIT), so one runaway process is killed and restarted rather than taking the
