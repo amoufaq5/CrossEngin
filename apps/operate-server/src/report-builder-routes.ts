@@ -7,7 +7,14 @@ import {
   type RedactionRegistry,
 } from "@crossengin/api-gateway-runtime";
 import { fieldLabelKeys, manifestLabel, pickManifestLocale, titleCaseIdentifier, type Manifest } from "@crossengin/kernel/manifest";
-import { operationId, type ExtraGatewayRoute, type OpenApiRouteRefusal, type RecordQuerySurface } from "@crossengin/operate-runtime";
+import {
+  AggregateDeclined,
+  operationId,
+  type EntityAggregator,
+  type ExtraGatewayRoute,
+  type OpenApiRouteRefusal,
+  type RecordQuerySurface,
+} from "@crossengin/operate-runtime";
 import { z } from "zod";
 
 import type { OperationDispatcher } from "./operation-dispatch.js";
@@ -20,6 +27,7 @@ import {
   computeReport,
   planReport,
   reportCsv,
+  type ComputedReport,
   type CsvHeadings,
   type HopAnswer,
   type ReportDefinition,
@@ -27,6 +35,13 @@ import {
   type ReportWithheld,
 } from "./report-builder-model.js";
 import { SAVED_REPORT_CATALOG_LIMIT, type SavedReport, type SavedReportStorePort } from "./report-builder-store.js";
+import {
+  memoryReasonForDecline,
+  pushdownFor,
+  reportFromAggregate,
+  type ReportAggregation,
+  type ReportMemoryReason,
+} from "./report-pushdown.js";
 
 /**
  * The report builder's routes (ADR-0578): preview a definition, keep it as a saved report, share it,
@@ -39,10 +54,13 @@ import { SAVED_REPORT_CATALOG_LIMIT, type SavedReport, type SavedReportStorePort
  * the routes ask the gateway's own redaction registry which fields the viewer is not shown — the same
  * spec `GET /v1/<entity>` redacts with — and the model withholds or refuses by that set.
  *
- * Aggregation is not pushed into SQL. It runs here over the records the viewer's list read returned,
- * drained to a declared ceiling, which is what makes the answer identical on `--store pg` and
- * `--store pg-columns` by construction and what keeps row filtering and redaction in force; the cost
- * is that a report reads every record it totals, and the answer says when the ceiling stopped it.
+ * A grouped report and a report of totals are computed by the database where that is certain to be
+ * the same answer (ADR-0591, `report-pushdown.ts`): the entity's list handler is first run as the
+ * viewer for one row, so their grant and every gate on the list answer as before, and the store then
+ * groups and totals in one statement under the viewer's tenant. Everything else — a detail report, an
+ * entity whose list a record policy filters, a ciphertext column, a store that does not aggregate —
+ * is computed here over the records the viewer's list read returned, drained to a declared ceiling,
+ * and the answer says which path it took and why.
  */
 
 export const REPORT_BUILDER_OPERATIONS = {
@@ -104,6 +122,8 @@ export interface ReportBuilderGatewayFacts {
   readonly dispatcher: OperationDispatcher;
   readonly redaction: RedactionRegistry;
   readonly recordQuery: RecordQuerySurface;
+  /** The gateway store's aggregate (ADR-0591), or null when it offers none. */
+  readonly aggregator: EntityAggregator | null;
 }
 
 export interface ReportBuilderWiring {
@@ -111,6 +131,11 @@ export interface ReportBuilderWiring {
   readonly manifest: Manifest;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
   readonly now?: () => Date;
+  /**
+   * `false` computes every report record by record, never in the database (`--report-builder-in-memory`,
+   * ADR-0591): the operator's way to take the database path out without a rollback.
+   */
+  readonly pushdown?: boolean;
 }
 
 const PLAN_REFUSAL_DECLARATIONS: readonly OpenApiRouteRefusal[] = [
@@ -351,8 +376,8 @@ export function buildReportBuilder(
     return planned;
   };
 
-  /** Runs a plan as the viewer: the list read, the arithmetic, then the labels read through a hop. */
-  const run = async (c: Caller, p: ReportPlan) => {
+  /** The records the viewer's list returns, drained to the read ceiling, and whether it reached the end. */
+  const drain = async (c: Caller, p: ReportPlan): Promise<{ readonly records: Rec[]; readonly complete: boolean }> => {
     const entry = c.facts.recordQuery.catalog.get(p.entity);
     const pageSize = Math.max(1, Math.min(500, entry?.listConfig.maxLimit ?? 100));
     const records: Rec[] = [];
@@ -378,7 +403,60 @@ export function buildReportBuilder(
       cursor = page.page?.nextCursor ?? null;
       if (cursor === null || records.length >= REPORT_READ_CEILING) break;
     }
-    const computed = computeReport(p, records);
+    return { records, complete: cursor === null && !cutInsidePage };
+  };
+
+  /**
+   * The groups and totals the database computed (ADR-0591), or why this report is computed record by
+   * record. The list handler is run as the viewer for one row first, so a refusal it answers — the
+   * entity grant, a gate on the list route, a filter the store cannot express — is this report's
+   * answer exactly as it would be on the record path's first page.
+   */
+  const pushedDown = async (
+    c: Caller,
+    p: ReportPlan,
+  ): Promise<{ readonly computed: ComputedReport; readonly recordsRead: number; readonly aggregation: ReportAggregation } | { readonly memory: ReportMemoryReason; readonly field: string | null }> => {
+    if (wiring.pushdown === false) return { memory: p.mode === "detail" ? "detail_report" : "pushdown_disabled", field: null };
+    const entry = c.facts.recordQuery.catalog.get(p.entity);
+    const decision = entry === undefined ? null : pushdownFor(p, manifest, entry.listConfig);
+    if (decision === null || decision.kind === "memory") {
+      return { memory: decision?.reason ?? "store_does_not_aggregate", field: decision?.field ?? null };
+    }
+    const aggregator = c.facts.aggregator;
+    if (aggregator === null) return { memory: "store_does_not_aggregate", field: null };
+    const probe = await dispatch(c, operationId(p.entity, "list"), {}, { ...p.listQuery, limit: "1" });
+    if (probe.kind !== "json" || probe.status >= 400) throw new Answered(probe);
+    try {
+      const result = await aggregator.aggregateRecords(c.tenantId, p.entity, decision.query);
+      const totals =
+        result.groupCount > result.groups.length && decision.query.groups.length > 0
+          ? await aggregator.aggregateRecords(c.tenantId, p.entity, { ...decision.query, groups: [] })
+          : null;
+      return reportFromAggregate(p, decision, result, totals);
+    } catch (err) {
+      if (err instanceof AggregateDeclined) return { memory: memoryReasonForDecline(err.reason), field: err.field };
+      throw err;
+    }
+  };
+
+  /** Runs a plan as the viewer: the groups and totals, then the labels read through a hop. */
+  const run = async (c: Caller, p: ReportPlan) => {
+    const pushed = await pushedDown(c, p);
+    let computed: ComputedReport;
+    let recordsRead: number;
+    let complete: boolean;
+    let aggregation: ReportAggregation;
+    if ("memory" in pushed) {
+      const drained = await drain(c, p);
+      computed = computeReport(p, drained.records);
+      recordsRead = drained.records.length;
+      complete = drained.complete;
+      aggregation = { path: "memory", reason: pushed.memory, field: pushed.field };
+    } else {
+      ({ computed, recordsRead, aggregation } = pushed);
+      // Every matching record was totalled; a cut in the groups is said by `aggregation` and `truncated`.
+      complete = true;
+    }
     const answers = new Map<string, Map<string, HopAnswer>>();
     let budget = REPORT_HOP_READ_CEILING;
     for (const [target, ids] of computed.hopIds) {
@@ -427,7 +505,8 @@ export function buildReportBuilder(
         rowsShown: p.mode === "detail" ? finished.detailRows.length : p.mode === "grouped" ? finished.groupedRows.length : computed.rowsTotal,
         rowsTotal: computed.rowsTotal,
         truncated: computed.truncated,
-        scan: { recordsRead: records.length, complete: cursor === null && !cutInsidePage, ceiling: REPORT_READ_CEILING },
+        scan: { recordsRead, complete, ceiling: REPORT_READ_CEILING },
+        aggregation,
         hops: { unread: finished.hopsUnread, ceiling: REPORT_HOP_READ_CEILING },
         withheld,
         unreadableValues: computed.unreadableValues,

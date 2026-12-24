@@ -8,6 +8,7 @@ export * from "./money.js";
 export * from "./currency-minor-units.js";
 export * from "./money-fields.js";
 export * from "./list-value-types.js";
+export * from "./entity-aggregate.js";
 export * from "./list-query.js";
 export * from "./openapi-schema.js";
 export * from "./openapi-list-params.js";

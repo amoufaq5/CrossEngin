@@ -6,6 +6,9 @@ import {
   type AssociationWriter,
   type ConditionalRemove,
   type ConditionalUpdate,
+  type EntityAggregateQuery,
+  type EntityAggregateResult,
+  type EntityAggregator,
   type EntityRecord,
   type EntityStore,
   type ListPage,
@@ -16,6 +19,7 @@ import {
 } from "@crossengin/operate-runtime";
 
 import {
+  aggregateOp,
   createOp,
   getLockedOp,
   getOp,
@@ -164,7 +168,7 @@ class TxEntityStore implements EntityStore {
  * + its guards + its effects (e.g. an auto-reversal) atomically.
  */
 export class PostgresEntityStore
-  implements TransactionalEntityStore, AssociationReader, AssociationWriter, AssociationCounter
+  implements TransactionalEntityStore, AssociationReader, AssociationWriter, AssociationCounter, EntityAggregator
 {
   private readonly conn: PgConnection;
   private readonly table: string;
@@ -233,6 +237,14 @@ export class PostgresEntityStore
 
   listPage(tenantId: string, entity: string, query: ListQuery): Promise<ListPage> {
     return withTenantContext(this.conn, tenantId, (tx) => listPageOp(tx, this.table, tenantId, entity, query));
+  }
+
+  /**
+   * Groups and totals one entity's documents in one statement (ADR-0591), under the tenant's context
+   * and an explicit `tenant_id` predicate, exactly as a list page is read.
+   */
+  aggregateRecords(tenantId: string, entity: string, query: EntityAggregateQuery): Promise<EntityAggregateResult> {
+    return withTenantContext(this.conn, tenantId, (tx) => aggregateOp(tx, this.table, tenantId, entity, query));
   }
 
   get(tenantId: string, entity: string, id: string): Promise<EntityRecord | null> {

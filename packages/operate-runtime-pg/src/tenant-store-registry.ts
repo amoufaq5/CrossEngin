@@ -1,12 +1,17 @@
 import { manifestHash, type Manifest } from "@crossengin/kernel/manifest";
 import type { PgConnection } from "@crossengin/kernel-pg";
 import {
+  AggregateDeclined,
   isAssociationCounter,
   isAssociationReader,
   isAssociationWriter,
+  isEntityAggregator,
   isTransactional,
   type ConditionalRemove,
   type ConditionalUpdate,
+  type EntityAggregateQuery,
+  type EntityAggregateResult,
+  type EntityAggregator,
   type EntityRecord,
   type EntityStore,
   type ListPage,
@@ -519,7 +524,7 @@ export interface TenantColumnStoreRouterOptions {
   readonly encryptedEntities?: ReadonlySet<string>;
 }
 
-export class TenantColumnStoreRouter implements TransactionalEntityStore {
+export class TenantColumnStoreRouter implements TransactionalEntityStore, EntityAggregator {
   private readonly registry: TenantColumnStoreRegistry;
   private readonly fallback: EntityStore | null;
   private readonly encryptedEntities: ReadonlySet<string>;
@@ -566,6 +571,17 @@ export class TenantColumnStoreRouter implements TransactionalEntityStore {
 
   async listPage(tenantId: string, entity: string, query: ListQuery): Promise<ListPage> {
     return this.storeForEntity(tenantId, entity).listPage(tenantId, entity, query);
+  }
+
+  /**
+   * The aggregate of the store this tenant is routed to (ADR-0591), through `storeForEntity` like
+   * every other entity-bearing op, so an encrypted entity on the plaintext fallback is refused here
+   * as it is everywhere. A routed store that does not aggregate declines, and the caller reads records.
+   */
+  async aggregateRecords(tenantId: string, entity: string, query: EntityAggregateQuery): Promise<EntityAggregateResult> {
+    const store = this.storeForEntity(tenantId, entity);
+    if (!isEntityAggregator(store)) throw new AggregateDeclined("store_does_not_aggregate", null);
+    return store.aggregateRecords(tenantId, entity, query);
   }
 
   async get(tenantId: string, entity: string, id: string): Promise<EntityRecord | null> {

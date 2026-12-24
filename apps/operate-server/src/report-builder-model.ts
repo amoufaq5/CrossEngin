@@ -542,20 +542,55 @@ export type AggregateValue =
   | { readonly value: string | null }
   | { readonly byCurrency: readonly { readonly currency: string | null; readonly value: string }[] };
 
-/** An accumulator for one aggregate over one group. */
-interface Acc {
+/**
+ * An accumulator for one aggregate over one group. Exported so the database path (ADR-0591) fills the
+ * same structure from the figures Postgres returned and is finished by the same code as the
+ * record-by-record path — one rendering, one sort, one cut, so the two cannot differ past the sums.
+ */
+export interface ReportAcc {
   count: number;
   /** Per currency key (`""` for one bucket): running sum, min, max and contributing count. */
-  readonly buckets: Map<string, { sum: bigint; min: bigint | null; max: bigint | null; n: number }>;
+  readonly buckets: Map<string, ReportAccBucket>;
   minText: string | null;
   maxText: string | null;
 }
 
-function newAcc(): Acc {
+export interface ReportAccBucket {
+  sum: bigint;
+  min: bigint | null;
+  max: bigint | null;
+  n: number;
+}
+
+type Acc = ReportAcc;
+
+export function newAcc(): ReportAcc {
   return { count: 0, buckets: new Map(), minText: null, maxText: null };
 }
 
-const FUNCTIONAL_BUCKET = "\u0000functional";
+/** Folds one bucket's figures into an accumulator's bucket of the same key. */
+export function mergeAccBucket(acc: ReportAcc, key: string, from: ReportAccBucket): void {
+  const b = acc.buckets.get(key);
+  if (b === undefined) {
+    acc.buckets.set(key, { ...from });
+    return;
+  }
+  b.sum += from.sum;
+  b.n += from.n;
+  if (from.min !== null && (b.min === null || from.min < b.min)) b.min = from.min;
+  if (from.max !== null && (b.max === null || from.max > b.max)) b.max = from.max;
+}
+
+/** `from` folded into `into`: what feeding `into` every record `from` was fed would have left. */
+export function mergeAcc(into: ReportAcc, from: ReportAcc): void {
+  into.count += from.count;
+  for (const [key, b] of from.buckets) mergeAccBucket(into, key, b);
+  if (from.minText !== null && (into.minText === null || from.minText < into.minText)) into.minText = from.minText;
+  if (from.maxText !== null && (into.maxText === null || from.maxText > into.maxText)) into.maxText = from.maxText;
+}
+
+/** The bucket a functional-currency money total is kept in; it carries no currency code. */
+export const FUNCTIONAL_BUCKET = "\u0000functional";
 
 function feed(acc: Acc, a: PlannedAggregate, record: Rec, currencyField: string | null): boolean {
   acc.count += 1;
@@ -616,7 +651,7 @@ export function bucketValue(raw: unknown, bucket: ReportDateBucket): string | nu
   return bucket === "day" ? raw.slice(0, 10) : bucket === "month" ? raw.slice(0, 7) : raw.slice(0, 4);
 }
 
-type Scalar = string | number | boolean | null;
+export type Scalar = string | number | boolean | null;
 
 function scalar(v: unknown): Scalar {
   return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? v : null;
@@ -684,19 +719,39 @@ function compareAggregate(a: AggregateValue | undefined, b: AggregateValue | und
   return 0;
 }
 
+/** One group as either path builds it: its keys and an accumulator per aggregate. */
+export interface ReportGroup {
+  readonly keys: Readonly<Record<string, Scalar>>;
+  readonly accs: Map<string, ReportAcc>;
+}
+
+export interface GroupedFinish {
+  /**
+   * Accumulators over every record, when the groups handed in are not all of them (the database
+   * path's group ceiling). Absent, the totals are the groups folded together, which is exactly what
+   * feeding every record a second time would have left.
+   */
+  readonly totals?: Map<string, ReportAcc>;
+  /** How many groups there were in all, when more than were handed in. */
+  readonly groupCount?: number;
+}
+
 /**
- * The report over the records the viewer's own list read returned. Every record counts toward the
- * totals; only the first `limit` rows after sorting are shown, and the result says how many there
- * were.
+ * A grouped report from its groups: finished, sorted, cut at the limit. Shared by both paths
+ * (ADR-0591), so the sort, the cut and the references a shown row needs read cannot differ.
  */
-export function computeReport(plan: ReportPlan, records: readonly Rec[]): ComputedReport {
-  let unreadable = 0;
-  const totals = new Map<string, Acc>(plan.aggregates.map((a) => [a.key, newAcc()]));
-  const feedAll = (accs: Map<string, Acc>, r: Rec): void => {
-    for (const a of plan.aggregates) {
-      if (!feed(accs.get(a.key)!, a, r, plan.currencyField)) unreadable += 1;
-    }
-  };
+export function finishGroupedReport(
+  plan: ReportPlan,
+  groups: Iterable<ReportGroup>,
+  unreadable: number,
+  extra: GroupedFinish = {},
+): ComputedReport {
+  const all = [...groups];
+  let totals = extra.totals;
+  if (totals === undefined) {
+    totals = new Map(plan.aggregates.map((a) => [a.key, newAcc()]));
+    for (const g of all) for (const a of plan.aggregates) mergeAcc(totals.get(a.key)!, g.accs.get(a.key)!);
+  }
   const hopIds = new Map<string, Set<string>>();
   const wantHop = (target: string | null, id: Scalar): void => {
     if (target === null || typeof id !== "string" || id.length === 0) return;
@@ -704,9 +759,69 @@ export function computeReport(plan: ReportPlan, records: readonly Rec[]): Comput
     set.add(id);
     hopIds.set(target, set);
   };
+  const rows = all.map((g) => ({
+    keys: g.keys,
+    values: Object.fromEntries(plan.aggregates.map((a) => [a.key, finish(g.accs.get(a.key)!, a)])),
+  }));
+  const order = plan.sort.length > 0 ? plan.sort : plan.groups.map((g) => ({ key: g.key, direction: "asc" as const }));
+  rows.sort((x, y) => {
+    for (const s of order) {
+      const isGroup = plan.groups.some((g) => g.key === s.key);
+      const c = isGroup ? compareScalar(x.keys[s.key] ?? null, y.keys[s.key] ?? null) : compareAggregate(x.values[s.key], y.values[s.key]);
+      if (c !== 0) return s.direction === "asc" ? c : -c;
+    }
+    return compareScalar(JSON.stringify(plan.groups.map((g) => x.keys[g.key])), JSON.stringify(plan.groups.map((g) => y.keys[g.key])));
+  });
+  const shown = rows.slice(0, plan.limit);
+  for (const row of shown) {
+    for (const g of plan.groups) if (g.via !== null && g.labelWithheld === null) wantHop(g.target, row.keys[g.key] ?? null);
+  }
+  const rowsTotal = Math.max(extra.groupCount ?? rows.length, rows.length);
+  return {
+    mode: plan.mode,
+    detailRows: [],
+    groupedRows: shown.map((r) => ({ keys: r.keys, labels: {}, values: r.values })),
+    totals: Object.fromEntries(plan.aggregates.map((a) => [a.key, finish(totals.get(a.key)!, a)])),
+    rowsTotal,
+    truncated: rowsTotal > shown.length,
+    unreadableValues: unreadable,
+    hopIds,
+  };
+}
+
+/** A report of totals alone, from accumulators over every record. */
+export function finishTotalsReport(plan: ReportPlan, totals: Map<string, ReportAcc>, unreadable: number, recordCount: number): ComputedReport {
+  return {
+    mode: plan.mode,
+    detailRows: [],
+    groupedRows: [],
+    totals: Object.fromEntries(plan.aggregates.map((a) => [a.key, finish(totals.get(a.key)!, a)])),
+    rowsTotal: recordCount === 0 ? 0 : 1,
+    truncated: false,
+    unreadableValues: unreadable,
+    hopIds: new Map(),
+  };
+}
+
+/**
+ * The report over the records the viewer's own list read returned. Every record counts toward the
+ * totals; only the first `limit` rows after sorting are shown, and the result says how many there
+ * were.
+ *
+ * A value that cannot be read is counted once per record and total it was asked of. The totals of a
+ * grouped report are its groups folded together rather than a second feed of every record, which
+ * until ADR-0591 counted each unreadable value twice — once for its group and once for the totals.
+ */
+export function computeReport(plan: ReportPlan, records: readonly Rec[]): ComputedReport {
+  let unreadable = 0;
+  const feedAll = (accs: Map<string, Acc>, r: Rec): void => {
+    for (const a of plan.aggregates) {
+      if (!feed(accs.get(a.key)!, a, r, plan.currencyField)) unreadable += 1;
+    }
+  };
 
   if (plan.mode === "grouped") {
-    const groups = new Map<string, { keys: Record<string, Scalar>; accs: Map<string, Acc> }>();
+    const groups = new Map<string, ReportGroup>();
     for (const r of records) {
       const keys: Record<string, Scalar> = {};
       for (const g of plan.groups) {
@@ -726,51 +841,21 @@ export function computeReport(plan: ReportPlan, records: readonly Rec[]): Comput
         groups.set(id, entry);
       }
       feedAll(entry.accs, r);
-      feedAll(totals, r);
     }
-    const rows = [...groups.values()].map((g) => ({
-      keys: g.keys,
-      values: Object.fromEntries(plan.aggregates.map((a) => [a.key, finish(g.accs.get(a.key)!, a)])),
-    }));
-    const order = plan.sort.length > 0 ? plan.sort : plan.groups.map((g) => ({ key: g.key, direction: "asc" as const }));
-    rows.sort((x, y) => {
-      for (const s of order) {
-        const isGroup = plan.groups.some((g) => g.key === s.key);
-        const c = isGroup ? compareScalar(x.keys[s.key] ?? null, y.keys[s.key] ?? null) : compareAggregate(x.values[s.key], y.values[s.key]);
-        if (c !== 0) return s.direction === "asc" ? c : -c;
-      }
-      return compareScalar(JSON.stringify(plan.groups.map((g) => x.keys[g.key])), JSON.stringify(plan.groups.map((g) => y.keys[g.key])));
-    });
-    const shown = rows.slice(0, plan.limit);
-    for (const row of shown) {
-      for (const g of plan.groups) if (g.via !== null && g.labelWithheld === null) wantHop(g.target, row.keys[g.key] ?? null);
-    }
-    return {
-      mode: plan.mode,
-      detailRows: [],
-      groupedRows: shown.map((r) => ({ keys: r.keys, labels: {}, values: r.values })),
-      totals: Object.fromEntries(plan.aggregates.map((a) => [a.key, finish(totals.get(a.key)!, a)])),
-      rowsTotal: rows.length,
-      truncated: rows.length > plan.limit,
-      unreadableValues: unreadable,
-      hopIds,
-    };
+    return finishGroupedReport(plan, groups.values(), unreadable);
   }
 
+  const totals = new Map<string, Acc>(plan.aggregates.map((a) => [a.key, newAcc()]));
   for (const r of records) feedAll(totals, r);
+  if (plan.mode === "totals") return finishTotalsReport(plan, totals, unreadable, records.length);
   const finishedTotals = Object.fromEntries(plan.aggregates.map((a) => [a.key, finish(totals.get(a.key)!, a)]));
-  if (plan.mode === "totals") {
-    return {
-      mode: plan.mode,
-      detailRows: [],
-      groupedRows: [],
-      totals: finishedTotals,
-      rowsTotal: records.length === 0 ? 0 : 1,
-      truncated: false,
-      unreadableValues: unreadable,
-      hopIds,
-    };
-  }
+  const hopIds = new Map<string, Set<string>>();
+  const wantHop = (target: string | null, id: Scalar): void => {
+    if (target === null || typeof id !== "string" || id.length === 0) return;
+    const set = hopIds.get(target) ?? new Set<string>();
+    set.add(id);
+    hopIds.set(target, set);
+  };
 
   const sorted = [...records];
   sorted.sort((x, y) => {

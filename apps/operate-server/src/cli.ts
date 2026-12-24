@@ -615,6 +615,11 @@ export interface ServeOptions {
    */
   readonly reportBuilder: boolean;
   /**
+   * Computes every saved report record by record, never in the database (ADR-0591). Off by default:
+   * a grouped report or a report of totals is computed by the database where that is certain.
+   */
+  readonly reportBuilderInMemory: boolean;
+  /**
    * Runs saved reports on their schedules (ADR-0582): each due schedule runs as its owner and sends
    * each recipient a result computed under the recipient's own access. Needs --report-builder.
    */
@@ -1222,6 +1227,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let scim = false;
   const scimAdminRoles: string[] = [];
   let reportBuilder = false;
+  let reportBuilderInMemory = false;
   let reportSchedules = false;
   let reportRunRetentionDays: number | null = null;
   let reportScheduleTickMs: number | null = null;
@@ -1944,6 +1950,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--report-builder") {
       reportBuilder = true;
+    } else if (arg === "--report-builder-in-memory") {
+      reportBuilderInMemory = true;
     } else if (arg === "--report-schedules") {
       reportSchedules = true;
     } else if (arg === "--report-run-retention-days" || arg.startsWith("--report-run-retention-days=")) {
@@ -2826,6 +2834,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError(
       "--report-builder requires --store pg or pg-columns: saved reports are kept in meta.saved_reports",
     );
+  }
+  if (reportBuilderInMemory && !reportBuilder) {
+    throw new CliUsageError("--report-builder-in-memory does nothing without --report-builder");
   }
   if (reportSchedules && !reportBuilder) {
     throw new CliUsageError("--report-schedules does nothing without --report-builder: it runs saved reports");
@@ -3896,6 +3907,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     scim,
     scimAdminRoles,
     reportBuilder,
+    reportBuilderInMemory,
     reportSchedules,
     reportRunRetentionDays: reportRunRetentionDays ?? DEFAULT_REPORT_RUN_RETENTION_DAYS,
     reportScheduleTickMs,
@@ -4937,7 +4949,11 @@ Options:
                        per currency, never across currencies — and CSV export. Every run reads as its
                        viewer, through the viewer's own grants: a field they may not read is withheld
                        and named, and a report cannot filter, group or sort by it. Needs --store
-                       pg|pg-columns
+                       pg|pg-columns. A grouped report or a report of totals is computed by the
+                       database (ADR-0591), unless a record policy filters the entity's list, a field
+                       is ciphertext at rest or a group is a time of day; each answer says which
+  --report-builder-in-memory  Compute every saved report record by record, never in the database
+                       (at most 20,000 records each). Needs --report-builder
   --report-schedules   Run saved reports on their schedules (ADR-0582): daily, weekly or monthly at a
                        local time in a time zone. Each run is its owner's, with the owner's roles at the
                        moment it runs — an owner who lost access gets a refused run and a notice, and

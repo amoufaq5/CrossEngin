@@ -56,6 +56,8 @@ export const reportBuilder = {
   "reportBuilder.op.ne": "is not",
   "reportBuilder.preview": "Preview",
   "reportBuilder.readNote": "Read under your own permissions: {count} records.",
+  "reportBuilder.readInDatabase": "Totalled by the database under your own permissions: {count} records.",
+  "reportBuilder.groupsIncomplete": "This report has {count} groups and reads at most {ceiling}; the rows shown are the first {ceiling} in key order, and the totals cover every record.",
   "reportBuilder.recordType": "Records",
   "reportBuilder.remove": "Remove",
   "reportBuilder.rowLimit": "Most rows to show",

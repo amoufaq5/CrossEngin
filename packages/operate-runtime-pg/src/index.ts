@@ -1,6 +1,7 @@
 export * from "./records.js";
 export * from "./tenant-context.js";
 export * from "./list-sql.js";
+export * from "./aggregate-sql.js";
 export * from "./temporal-sql.js";
 export * from "./entity-store.js";
 export * from "./document-integrity.js";

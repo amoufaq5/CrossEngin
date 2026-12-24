@@ -55,6 +55,10 @@ export interface ReportResult {
   readonly rowsTotal: number;
   readonly truncated: boolean;
   readonly scan: { readonly recordsRead: number; readonly complete: boolean; readonly ceiling: number };
+  /** Where the groups and totals were computed (ADR-0591); absent from a server that predates it. */
+  readonly aggregation?:
+    | { readonly path: "database"; readonly groupsRead: number; readonly groupCount: number; readonly groupCeiling: number; readonly groupsComplete: boolean }
+    | { readonly path: "memory"; readonly reason: string; readonly field: string | null };
   readonly hops: { readonly unread: number; readonly ceiling: number };
   readonly withheld: readonly { readonly key: string; readonly entity: string; readonly field: string; readonly reason: WithheldReason }[];
   readonly unreadableValues: number;
