@@ -33,6 +33,11 @@ import {
  *    each recalculation against the company's served roles and the platform authorities, as the
  *    default role is (ADR-0575 item 5): if the company's manifest drops the role, the next
  *    recalculation removes it from everyone who held it through a group.
+ *  - **Groups inside groups (ADR-0592).** A group may be a member of another group. A person holds
+ *    the role of every group they are in directly and of every group those sit inside, at any depth;
+ *    taking a group out of another takes away what that link gave. A link that would put a group
+ *    inside itself is refused by name (`cycle`), and so is one past the depth or reach bounds in
+ *    `SCIM_GROUP_LIMITS` (`too_deep`, `too_wide`): the graph is never flattened or truncated.
  *
  * Nothing here reads a store or a clock: `applyGroupChange` runs against a `ScimGroupTx`, which the
  * Postgres store implements inside one locked transaction, and which a test implements in memory.
@@ -52,6 +57,18 @@ export const SCIM_GROUP_LIMITS = {
   /** Member ids one request may name, across all its operations. */
   membersPerRequest: 5000,
   patchOperations: 100,
+  /**
+   * The longest chain of groups inside groups, counted in links (ADR-0592): 8 links is 9 levels. A
+   * request that would make a longer chain is refused; nothing is ever flattened past the bound.
+   */
+  nestingDepth: 8,
+  /**
+   * The groups one new nesting brings into reach: the inner group with every group inside it, plus
+   * the outer group with every group it sits inside, counted together.
+   */
+  nestedGroupsReached: 500,
+  /** The people one request's new nestings move under an outer group's roles, all nestings together. */
+  nestedPeopleReached: 10000,
 } as const;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -163,33 +180,82 @@ function isError(v: unknown): v is ScimError {
   return isRecord(v) && "status" in v && "scimType" in v && "detail" in v;
 }
 
+/** What a member entry says it is: a person, a group, or nothing (resolved by id, ADR-0592). */
+export type ScimMemberType = "User" | "Group";
+
 /**
- * A members array, `[{"value":"<user id>"}]`, into ids. A member of `type: "Group"` is refused:
- * nested groups are not supported, and silently flattening one would grant its members a role
- * nobody mapped for them. A value that is not a uuid names nobody here and is refused.
+ * One member a request names. `type` is what the entry declared — by its `type` or by a `$ref`
+ * pointing at `/Users/` or `/Groups/` — and `null` when it declared neither, which is how Entra ID
+ * and Okta both send a member (`{"value":"<id>"}`). An undeclared member is resolved against the
+ * company's groups inside the change's transaction, by `applyGroupChange`.
  */
-export function readMemberIds(value: unknown): readonly string[] | ScimError {
+export interface ScimMemberRef {
+  readonly id: string;
+  readonly type: ScimMemberType | null;
+}
+
+function declaredType(entry: Record<string, unknown>): ScimMemberType | null | ScimError {
+  const t = entry["type"];
+  let byType: ScimMemberType | null = null;
+  if (t !== undefined && t !== null) {
+    if (typeof t !== "string") return scimError(400, "invalidValue", "a member's type must be a string");
+    const lower = t.trim().toLowerCase();
+    if (lower === "user") byType = "User";
+    else if (lower === "group") byType = "Group";
+    else return scimError(400, "invalidValue", `${JSON.stringify(t)} is not a member type; use User or Group`);
+  }
+  const ref = entry["$ref"];
+  let byRef: ScimMemberType | null = null;
+  if (typeof ref === "string") {
+    if (/\/Groups\/[^/]+\/?$/i.test(ref)) byRef = "Group";
+    else if (/\/Users\/[^/]+\/?$/i.test(ref)) byRef = "User";
+  }
+  if (byType !== null && byRef !== null && byType !== byRef) {
+    return scimError(400, "invalidValue", "a member's type and its $ref disagree");
+  }
+  return byType ?? byRef;
+}
+
+/**
+ * A members array, `[{"value":"<id>","type":"User"|"Group"}]`, into member references (ADR-0592).
+ * A value that is not a uuid names nobody here and is refused; an id named twice is kept once (with
+ * a declared type winning over none, and two different declared types refused).
+ */
+export function readMemberRefs(value: unknown): readonly ScimMemberRef[] | ScimError {
   if (value === undefined || value === null) return [];
   const list = Array.isArray(value) ? value : [value];
-  const out: string[] = [];
+  const out = new Map<string, ScimMemberType | null>();
   for (const entry of list) {
     const raw: unknown = isRecord(entry) ? entry["value"] : entry;
-    if (isRecord(entry) && typeof entry["type"] === "string" && entry["type"].toLowerCase() === "group") {
-      return scimError(400, "invalidValue", "a group cannot be a member of a group here: nested groups are not supported");
-    }
     if (typeof raw !== "string" || !UUID_RE.test(raw.trim())) {
-      return scimError(400, "invalidValue", `${JSON.stringify(raw)} is not a user id`);
+      return scimError(400, "invalidValue", `${JSON.stringify(raw)} is not a member id`);
     }
-    out.push(raw.trim().toLowerCase());
+    const id = raw.trim().toLowerCase();
+    const type = isRecord(entry) ? declaredType(entry) : null;
+    if (isError(type)) return type;
+    const prior = out.get(id);
+    if (prior !== undefined && prior !== null && type !== null && prior !== type) {
+      return scimError(400, "invalidValue", `${id} is named both as a User and as a Group`);
+    }
+    out.set(id, prior ?? type);
   }
-  return [...new Set(out)];
+  return [...out].map(([id, type]) => ({ id, type }));
+}
+
+/** Member ids only, for a removal: removing an id takes it out whichever kind of member it is. */
+export function readMemberIds(value: unknown): readonly string[] | ScimError {
+  const refs = readMemberRefs(value);
+  return isError(refs) ? refs : refs.map((r) => r.id);
 }
 
 export interface ScimGroupDesired {
   readonly displayName: string;
   readonly externalId: string | null;
-  /** The full member list a create or replace names (absent on the wire means none, RFC 7644 §3.5.1). */
-  readonly members: readonly string[];
+  /**
+   * The full member list a create or replace names, people and groups (absent on the wire means
+   * none, RFC 7644 §3.5.1).
+   */
+  readonly members: readonly ScimMemberRef[];
 }
 
 export function readGroupBody(body: unknown): ScimGroupDesired | ScimError {
@@ -198,7 +264,7 @@ export function readGroupBody(body: unknown): ScimGroupDesired | ScimError {
   if (isError(displayName)) return displayName;
   const externalId = text(body["externalId"], SCIM_GROUP_LIMITS.externalId, "externalId", false);
   if (isError(externalId)) return externalId;
-  const members = readMemberIds(body["members"]);
+  const members = readMemberRefs(body["members"]);
   if (isError(members)) return members;
   if (members.length > SCIM_GROUP_LIMITS.membersPerRequest) {
     return scimError(400, "invalidValue", `a request may name at most ${SCIM_GROUP_LIMITS.membersPerRequest.toString()} members`);
@@ -207,9 +273,9 @@ export function readGroupBody(body: unknown): ScimGroupDesired | ScimError {
 }
 
 export type GroupPatchOp =
-  | { readonly kind: "add_members"; readonly ids: readonly string[] }
+  | { readonly kind: "add_members"; readonly refs: readonly ScimMemberRef[] }
   | { readonly kind: "remove_members"; readonly ids: readonly string[] | null }
-  | { readonly kind: "replace_members"; readonly ids: readonly string[] }
+  | { readonly kind: "replace_members"; readonly refs: readonly ScimMemberRef[] }
   | { readonly kind: "set_display_name"; readonly value: string }
   | { readonly kind: "set_external_id"; readonly value: string | null };
 
@@ -230,9 +296,9 @@ function attributeOp(kind: "add" | "replace" | "remove", attr: string, value: un
         const ids = readMemberIds(value);
         return isError(ids) ? ids : { kind: "remove_members", ids };
       }
-      const ids = readMemberIds(value);
-      if (isError(ids)) return ids;
-      return kind === "add" ? { kind: "add_members", ids } : { kind: "replace_members", ids };
+      const refs = readMemberRefs(value);
+      if (isError(refs)) return refs;
+      return kind === "add" ? { kind: "add_members", refs } : { kind: "replace_members", refs };
     }
     case "displayname": {
       if (kind === "remove") return scimError(400, "mutability", "displayName cannot be removed");
@@ -299,7 +365,7 @@ export function readGroupPatch(body: unknown): readonly GroupPatchOp[] | ScimErr
         return scimError(400, "invalidPath", "a member filter path is supported for remove only; add members by value");
       }
       const id = (filtered[1] as string).trim();
-      if (!UUID_RE.test(id)) return scimError(400, "invalidValue", `${JSON.stringify(id)} is not a user id`);
+      if (!UUID_RE.test(id)) return scimError(400, "invalidValue", `${JSON.stringify(id)} is not a member id`);
       out.push({ kind: "remove_members", ids: [id.toLowerCase()] });
       continue;
     }
@@ -310,7 +376,7 @@ export function readGroupPatch(body: unknown): readonly GroupPatchOp[] | ScimErr
     out.push(op);
   }
   for (const op of out) {
-    if (op.kind === "add_members" || op.kind === "replace_members") named += op.ids.length;
+    if (op.kind === "add_members" || op.kind === "replace_members") named += op.refs.length;
     if (op.kind === "remove_members" && op.ids !== null) named += op.ids.length;
   }
   if (named > SCIM_GROUP_LIMITS.membersPerRequest) {
@@ -322,26 +388,48 @@ export function readGroupPatch(body: unknown): readonly GroupPatchOp[] | ScimErr
 export interface GroupState {
   readonly displayName: string;
   readonly externalId: string | null;
+  /** The people directly in the group. */
   readonly members: ReadonlySet<string>;
+  /** The groups directly inside the group (ADR-0592). */
+  readonly groups: ReadonlySet<string>;
 }
 
-/** Applies read operations to a group's current state, in order. */
-export function applyGroupPatch(current: GroupState, ops: readonly GroupPatchOp[]): GroupState {
+/** What each named member is, once resolved: every reference in a request maps to exactly one. */
+export type MemberKindOf = (ref: ScimMemberRef) => ScimMemberType;
+
+/**
+ * Applies read operations to a group's current state, in order. A removal by id takes the id out of
+ * both kinds of member, since an id names one thing and a provider removing it does not say which.
+ */
+export function applyGroupPatch(current: GroupState, ops: readonly GroupPatchOp[], kindOf: MemberKindOf): GroupState {
   let displayName = current.displayName;
   let externalId = current.externalId;
   const members = new Set(current.members);
+  const groups = new Set(current.groups);
+  const add = (ref: ScimMemberRef): void => {
+    if (kindOf(ref) === "Group") groups.add(ref.id);
+    else members.add(ref.id);
+  };
   for (const op of ops) {
     switch (op.kind) {
       case "add_members":
-        for (const id of op.ids) members.add(id);
+        for (const ref of op.refs) add(ref);
         break;
       case "remove_members":
-        if (op.ids === null) members.clear();
-        else for (const id of op.ids) members.delete(id);
+        if (op.ids === null) {
+          members.clear();
+          groups.clear();
+        } else {
+          for (const id of op.ids) {
+            members.delete(id);
+            groups.delete(id);
+          }
+        }
         break;
       case "replace_members":
         members.clear();
-        for (const id of op.ids) members.add(id);
+        groups.clear();
+        for (const ref of op.refs) add(ref);
         break;
       case "set_display_name":
         displayName = op.value;
@@ -351,7 +439,214 @@ export function applyGroupPatch(current: GroupState, ops: readonly GroupPatchOp[
         break;
     }
   }
-  return { displayName, externalId, members };
+  return { displayName, externalId, members, groups };
+}
+
+/** Every member reference a change names, so they can be resolved before the change is decided. */
+export function namedMemberRefs(change: ScimGroupChange): readonly ScimMemberRef[] {
+  switch (change.kind) {
+    case "create":
+    case "replace":
+      return change.desired.members;
+    case "patch":
+      return change.ops.flatMap((op) => (op.kind === "add_members" || op.kind === "replace_members" ? op.refs : []));
+    default:
+      return [];
+  }
+}
+
+/* --------------------------------------------------------------------------- nesting (ADR-0592) */
+
+/** One group inside another: `childGroupId` is a member of `parentGroupId`. */
+export interface GroupEdge {
+  readonly parentGroupId: string;
+  readonly childGroupId: string;
+}
+
+/**
+ * The company's groups-inside-groups, as adjacency both ways. Every walk keeps a visited set, so a
+ * cycle — which this module refuses to create, but which a hand-edited database could hold — is
+ * walked once and never looped on.
+ */
+export class GroupGraph {
+  private constructor(
+    private readonly down: ReadonlyMap<string, ReadonlySet<string>>,
+    private readonly up: ReadonlyMap<string, ReadonlySet<string>>,
+  ) {}
+
+  static of(edges: readonly GroupEdge[]): GroupGraph {
+    const down = new Map<string, Set<string>>();
+    const up = new Map<string, Set<string>>();
+    for (const e of edges) {
+      if (!down.has(e.parentGroupId)) down.set(e.parentGroupId, new Set());
+      down.get(e.parentGroupId)!.add(e.childGroupId);
+      if (!up.has(e.childGroupId)) up.set(e.childGroupId, new Set());
+      up.get(e.childGroupId)!.add(e.parentGroupId);
+    }
+    return new GroupGraph(down, up);
+  }
+
+  edges(): GroupEdge[] {
+    const out: GroupEdge[] = [];
+    for (const [parentGroupId, children] of this.down) for (const childGroupId of children) out.push({ parentGroupId, childGroupId });
+    return out;
+  }
+
+  childrenOf(group: string): ReadonlySet<string> {
+    return this.down.get(group) ?? new Set();
+  }
+
+  parentsOf(group: string): ReadonlySet<string> {
+    return this.up.get(group) ?? new Set();
+  }
+
+  /** The graph with `group`'s children replaced by `children`; its parents are untouched. */
+  withChildren(group: string, children: ReadonlySet<string>): GroupGraph {
+    return GroupGraph.of([
+      ...this.edges().filter((e) => e.parentGroupId !== group),
+      ...[...children].map((childGroupId) => ({ parentGroupId: group, childGroupId })),
+    ]);
+  }
+
+  /** The graph with every edge touching `group` gone, as deleting the group leaves it. */
+  without(group: string): GroupGraph {
+    return GroupGraph.of(this.edges().filter((e) => e.parentGroupId !== group && e.childGroupId !== group));
+  }
+
+  /** `roots` and every group inside any of them, at any depth. */
+  descendants(roots: Iterable<string>): Set<string> {
+    return this.closure(roots, this.down);
+  }
+
+  /** `roots` and every group any of them sits inside, at any depth. */
+  ancestors(roots: Iterable<string>): Set<string> {
+    return this.closure(roots, this.up);
+  }
+
+  /** A path of groups from `from` down to `to` (both ends included), or `null` when there is none. */
+  pathDown(from: string, to: string): string[] | null {
+    const prev = new Map<string, string | null>([[from, null]]);
+    const queue = [from];
+    while (queue.length > 0) {
+      const at = queue.shift() as string;
+      if (at === to) {
+        const path: string[] = [];
+        for (let n: string | null = at; n !== null; n = prev.get(n) ?? null) path.unshift(n);
+        return path;
+      }
+      for (const next of this.down.get(at) ?? []) {
+        if (!prev.has(next)) {
+          prev.set(next, at);
+          queue.push(next);
+        }
+      }
+    }
+    return null;
+  }
+
+  /** The most links below `group` (0 for a group with nothing inside), or `null` on a cycle. */
+  heightBelow(group: string): number | null {
+    return this.longest(group, this.down);
+  }
+
+  /** The most links above `group` (0 for a group inside nothing), or `null` on a cycle. */
+  heightAbove(group: string): number | null {
+    return this.longest(group, this.up);
+  }
+
+  private closure(roots: Iterable<string>, next: ReadonlyMap<string, ReadonlySet<string>>): Set<string> {
+    const seen = new Set<string>();
+    const stack = [...roots];
+    while (stack.length > 0) {
+      const at = stack.pop() as string;
+      if (seen.has(at)) continue;
+      seen.add(at);
+      for (const n of next.get(at) ?? []) if (!seen.has(n)) stack.push(n);
+    }
+    return seen;
+  }
+
+  private longest(start: string, next: ReadonlyMap<string, ReadonlySet<string>>): number | null {
+    const memo = new Map<string, number>();
+    const onPath = new Set<string>();
+    const visit = (node: string): number | null => {
+      const known = memo.get(node);
+      if (known !== undefined) return known;
+      if (onPath.has(node)) return null;
+      onPath.add(node);
+      let best = 0;
+      for (const n of next.get(node) ?? []) {
+        const below = visit(n);
+        if (below === null) return null;
+        best = Math.max(best, below + 1);
+      }
+      onPath.delete(node);
+      memo.set(node, best);
+      return best;
+    };
+    return visit(start);
+  }
+}
+
+/** Why a nesting was refused, by name: the refusal says which and the detail names the groups. */
+export type NestingRefusal = "cycle" | "too_deep" | "too_wide";
+
+/**
+ * Checks the groups a change newly puts inside `parent` against the after-state graph: no group may
+ * end up inside itself, no chain may pass `nestingDepth` links, and one request's new nestings may
+ * reach at most `nestedGroupsReached` groups per nesting and `nestedPeopleReached` people in all.
+ * `peopleUnder` counts the distinct people directly in any of the given groups.
+ */
+export async function checkNesting(
+  parent: string,
+  added: readonly string[],
+  after: GroupGraph,
+  peopleUnder: (groups: readonly string[]) => Promise<number>,
+): Promise<{ readonly refusal: NestingRefusal; readonly error: ScimError } | null> {
+  if (added.length === 0) return null;
+  const refuse = (refusal: NestingRefusal, detail: string) => ({ refusal, error: scimError(400, "invalidValue", detail) });
+  for (const child of [...added].sort()) {
+    if (child === parent) return refuse("cycle", `nesting refused (cycle): group ${parent} cannot be a member of itself`);
+    const loop = after.pathDown(child, parent);
+    if (loop !== null) {
+      return refuse(
+        "cycle",
+        `nesting refused (cycle): group ${child} already contains group ${parent} (${loop.join(" > ")}), so it cannot also be inside it`,
+      );
+    }
+  }
+  const above = after.heightAbove(parent);
+  if (above === null) return refuse("cycle", `nesting refused (cycle): the groups above ${parent} contain a cycle`);
+  const upward = after.ancestors([parent]);
+  const reachedDown = new Set<string>();
+  for (const child of [...added].sort()) {
+    const below = after.heightBelow(child);
+    if (below === null) return refuse("cycle", `nesting refused (cycle): the groups inside ${child} contain a cycle`);
+    const depth = above + 1 + below;
+    if (depth > SCIM_GROUP_LIMITS.nestingDepth) {
+      return refuse(
+        "too_deep",
+        `nesting refused (too deep): putting group ${child} inside group ${parent} makes a chain of ${depth.toString()} links; at most ${SCIM_GROUP_LIMITS.nestingDepth.toString()} are allowed`,
+      );
+    }
+    const inside = after.descendants([child]);
+    const reached = new Set([...inside, ...upward]).size;
+    if (reached > SCIM_GROUP_LIMITS.nestedGroupsReached) {
+      return refuse(
+        "too_wide",
+        `nesting refused (too many groups): putting group ${child} inside group ${parent} brings ${reached.toString()} groups into reach; at most ${SCIM_GROUP_LIMITS.nestedGroupsReached.toString()} are allowed`,
+      );
+    }
+    for (const g of inside) reachedDown.add(g);
+  }
+  const people = await peopleUnder([...reachedDown]);
+  if (people > SCIM_GROUP_LIMITS.nestedPeopleReached) {
+    return refuse(
+      "too_wide",
+      `nesting refused (too many people): this request moves ${people.toString()} people under group ${parent}'s roles; at most ${SCIM_GROUP_LIMITS.nestedPeopleReached.toString()} are allowed in one request`,
+    );
+  }
+  return null;
 }
 
 /** The one filter shape a provider sends to find a group, which this service answers. */
@@ -394,9 +689,20 @@ export function membersExcluded(params: URLSearchParams): boolean {
 
 /* --------------------------------------------------------------------------------- rendering */
 
+/** A group's direct members as stored: people, and the groups inside it (ADR-0592). */
+export interface ScimGroupMembers {
+  readonly users: readonly string[];
+  readonly groups: readonly string[];
+}
+
+/**
+ * A group as SCIM renders it (RFC 7643 §4.2). Each member carries `value`, `$ref` and `type`: a
+ * person is `type: "User"` with a `/Users/` reference, a group inside this one is `type: "Group"`
+ * with a `/Groups/` reference. People come first, then groups, each sorted, so a response is stable.
+ */
 export function renderScimGroup(
   group: StoredScimGroup,
-  members: readonly string[] | null,
+  members: ScimGroupMembers | null,
   origin: string,
 ): Record<string, unknown> {
   return {
@@ -405,7 +711,12 @@ export function renderScimGroup(
     ...(group.externalId !== null ? { externalId: group.externalId } : {}),
     displayName: group.displayName,
     ...(members !== null
-      ? { members: members.map((id) => ({ value: id, $ref: `${origin}${SCIM_BASE_PATH}/Users/${id}`, type: "User" })) }
+      ? {
+          members: [
+            ...[...members.users].sort().map((id) => ({ value: id, $ref: `${origin}${SCIM_BASE_PATH}/Users/${id}`, type: "User" })),
+            ...[...members.groups].sort().map((id) => ({ value: id, $ref: `${origin}${SCIM_BASE_PATH}/Groups/${id}`, type: "Group" })),
+          ],
+        }
       : {}),
     meta: {
       resourceType: "Group",
@@ -452,8 +763,8 @@ export function groupSchema(origin: string): Record<string, unknown> {
         multiValued: true,
         subAttributes: [
           attr("value", "string", { mutability: "immutable" }),
-          attr("$ref", "reference", { mutability: "immutable", referenceTypes: ["User"] }),
-          attr("type", "string", { mutability: "immutable", canonicalValues: ["User"] }),
+          attr("$ref", "reference", { mutability: "immutable", referenceTypes: ["User", "Group"] }),
+          attr("type", "string", { mutability: "immutable", canonicalValues: ["User", "Group"] }),
         ],
       }),
     ],
@@ -475,6 +786,12 @@ export interface ScimGroupTx {
   deleteGroup(id: string): Promise<void>;
   addMembers(groupId: string, userIds: readonly string[]): Promise<void>;
   removeMembers(groupId: string, userIds: readonly string[]): Promise<void>;
+  /** Which of these ids name a group of this company; another company's group is never among them. */
+  groupsByIds(ids: readonly string[]): Promise<ReadonlySet<string>>;
+  /** Every group-inside-group link of the company (ADR-0592). */
+  groupEdges(): Promise<readonly GroupEdge[]>;
+  addChildGroups(parentId: string, childIds: readonly string[]): Promise<void>;
+  removeChildGroups(parentId: string, childIds: readonly string[]): Promise<void>;
   /**
    * Which of these ids name a person the provider may see in this company (adopted, or with a
    * membership that is not revoked), and whether each is adopted. Ids it omits name nobody here.
@@ -486,7 +803,7 @@ export interface ScimGroupTx {
   allGroups(): Promise<readonly StoredScimGroup[]>;
   /** The groups each of these people belongs to. */
   groupsOf(userIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>>;
-  /** Every member of any of these groups. */
+  /** Every person directly in any of these groups. */
   membersOfGroups(groupIds: readonly string[]): Promise<readonly string[]>;
   mappings(): Promise<readonly ScimGroupRoleMapping[]>;
   upsertMapping(input: { readonly match: ScimGroupMatchKind; readonly value: string; readonly role: string; readonly actor: string }): Promise<ScimGroupRoleMapping>;
@@ -532,9 +849,10 @@ export interface ScimGroupAuditPlan {
 }
 
 export type ScimGroupOutcome =
-  | { readonly ok: true; readonly group: StoredScimGroup | null; readonly members: readonly string[]; readonly roleChanges: readonly RoleChange[] }
+  | { readonly ok: true; readonly group: StoredScimGroup | null; readonly members: ScimGroupMembers; readonly roleChanges: readonly RoleChange[] }
   | { readonly ok: false; readonly reason: "not_configured" | "not_found" | "mapping_absent" | "mappings_full"; readonly error: ScimError }
-  | { readonly ok: false; readonly reason: "invalid"; readonly error: ScimError };
+  | { readonly ok: false; readonly reason: "invalid"; readonly error: ScimError }
+  | { readonly ok: false; readonly reason: "nesting"; readonly nesting: NestingRefusal; readonly error: ScimError };
 
 export interface ApplyGroupChangeOptions {
   /** The roles a group may grant right now: served by the company and not a platform authority. */
@@ -559,7 +877,23 @@ export class ScimGroupNameTaken extends Error {
   }
 }
 
-/** The roles each person's groups grant, under the given mappings and grantable set. */
+/**
+ * The groups each person is in once nesting is followed: their direct groups and every group any of
+ * those sits inside, at any depth (ADR-0592). The walk keeps a visited set, so it ends on any graph.
+ */
+export function expandMembership(
+  direct: ReadonlyMap<string, readonly string[]>,
+  graph: GroupGraph,
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [user, groups] of direct) out.set(user, [...graph.ancestors(groups)]);
+  return out;
+}
+
+/**
+ * The roles each person's groups grant, under the given mappings and grantable set. `membership`
+ * must already include the groups reached through nesting (`expandMembership`).
+ */
 export function grantedRolesFor(
   userIds: readonly string[],
   membership: ReadonlyMap<string, readonly string[]>,
@@ -588,10 +922,13 @@ export function grantedRolesFor(
  * Runs one group change: validates it against the company's current state, works out every person
  * whose roles move, hands the whole plan to the auditor, and only then writes. Runs inside the
  * transaction `tx` belongs to, after taking the company's lock, so two provider requests (or a
- * provider request and an administrator's mapping change) are decided one after the other.
+ * provider request and an administrator's mapping change) are decided one after the other, and the
+ * second reads what the first committed.
  *
- * The writes happen in an order chosen so the role recalculation reads the state the change leaves:
- * group rows and memberships first, then a fresh read of every affected person's groups.
+ * Nesting (ADR-0592): a person holds the role of every group they are in directly **and** of every
+ * group those sit inside. So a change to which groups sit inside which recalculates everyone below
+ * the link that moved, a rename or mapping change recalculates everyone below the group it names,
+ * and the recalculation reads the after-state graph. Nothing is written until the plan is recorded.
  */
 export async function applyGroupChange(
   tx: ScimGroupTx,
@@ -602,40 +939,69 @@ export async function applyGroupChange(
     return { ok: false, reason: "not_configured", error: scimError(409, null, "SCIM is not set up for this company") };
   }
   const notFound: ScimGroupOutcome = { ok: false, reason: "not_found", error: scimError(404, null, "no such group in this company") };
+  const invalid = (error: ScimError): ScimGroupOutcome => ({ ok: false, reason: "invalid", error });
+
+  const graphBefore = GroupGraph.of(await tx.groupEdges());
 
   // The group's state before and after, and who joined or left.
-  let before: { group: StoredScimGroup; members: ReadonlySet<string> } | null = null;
+  let before: { group: StoredScimGroup; members: ReadonlySet<string>; groups: ReadonlySet<string> } | null = null;
   let after: GroupState | null = null;
   if (change.kind === "replace" || change.kind === "patch" || change.kind === "delete") {
     const g = await tx.groupById(change.groupId);
     if (g === null) return notFound;
-    before = { group: g, members: new Set(await tx.groupMembers(g.id)) };
+    before = { group: g, members: new Set(await tx.groupMembers(g.id)), groups: new Set(graphBefore.childrenOf(g.id)) };
   }
+
+  // Which named members are groups. A member that says it is a Group must be one of this company's
+  // groups (so another company's group is refused, not linked); one that says nothing is a group when
+  // it names one of this company's groups, and otherwise a person, checked below.
+  const refs = namedMemberRefs(change);
+  const askGroups = [...new Set(refs.filter((r) => r.type !== "User").map((r) => r.id))];
+  const companyGroups = askGroups.length > 0 ? await tx.groupsByIds(askGroups) : new Set<string>();
+  const missingGroups = refs.filter((r) => r.type === "Group" && !companyGroups.has(r.id)).map((r) => r.id);
+  if (missingGroups.length > 0) {
+    return invalid(scimError(400, "invalidValue", `no such group in this company: ${missingGroups.slice(0, 5).join(", ")}`));
+  }
+  const kindOf: MemberKindOf = (r) => r.type ?? (companyGroups.has(r.id) ? "Group" : "User");
+
   if (change.kind === "create" || change.kind === "replace") {
-    after = { displayName: change.desired.displayName, externalId: change.desired.externalId, members: new Set(change.desired.members) };
+    after = {
+      displayName: change.desired.displayName,
+      externalId: change.desired.externalId,
+      members: new Set(change.desired.members.filter((r) => kindOf(r) === "User").map((r) => r.id)),
+      groups: new Set(change.desired.members.filter((r) => kindOf(r) === "Group").map((r) => r.id)),
+    };
   } else if (change.kind === "patch" && before !== null) {
     after = applyGroupPatch(
-      { displayName: before.group.displayName, externalId: before.group.externalId, members: before.members },
+      { displayName: before.group.displayName, externalId: before.group.externalId, members: before.members, groups: before.groups },
       change.ops,
+      kindOf,
     );
   }
 
+  // A new group's id is minted by the caller, so the audit row can name it before the insert.
+  const pendingId = change.kind === "create" ? change.id : "";
+  const groupId = before?.group.id ?? pendingId;
+
   let joined: string[] = [];
   let left: string[] = [];
+  let addedGroups: string[] = [];
+  let removedGroups: string[] = [];
   let toLink: { id: string; email: string }[] = [];
+  let graphAfter = graphBefore;
   if (after !== null) {
     const prior = before?.members ?? new Set<string>();
+    const priorGroups = before?.groups ?? new Set<string>();
     joined = [...after.members].filter((m) => !prior.has(m));
     left = [...prior].filter((m) => !after.members.has(m));
+    addedGroups = [...after.groups].filter((g) => !priorGroups.has(g)).sort();
+    removedGroups = [...priorGroups].filter((g) => !after.groups.has(g)).sort();
+    graphAfter = graphBefore.withChildren(groupId, after.groups);
     if (joined.length > 0) {
       const visible = await tx.visibleMembers(joined);
       const unknown = joined.filter((id) => !visible.has(id));
       if (unknown.length > 0) {
-        return {
-          ok: false,
-          reason: "invalid",
-          error: scimError(400, "invalidValue", `no such user in this company: ${unknown.slice(0, 5).join(", ")}`),
-        };
+        return invalid(scimError(400, "invalidValue", `no such user in this company: ${unknown.slice(0, 5).join(", ")}`));
       }
       toLink = joined.flatMap((id) => {
         const v = visible.get(id);
@@ -645,11 +1011,17 @@ export async function applyGroupChange(
     if (after.displayName !== before?.group.displayName) {
       const holder = await tx.groupByDisplayName(after.displayName);
       if (holder !== null && holder.id !== before?.group.id) {
-        return { ok: false, reason: "invalid", error: scimError(409, "uniqueness", "another group in this company already has this displayName") };
+        return invalid(scimError(409, "uniqueness", "another group in this company already has this displayName"));
       }
     }
+    const nesting = await checkNesting(groupId, addedGroups, graphAfter, async (gs) => (await tx.membersOfGroups(gs)).length);
+    if (nesting !== null) return { ok: false, reason: "nesting", nesting: nesting.refusal, error: nesting.error };
   }
-  if (change.kind === "delete" && before !== null) left = [...before.members];
+  if (change.kind === "delete" && before !== null) {
+    left = [...before.members];
+    removedGroups = [...before.groups].sort();
+    graphAfter = graphBefore.without(before.group.id);
+  }
 
   // Mapping changes: which groups they reach, and the mapping set the recalculation must use.
   let mappings = await tx.mappings();
@@ -687,8 +1059,6 @@ export async function applyGroupChange(
   }
 
   // The group list as it will be once the group-level write lands, for the recalculation.
-  // A new group's id is minted by the caller, so the audit row can name it before the insert.
-  const pendingId = change.kind === "create" ? change.id : "";
   if (change.kind === "create" && after !== null) {
     groups = [...groups, { id: pendingId, displayName: after.displayName, externalId: after.externalId, createdAt: "", updatedAt: "" }];
   } else if ((change.kind === "replace" || change.kind === "patch") && after !== null && before !== null) {
@@ -697,21 +1067,27 @@ export async function applyGroupChange(
     groups = groups.filter((g) => g.id !== before.group.id);
   }
 
-  // Everyone whose roles may move: who joined, who left, and — when what the group carries may have
-  // changed (a rename, a new externalId, a mapping change) — everyone who stays in it.
+  // Everyone whose roles may move: who joined or left directly, and everyone below a group whose
+  // place in the graph or whose carried role may have changed — a group put inside or taken out of
+  // this one, this group itself when it is renamed or deleted, and the groups a mapping change names.
+  // "Below" is read in both the before and the after graph, so a link removed and a link added are
+  // both followed to the people they reach.
   const affected = new Set<string>([...joined, ...left]);
   const carriesChanged =
     after !== null && before !== null && (after.displayName !== before.group.displayName || after.externalId !== before.group.externalId);
-  if (carriesChanged && after !== null) for (const m of after.members) affected.add(m);
-  if (mappingTouches.length > 0) for (const m of await tx.membersOfGroups(mappingTouches)) affected.add(m);
+  const roots = new Set<string>([...addedGroups, ...removedGroups, ...mappingTouches]);
+  if ((carriesChanged || change.kind === "delete") && before !== null) roots.add(before.group.id);
+  if (roots.size > 0) {
+    const below = new Set([...graphBefore.descendants(roots), ...graphAfter.descendants(roots)]);
+    for (const m of await tx.membersOfGroups([...below])) affected.add(m);
+  }
 
-  // Membership of the group as it will be, so the recalculation reads the after-state without having
-  // written yet: the auditor must see the plan before any write.
+  // Each affected person's direct groups as they will be, so the recalculation reads the after-state
+  // without having written yet: the auditor must see the plan before any write.
   const subjects = [...affected].sort();
   const currentRoles = await tx.memberRoles(subjects);
   const groupsNow = await tx.groupsOf(subjects);
-  const groupId = before?.group.id ?? pendingId;
-  const groupsAfter = new Map<string, string[]>();
+  const directAfter = new Map<string, string[]>();
   for (const u of subjects) {
     const set = new Set(groupsNow.get(u) ?? []);
     if (change.kind === "delete") set.delete(groupId);
@@ -719,9 +1095,9 @@ export async function applyGroupChange(
       if (after.members.has(u)) set.add(groupId);
       else set.delete(groupId);
     }
-    groupsAfter.set(u, [...set]);
+    directAfter.set(u, [...set]);
   }
-  const granted = grantedRolesFor(subjects, groupsAfter, groups, mappings, opts.grantable);
+  const granted = grantedRolesFor(subjects, expandMembership(directAfter, graphAfter), groups, mappings, opts.grantable);
   const roleChanges: RoleChange[] = [];
   for (const u of subjects) {
     const current = currentRoles.get(u);
@@ -739,7 +1115,12 @@ export async function applyGroupChange(
         return {
           kind: "scim.group_created",
           groupId: change.id,
-          after: { membersAdded: joined.length, externalId: change.desired.externalId !== null, role: roleOf(after, mappings, opts.grantable) },
+          after: {
+            membersAdded: joined.length,
+            groupsAdded: addedGroups.length,
+            externalId: change.desired.externalId !== null,
+            role: roleOf(after, mappings, opts.grantable),
+          },
         };
       case "replace":
       case "patch":
@@ -749,13 +1130,23 @@ export async function applyGroupChange(
           after: {
             membersAdded: joined.length,
             membersRemoved: left.length,
+            groupsAdded: addedGroups.length,
+            groupsRemoved: removedGroups.length,
             renamed: carriesChanged && after?.displayName !== before?.group.displayName,
             externalIdChanged: after?.externalId !== before?.group.externalId,
             role: roleOf(after, mappings, opts.grantable),
           },
         };
       case "delete":
-        return { kind: "scim.group_deleted", groupId: before?.group.id ?? null, after: { membersRemoved: left.length } };
+        return {
+          kind: "scim.group_deleted",
+          groupId: before?.group.id ?? null,
+          after: {
+            membersRemoved: left.length,
+            groupsRemoved: removedGroups.length,
+            containedIn: before === null ? 0 : graphBefore.parentsOf(before.group.id).size,
+          },
+        };
       case "map":
         return {
           kind: "admin.scim_group_role_mapped",
@@ -782,6 +1173,7 @@ export async function applyGroupChange(
       group = await tx.updateGroup(before.group.id, { displayName: after.displayName, externalId: after.externalId });
     }
   } else if (change.kind === "delete" && before !== null) {
+    // The store removes the group's member rows and every link it is an end of.
     await tx.deleteGroup(before.group.id);
     group = null;
   } else if (change.kind === "map") {
@@ -793,13 +1185,21 @@ export async function applyGroupChange(
   if (group !== null && change.kind !== "delete") {
     if (joined.length > 0) await tx.addMembers(group.id, joined);
     if (left.length > 0) await tx.removeMembers(group.id, left);
+    if (addedGroups.length > 0) await tx.addChildGroups(group.id, addedGroups);
+    if (removedGroups.length > 0) await tx.removeChildGroups(group.id, removedGroups);
   }
   for (const c of roleChanges) {
     await tx.setMemberRoles(c.userId, { secondaryRoles: c.secondaryRoles, groupRoles: c.groupRoles });
     if (c.removed.length > 0) await tx.endSessions(c.userId);
   }
 
-  const members = group === null ? [] : [...(after?.members ?? before?.members ?? [])].sort();
+  const members: ScimGroupMembers =
+    group === null
+      ? { users: [], groups: [] }
+      : {
+          users: [...(after?.members ?? before?.members ?? [])].sort(),
+          groups: [...(after?.groups ?? before?.groups ?? [])].sort(),
+        };
   return { ok: true, group, members, roleChanges };
 }
 

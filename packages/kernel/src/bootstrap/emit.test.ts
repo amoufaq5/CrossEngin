@@ -1014,7 +1014,8 @@ describe("the catalog's own emission is unchanged", () => {
     // carries the Stripe ids its progress claims. The fourteenth and fifteenth are ADR-0566's: a
     // chat channel carries exactly the identifying fields its kind names, and a chat message has text
     // exactly when it is not deleted. ADR-0581's: a SAML service provider's certificates travel with
-    // their sealed keys, and requiring encrypted assertions needs a key to decrypt them.
+    // their sealed keys, and requiring encrypted assertions needs a key to decrypt them. ADR-0592's:
+    // a SCIM group cannot contain itself.
     expect(declaring).toEqual([
       "access_requests",
       "agent_proposals",
@@ -1031,6 +1032,7 @@ describe("the catalog's own emission is unchanged", () => {
       "saved_report_runs",
       "saved_report_schedules",
       "saved_reports",
+      "scim_group_children",
       "tenant_industry_packs",
       "tenant_saml_providers",
       "tenant_tombstones",

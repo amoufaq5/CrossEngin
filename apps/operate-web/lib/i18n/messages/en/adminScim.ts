@@ -55,6 +55,8 @@ export const adminScim = {
   "adminScim.providerGroupsTitle": "Groups the provider has sent",
   "adminScim.noProviderGroups": "The provider has not sent any groups yet.",
   "adminScim.groupMembers": "{count} member(s)",
+  "adminScim.groupContains": "Contains {count} group(s)",
+  "adminScim.groupInherits": "Its people also hold, from the groups it sits inside: {roles}",
   "adminScim.groupGrants": "Grants {role}",
   "adminScim.groupGrantsNothing": "Not mapped: grants nothing",
   "adminScim.groupRoleGone": "Mapped to {role}, which this workspace no longer has",

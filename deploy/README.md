@@ -648,6 +648,17 @@ moves. Push groups only after creating their members, because a member the provi
 this company does not have is refused (`400 invalidValue`). A role a group adds takes effect at the
 person's next sign-in.
 
+**Groups inside groups** (ADR-0592) need `crossengin apply` once more, for one table
+(`meta.scim_group_children`). A group the provider names as a member of another group (Entra ID's
+and Okta's untyped `{"value": "<id>"}`, or `"type": "Group"`) is stored as nested, and a person
+inherits the role of every group above their own. Taking the inner group out, or deleting it, takes
+the inherited role away and ends the person's sessions, as leaving a group does. A nesting that
+would put a group inside itself is refused by name (`400 invalidValue`, "cycle"), and so is a chain
+longer than 8 links or one nesting that reaches more than 500 groups or one request that moves more
+than 10,000 people under a group's roles: nothing is flattened or cut short. Push the inner group
+before the group that contains it. Settings → SCIM's group list shows how many groups each contains
+and the roles its people inherit from above.
+
 Every provisioning write is an audit row in the company's scope (`scim.user_*`, `scim.group_*`,
 and `scim.user_roles_changed` for each person whose roles a group change moved), naming fields and
 never addresses or group names. A provisioned person signs in through the company's single sign-on (above), which

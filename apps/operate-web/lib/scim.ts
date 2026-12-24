@@ -66,6 +66,12 @@ export interface ScimGroupSummary {
   readonly mappedBy: ScimGroupMatch | null;
   /** Whether that role can still be granted; null when the group is not mapped. */
   readonly roleGrantable: boolean | null;
+  /** The groups directly containing this one (ADR-0592); absent from a server that predates nesting. */
+  readonly parentGroupIds?: readonly string[];
+  /** The groups directly inside this one. */
+  readonly childGroupIds?: readonly string[];
+  /** The roles its people inherit from the groups it sits inside, at any depth. */
+  readonly inheritedRoles?: readonly string[];
 }
 
 export interface ScimGroupMapping {
