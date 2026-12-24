@@ -17693,6 +17693,20 @@ for 15 where Prettier is not idempotent on method chains). Eleven tests that rea
 on the new layout and now match whitespace-insensitively; two build breaks (a dropped pair of
 parentheses, a moved `@ts-expect-error`) were fixed by hand.
 
+**Verified after the merge and the formatting**: the full sweep green (build, typecheck and **34,831**
+tests across 94 members, none failing). Live on PG 16 in compose order (`crossengin apply` 1,145
+statements and an empty re-plan; the app role holds DML on 155 of 182 tables; the eraser holds DELETE on
+130; `document-indexes` 74 of 74, 34 from sellable packs), the API as `crossengin_app` with the shipped
+compose command plus `--subject-access-role erp_admin --subject-erasure`, 30 of 30 checks: a company, two
+people with passwords and sessions, the starter chart, a settings `PUT` without `If-Match` refused 428; a
+GB payroll profile (bad facts refused 422 without echoing the values), a run calculated to **PAYE
+390.20** on 3,000.00 at 1257L, self-approval refused `payroll_four_eyes`, approved by the second person
+and posted with a journal entry; a sealed `s2.` cursor; an erasure request submitted, self-verify
+refused, verified by the other person, the plan refused to the submitter and returned to the verifier,
+and the erase run, anonymising the employee and storing an anchored `data_subject_erasure` tombstone;
+`verify-chain` OK over that tenant; `meta.job_runs.due_at` present. Not verified here: bank feeds (off,
+local stand-ins only), the SA, AE and EG payroll rule sets, and Docker.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
