@@ -420,6 +420,34 @@ describe("IntegrityProofScheduler — passes", () => {
     expect((await s.runOnce())[0]?.outcome).toBe("proved");
   });
 
+  it("reports the scope list once the pass has walked it, and not when the scope source failed", async () => {
+    const completed: (readonly (string | null)[])[] = [];
+    const errors: unknown[] = [];
+    let fail = false;
+    const s = new IntegrityProofScheduler({
+      onPassSkipped: () => {},
+      prove: async (scope) => {
+        if (scope === TENANT_A) throw new Error("scope A exploded");
+        return report({ scope });
+      },
+      scopes: () => {
+        if (fail) throw new Error("tenant list unreadable");
+        return [TENANT_A, TENANT_B, null];
+      },
+      intervalMs: 1000,
+      onError: (e) => errors.push(e),
+      onPassComplete: (scopes) => completed.push(scopes),
+    });
+    await s.runOnce();
+    // A scope that errored this pass is still in the list: it exists, its last verdict stands.
+    expect(completed).toEqual([[TENANT_A, TENANT_B, null]]);
+    fail = true;
+    await s.runOnce();
+    // Nothing is known about which scopes exist, so nothing is reported (and nothing forgotten).
+    expect(completed).toHaveLength(1);
+    expect(errors).toHaveLength(2);
+  });
+
   it("isolates a per-scope failure and finishes the rest", async () => {
     const errors: unknown[] = [];
     const s = new IntegrityProofScheduler({

@@ -1867,14 +1867,15 @@ No label names a tenant, a user, a record or a path. What it reports:
 
 | Metric | What it is |
 | --- | --- |
-| `crossengin_http_requests_total{operation,status_class}` | Requests answered. `operation` is the matched route's operationId if the deployment's own manifest declared it; `before_route` for a refusal ahead of route matching (every 401); `unmatched` for no route (404, 405); `outside_gateway` for the health probes, the login, the webhooks, a pre-auth 429 or a 413; `other` for a route outside the boot manifest (a company's own design, an industry pack). |
+| `crossengin_http_requests_total{operation,status_class}` | Requests answered. `operation` is the matched route's operationId if the deployment's own manifest declared it; `before_route` for a refusal ahead of route matching (every 401); `unmatched` for no route (404, 405); `outside_gateway` for the health probes, the login, the webhooks, a pre-auth 429 or a 413; `other` for a route declared by nothing built in (a company's own design). The routes of every industry pack this deployment can sell are declared too (ADR-0603). |
 | `crossengin_http_request_duration_seconds{operation}` | Histogram, from the first byte the listener reads to the response being ready. |
 | `crossengin_gateway_denials_total{stage,outcome}` | Requests the gateway ended with `deny` or `error`, by the stage that ended it. |
 | `crossengin_gateway_auth_outcomes_total{auth_outcome}` | Every request through the gateway, by its authentication outcome. |
 | `crossengin_db_pool_connections{state}`, `_total`, `crossengin_db_pool_waiting`, `crossengin_db_pool_max` | The serving pool. `waiting` above zero for long means `--pg-pool-max` is too small. |
 | `crossengin_job_runs{status}`, `crossengin_notification_dispatches{status}` | Job runs `pending`/`running`/`dead-lettered`, and dispatches still with the drain, read every 60 s. |
-| `crossengin_queue_read_mode{mode}`, `crossengin_queue_read_complete`, `crossengin_queue_tenants_read` | How the two gauges above were read. As the confined `crossengin_app` role a plain count sees nothing, so each tenant is counted under its own context (`per_tenant`), up to 500 tenants; past that `complete` is 0 and the figures are a lower bound. If a read fails, the two gauges are withheld rather than shown as zero, and `crossengin_queue_read_errors_total` rises. |
-| `crossengin_integrity_proof_scopes{verdict}` | With `--integrity-proof`: how many chain scopes the latest pass left `verified`, `unproven` or `compromised`. Counts only. |
+| `crossengin_queue_read_mode{mode}`, `crossengin_queue_read_complete`, `crossengin_queue_tenants_read` | How the two gauges above were read. As the confined `crossengin_app` role a plain count sees nothing, so each tenant is counted under its own context (`per_tenant`), walking every tenant in pages of 500 (ADR-0603). `crossengin_queue_read_duration_seconds` says what a read cost: two database round trips per tenant. If a read fails, the two gauges are withheld rather than shown as zero, and `crossengin_queue_read_errors_total` rises. |
+| `crossengin_integrity_proof_scopes{verdict}` | With `--integrity-proof`: how many chain scopes the latest pass left `verified`, `unproven` or `compromised`. Counts only. A scope the latest pass no longer walks drops out (ADR-0603). |
+| `crossengin_trace_spans_exported_total`, `_dropped_total`, `crossengin_trace_export_failures_total`, `crossengin_trace_spans_queued` | With `--otlp-endpoint`: what the span exporter delivered and dropped. |
 | `crossengin_build_info{version}`, `crossengin_process_start_time_seconds`, `crossengin_process_uptime_seconds` | The version and the process's age. |
 
 To scrape it from a Prometheus on the same VM, add to the `api` service in `docker-compose.yml`:
@@ -1903,7 +1904,29 @@ scrape_configs:
 ```
 
 The figures are per process and reset when it restarts. A request served through the edge adapter
-(Workers) is not counted.
+(Workers) is not counted, by decision: an edge isolate has no process to scrape (ADR-0603).
+
+## Tracing (W3C trace context and OTLP, ADR-0603)
+
+Every request runs in a W3C trace. A caller's valid `traceparent` header is continued; otherwise the
+API starts a new trace. Three things follow, with no flag:
+
+- every log line printed while a request is being served ends with `trace_id=… span_id=…`, so the
+  lines of one request can be found together (lines printed outside a request carry none);
+- every response carries `traceresponse: 00-<trace id>-<span id>-<flags>`, which names the API's span
+  for that request; quote it when reporting a problem;
+- every outbound HTTP call (AI providers, Stripe, email and SMS providers, webhooks and Slack/Teams,
+  object storage) carries a `traceparent`, as a child of the request's span, or a fresh trace for a call made by a
+  background job.
+
+`tracestate` is neither read nor forwarded. To send the spans to an OpenTelemetry collector, add
+`--otlp-endpoint http://collector:4318` (the base URL; `/v1/traces` is appended). A collector token
+goes in `OTEL_EXPORTER_OTLP_HEADERS` (`Authorization=Bearer%20<token>`) in the `environment:` block,
+never on the command line. Spans are queued in memory (2,048 at most) and sent in batches every five
+seconds; a full queue or a failed batch drops spans and counts them, and never slows a request. A span
+carries a trace and span id, the operation label the metrics use, the HTTP method and the status code,
+and nothing else: no path, host, tenant, user or record. Roots are sampled when an exporter is
+configured; an incoming `traceparent` decides for itself.
 
 ## Day-2 operations
 

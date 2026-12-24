@@ -1684,6 +1684,39 @@ export interface ReportSurface {
   readonly viewerRoles: ReadonlySet<RoleName>;
 }
 
+
+/**
+ * The operationIds `compileOperateServer` derives from a manifest alone (ADR-0603): every entity
+ * route spec and the three association families. Deprecated slug aliases share their canonical
+ * route's operationId, so they add none. What it does not cover is everything registered from
+ * options (`extraRoutes`, the settings and metadata routes), which depends on the deployment rather
+ * than the manifest and is the same for every manifest one process serves.
+ *
+ * The metrics surface reads it to declare the routes of the industry packs a deployment can sell:
+ * those are built-in manifests, so their operationIds are neither tenant data nor unbounded, and a
+ * company holding one is served from a per-tenant gateway whose routes the boot registry never saw.
+ */
+export const AGING_REPORT_OPERATION_ID = "meta.aging.read";
+export const WHT_RECONCILIATION_REPORT_OPERATION_ID = "meta.whtReconciliation.read";
+/**
+ * The report routes a manifest switches on by what it models (an invoice, a payment, a WHT
+ * certificate). Fixed names, so a caller declaring label values lists them whole rather than
+ * re-deriving the conditions `compileOperateServer` applies.
+ */
+export const MANIFEST_REPORT_OPERATION_IDS: readonly string[] = [
+  AGING_REPORT_OPERATION_ID,
+  WHT_RECONCILIATION_REPORT_OPERATION_ID,
+];
+
+export function manifestDerivedOperationIds(manifest: Manifest): readonly string[] {
+  return [
+    ...manifestRouteSpecs(manifest).map((s) => s.operationId),
+    ...manifestAssociationRoutes(manifest).map((s) => s.operationId),
+    ...manifestAssociationWriteRoutes(manifest).map((s) => s.operationId),
+    ...manifestAssociationCountRoutes(manifest).map((s) => s.operationId),
+  ];
+}
+
 /**
  * Compiles a resolved manifest into the gateway wiring: a route per entity
  * operation (CRUD + lifecycle transitions), an RBAC-enforcing handler per route,
@@ -2293,14 +2326,14 @@ export function compileOperateServer(
     };
   }
   if (Object.keys(agingSections).length > 0) {
-    routes.register(literalRoute("meta.aging.read", "GET", ["v1", "meta", "aging"]));
+    routes.register(literalRoute(AGING_REPORT_OPERATION_ID, "GET", ["v1", "meta", "aging"]));
     reportSurfaces.push({
-      operationId: "meta.aging.read",
+      operationId: AGING_REPORT_OPERATION_ID,
       reads: [...Object.values(agingSections).map((s) => s.entity), paymentEntity],
       viewerRoles: financeRoles,
     });
     handlers.register(
-      "meta.aging.read",
+      AGING_REPORT_OPERATION_ID,
       gate(
         buildAgingHandler({
           store,
@@ -2318,14 +2351,14 @@ export function compileOperateServer(
   // WHT reconciliation report: withheld (invoice withholding_total) vs certified
   // (confirmed WhtCertificate amounts), when the manifest models both.
   if (agingNames.has(invoiceEntity) && agingNames.has(certificateEntity)) {
-    routes.register(literalRoute("meta.whtReconciliation.read", "GET", ["v1", "meta", "wht-reconciliation"]));
+    routes.register(literalRoute(WHT_RECONCILIATION_REPORT_OPERATION_ID, "GET", ["v1", "meta", "wht-reconciliation"]));
     reportSurfaces.push({
-      operationId: "meta.whtReconciliation.read",
+      operationId: WHT_RECONCILIATION_REPORT_OPERATION_ID,
       reads: [invoiceEntity, certificateEntity],
       viewerRoles: financeRoles,
     });
     handlers.register(
-      "meta.whtReconciliation.read",
+      WHT_RECONCILIATION_REPORT_OPERATION_ID,
       gate(
         buildWhtReconciliationHandler({
           store,

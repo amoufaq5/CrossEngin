@@ -66,6 +66,8 @@ import {
   ensureStarterChart,
   formatStarterChartActorCapability,
   starterChartActorCapability,
+  manifestDerivedOperationIds,
+  MANIFEST_REPORT_OPERATION_IDS,
 } from "@crossengin/operate-runtime";
 import { type PgConnection } from "@crossengin/kernel-pg";
 import {
@@ -879,6 +881,8 @@ import {
   type RunningMetricsListener,
 } from "./metrics-listener.js";
 import { QueueGaugeScheduler } from "./metrics-queue-reader.js";
+import { startServeTracing } from "./serve-tracing.js";
+import { TRACEPARENT_HEADER, TRACERESPONSE_HEADER, traceOutboundSender, type RequestTracing } from "./trace-context.js";
 import { OPERATE_SERVER_VERSION } from "./version.js";
 import { JobScheduler, PostgresTenantSource, StaticTenantSource, type TenantSource } from "./scheduler.js";
 import { PostgresEntityEventSink } from "./entity-events.js";
@@ -1128,6 +1132,11 @@ export function createNodeRequestListener(
    * 413 and a listener 500, and the gateway names its operation through the observation's context.
    */
   observer: RequestObserver | null = null,
+  /**
+   * W3C trace context (ADR-0603): each request runs inside its trace, so log lines carry its ids
+   * and outbound calls carry its `traceparent`; every response carries `traceresponse`.
+   */
+  tracing: RequestTracing | null = null,
 ): (req: NodeReqLike, res: NodeResLike) => Promise<void> {
   // Resolved once, at build time, rather than per request: an out-of-band limit must fail the boot,
   // not every request after it. Each override is range-checked the same way, for the same reason.
@@ -1137,16 +1146,28 @@ export function createNodeRequestListener(
     bytes: resolveMaxRequestBodyBytes(o.bytes),
   }));
   return async (req, res) => {
+    const span = tracing?.beginRequest(req.headers[TRACEPARENT_HEADER]) ?? null;
+    if (span === null) return handle(req, res, null);
+    return span.within(() => handle(req, res, span));
+  };
+  async function handle(
+    req: NodeReqLike,
+    res: NodeResLike,
+    span: ReturnType<RequestTracing["beginRequest"]> | null,
+  ): Promise<void> {
     const observation = observer?.begin() ?? null;
     // The last step before the socket, on every exit (ADR-0473): the six security headers merged,
     // an id ensured, and a 5xx no inner layer reported logged under the id it was given.
     const finalize = (response: RawHttpResponse): RawHttpResponse => {
-      const finalized = finalizeOuterResponse(response, {
+      const outer = finalizeOuterResponse(response, {
         method: req.method ?? "GET",
         path: pathOfUrl(req.url ?? "/"),
         onUnreportedServerError: logServerError,
       });
+      const finalized =
+        span === null ? outer : { ...outer, headers: { ...outer.headers, [TRACERESPONSE_HEADER]: span.responseHeader } };
       observation?.end(finalized.status);
+      span?.end(req.method ?? "GET", finalized.status);
       return finalized;
     };
     try {
@@ -1195,7 +1216,7 @@ export function createNodeRequestListener(
         // out of this listener is an unhandled rejection, which ends the process.
       }
     }
-  };
+  }
 }
 
 async function resolveJwtConfig(
@@ -1764,6 +1785,14 @@ export interface RunningServer {
  * API keys, and starts listening. Returns a handle for graceful shutdown.
  */
 export async function serve(options: ServeOptions): Promise<RunningServer> {
+  // Tracing first (ADR-0603): it wraps `globalThis.fetch`, and every provider client built below takes
+  // the global when it is constructed, so anything built before this line would send no traceparent.
+  const serveTracing = startServeTracing({
+    otlpEndpoint: options.otlpEndpoint,
+    serviceVersion: OPERATE_SERVER_VERSION,
+    env: process.env,
+  });
+  for (const line of serveTracing.lines) console[line.level](line.text);
   const manifest =
     options.manifestPath !== null
       ? loadManifestFromJson(await readFile(options.manifestPath, "utf8"))
@@ -1863,6 +1892,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ? new ServingMetrics({ version: OPERATE_SERVER_VERSION, startedAtMs: Date.now() })
       : null;
   if (servingMetrics !== null && poolStats !== undefined) servingMetrics.setPoolSource(poolStats);
+  if (servingMetrics !== null && serveTracing.exporterStats !== null) {
+    servingMetrics.setTraceExportSource(serveTracing.exporterStats);
+  }
   // The role per-tenant schemas are created as and owned by (ADR-0491). Read once, because the
   // deletion probe and the per-tenant registry must mean the same role by it. Unset on
   // `--store pg-columns`, the shipped owner is adopted when the app-role step provisioned it, which it
@@ -2791,6 +2823,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         retentionDays: options.integrationsRetentionDays, // ADR-0574
         allowLoopback: options.integrationsAllowLoopback,
         consoleUrl: options.consoleUrl,
+        wrapSend: (send) => traceOutboundSender(serveTracing.tracing, send), // ADR-0603
       })
     : null;
   if (integrations !== null) {
@@ -7247,6 +7280,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           servingMetrics?.recordIntegrityError();
           console.error("[integrity-proof] pass error", err);
         },
+        // A scope the pass no longer walks leaves the verdict gauge (ADR-0603) — otherwise a retired
+        // scope's last verdict, `compromised` included, counted until restart.
+        onPassComplete: (scopes) => servingMetrics?.retainIntegrityScopes(scopes),
         // `console.error` and not `console.warn`, because this is the detector reporting that it
         // did not run: the previous pass's verdict stands and is now stale by an interval, and for
         // a scope whose fold never fits the interval this is the *only* line that will ever appear
@@ -7502,6 +7538,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   if (auditChain !== null) executionSinks.push(auditChain.observer.asExecutionSink());
   if (executionCapture !== null) executionSinks.push(executionCapture.asExecutionSink());
   if (servingMetrics !== null) executionSinks.push(servingMetrics.executionSink);
+  executionSinks.push(serveTracing.tracing.executionSink);
   const onExecution =
     executionSinks.length > 0
       ? (execution: PipelineExecution): void => {
@@ -10174,14 +10211,29 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     options.maxRequestBodyBytes,
     routeBodyLimits,
     servingMetrics,
+    serveTracing.tracing,
   );
+  // The operationIds a metric label or a span name may carry: the boot registry, plus the
+  // manifest-derived routes of every industry pack this deployment can sell (ADR-0603). Those are
+  // built-in manifests — neither tenant data nor unbounded — served from per-tenant gateways the boot
+  // registry never saw, so they read `other` otherwise. A tenant's own design still reads `other`.
+  const declaredOperationIds = [
+    ...gateway.routes.list().map((r) => r.operationId),
+    ...(industryPackCatalog !== null
+      ? [
+          ...[...industryPackCatalog.packs.values()].flatMap((p) => manifestDerivedOperationIds(p.manifest)),
+          ...MANIFEST_REPORT_OPERATION_IDS,
+        ]
+      : []),
+  ];
+  serveTracing.tracing.declareOperations(declaredOperationIds);
   // The metrics listener (ADR-0597): labelled only with the boot registry's operationIds, read now
   // that every route is registered. Started before the API listener so a scraper never sees the API
   // up and its metrics absent.
   let metricsListener: RunningMetricsListener | null = null;
   let queueGauges: QueueGaugeScheduler | null = null;
   if (servingMetrics !== null && options.metricsPort !== null) {
-    servingMetrics.declareOperations(gateway.routes.list().map((r) => r.operationId));
+    servingMetrics.declareOperations(declaredOperationIds);
     if (conn !== undefined) {
       queueGauges = new QueueGaugeScheduler({
         conn,
@@ -10313,6 +10365,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // bounded by `maxInFlight` and costs nothing to wait for, and a shutdown that dropped
           // rows it had already decided to sample would make the sample a lie about itself.
           executionCapture?.drain() ?? Promise.resolve(),
+          // The spans the last requests produced, after those requests have finished.
+          listenerClosed.then(() => serveTracing.shutdown()),
         ])
           // The pool last, once nothing that holds a connection is still running. Left open before,
           // so a shutdown under `docker stop` was a kill with the server-side sessions still live.
