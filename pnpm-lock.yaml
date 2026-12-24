@@ -1938,6 +1938,9 @@ importers:
       '@crossengin/migration':
         specifier: workspace:*
         version: link:../migration
+      '@crossengin/payroll':
+        specifier: workspace:*
+        version: link:../payroll
       '@crossengin/types':
         specifier: workspace:*
         version: link:../types

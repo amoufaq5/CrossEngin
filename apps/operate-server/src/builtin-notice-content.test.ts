@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   AUTOMATION_NOTICE_TEMPLATES,
   buildActivityDueDispatch,
+  buildPayslipReadyDispatch,
   buildBillingBandDispatch,
   buildEinvoiceRejectionDispatch,
   buildJobFailureDispatch,
@@ -131,6 +132,11 @@ function samples(): Record<string, DispatchInput> {
     [AUTOMATION_NOTICE_TEMPLATES.reportRunRefused]: buildReportRunRefusedDispatch(
       TENANT,
       { reportId: REPORT, runId: DELIVERY, ownerId: USER, code: "report_owner_not_member" },
+      NOW,
+    ),
+    [AUTOMATION_NOTICE_TEMPLATES.payslipReady]: buildPayslipReadyDispatch(
+      TENANT,
+      { payslipId: "slip_1", payDate: "2026-12-28", userId: USER },
       NOW,
     ),
     [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: buildApplicationReceivedDispatches(

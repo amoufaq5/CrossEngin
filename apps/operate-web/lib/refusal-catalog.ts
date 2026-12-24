@@ -1970,6 +1970,160 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "pharma_logistic_unit_receipt_cancelled": e("That case or pallet arrived on a goods receipt that has since been cancelled; it stays a record of what arrived and does not change.", "Receive the goods again on a new goods receipt."),
   // ── end pack-erp-pharma ──
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ──
+  // ── payroll (ADR-0606) ──
+  "payroll_account_unresolved": e(
+    "A payroll account code in the finance settings names no usable ledger account.",
+    `Point the payroll account codes in ${SETTINGS_FINANCE} at active, postable accounts.`,
+  ),
+  "payroll_account_unset": e(
+    "A payroll account the posting needs has no code in the finance settings.",
+    `Set the payroll account codes in ${SETTINGS_FINANCE}; the starter chart has an account for each.`,
+  ),
+  "payroll_component_code_invalid": e(
+    "A pay component code is lower-case letters, digits and underscores, starting with a letter.",
+    FIX_INPUT,
+  ),
+  "payroll_component_dates_invalid": e(
+    "The component's end date is before its start date.",
+    FIX_INPUT,
+  ),
+  "payroll_component_jurisdiction_mismatch": e(
+    "This pay component belongs to another payroll country than the employee's.",
+    "Choose a component for the employee's payroll country, or one with no country.",
+  ),
+  "payroll_currency_invalid": e(
+    "The currency is not a three-letter ISO code.",
+    FIX_INPUT,
+  ),
+  "payroll_currency_mismatch": e(
+    "The amount is not in the currency this payroll country pays in.",
+    "Enter the amount in the payroll country's currency (GBP, EGP, SAR or AED).",
+  ),
+  "payroll_employer_facts_unset": e(
+    "The company's details for this salary transfer file are not set.",
+    `Ask ${ADMIN} to add the employer details for this country under payroll.employerFacts in the settings.`,
+  ),
+  "payroll_end_of_service_fixed": e(
+    "This settlement is calculated or approved and can no longer be edited.",
+    "Reopen it first, or record a new settlement.",
+  ),
+  "payroll_end_of_service_input_invalid": e(
+    "The settlement is missing a figure the calculation needs.",
+    FIX_INPUT,
+  ),
+  "payroll_end_of_service_not_supported": e(
+    "This payroll country's rules define no end-of-service award.",
+    "Nothing to calculate: an end-of-service award applies in Saudi Arabia and the UAE.",
+  ),
+  "payroll_end_of_service_profile_missing": e(
+    "The settlement names no payroll profile.",
+    FIX_INPUT,
+  ),
+  "payroll_facts_invalid": e(
+    "The employee's payroll details are not valid for this country's rules.",
+    "Correct the payroll profile's country details named below, then calculate again.",
+  ),
+  "payroll_file_needs_full_read": e(
+    "Producing the salary transfer file needs read access to every salary figure.",
+    ASK_ROLE,
+  ),
+  "payroll_four_eyes": e(
+    "The person who calculated this may not approve it.",
+    "Ask another payroll officer to approve it.",
+  ),
+  "payroll_four_eyes_unverifiable": e(
+    "Who calculated this cannot be established, so a second person's approval cannot be confirmed.",
+    "Reopen the run and calculate it again, then ask another person to approve it.",
+  ),
+  "payroll_jurisdiction_invalid": e(
+    "The payroll country is not one this deployment pays in.",
+    FIX_INPUT,
+  ),
+  "payroll_jurisdiction_not_implemented": e(
+    "This payroll country's rules are not built yet.",
+    DEPLOYMENT,
+  ),
+  "payroll_negative_net_pay": e(
+    "The deductions are larger than the gross pay.",
+    "Lower the deductions for this employee, then calculate again.",
+  ),
+  "payroll_nothing_to_post": e(
+    "This run has nothing to post.",
+    "Calculate the run with at least one employee first.",
+  ),
+  "payroll_payment_facts_invalid": e(
+    "The bank details for the salary transfer file are not valid.",
+    "Correct the employer details in the settings or the employee's bank details named below.",
+  ),
+  "payroll_payment_file_not_supported": e(
+    "This payroll country has no salary transfer file format.",
+    "Pay the employees through your bank's usual channel and record the payment.",
+  ),
+  "payroll_payslip_needs_full_read": e(
+    "Reading this payslip needs read access to every salary figure.",
+    ASK_ROLE,
+  ),
+  "payroll_payslip_read_only": e(
+    "Payslips are written by the calculation and cannot be edited.",
+    "Change the run's inputs, reopen it and calculate again.",
+  ),
+  "payroll_payslip_unreadable": e(
+    "A stored payslip could not be read.",
+    REPAIR,
+  ),
+  "payroll_period_invalid": e(
+    "The pay period or pay date is not valid for this country's rules.",
+    "Check the period dates and the pay date, then calculate again.",
+  ),
+  "payroll_profile_invalid": e(
+    "The payroll profile is not valid.",
+    FIX_INPUT,
+  ),
+  "payroll_profile_missing": e(
+    "The payslip's payroll profile no longer exists.",
+    REPAIR,
+  ),
+  "payroll_read_ceiling": e(
+    "There are more records here than one calculation reads.",
+    DEPLOYMENT,
+  ),
+  "payroll_rule_set_not_found": e(
+    "No payroll rules cover this pay date.",
+    "Choose a pay date the platform's payroll rules cover.",
+  ),
+  "payroll_run_empty": e(
+    "This run has no payslips.",
+    "Calculate the run first.",
+  ),
+  "payroll_run_exists": e(
+    "A payroll run for this country already covers part of this period.",
+    "Open the existing run, or reverse it before running the period again.",
+  ),
+  "payroll_run_fixed": e(
+    "This run is past draft, so only its notes can change.",
+    "Reopen the run to change it.",
+  ),
+  "payroll_run_has_refused_payslips": e(
+    "Some payslips in this run were refused.",
+    "Fix each refused employee's details, then calculate the run again.",
+  ),
+  "payroll_run_not_approved": e(
+    "The salary transfer file is produced only for an approved run.",
+    "Approve the run first.",
+  ),
+  "payroll_run_not_calculated": e(
+    "This run has not been calculated.",
+    "Calculate the run first.",
+  ),
+  "payroll_run_not_posted": e(
+    "This run has no posted entry.",
+    "Post the run first.",
+  ),
+  "payroll_run_too_large": e(
+    "This run has more payslips than one file holds.",
+    DEPLOYMENT,
+  ),
+  // ── end payroll ──
   "pv_actor_unattributed": e(
     "The server could not tell which person made this change, so it cannot check that two different people handled the case.",
     "Sign in as a person (not an API key) and try again.",

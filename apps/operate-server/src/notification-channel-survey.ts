@@ -50,6 +50,7 @@ const PRODUCER_DESCRIPTION: Readonly<Record<DispatchProducer, string>> = {
   scheduled_job_notice:
     "a job that raises a notice (a pharmacovigilance deadline, a batch-balance drift, an activity due), mounted by --workflow-workers",
   scheduled_report: "a scheduled saved report's result or refusal, mounted by --report-schedules (ADR-0582)",
+  payroll_paid: "a payslip ready when a payroll run is paid, for an employee whose profile names a user (ADR-0606)",
 };
 
 /** The channels a notice is copied to, rather than originally written on (ADR-0568). */

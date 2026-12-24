@@ -1,0 +1,309 @@
+import { principalUserId } from "@crossengin/api-gateway";
+import type { Handler, HandlerOutput } from "@crossengin/api-gateway-runtime";
+import { computeClassifiedFieldRedaction, rbacCheck, type Principal } from "@crossengin/auth";
+import {
+  PAYROLL_JURISDICTIONS,
+  PAYROLL_MODULES,
+  PayrollRefusal,
+  type PaymentFileEntry,
+  type PayrollEmployeeFacts,
+  type PayrollJurisdiction,
+} from "@crossengin/payroll";
+
+import { authPrincipal, type HandlerContext } from "./handlers.js";
+import { minorUnitsOf, payrollPeriodFor, PAYROLL_ENTITY } from "./payroll.js";
+import type { EntityRecord, EntityStore } from "./store.js";
+
+/**
+ * Two payroll documents (ADR-0606), each a route rather than an entity read because each spans a
+ * run's records.
+ *
+ * `GET /v1/payroll/runs/{id}/payment-file` is the salary transfer file a bank takes — the Saudi WPS
+ * wages file, the Emirati WPS SIF — built by the jurisdiction's module from an approved run's
+ * payslips, its employees' bank facts and the employer facts in the company's
+ * `payroll.employerFacts`. A jurisdiction whose module has no file (UK, Egypt) is refused by name.
+ * The file carries every employee's net pay and account, so it is served only to a caller who may
+ * read **all** of those fields — never a file with some silently dropped (ADR-0488's rule).
+ *
+ * `GET /v1/payroll/payslips/{id}/document` is one payslip as its printable view shows it: the
+ * payslip, its lines, whose it is and the rule set behind it. Payroll staff read any payslip they
+ * may read in full; the employee reads their own — the profile's `user_id` is their sign-in — once
+ * the run is posted, and only that: a calculated payslip is not yet a fact to show anybody but the
+ * people checking it.
+ */
+export const PAYROLL_PAYMENT_FILE_OPERATION_ID = "payroll.runs.payment_file";
+export const PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID = "payroll.payslips.document";
+
+export interface PayrollHandlerContext {
+  readonly ctx: HandlerContext;
+  readonly store: EntityStore;
+  readonly clock?: { now(): Date };
+}
+
+function json(status: number, body: unknown): HandlerOutput {
+  return { kind: "json", status, body };
+}
+
+function s(r: EntityRecord | null | undefined, field: string): string | null {
+  const v = r?.[field];
+  return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+function isJurisdiction(v: unknown): v is PayrollJurisdiction {
+  return typeof v === "string" && (PAYROLL_JURISDICTIONS as readonly string[]).includes(v);
+}
+
+function canRead(ctx: HandlerContext, p: Principal, entity: string, record: EntityRecord | null): boolean {
+  return rbacCheck({
+    principal: p,
+    permissions: ctx.permissions,
+    roles: ctx.roles,
+    entity,
+    operation: "read",
+    ...(record !== null ? { record } : {}),
+    ...(ctx.abacEvaluator !== undefined ? { abacEvaluator: ctx.abacEvaluator } : {}),
+  }).allowed;
+}
+
+function readsInFull(ctx: HandlerContext, p: Principal, entity: string, record: EntityRecord): boolean {
+  const classified = ctx.classifiedFields?.get(entity) ?? [];
+  if (classified.length === 0) return true;
+  const r = computeClassifiedFieldRedaction(p, ctx.permissions[entity] ?? {}, ctx.roles, classified, ctx.policyForEntity?.(entity), {
+    entity,
+    record,
+    ...(ctx.abacEvaluator !== undefined ? { evaluator: ctx.abacEvaluator } : {}),
+  });
+  return r.redacted.length === 0;
+}
+
+async function linesOf(store: EntityStore, tenantId: string, payslipId: string): Promise<EntityRecord[]> {
+  const page = await store.listPage(tenantId, PAYROLL_ENTITY.line, {
+    limit: 500,
+    cursor: null,
+    sort: [],
+    filters: [{ field: "payslip_id", op: "eq", value: payslipId }],
+  });
+  return page.records
+    .filter((l) => s(l, "payslip_id") === payslipId)
+    .sort((a, b) => Number(a["line_number"] ?? 0) - Number(b["line_number"] ?? 0));
+}
+
+function displayName(employee: EntityRecord | null): string {
+  return [s(employee, "given_name"), s(employee, "family_name")].filter((v) => v !== null).join(" ");
+}
+
+function safeName(v: string): string {
+  return v.replace(/[^A-Za-z0-9._-]/g, "_");
+}
+
+export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Handler {
+  const { ctx, store } = input;
+  return async ({ principal, params }) => {
+    const tenantId = principal?.tenantId ?? null;
+    if (tenantId === null) return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
+    const p = authPrincipal(principal, ctx.principalRoles);
+    const id = params["id"];
+    if (id === undefined || id === "") return json(400, { error: "invalid_request", detail: "a payroll run id is required" });
+    if (!canRead(ctx, p, PAYROLL_ENTITY.run, null)) {
+      return json(403, { error: "forbidden", detail: "a salary transfer file needs the right to read payroll runs" });
+    }
+    const run = await store.get(tenantId, PAYROLL_ENTITY.run, id);
+    if (run === null || !canRead(ctx, p, PAYROLL_ENTITY.run, run)) return json(404, { error: "not_found", detail: "no such payroll run" });
+    const status = s(run, "status");
+    if (status !== "approved" && status !== "posted" && status !== "paid") {
+      return json(409, {
+        error: "payroll_run_not_approved",
+        detail: `a salary transfer file is built from an approved run, and this run is ${status ?? "unknown"}`,
+      });
+    }
+    const jurisdiction = run["jurisdiction"];
+    if (!isJurisdiction(jurisdiction)) return json(409, { error: "payroll_jurisdiction_invalid", detail: "the run names no payroll jurisdiction" });
+    const module = PAYROLL_MODULES[jurisdiction];
+    if (module.paymentFile === undefined) {
+      return json(409, {
+        error: "payroll_payment_file_not_supported",
+        detail: `${jurisdiction} payroll has no salary transfer file in this build; pay the run's net amounts through your bank`,
+      });
+    }
+    const settings = ctx.settingsStore !== undefined ? await ctx.settingsStore.get(tenantId) : {};
+    const employerFacts = settings.payroll?.employerFacts?.[jurisdiction];
+    if (employerFacts === undefined) {
+      return json(422, {
+        error: "payroll_employer_facts_unset",
+        detail: `set payroll.employerFacts.${jurisdiction} in the company settings to the employer facts the ${jurisdiction} transfer file carries`,
+      });
+    }
+    const slips = await store.listPage(tenantId, PAYROLL_ENTITY.payslip, {
+      limit: 5_001,
+      cursor: null,
+      sort: [],
+      filters: [{ field: "run_id", op: "eq", value: id }],
+    });
+    if (slips.nextCursor !== null) {
+      return json(409, { error: "payroll_run_too_large", detail: "this run has more payslips than one transfer file is built from" });
+    }
+    const payslips = slips.records.filter((r) => s(r, "run_id") === id && s(r, "status") !== "refused");
+    const currency = s(run, "currency") ?? module.currency;
+    const entries: PaymentFileEntry[] = [];
+    for (const slip of payslips) {
+      if (!readsInFull(ctx, p, PAYROLL_ENTITY.payslip, slip)) return needsFullRead();
+      const profile = await store.get(tenantId, PAYROLL_ENTITY.profile, s(slip, "profile_id") ?? "");
+      if (profile === null) return json(409, { error: "payroll_profile_missing", detail: "a payslip of this run names a payroll profile that no longer exists" });
+      if (!readsInFull(ctx, p, PAYROLL_ENTITY.profile, profile)) return needsFullRead();
+      const employee = await store.get(tenantId, PAYROLL_ENTITY.employee, s(slip, "employee_id") ?? "");
+      const lines = await linesOf(store, tenantId, String(slip["id"]));
+      if (lines.some((l) => !readsInFull(ctx, p, PAYROLL_ENTITY.line, l))) return needsFullRead();
+      const minor = (v: unknown): number => minorUnitsOf(v, currency) ?? 0;
+      const earnings = lines.filter((l) => s(l, "kind") === "earning");
+      const basic = earnings.filter((l) => l["basic"] === true).reduce((a, l) => a + minor(l["amount"]), 0);
+      const gross = minor(slip["gross"]);
+      const net = minor(slip["net"]);
+      const housing = earnings.filter((l) => (s(l, "code") ?? "").startsWith("housing")).reduce((a, l) => a + minor(l["amount"]), 0);
+      const bankFacts: Record<string, unknown> = {
+        ...(typeof profile["bank_facts"] === "object" && profile["bank_facts"] !== null ? (profile["bank_facts"] as Record<string, unknown>) : {}),
+      };
+      // The Saudi file reports the housing allowance apart; it is a fact of this payslip, not of the account.
+      if (jurisdiction === "SA") bankFacts["housingAllowanceMinor"] = housing;
+      const employeeFacts: PayrollEmployeeFacts = {
+        employeeId: String(profile["employee_id"] ?? profile["id"]),
+        jurisdiction,
+        nationality: s(profile, "nationality") ?? "",
+        birthDate: s(profile, "birth_date"),
+        hireDate: s(profile, "hire_date") ?? "",
+        terminationDate: s(profile, "termination_date"),
+        jurisdictionFacts:
+          typeof profile["jurisdiction_facts"] === "object" && profile["jurisdiction_facts"] !== null
+            ? (profile["jurisdiction_facts"] as Record<string, unknown>)
+            : {},
+      };
+      entries.push({
+        employee: employeeFacts,
+        displayName: displayName(employee),
+        netMinor: net,
+        basicMinor: basic,
+        allowancesMinor: gross - basic,
+        deductionsMinor: gross - net,
+        daysOnLeave: 0,
+        bankFacts,
+      });
+    }
+    const start = s(run, "period_start") ?? "";
+    const end = s(run, "period_end") ?? "";
+    const payDate = s(run, "pay_date") ?? "";
+    const frequency = (s(run, "pay_frequency") ?? "monthly") as "monthly";
+    const derived = payrollPeriodFor(jurisdiction, frequency, start, payDate);
+    let file;
+    try {
+      file = module.paymentFile({
+        period: {
+          frequency,
+          periodStart: start,
+          periodEnd: end,
+          payDate,
+          taxYear: s(run, "tax_year") ?? derived.taxYear,
+          periodNumber: typeof run["period_number"] === "number" ? run["period_number"] : derived.periodNumber,
+        },
+        currency,
+        employerFacts: employerFacts as Record<string, unknown>,
+        entries,
+        createdAt: (input.clock?.now() ?? new Date()).toISOString(),
+      });
+    } catch (e) {
+      if (!(e instanceof PayrollRefusal)) throw e;
+      return json(422, { error: `payroll_${e.code}`, detail: e.message });
+    }
+    return {
+      kind: "bytes",
+      status: 200,
+      headers: {
+        "content-type": file.mediaType,
+        "content-disposition": `attachment; filename="${safeName(file.fileName)}"`,
+        "cache-control": "no-store",
+        "x-crossengin-payroll-format": file.format,
+      },
+      bodyBytes: new TextEncoder().encode(file.content),
+    };
+  };
+}
+
+function needsFullRead(): HandlerOutput {
+  return json(403, {
+    error: "payroll_file_needs_full_read",
+    detail: "a salary transfer file carries every employee's net pay and account, and this role may not read all of them",
+  });
+}
+
+/** Payslip states an employee may see their own payslip in: once the run is posted. */
+const SELF_VISIBLE = new Set(["posted", "paid"]);
+
+export function buildPayslipDocumentHandler(input: PayrollHandlerContext): Handler {
+  const { ctx, store } = input;
+  return async ({ principal, params }) => {
+    const tenantId = principal?.tenantId ?? null;
+    if (tenantId === null) return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
+    const id = params["id"];
+    if (id === undefined || id === "") return json(400, { error: "invalid_request", detail: "a payslip id is required" });
+    const p = authPrincipal(principal, ctx.principalRoles);
+    const slip = await store.get(tenantId, PAYROLL_ENTITY.payslip, id);
+    const notFound = json(404, { error: "not_found", detail: "no such payslip" });
+    if (slip === null) return notFound;
+    const profile = await store.get(tenantId, PAYROLL_ENTITY.profile, s(slip, "profile_id") ?? "");
+    const lines = await linesOf(store, tenantId, id);
+    const self = principalUserId(principal);
+    const isOwn = self !== null && profile !== null && s(profile, "user_id")?.toLowerCase() === self.toLowerCase();
+    const staff = canRead(ctx, p, PAYROLL_ENTITY.payslip, slip);
+    if (staff) {
+      if (!readsInFull(ctx, p, PAYROLL_ENTITY.payslip, slip) || lines.some((l) => !readsInFull(ctx, p, PAYROLL_ENTITY.line, l))) {
+        return json(403, {
+          error: "payroll_payslip_needs_full_read",
+          detail: "a payslip shows every pay figure, and this role may not read all of them",
+        });
+      }
+    } else if (!isOwn || !SELF_VISIBLE.has(s(slip, "status") ?? "")) {
+      return notFound;
+    }
+    const run = await store.get(tenantId, PAYROLL_ENTITY.run, s(slip, "run_id") ?? "");
+    const employee = await store.get(tenantId, PAYROLL_ENTITY.employee, s(slip, "employee_id") ?? "");
+    const settings = ctx.settingsStore !== undefined ? await ctx.settingsStore.get(tenantId) : {};
+    const jurisdiction = run?.["jurisdiction"];
+    const ruleSet = isJurisdiction(jurisdiction)
+      ? (PAYROLL_MODULES[jurisdiction].ruleSets.find((r) => r.id === s(slip, "rule_set_id")) ?? null)
+      : null;
+    const pick = (r: EntityRecord, fields: readonly string[]): Record<string, unknown> =>
+      Object.fromEntries(fields.filter((f) => r[f] !== undefined).map((f) => [f, r[f]]));
+    return json(200, {
+      payslip: pick(slip, [
+        "id",
+        "status",
+        "refusal_code",
+        "refusal_detail",
+        "rule_set_id",
+        "rule_set_verified",
+        "currency",
+        "gross",
+        "deductions_total",
+        "net",
+        "employer_cost",
+        "tax_year",
+        "period_start",
+        "period_end",
+        "pay_date",
+        "year_to_date",
+        "warnings",
+        "paid_at",
+      ]),
+      lines: lines.map((l) => pick(l, ["line_number", "code", "label", "kind", "amount", "currency", "statutory", "liability", "basis"])),
+      run: run === null ? null : pick(run, ["id", "run_number", "jurisdiction", "status"]),
+      employee: {
+        name: displayName(employee),
+        employeeNumber: s(employee, "employee_number"),
+      },
+      company: { name: settings.company?.legalName ?? settings.company?.name ?? null },
+      ruleSet:
+        ruleSet === null
+          ? null
+          : { id: ruleSet.id, verified: ruleSet.verified, effectiveFrom: ruleSet.effectiveFrom, sources: ruleSet.sources.map((src) => ({ title: src.title, url: src.url })) },
+      viewer: staff ? "payroll_staff" : "employee",
+    });
+  };
+}

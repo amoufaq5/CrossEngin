@@ -65,7 +65,8 @@ export type NoticeProducer =
   | "scheduled_job_notice"
   | "careers_application"
   | "careers_applicant"
-  | "scheduled_report";
+  | "scheduled_report"
+  | "payroll_paid";
 
 /*
  * The design-review ids are spelled out because `DESIGN_NOTIFICATION_TEMPLATES` is typed `string`,
@@ -88,6 +89,7 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   AUTOMATION_NOTICE_TEMPLATES.activityDue,
   AUTOMATION_NOTICE_TEMPLATES.reportDelivered,
   AUTOMATION_NOTICE_TEMPLATES.reportRunRefused,
+  AUTOMATION_NOTICE_TEMPLATES.payslipReady,
   RECRUITING_NOTICE_TEMPLATES.applicationReceived,
   APPLICANT_NOTICE_TEMPLATES.acknowledgement,
   APPLICANT_NOTICE_TEMPLATES.interview,
@@ -382,6 +384,26 @@ const ACTIVITY_DUE_KIND: BuiltinNoticeKind = {
           detail: `نشاط مسند إليك مستحق اليوم (${dueOn}). افتحه لتسجيل النتيجة عند إنجازه.`,
           href: en.href,
         };
+  },
+};
+
+/**
+ * A payslip ready to read (ADR-0606): in-app, email and push, each a link with the pay date and no
+ * figure, so a copy on a lock screen or in a mailbox discloses nothing about pay.
+ */
+const PAYSLIP_READY_KIND: BuiltinNoticeKind = {
+  producer: "payroll_paid",
+  reader: MEMBER,
+  copies: { email: true, sms: false, push_mobile: true },
+  read: (correlationId, language, ctx) => {
+    const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.payslipReady, correlationId, ctx);
+    if (en === null || language === "en") return en;
+    const [, payDate = ""] = parts(correlationId);
+    return {
+      title: "قسيمة راتبك جاهزة",
+      detail: `قسيمة راتبك لتاريخ الدفع ${payDate} جاهزة. افتحها لقراءتها وطباعتها.`,
+      href: en.href,
+    };
   },
 };
 
@@ -728,6 +750,7 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [AUTOMATION_NOTICE_TEMPLATES.activityDue]: ACTIVITY_DUE_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.reportDelivered]: REPORT_DELIVERED_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.reportRunRefused]: REPORT_RUN_REFUSED_KIND,
+  [AUTOMATION_NOTICE_TEMPLATES.payslipReady]: PAYSLIP_READY_KIND,
   [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: APPLICATION_RECEIVED_KIND,
   [APPLICANT_NOTICE_TEMPLATES.acknowledgement]: ACKNOWLEDGEMENT_KIND,
   [APPLICANT_NOTICE_TEMPLATES.interview]: INTERVIEW_KIND,

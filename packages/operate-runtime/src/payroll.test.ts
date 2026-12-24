@@ -1,0 +1,455 @@
+import type { ResolvedPrincipal } from "@crossengin/api-gateway";
+import { buildIncomingRequest, type HandlerOutput } from "@crossengin/api-gateway-runtime";
+import { buildErpCorePack } from "@crossengin/pack-erp-core";
+import { describe, expect, it } from "vitest";
+
+import { compileOperateServer } from "./compile.js";
+import { routeFromSpec } from "./operations.js";
+import {
+  PAYROLL_EFFECT_STAMPS,
+  PAYROLL_LIABILITY_SETTINGS,
+  payrollPeriodFor,
+  payrollWired,
+} from "./payroll.js";
+import { PAYROLL_PAYMENT_FILE_OPERATION_ID, PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID } from "./payroll-handler.js";
+import { InMemorySettingsStore, type TenantSettings } from "./settings.js";
+import { InMemoryEntityStore, type EntityRecord } from "./store.js";
+
+// Payroll (ADR-0606): calculation through @crossengin/payroll's modules, four-eyes approval, posting
+// to the general ledger, payment, and the salary transfer file — all through the real handlers.
+
+const TENANT = "00000000-0000-4000-8000-000000000001";
+const NOW = "2026-12-24T09:00:00.000Z";
+const OFFICER_A = "00000000-0000-4000-8000-0000000000a1";
+const OFFICER_B = "00000000-0000-4000-8000-0000000000b2";
+const EMPLOYEE_USER = "00000000-0000-4000-8000-0000000000e3";
+
+const CODES: Record<string, [string, "asset" | "liability" | "expense"]> = {
+  cashAccountCode: ["1000", "asset"],
+  payrollNetPayAccountCode: ["2400", "liability"],
+  payrollIncomeTaxAccountCode: ["2410", "liability"],
+  payrollSocialInsuranceEmployeeAccountCode: ["2420", "liability"],
+  payrollSocialInsuranceEmployerAccountCode: ["2421", "liability"],
+  payrollPensionEmployeeAccountCode: ["2430", "liability"],
+  payrollPensionEmployerAccountCode: ["2431", "liability"],
+  payrollStudentLoanAccountCode: ["2440", "liability"],
+  payrollOtherStatutoryAccountCode: ["2450", "liability"],
+  payrollOtherDeductionsAccountCode: ["2460", "liability"],
+  payrollEndOfServiceAccountCode: ["2470", "liability"],
+  payrollSalaryExpenseAccountCode: ["6300", "expense"],
+  payrollEmployerCostAccountCode: ["6310", "expense"],
+};
+
+const SA_EMPLOYER = {
+  destinationBankId: "RJHI",
+  establishmentBankId: "1234567",
+  establishmentIban: "SA0380000000608010167519",
+  fileReference: "PAYDEC26",
+  molEstablishmentId: "1-123456",
+};
+
+function principal(role: string, id: string): ResolvedPrincipal {
+  return {
+    principalId: id,
+    tenantId: TENANT,
+    principalKind: "user",
+    authScheme: "bearer_jwt",
+    grantedScopes: [role],
+    abacAttributes: {},
+    mfaProofAgeSeconds: null,
+    resolvedAt: NOW,
+  };
+}
+
+type Opts = { params?: Record<string, string>; body?: Record<string, unknown>; role?: string; as?: string };
+
+async function harness(functional: "GBP" | "SAR") {
+  const store = new InMemoryEntityStore();
+  const settingsStore = new InMemorySettingsStore();
+  const finance = Object.fromEntries(Object.entries(CODES).map(([k, [code]]) => [k, code]));
+  await settingsStore.put(TENANT, {
+    defaults: { currency: functional },
+    finance,
+    payroll: { employerFacts: { SA: SA_EMPLOYER } },
+  } as TenantSettings);
+  const server = compileOperateServer(buildErpCorePack(), {
+    store,
+    clock: { now: () => new Date(NOW) },
+    settingsStore,
+    principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" }),
+  });
+  for (const [code, type] of Object.values(CODES)) {
+    await store.create(TENANT, "LedgerAccount", { account_code: code, name: `Account ${code}`, account_type: type, status: "active", is_postable: true });
+  }
+  const call = async (opId: string, opts: Opts = {}): Promise<HandlerOutput> => {
+    const spec = server.routeSpecs.find((s) => s.operationId === opId);
+    const route = spec !== undefined ? routeFromSpec(spec) : server.routes.list().find((r) => r.operationId === opId);
+    if (route === undefined) throw new Error(`no route ${opId}`);
+    const handler = server.handlers.resolve(opId);
+    if (handler === undefined || handler === null) throw new Error(`no handler for ${opId}`);
+    return handler({
+      request: buildIncomingRequest({
+        id: "req_pay000000001",
+        receivedAt: NOW,
+        method: route.method,
+        path: "/v1/x",
+        headers: {},
+        host: "api.example.com",
+        scheme: "https",
+        bodyBytes: null,
+        clientIp: "203.0.113.1",
+        edgeTrust: "untrusted",
+      }),
+      route,
+      principal: principal(opts.role ?? "payroll_officer", opts.as ?? OFFICER_A),
+      params: opts.params ?? {},
+      parsedBody: opts.body ?? null,
+    });
+  };
+  const ok = async (opId: string, opts?: Opts): Promise<EntityRecord> => {
+    const out = await call(opId, opts);
+    if (out.kind !== "json" || out.status >= 300) {
+      throw new Error(`${opId} → ${out.kind === "json" ? `${out.status} ${JSON.stringify(out.body)}` : out.kind}`);
+    }
+    return out.body as EntityRecord;
+  };
+  const refused = async (opId: string, opts?: Opts): Promise<{ status: number; error: string; body: Record<string, unknown> }> => {
+    const out = await call(opId, opts);
+    if (out.kind !== "json" || out.status < 400) throw new Error(`${opId} was not refused: ${JSON.stringify(out)}`);
+    const body = out.body as Record<string, unknown>;
+    return { status: out.status, error: String(body["error"]), body };
+  };
+  const employee = async (n: number): Promise<string> =>
+    String(
+      (
+        await store.create(TENANT, "Employee", {
+          employee_number: `E${n.toString()}`,
+          given_name: `Given${n.toString()}`,
+          family_name: `Family${n.toString()}`,
+          work_email: `e${n.toString()}@example.test`,
+          hire_date: "2024-01-15",
+          employment_type: "full_time",
+          status: "active",
+          currency: functional,
+        })
+      )["id"],
+    );
+  const component = async (code: string, kind: "earning" | "deduction", flags: Record<string, boolean>): Promise<string> =>
+    String((await ok("payComponent.create", { body: { code, label: code, kind, ...flags } }))["id"]);
+  /** Net debit − credit per entry, in thousandths; zero when balanced. */
+  const entryImbalance = async (entryId: string): Promise<number> => {
+    let net = 0;
+    for (const l of await store.list(TENANT, "JournalLine")) {
+      if (l["journal_entry_id"] !== entryId) continue;
+      net += Math.round(Number(l["debit"]) * 1000) - Math.round(Number(l["credit"]) * 1000);
+    }
+    return net;
+  };
+  const lines = async (entryId: string) => (await store.list(TENANT, "JournalLine")).filter((l) => l["journal_entry_id"] === entryId);
+  const get = async (entity: string, id: string) => (await store.get(TENANT, entity, id))!;
+  const list = (entity: string) => store.list(TENANT, entity);
+  return { call, ok, refused, employee, component, entryImbalance, lines, get, list, store };
+}
+
+const GB_FACTS = { taxCode: "1257L", niCategory: "A" };
+
+describe("payroll is wired on ERP Core", () => {
+  it("serves the seven entities and stamps what the server computes", () => {
+    expect(payrollWired(buildErpCorePack())).toBe(true);
+    const stamped = PAYROLL_EFFECT_STAMPS.map((s) => `${s.entity}.${s.field}`);
+    expect(stamped).toContain("PayrollRun.calculated_by");
+    expect(stamped).toContain("PayrollRun.journal_entry_id");
+    expect(stamped).toContain("GratuitySettlement.amount");
+  });
+
+  it("names a liability setting for every liability a payslip line can carry", () => {
+    expect(Object.keys(PAYROLL_LIABILITY_SETTINGS).sort()).toEqual(
+      [
+        "end_of_service",
+        "income_tax",
+        "other_deduction",
+        "other_statutory",
+        "pension_employee",
+        "pension_employer",
+        "social_insurance_employee",
+        "social_insurance_employer",
+        "student_loan",
+      ].sort(),
+    );
+  });
+
+  it("numbers a GB tax month from the pay date and a Gulf month from the period", () => {
+    expect(payrollPeriodFor("GB", "monthly", "2026-04-06", "2026-04-25")).toEqual({ taxYear: "2026-27", periodNumber: 1 });
+    expect(payrollPeriodFor("GB", "monthly", "2027-01-06", "2027-01-25")).toEqual({ taxYear: "2026-27", periodNumber: 10 });
+    expect(payrollPeriodFor("GB", "monthly", "2026-04-06", "2026-05-05")).toEqual({ taxYear: "2026-27", periodNumber: 1 });
+    expect(payrollPeriodFor("SA", "monthly", "2026-12-01", "2026-12-28")).toEqual({ taxYear: "2026", periodNumber: 12 });
+  });
+});
+
+describe("a payroll profile's facts are the jurisdiction module's to judge", () => {
+  it("refuses facts the module rejects, naming the field and never its value", async () => {
+    const h = await harness("GBP");
+    const emp = await h.employee(1);
+    const bad = await h.refused("payrollProfile.create", {
+      body: { employee_id: emp, jurisdiction: "GB", nationality: "GB", hire_date: "2024-01-15", jurisdiction_facts: { taxCode: "!!", niCategory: "Z" } },
+    });
+    expect(bad).toMatchObject({ status: 422, error: "payroll_facts_invalid" });
+    expect(JSON.stringify(bad.body)).not.toContain("!!");
+    const good = await h.ok("payrollProfile.create", {
+      body: { employee_id: emp, jurisdiction: "GB", nationality: "GB", hire_date: "2024-01-15", jurisdiction_facts: GB_FACTS },
+    });
+    expect(good["jurisdiction"]).toBe("GB");
+  });
+
+  it("refuses a component in another currency than the profile's country pays in", async () => {
+    const h = await harness("GBP");
+    const emp = await h.employee(1);
+    const profile = await h.ok("payrollProfile.create", {
+      body: { employee_id: emp, jurisdiction: "GB", nationality: "GB", hire_date: "2024-01-15", jurisdiction_facts: GB_FACTS },
+    });
+    const basic = await h.component("basic", "earning", { taxable: true, insurable: true, pensionable: true, basic: true });
+    const wrong = await h.refused("employeePayComponent.create", {
+      body: { profile_id: profile["id"], component_id: basic, amount: "1000.000", currency: "SAR", effective_from: "2026-01-01" },
+    });
+    expect(wrong.error).toBe("payroll_currency_mismatch");
+  });
+});
+
+describe("a GB run: calculate, approve by a second person, post, pay", () => {
+  async function gbRun(h: Awaited<ReturnType<typeof harness>>, extraDeduction = false) {
+    const emp = await h.employee(1);
+    const profile = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "GB",
+        nationality: "GB",
+        hire_date: "2024-01-15",
+        jurisdiction_facts: GB_FACTS,
+        user_id: EMPLOYEE_USER,
+      },
+    });
+    const basic = await h.component("basic", "earning", { taxable: true, insurable: true, pensionable: true, basic: true });
+    await h.ok("employeePayComponent.create", {
+      body: { profile_id: profile["id"], component_id: basic, amount: "3000.000", currency: "GBP", effective_from: "2026-01-01" },
+    });
+    if (extraDeduction) {
+      const loan = await h.component("staff_loan", "deduction", {});
+      await h.ok("employeePayComponent.create", {
+        body: { profile_id: profile["id"], component_id: loan, amount: "9000.000", currency: "GBP", effective_from: "2026-01-01" },
+      });
+    }
+    const run = await h.ok("payrollRun.create", {
+      body: { jurisdiction: "GB", pay_frequency: "monthly", period_start: "2026-04-06", period_end: "2026-05-05", pay_date: "2026-04-25" },
+    });
+    return { runId: String(run["id"]), profileId: String(profile["id"]) };
+  }
+
+  it("calculates 1257L category A, refuses self-approval, and posts a balanced entry", async () => {
+    const h = await harness("GBP");
+    const { runId } = await gbRun(h);
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    const run = await h.get("PayrollRun", runId);
+    expect(run).toMatchObject({ status: "calculated", payslip_count: 1, refused_count: 0, calculated_by: OFFICER_A, currency: "GBP", tax_year: "2026-27", period_number: 1 });
+    const [slip] = await h.list("Payslip");
+    expect(slip).toMatchObject({ status: "calculated", gross: "3000.000", rule_set_id: "GB-2026-27" });
+    const slipLines = (await h.list("PayslipLine")).filter((l) => l["payslip_id"] === slip!["id"]);
+    // 1257L month 1 on £3,000: £3,000 − £1,048.25 free pay = £1,951.75, taken down to £1,951 at 20% = £390.20.
+    expect(slipLines.find((l) => l["liability"] === "income_tax")?.["amount"]).toBe("390.200");
+
+    // The person who calculated may not approve.
+    const self = await h.refused("payrollRun.approve", { params: { id: runId } });
+    expect(self).toMatchObject({ status: 422, error: "payroll_four_eyes" });
+    await h.ok("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
+    expect((await h.get("PayrollRun", runId))["approved_by"]).toBe(OFFICER_B);
+
+    await h.ok("payrollRun.post", { params: { id: runId }, as: OFFICER_B });
+    const posted = await h.get("PayrollRun", runId);
+    const entryId = String(posted["journal_entry_id"]);
+    expect(await h.entryImbalance(entryId)).toBe(0);
+    const entry = await h.get("JournalEntry", entryId);
+    expect(entry).toMatchObject({ state: "posted", source: "payroll", entry_number: expect.stringMatching(/^PAY-/) });
+    const salary = (await h.lines(entryId)).filter((l) => Number(l["debit"]) > 0).map((l) => Number(l["debit"]));
+    expect(salary).toContain(3000);
+    expect((await h.list("Payslip"))[0]!["status"]).toBe("posted");
+
+    await h.ok("payrollRun.pay", { params: { id: runId }, as: OFFICER_B });
+    const paid = await h.get("PayrollRun", runId);
+    expect(paid["status"]).toBe("paid");
+    expect(await h.entryImbalance(String(paid["payment_entry_id"]))).toBe(0);
+    expect((await h.list("Payslip"))[0]!["status"]).toBe("paid");
+  });
+
+  it("refuses the GB salary transfer file by name: the UK module defines none", async () => {
+    const h = await harness("GBP");
+    const { runId } = await gbRun(h);
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    await h.ok("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
+    const file = await h.refused(PAYROLL_PAYMENT_FILE_OPERATION_ID, { params: { id: runId } });
+    expect(file).toMatchObject({ status: 409, error: "payroll_payment_file_not_supported" });
+  });
+
+  it("stores a module refusal on the payslip and refuses to approve the run while it stands", async () => {
+    const h = await harness("GBP");
+    const { runId } = await gbRun(h, true);
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    const [slip] = await h.list("Payslip");
+    expect(slip).toMatchObject({ status: "refused", refusal_code: "negative_net_pay" });
+    expect((await h.get("PayrollRun", runId))["refused_count"]).toBe(1);
+    const blocked = await h.refused("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
+    expect(blocked.error).toBe("payroll_run_has_refused_payslips");
+  });
+
+  it("keeps payslips read-only and one open run per period", async () => {
+    const h = await harness("GBP");
+    const { runId } = await gbRun(h);
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    const [slip] = await h.list("Payslip");
+    const write = await h.call("payslip.update", { params: { id: String(slip!["id"]) }, body: { gross: "1.000" } });
+    expect(write.kind === "json" && write.status).toBeGreaterThanOrEqual(400);
+    const second = await h.refused("payrollRun.create", {
+      body: { jurisdiction: "GB", pay_frequency: "monthly", period_start: "2026-04-10", period_end: "2026-05-05", pay_date: "2026-04-28" },
+    });
+    expect(second).toMatchObject({ status: 409, error: "payroll_run_exists" });
+  });
+
+  it("lets the employee read their own posted payslip and nobody else without the grant", async () => {
+    const h = await harness("GBP");
+    const { runId } = await gbRun(h);
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    const slipId = String((await h.list("Payslip"))[0]!["id"]);
+    // Not yet posted: the employee sees nothing.
+    expect((await h.refused(PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID, { params: { id: slipId }, role: "erp_viewer", as: EMPLOYEE_USER })).status).toBe(404);
+    await h.ok("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
+    await h.ok("payrollRun.post", { params: { id: runId }, as: OFFICER_B });
+    const own = await h.ok(PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID, { params: { id: slipId }, role: "erp_viewer", as: EMPLOYEE_USER });
+    expect(own["viewer"]).toBe("employee");
+    const stranger = await h.refused(PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID, { params: { id: slipId }, role: "erp_viewer", as: OFFICER_B });
+    expect(stranger.status).toBe(404);
+  });
+
+  it("reverses a posted run with a mirrored entry", async () => {
+    const h = await harness("GBP");
+    const { runId } = await gbRun(h);
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    await h.ok("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
+    await h.ok("payrollRun.post", { params: { id: runId }, as: OFFICER_B });
+    await h.ok("payrollRun.reverse", { params: { id: runId }, as: OFFICER_B });
+    const run = await h.get("PayrollRun", runId);
+    expect(run["status"]).toBe("reversed");
+    const original = await h.lines(String(run["journal_entry_id"]));
+    const mirror = await h.lines(String(run["reversal_entry_id"]));
+    expect(mirror).toHaveLength(original.length);
+    expect(await h.entryImbalance(String(run["reversal_entry_id"]))).toBe(0);
+    expect((await h.get("JournalEntry", String(run["journal_entry_id"])))["state"]).toBe("reversed");
+  });
+});
+
+describe("a Saudi run and its WPS file", () => {
+  it("calculates GOSI, posts, pays, and downloads a WPS file", async () => {
+    const h = await harness("SAR");
+    const emp = await h.employee(2);
+    const profile = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "SA",
+        nationality: "SA",
+        hire_date: "2020-03-01",
+        jurisdiction_facts: {
+          gosiNumber: "123456789",
+          gosiRegistrationDate: "2020-03-01",
+          housingAllowanceInContributoryWage: true,
+          iqamaOrNationalId: "1012345678",
+        },
+        bank_facts: { account: "SA4420000001234567891234" },
+      },
+    });
+    const basic = await h.component("basic", "earning", { insurable: true, basic: true });
+    const housing = await h.component("housing", "earning", { insurable: true });
+    for (const [c, amount] of [
+      [basic, "10000.000"],
+      [housing, "2500.000"],
+    ] as const) {
+      await h.ok("employeePayComponent.create", {
+        body: { profile_id: profile["id"], component_id: c, amount, currency: "SAR", effective_from: "2026-01-01" },
+      });
+    }
+    const run = await h.ok("payrollRun.create", {
+      body: { jurisdiction: "SA", pay_frequency: "monthly", period_start: "2026-12-01", period_end: "2026-12-31", pay_date: "2026-12-28" },
+    });
+    const runId = String(run["id"]);
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    const [slip] = await h.list("Payslip");
+    expect(slip).toMatchObject({ status: "calculated", gross: "12500.000", currency: "SAR" });
+    expect(slip!["rule_set_verified"]).toEqual(expect.any(Boolean));
+    await h.ok("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
+    const out = await h.call(PAYROLL_PAYMENT_FILE_OPERATION_ID, { params: { id: runId } });
+    expect(out.kind).toBe("bytes");
+    if (out.kind === "bytes") {
+      const text = new TextDecoder().decode(out.bodyBytes);
+      expect(text).toContain("SA4420000001234567891234");
+      expect(text).toContain("1012345678");
+    }
+    await h.ok("payrollRun.post", { params: { id: runId }, as: OFFICER_B });
+    const posted = await h.get("PayrollRun", runId);
+    expect(await h.entryImbalance(String(posted["journal_entry_id"]))).toBe(0);
+    await h.ok("payrollRun.pay", { params: { id: runId }, as: OFFICER_B });
+    expect((await h.get("PayrollRun", runId))["status"]).toBe("paid");
+  });
+});
+
+describe("an end-of-service settlement", () => {
+  it("computes the Saudi award, refuses self-approval and a GB leaver", async () => {
+    const h = await harness("SAR");
+    const emp = await h.employee(3);
+    const profile = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "SA",
+        nationality: "SA",
+        hire_date: "2016-01-01",
+        jurisdiction_facts: {
+          gosiNumber: "123456789",
+          gosiRegistrationDate: "2016-01-01",
+          housingAllowanceInContributoryWage: true,
+          iqamaOrNationalId: "1012345678",
+        },
+      },
+    });
+    const eos = await h.ok("gratuitySettlement.create", {
+      body: {
+        profile_id: profile["id"],
+        termination_date: "2026-12-31",
+        reason: "termination_by_employer",
+        last_basic_monthly: "10000.000",
+        last_monthly_wage: "12500.000",
+        currency: "SAR",
+      },
+    });
+    const id = String(eos["id"]);
+    await h.ok("gratuitySettlement.calculate", { params: { id } });
+    const calculated = await h.get("GratuitySettlement", id);
+    expect(calculated).toMatchObject({ status: "calculated", calculated_by: OFFICER_A, rule_set_id: expect.stringMatching(/^SA-/) });
+    expect(Number(calculated["amount"])).toBeGreaterThan(0);
+    expect((await h.refused("gratuitySettlement.approve", { params: { id } })).error).toBe("payroll_four_eyes");
+    await h.ok("gratuitySettlement.approve", { params: { id }, as: OFFICER_B });
+    expect((await h.get("GratuitySettlement", id))["approved_by"]).toBe(OFFICER_B);
+
+    const g = await harness("GBP");
+    const gEmp = await g.employee(4);
+    const gProfile = await g.ok("payrollProfile.create", {
+      body: { employee_id: gEmp, jurisdiction: "GB", nationality: "GB", hire_date: "2024-01-15", jurisdiction_facts: GB_FACTS },
+    });
+    const leaver = await g.ok("gratuitySettlement.create", {
+      body: {
+        profile_id: gProfile["id"],
+        termination_date: "2026-12-31",
+        reason: "resignation",
+        last_basic_monthly: "3000.000",
+        last_monthly_wage: "3000.000",
+        currency: "GBP",
+      },
+    });
+    const none = await g.refused("gratuitySettlement.calculate", { params: { id: String(leaver["id"]) } });
+    expect(none.error).toBe("payroll_end_of_service_not_supported");
+  });
+});

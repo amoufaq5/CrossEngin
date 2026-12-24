@@ -1,0 +1,1349 @@
+import { resolvedFields } from "@crossengin/kernel/ddl";
+import type { Manifest } from "@crossengin/kernel/manifest";
+import {
+  PAYROLL_JURISDICTIONS,
+  PAYROLL_LIABILITIES,
+  PAYROLL_MODULES,
+  PayrollRefusal,
+  YearToDateSchema,
+  type CalculatedPayLine,
+  type JurisdictionModule,
+  type PayFrequency,
+  type PayLineInput,
+  type PayrollCalculationResult,
+  type PayrollEmployeeFacts,
+  type PayrollJurisdiction,
+  type PayrollLiability,
+  type YearToDate,
+} from "@crossengin/payroll";
+
+import { drainList } from "./list-drain.js";
+import { convertBalanced, LEDGER_MONEY_SCALE, quantumOfCurrency, rateWire } from "./money.js";
+import { PostingRefused, type PostingPeriodConfig } from "./posting-period.js";
+import type { EntityRecord, EntityStore, ListFilter } from "./store.js";
+import {
+  createPostedEntry,
+  resolveAccountId,
+  resolvePostingConversion,
+  type PostingFxConfig,
+  type WriteEffect,
+  type WriteEffectInput,
+} from "./write-effects.js";
+import type { WriteGuard, WriteGuardBlock, WriteGuardInput } from "./write-guards.js";
+import type { EffectStamp } from "./write-surface.js";
+
+/**
+ * Payroll (ADR-0606): calculating a pay run with the jurisdiction modules of `@crossengin/payroll`,
+ * approving it with a second person, posting it to the ledger and paying it.
+ *
+ * **The calculation is an effect of the run's `calculate` transition**, in the transaction of the
+ * transition: every active payroll profile of the run's jurisdiction and pay frequency employed in the
+ * period gets one payslip, from the amounts its employee pay components give for the period and the
+ * year to date its previous posted payslip in the tax year carried. A module's refusal is stored on
+ * that employee's payslip as a named refusal (`status: refused`), and a run holding one cannot be
+ * approved. Recalculating replaces every payslip of the run, which is why it is allowed only before
+ * approval.
+ *
+ * **Payslips are written by these effects alone.** Effects write through the store and pass no
+ * guard, so the guard below that refuses every create, update and delete of a payslip or its lines
+ * from the request path is the whole fence — beside the pack granting no role a write on them.
+ *
+ * **Approval is four-eyes, always.** The person who calculated the run (`calculated_by`, stamped
+ * from the actor the transition recorded) may not approve it, and an approval with no person on
+ * either side is refused rather than admitted: "a different person checked this" cannot be shown.
+ *
+ * **Posting** (`post`) writes one journal entry: Dr salary expense with the earnings, Dr employer
+ * contribution expense with the employer contributions, Cr net pay payable with the net, and Cr each
+ * liability account with what is owed to it (income tax, social insurance, pension, student loan,
+ * other statutory, other deductions, end of service), each account named by a finance setting and
+ * refused by name when unset. **Paying** (`pay`) writes Dr net pay payable / Cr cash and marks the
+ * payslips paid; **reversing** a posted run writes the mirror of its entry.
+ */
+
+export const PAYROLL_ENTITY = Object.freeze({
+  profile: "PayrollProfile",
+  component: "PayComponent",
+  employeeComponent: "EmployeePayComponent",
+  run: "PayrollRun",
+  payslip: "Payslip",
+  line: "PayslipLine",
+  endOfService: "GratuitySettlement",
+  employee: "Employee",
+} as const);
+
+/** The fields the rules read; a manifest lacking one is not wired over it. */
+export const PAYROLL_REQUIREMENTS = Object.freeze({
+  PayrollProfile: [
+    "employee_id",
+    "jurisdiction",
+    "nationality",
+    "pay_frequency",
+    "birth_date",
+    "hire_date",
+    "termination_date",
+    "jurisdiction_facts",
+    "bank_facts",
+    "opening_year_to_date",
+    "user_id",
+    "status",
+  ],
+  PayComponent: ["code", "label", "kind", "taxable", "insurable", "pensionable", "basic", "jurisdiction", "status"],
+  EmployeePayComponent: ["profile_id", "component_id", "amount", "currency", "effective_from", "effective_to"],
+  PayrollRun: [
+    "run_number",
+    "jurisdiction",
+    "pay_frequency",
+    "period_start",
+    "period_end",
+    "pay_date",
+    "status",
+    "tax_year",
+    "period_number",
+    "currency",
+    "payslip_count",
+    "refused_count",
+    "gross_total",
+    "deductions_total",
+    "net_total",
+    "employer_cost_total",
+    "calculated_by",
+    "calculated_at",
+    "approved_by",
+    "approved_at",
+    "journal_entry_id",
+    "payment_entry_id",
+    "reversal_entry_id",
+    "paid_at",
+  ],
+  Payslip: [
+    "run_id",
+    "profile_id",
+    "employee_id",
+    "status",
+    "refusal_code",
+    "refusal_detail",
+    "rule_set_id",
+    "rule_set_verified",
+    "currency",
+    "gross",
+    "deductions_total",
+    "net",
+    "employer_cost",
+    "tax_year",
+    "period_start",
+    "period_end",
+    "pay_date",
+    "year_to_date",
+    "warnings",
+    "paid_at",
+  ],
+  PayslipLine: ["payslip_id", "line_number", "code", "label", "kind", "amount", "currency", "statutory", "basic", "liability", "basis"],
+  GratuitySettlement: [
+    "profile_id",
+    "termination_date",
+    "reason",
+    "last_basic_monthly",
+    "last_monthly_wage",
+    "unpaid_leave_days",
+    "currency",
+    "status",
+    "amount",
+    "basis",
+    "rule_set_id",
+    "rule_set_verified",
+    "calculated_by",
+    "calculated_at",
+    "approved_by",
+    "approved_at",
+  ],
+  Employee: ["given_name", "family_name", "employee_number"],
+} satisfies Record<string, readonly string[]>);
+
+export function payrollWired(manifest: Pick<Manifest, "entities" | "traits">): boolean {
+  const fieldsOf = new Map<string, Set<string>>();
+  for (const e of manifest.entities ?? []) {
+    fieldsOf.set(e.name, new Set(resolvedFields(e, manifest.traits ?? []).map((f) => f.name)));
+  }
+  const ledger = ["JournalEntry", "JournalLine", "LedgerAccount"].every((n) => fieldsOf.has(n));
+  return (
+    ledger &&
+    Object.entries(PAYROLL_REQUIREMENTS).every(([entity, fields]) => {
+      const present = fieldsOf.get(entity);
+      return present !== undefined && (fields as readonly string[]).every((f) => present.has(f));
+    })
+  );
+}
+
+const RUN_STAMPS = [
+  "tax_year",
+  "period_number",
+  "currency",
+  "payslip_count",
+  "refused_count",
+  "gross_total",
+  "deductions_total",
+  "net_total",
+  "employer_cost_total",
+  "calculated_by",
+  "calculated_at",
+  "approved_by",
+  "approved_at",
+  "journal_entry_id",
+  "payment_entry_id",
+  "reversal_entry_id",
+  "paid_at",
+] as const;
+const END_OF_SERVICE_STAMPS = [
+  "amount",
+  "basis",
+  "rule_set_id",
+  "rule_set_verified",
+  "calculated_by",
+  "calculated_at",
+  "approved_by",
+  "approved_at",
+] as const;
+
+/** What the effects below stamp: server-owned, refused from a client body (ADR-0421). */
+export const PAYROLL_EFFECT_STAMPS: readonly EffectStamp[] = Object.freeze([
+  ...RUN_STAMPS.map((field) => ({ entity: PAYROLL_ENTITY.run, field })),
+  ...END_OF_SERVICE_STAMPS.map((field) => ({ entity: PAYROLL_ENTITY.endOfService, field })),
+]);
+
+/** The most employees one run calculates; a larger run is refused rather than calculated in part. */
+export const PAYROLL_RUN_MAX_EMPLOYEES = 5_000;
+const COMPONENT_CEILING = 2_000;
+const PER_EMPLOYEE_CEILING = 500;
+
+// ---- accounts ---------------------------------------------------------------------------------
+
+/** The finance setting naming each account a payroll posting needs. */
+export const PAYROLL_ACCOUNT_SETTINGS = Object.freeze({
+  salaryExpense: "payrollSalaryExpenseAccountCode",
+  employerCostExpense: "payrollEmployerCostAccountCode",
+  netPay: "payrollNetPayAccountCode",
+  cash: "cashAccountCode",
+} as const);
+
+/** The finance setting naming the account each liability is credited to. Total over the liabilities. */
+export const PAYROLL_LIABILITY_SETTINGS: Readonly<Record<PayrollLiability, string>> = Object.freeze({
+  income_tax: "payrollIncomeTaxAccountCode",
+  social_insurance_employee: "payrollSocialInsuranceEmployeeAccountCode",
+  social_insurance_employer: "payrollSocialInsuranceEmployerAccountCode",
+  pension_employee: "payrollPensionEmployeeAccountCode",
+  pension_employer: "payrollPensionEmployerAccountCode",
+  student_loan: "payrollStudentLoanAccountCode",
+  other_statutory: "payrollOtherStatutoryAccountCode",
+  other_deduction: "payrollOtherDeductionsAccountCode",
+  end_of_service: "payrollEndOfServiceAccountCode",
+});
+
+/** The tenant's account codes, keyed by finance setting name. */
+export type PayrollAccountCodes = Readonly<Record<string, string | undefined>>;
+
+export interface PayrollConfig {
+  readonly clock?: { now(): Date };
+  readonly periods?: PostingPeriodConfig;
+  readonly fx?: PostingFxConfig;
+  /** The tenant's finance settings that name accounts, keyed by setting name. */
+  readonly resolveAccountCodes?: (tenantId: string) => Promise<PayrollAccountCodes>;
+  readonly maxEmployees?: number;
+}
+
+const LEDGER = { ledgerAccountEntity: "LedgerAccount", accountCodeField: "account_code" } as const;
+
+// ---- small readers ----------------------------------------------------------------------------
+
+function str(r: EntityRecord | null | undefined, field: string): string | null {
+  const v = r?.[field];
+  return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+function bool(r: EntityRecord | null | undefined, field: string): boolean {
+  return r?.[field] === true;
+}
+
+function day(r: EntityRecord | null | undefined, field: string): string | null {
+  const v = str(r, field);
+  return v !== null && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null;
+}
+
+function nowIso(config: PayrollConfig): string {
+  return (config.clock?.now() ?? new Date()).toISOString();
+}
+
+function isJurisdiction(v: unknown): v is PayrollJurisdiction {
+  return typeof v === "string" && (PAYROLL_JURISDICTIONS as readonly string[]).includes(v);
+}
+
+const LEDGER_SCALE = 10n ** BigInt(LEDGER_MONEY_SCALE);
+
+/** A stored decimal as ledger units (thousandths), or null when it is not a decimal. */
+export function ledgerUnits(value: unknown): bigint | null {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return null;
+    value = value.toFixed(LEDGER_MONEY_SCALE);
+  }
+  if (typeof value !== "string") return null;
+  const m = /^(-)?(\d+)(?:\.(\d+))?$/.exec(value.trim());
+  if (m === null) return null;
+  const frac = (m[3] ?? "").padEnd(LEDGER_MONEY_SCALE, "0");
+  if (frac.length > LEDGER_MONEY_SCALE && /[1-9]/.test(frac.slice(LEDGER_MONEY_SCALE))) return null;
+  const units = BigInt(m[2]!) * LEDGER_SCALE + BigInt(frac.slice(0, LEDGER_MONEY_SCALE) || "0");
+  return m[1] === "-" ? -units : units;
+}
+
+/** Ledger units as the decimal string a money field stores. */
+export function renderLedgerUnits(units: bigint): string {
+  const negative = units < 0n;
+  const abs = negative ? -units : units;
+  const whole = abs / LEDGER_SCALE;
+  const frac = (abs % LEDGER_SCALE).toString().padStart(LEDGER_MONEY_SCALE, "0");
+  return `${negative ? "-" : ""}${whole.toString()}.${frac}`;
+}
+
+/** A stored amount as minor units of `currency`, or null when it is not a whole number of them. */
+export function minorUnitsOf(value: unknown, currency: string): number | null {
+  const units = ledgerUnits(value);
+  if (units === null) return null;
+  const q = quantumOfCurrency(currency);
+  if (units % q !== 0n) return null;
+  const minor = units / q;
+  const n = Number(minor);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+/** Minor units of `currency` as the decimal string a money field stores. */
+export function renderMinor(minor: number, currency: string): string {
+  return renderLedgerUnits(BigInt(minor) * quantumOfCurrency(currency));
+}
+
+async function drainAll(
+  store: EntityStore,
+  tenantId: string,
+  entity: string,
+  filters: readonly ListFilter[],
+  ceiling: number,
+  noun: string,
+): Promise<EntityRecord[]> {
+  const out: EntityRecord[] = [];
+  const outcome = await drainList(store, tenantId, entity, { sort: [], filters: [...filters] }, { ceiling }, (rows) => {
+    out.push(...rows);
+  });
+  if (!outcome.complete) {
+    throw new PostingRefused(409, "payroll_read_ceiling", `${noun} exceed the ${ceiling.toString()} this calculation reads in full`);
+  }
+  return out;
+}
+
+// ---- periods ----------------------------------------------------------------------------------
+
+function epochDay(iso: string): number {
+  const [y, m, d] = iso.split("-").map(Number) as [number, number, number];
+  return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+}
+
+/**
+ * The tax year label and period number a run's dates fall in, as each jurisdiction's module expects
+ * them: the UK tax year starts on 6 April and numbers tax months and weeks from it (by pay date);
+ * Egypt's is the calendar year numbered by pay month; Saudi Arabia's and the UAE's the calendar year
+ * numbered by the month the period is in. Derived here so nobody types a tax year a module refuses.
+ */
+export function payrollPeriodFor(
+  jurisdiction: PayrollJurisdiction,
+  frequency: PayFrequency,
+  periodStart: string,
+  payDate: string,
+): { readonly taxYear: string; readonly periodNumber: number } {
+  if (jurisdiction === "GB") {
+    const y = Number(payDate.slice(0, 4));
+    const startYear = payDate.slice(5) >= "04-06" ? y : y - 1;
+    const taxYear = `${startYear.toString()}-${String((startYear + 1) % 100).padStart(2, "0")}`;
+    if (frequency === "monthly") {
+      const [, m, d] = payDate.split("-").map(Number) as [number, number, number];
+      const shifted = d >= 6 ? m - 4 : m - 5;
+      return { taxYear, periodNumber: (((shifted % 12) + 12) % 12) + 1 };
+    }
+    const week = Math.floor((epochDay(payDate) - epochDay(`${startYear.toString()}-04-06`)) / 7) + 1;
+    const per = frequency === "weekly" ? 1 : frequency === "fortnightly" ? 2 : 4;
+    return { taxYear, periodNumber: Math.min(53, Math.ceil(week / per)) };
+  }
+  if (jurisdiction === "EG") return { taxYear: payDate.slice(0, 4), periodNumber: Number(payDate.slice(5, 7)) };
+  return { taxYear: periodStart.slice(0, 4), periodNumber: Number(periodStart.slice(5, 7)) };
+}
+
+// ---- guards -----------------------------------------------------------------------------------
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const COMPONENT_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+const CURRENCY = /^[A-Z]{3}$/;
+
+function refusal(status: number, error: string, detail: string, facts?: Readonly<Record<string, unknown>>): WriteGuardBlock {
+  return { status, error, detail, ...(facts !== undefined ? { facts } : {}) };
+}
+
+function asObject(v: unknown): Record<string, unknown> | null {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+/** The paths of a failed parse, never its values: facts carry identity numbers. */
+function issuePaths(issues: readonly { path: readonly (string | number)[] }[]): string[] {
+  return [...new Set(issues.map((i) => i.path.join(".") || "(root)"))];
+}
+
+function profileGuard(input: WriteGuardInput): WriteGuardBlock | null {
+  if (input.operation !== "create" && input.operation !== "update") return null;
+  const r = input.after;
+  const jurisdiction = r["jurisdiction"];
+  if (!isJurisdiction(jurisdiction)) return null; // the enum check refuses it
+  const module = PAYROLL_MODULES[jurisdiction];
+  const nationality = r["nationality"];
+  if (typeof nationality !== "string" || !/^[A-Z]{2}$/.test(nationality)) {
+    return refusal(422, "payroll_profile_invalid", "nationality must be an ISO 3166 two-letter country code in capitals, e.g. GB or SA", {
+      field: "nationality",
+    });
+  }
+  const facts = asObject(r["jurisdiction_facts"]);
+  if (facts === null) {
+    return refusal(422, "payroll_facts_invalid", `jurisdiction_facts must be an object of the facts ${jurisdiction} payroll reads`, {
+      field: "jurisdiction_facts",
+      paths: ["(root)"],
+    });
+  }
+  const parsed = module.factsSchema.safeParse(facts);
+  if (!parsed.success) {
+    const paths = issuePaths(parsed.error.issues);
+    return refusal(
+      422,
+      "payroll_facts_invalid",
+      `jurisdiction_facts are not what ${jurisdiction} payroll reads, at: ${paths.map((p) => `jurisdiction_facts.${p}`).join(", ")}`,
+      { field: "jurisdiction_facts", paths },
+    );
+  }
+  const bank = r["bank_facts"];
+  if (bank !== undefined && bank !== null && asObject(bank) === null) {
+    return refusal(422, "payroll_profile_invalid", "bank_facts must be an object", { field: "bank_facts" });
+  }
+  const opening = r["opening_year_to_date"];
+  if (opening !== undefined && opening !== null && !YearToDateSchema.safeParse(opening).success) {
+    return refusal(
+      422,
+      "payroll_profile_invalid",
+      'opening_year_to_date must be {"taxYear": "<label>", "figures": {"<key>": <whole minor units>}}',
+      { field: "opening_year_to_date" },
+    );
+  }
+  const userId = r["user_id"];
+  if (userId !== undefined && userId !== null && (typeof userId !== "string" || !UUID.test(userId))) {
+    return refusal(422, "payroll_profile_invalid", "user_id must be the id of a sign-in (a UUID)", { field: "user_id" });
+  }
+  const hire = day(r, "hire_date");
+  const leave = day(r, "termination_date");
+  if (hire !== null && leave !== null && leave < hire) {
+    return refusal(422, "payroll_profile_invalid", "termination_date is before hire_date", { field: "termination_date" });
+  }
+  return null;
+}
+
+function componentGuard(input: WriteGuardInput): WriteGuardBlock | null {
+  if (input.operation !== "create" && input.operation !== "update") return null;
+  const code = input.after["code"];
+  if (typeof code !== "string" || !COMPONENT_CODE.test(code)) {
+    return refusal(422, "payroll_component_code_invalid", "a pay component code is lower-case letters, digits and _ , starting with a letter (e.g. basic, housing_allowance)", {
+      field: "code",
+    });
+  }
+  return null;
+}
+
+async function employeeComponentGuard(input: WriteGuardInput): Promise<WriteGuardBlock | null> {
+  if (input.operation !== "create" && input.operation !== "update") return null;
+  const r = input.after;
+  const currency = r["currency"];
+  if (typeof currency !== "string" || !CURRENCY.test(currency)) {
+    return refusal(422, "payroll_currency_invalid", "currency is a three-letter ISO 4217 code in capitals", { field: "currency" });
+  }
+  const from = day(r, "effective_from");
+  const to = day(r, "effective_to");
+  if (from !== null && to !== null && to < from) {
+    return refusal(422, "payroll_component_dates_invalid", "effective_to is before effective_from", { field: "effective_to" });
+  }
+  const profileId = str(r, "profile_id");
+  const profile = profileId === null ? null : await input.store.get(input.tenantId, PAYROLL_ENTITY.profile, profileId);
+  const jurisdiction = profile?.["jurisdiction"];
+  if (isJurisdiction(jurisdiction)) {
+    const expected = PAYROLL_MODULES[jurisdiction].currency;
+    if (currency !== expected) {
+      return refusal(422, "payroll_currency_mismatch", `${jurisdiction} payroll is paid in ${expected}, not ${currency}`, {
+        field: "currency",
+        expected,
+      });
+    }
+    const componentId = str(r, "component_id");
+    const component = componentId === null ? null : await input.store.get(input.tenantId, PAYROLL_ENTITY.component, componentId);
+    const scoped = component?.["jurisdiction"];
+    if (isJurisdiction(scoped) && scoped !== jurisdiction) {
+      return refusal(422, "payroll_component_jurisdiction_mismatch", `this component is for ${scoped} payroll and the profile is in ${jurisdiction}`, {
+        field: "component_id",
+      });
+    }
+  }
+  return null;
+}
+
+/** Runs of one jurisdiction and frequency whose periods overlap `[start, end]`, other than `id`. */
+async function overlappingRuns(
+  input: WriteGuardInput,
+  jurisdiction: string,
+  frequency: string,
+  start: string,
+  end: string,
+): Promise<EntityRecord[]> {
+  const runs = await drainAll(
+    input.store,
+    input.tenantId,
+    PAYROLL_ENTITY.run,
+    [{ field: "jurisdiction", op: "eq", value: jurisdiction }],
+    100_000,
+    "the company's payroll runs",
+  );
+  return runs.filter((r) => {
+    if (input.id !== null && String(r["id"]) === input.id) return false;
+    if (str(r, "status") === "reversed") return false;
+    if ((str(r, "pay_frequency") ?? "monthly") !== frequency) return false;
+    const s = day(r, "period_start");
+    const e = day(r, "period_end");
+    return s !== null && e !== null && s <= end && start <= e;
+  });
+}
+
+const RUN_EDITABLE_AFTER_DRAFT = new Set(["notes", "updated_at", "updated_by"]);
+
+async function runGuard(input: WriteGuardInput): Promise<WriteGuardBlock | null> {
+  const status = str(input.before, "status") ?? "draft";
+  if (input.operation === "delete") {
+    return status === "draft" || status === "calculated"
+      ? null
+      : refusal(409, "payroll_run_fixed", `a ${status} payroll run cannot be deleted; reverse a posted run instead`);
+  }
+  if (input.operation === "update" && status !== "draft") {
+    const changed = Object.keys(input.after).filter(
+      (k) => !RUN_EDITABLE_AFTER_DRAFT.has(k) && JSON.stringify(input.after[k]) !== JSON.stringify(input.before?.[k]),
+    );
+    if (changed.length > 0) {
+      return refusal(409, "payroll_run_fixed", `a ${status} payroll run is changed only by its transitions; reopen it to draft first`, {
+        fields: changed,
+      });
+    }
+    return null;
+  }
+  if (input.operation === "transition") return runTransitionGuard(input);
+  // create, or an update in draft: the period.
+  const r = input.after;
+  const jurisdiction = r["jurisdiction"];
+  if (!isJurisdiction(jurisdiction)) return null;
+  if (!PAYROLL_MODULES[jurisdiction].implemented) {
+    return refusal(422, "payroll_jurisdiction_not_implemented", `${jurisdiction} payroll rules are not implemented`);
+  }
+  const start = day(r, "period_start");
+  const end = day(r, "period_end");
+  const pay = day(r, "pay_date");
+  if (start === null || end === null || pay === null) return null;
+  if (end < start) return refusal(422, "payroll_period_invalid", "period_end is before period_start", { field: "period_end" });
+  const frequency = str(r, "pay_frequency") ?? "monthly";
+  const clash = await overlappingRuns(input, jurisdiction, frequency, start, end);
+  if (clash.length > 0) {
+    return refusal(
+      409,
+      "payroll_run_exists",
+      `a ${jurisdiction} ${frequency} payroll run already covers part of ${start} – ${end}; reverse it before running the period again`,
+      { payrollRunId: String(clash[0]!["id"]) },
+    );
+  }
+  return null;
+}
+
+/** Whether `actor` may approve what `maker` calculated: two distinct, recorded people. */
+function fourEyesRefusal(maker: string | null, actor: string | null, noun: string): WriteGuardBlock | null {
+  if (maker === null || actor === null) {
+    return refusal(
+      422,
+      "payroll_four_eyes_unverifiable",
+      `approving this ${noun} needs a person who did not calculate it, and the calculation or this approval names no person`,
+    );
+  }
+  if (maker === actor) {
+    return refusal(422, "payroll_four_eyes", `the person who calculated this ${noun} may not approve it; another person must`);
+  }
+  return null;
+}
+
+async function runTransitionGuard(input: WriteGuardInput): Promise<WriteGuardBlock | null> {
+  const to = str(input.after, "status");
+  if (to !== "approved" || input.id === null) return null;
+  const payslips = await drainAll(
+    input.store,
+    input.tenantId,
+    PAYROLL_ENTITY.payslip,
+    [{ field: "run_id", op: "eq", value: input.id }],
+    PAYROLL_RUN_MAX_EMPLOYEES + 1,
+    "the run's payslips",
+  );
+  const mine = payslips.filter((p) => str(p, "run_id") === input.id);
+  if (mine.length === 0) {
+    return refusal(409, "payroll_run_empty", "this run has no payslips: no active payroll profile of its jurisdiction and pay frequency was employed in the period");
+  }
+  const refused = mine.filter((p) => str(p, "status") === "refused");
+  if (refused.length > 0) {
+    return refusal(
+      409,
+      "payroll_run_has_refused_payslips",
+      `${refused.length.toString()} payslip(s) of this run could not be calculated; correct each employee's payroll profile or pay components and calculate again`,
+      { refusedPayslipIds: refused.slice(0, 50).map((p) => String(p["id"])) },
+    );
+  }
+  return fourEyesRefusal(str(input.before, "calculated_by"), str(input.after, "updated_by"), "payroll run");
+}
+
+function endOfServiceGuard(input: WriteGuardInput): WriteGuardBlock | null {
+  const status = str(input.before, "status") ?? "draft";
+  if ((input.operation === "update" || input.operation === "delete") && status !== "draft") {
+    return refusal(409, "payroll_end_of_service_fixed", `a ${status} end of service settlement is changed only by its transitions; reopen a calculated one first`);
+  }
+  if (input.operation === "create" || input.operation === "update") {
+    const currency = input.after["currency"];
+    if (typeof currency !== "string" || !CURRENCY.test(currency)) {
+      return refusal(422, "payroll_currency_invalid", "currency is a three-letter ISO 4217 code in capitals", { field: "currency" });
+    }
+  }
+  if (input.operation === "transition" && str(input.after, "status") === "approved") {
+    return fourEyesRefusal(str(input.before, "calculated_by"), str(input.after, "updated_by"), "end of service settlement");
+  }
+  return null;
+}
+
+const PAYSLIP_READ_ONLY: WriteGuardBlock = {
+  status: 409,
+  error: "payroll_payslip_read_only",
+  detail: "payslips and their lines are written by calculating the payroll run; recalculate the run to change them",
+};
+
+export function payrollGuards(): readonly WriteGuard[] {
+  return [
+    async (input) => {
+      switch (input.entity) {
+        case PAYROLL_ENTITY.profile:
+          return profileGuard(input);
+        case PAYROLL_ENTITY.component:
+          return componentGuard(input);
+        case PAYROLL_ENTITY.employeeComponent:
+          return employeeComponentGuard(input);
+        case PAYROLL_ENTITY.run:
+          return runGuard(input);
+        case PAYROLL_ENTITY.payslip:
+        case PAYROLL_ENTITY.line:
+          return PAYSLIP_READ_ONLY;
+        case PAYROLL_ENTITY.endOfService:
+          return endOfServiceGuard(input);
+        default:
+          return null;
+      }
+    },
+  ];
+}
+
+// ---- calculation ------------------------------------------------------------------------------
+
+/** A named refusal a payslip stores: a module's own code, or one this calculation adds. */
+interface PayslipRefusal {
+  readonly code: string;
+  readonly detail: string;
+}
+
+function refused(code: string, detail: string): PayslipRefusal {
+  return { code, detail };
+}
+
+function employeeFactsOf(profile: EntityRecord, jurisdiction: PayrollJurisdiction): PayrollEmployeeFacts | PayslipRefusal {
+  const hire = day(profile, "hire_date");
+  const nationality = str(profile, "nationality");
+  const facts = asObject(profile["jurisdiction_facts"]);
+  if (hire === null || nationality === null || facts === null) {
+    return refused("facts_invalid", "the payroll profile is missing its hire date, nationality or jurisdiction facts");
+  }
+  return {
+    employeeId: String(profile["employee_id"] ?? profile["id"]),
+    jurisdiction,
+    nationality,
+    birthDate: day(profile, "birth_date"),
+    hireDate: hire,
+    terminationDate: day(profile, "termination_date"),
+    jurisdictionFacts: facts,
+  };
+}
+
+function isRefusal(v: unknown): v is PayslipRefusal {
+  return typeof v === "object" && v !== null && "code" in v && "detail" in v && !("jurisdiction" in v);
+}
+
+function componentInPeriod(c: EntityRecord, start: string, end: string): boolean {
+  const from = day(c, "effective_from");
+  const to = day(c, "effective_to");
+  return from !== null && from <= end && (to === null || to >= start);
+}
+
+async function lineInputsFor(
+  input: WriteEffectInput,
+  profileId: string,
+  start: string,
+  end: string,
+  currency: string,
+  components: ReadonlyMap<string, EntityRecord>,
+): Promise<PayLineInput[] | PayslipRefusal> {
+  const rows = await drainAll(
+    input.store,
+    input.tenantId,
+    PAYROLL_ENTITY.employeeComponent,
+    [{ field: "profile_id", op: "eq", value: profileId }],
+    PER_EMPLOYEE_CEILING,
+    "one employee's pay components",
+  );
+  const lines: PayLineInput[] = [];
+  for (const row of rows) {
+    if (str(row, "profile_id") !== profileId || !componentInPeriod(row, start, end)) continue;
+    const component = components.get(str(row, "component_id") ?? "");
+    if (component === undefined) return refused("facts_invalid", "a pay component of this employee names a component that does not exist");
+    if (str(component, "status") === "inactive") continue;
+    const rowCurrency = str(row, "currency");
+    if (rowCurrency !== currency) {
+      return refused("currency_mismatch", `a pay component of this employee is in ${rowCurrency ?? "no currency"}, and this payroll is paid in ${currency}`);
+    }
+    const amount = minorUnitsOf(row["amount"], currency);
+    if (amount === null || amount < 0) {
+      return refused("facts_invalid", `a pay component amount is not a whole number of ${currency}'s smallest unit`);
+    }
+    const code = str(component, "code") ?? "";
+    if (!COMPONENT_CODE.test(code)) return refused("facts_invalid", "a pay component's code is not a valid payslip line code");
+    lines.push({
+      code,
+      label: (str(component, "label") ?? code).slice(0, 200),
+      kind: str(component, "kind") === "deduction" ? "deduction" : "earning",
+      amountMinor: amount,
+      taxable: bool(component, "taxable"),
+      insurable: bool(component, "insurable"),
+      pensionable: bool(component, "pensionable"),
+      basic: bool(component, "basic"),
+    });
+  }
+  return lines;
+}
+
+/**
+ * The year to date this payslip starts from: the figures the employee's latest posted payslip of the
+ * same tax year carried, else the opening figures on the profile for that tax year, else none. A
+ * payslip of an earlier period of the tax year that is calculated and not yet posted is a refusal:
+ * this period's cumulative tax would be computed without it.
+ */
+async function yearToDateFor(
+  input: WriteEffectInput,
+  profile: EntityRecord,
+  runId: string,
+  taxYear: string,
+  start: string,
+): Promise<YearToDate | PayslipRefusal> {
+  const profileId = String(profile["id"]);
+  const earlier = (
+    await drainAll(
+      input.store,
+      input.tenantId,
+      PAYROLL_ENTITY.payslip,
+      [
+        { field: "profile_id", op: "eq", value: profileId },
+        { field: "tax_year", op: "eq", value: taxYear },
+      ],
+      PER_EMPLOYEE_CEILING,
+      "one employee's payslips in a tax year",
+    )
+  ).filter((p) => str(p, "profile_id") === profileId && str(p, "run_id") !== runId && (day(p, "period_end") ?? "9999") < start);
+  if (earlier.some((p) => str(p, "status") === "calculated")) {
+    return refused(
+      "previous_period_not_posted",
+      "an earlier payslip of this employee in the same tax year is calculated and not posted; post or reverse that run first",
+    );
+  }
+  const posted = earlier
+    .filter((p) => str(p, "status") === "posted" || str(p, "status") === "paid")
+    .sort((a, b) => (day(b, "period_end") ?? "").localeCompare(day(a, "period_end") ?? ""));
+  const latest = posted[0];
+  if (latest !== undefined) {
+    const parsed = YearToDateSchema.safeParse(latest["year_to_date"]);
+    if (!parsed.success || parsed.data.taxYear !== taxYear) {
+      return refused("facts_invalid", "the employee's previous payslip of this tax year carries no year-to-date figures this calculation can read");
+    }
+    return parsed.data;
+  }
+  const opening = YearToDateSchema.safeParse(profile["opening_year_to_date"]);
+  if (opening.success && opening.data.taxYear === taxYear) return opening.data;
+  return { taxYear, figures: {} };
+}
+
+function ruleSetVerified(module: JurisdictionModule, ruleSetId: string | null): boolean | null {
+  if (ruleSetId === null) return null;
+  return module.ruleSets.find((r) => r.id === ruleSetId)?.verified ?? null;
+}
+
+function ruleSetIdFor(module: JurisdictionModule, date: string): string | null {
+  return module.ruleSets.find((r) => r.effectiveFrom <= date && (r.effectiveTo === null || date <= r.effectiveTo))?.id ?? null;
+}
+
+async function clearRunPayslips(input: WriteEffectInput, runId: string): Promise<void> {
+  const payslips = await drainAll(
+    input.store,
+    input.tenantId,
+    PAYROLL_ENTITY.payslip,
+    [{ field: "run_id", op: "eq", value: runId }],
+    PAYROLL_RUN_MAX_EMPLOYEES + 1,
+    "the run's payslips",
+  );
+  for (const p of payslips) {
+    if (str(p, "run_id") !== runId) continue;
+    const id = String(p["id"]);
+    const lines = await drainAll(input.store, input.tenantId, PAYROLL_ENTITY.line, [{ field: "payslip_id", op: "eq", value: id }], PER_EMPLOYEE_CEILING, "a payslip's lines");
+    for (const l of lines) if (str(l, "payslip_id") === id) await input.store.remove(input.tenantId, PAYROLL_ENTITY.line, String(l["id"]));
+    await input.store.remove(input.tenantId, PAYROLL_ENTITY.payslip, id);
+  }
+}
+
+async function calculateRun(input: WriteEffectInput, config: PayrollConfig): Promise<void> {
+  const runId = input.id!;
+  const run = input.after;
+  const jurisdiction = run["jurisdiction"];
+  if (!isJurisdiction(jurisdiction)) throw new PostingRefused(422, "payroll_jurisdiction_invalid", "the run names no payroll jurisdiction");
+  const module = PAYROLL_MODULES[jurisdiction];
+  if (!module.implemented) {
+    throw new PostingRefused(422, "payroll_jurisdiction_not_implemented", `${jurisdiction} payroll rules are not implemented`);
+  }
+  const frequency = (str(run, "pay_frequency") ?? "monthly") as PayFrequency;
+  const start = day(run, "period_start");
+  const end = day(run, "period_end");
+  const payDate = day(run, "pay_date");
+  if (start === null || end === null || payDate === null) {
+    throw new PostingRefused(422, "payroll_period_invalid", "a payroll run needs its period start, period end and pay date");
+  }
+  const { taxYear, periodNumber } = payrollPeriodFor(jurisdiction, frequency, start, payDate);
+  const currency = module.currency;
+  const now = nowIso(config);
+  const actor = str(run, "updated_by");
+
+  await clearRunPayslips(input, runId);
+
+  const profiles = (
+    await drainAll(
+      input.store,
+      input.tenantId,
+      PAYROLL_ENTITY.profile,
+      [{ field: "jurisdiction", op: "eq", value: jurisdiction }],
+      config.maxEmployees ?? PAYROLL_RUN_MAX_EMPLOYEES,
+      "the company's payroll profiles in this jurisdiction",
+    )
+  ).filter((p) => {
+    if (str(p, "jurisdiction") !== jurisdiction || str(p, "status") === "inactive") return false;
+    if ((str(p, "pay_frequency") ?? "monthly") !== frequency) return false;
+    const hire = day(p, "hire_date");
+    const leave = day(p, "termination_date");
+    return hire !== null && hire <= end && (leave === null || leave >= start);
+  });
+
+  const components = new Map<string, EntityRecord>();
+  for (const c of await drainAll(input.store, input.tenantId, PAYROLL_ENTITY.component, [], COMPONENT_CEILING, "the company's pay components")) {
+    components.set(String(c["id"]), c);
+  }
+
+  let gross = 0n;
+  let deductions = 0n;
+  let net = 0n;
+  let employerCost = 0n;
+  let refusedCount = 0;
+  const auditStamp = actor === null ? {} : { created_by: actor, updated_by: actor };
+  const period = { frequency, periodStart: start, periodEnd: end, payDate, taxYear, periodNumber };
+
+  for (const profile of profiles) {
+    const profileId = String(profile["id"]);
+    const employeeId = str(profile, "employee_id") ?? "";
+    let outcome: PayrollCalculationResult | PayslipRefusal;
+    const facts = employeeFactsOf(profile, jurisdiction);
+    if (isRefusal(facts)) {
+      outcome = facts;
+    } else {
+      const lines = await lineInputsFor(input, profileId, start, end, currency, components);
+      const ytd = isRefusal(lines) ? lines : await yearToDateFor(input, profile, runId, taxYear, start);
+      if (isRefusal(lines)) outcome = lines;
+      else if (isRefusal(ytd)) outcome = ytd;
+      else {
+        try {
+          outcome = module.calculate({ employee: facts, period, currency, lines, yearToDate: ytd });
+        } catch (e) {
+          if (!(e instanceof PayrollRefusal)) throw e;
+          outcome = refused(e.code, e.message.slice(0, 2_000));
+        }
+      }
+    }
+    const base = {
+      run_id: runId,
+      profile_id: profileId,
+      employee_id: employeeId,
+      currency,
+      tax_year: taxYear,
+      period_start: start,
+      period_end: end,
+      pay_date: payDate,
+      created_at: now,
+      updated_at: now,
+      ...auditStamp,
+    };
+    if (isRefusal(outcome)) {
+      refusedCount += 1;
+      const ruleSetId = ruleSetIdFor(module, payDate);
+      await input.store.create(input.tenantId, PAYROLL_ENTITY.payslip, {
+        ...base,
+        status: "refused",
+        refusal_code: outcome.code.slice(0, 64),
+        refusal_detail: outcome.detail,
+        ...(ruleSetId !== null ? { rule_set_id: ruleSetId, rule_set_verified: ruleSetVerified(module, ruleSetId) } : {}),
+      });
+      continue;
+    }
+    const result = outcome;
+    const deductionMinor = result.grossMinor - result.netMinor;
+    const slip = await input.store.create(input.tenantId, PAYROLL_ENTITY.payslip, {
+      ...base,
+      status: "calculated",
+      rule_set_id: result.ruleSetId,
+      rule_set_verified: ruleSetVerified(module, result.ruleSetId) ?? false,
+      gross: renderMinor(result.grossMinor, currency),
+      deductions_total: renderMinor(deductionMinor, currency),
+      net: renderMinor(result.netMinor, currency),
+      employer_cost: renderMinor(result.employerCostMinor, currency),
+      year_to_date: result.yearToDate,
+      warnings: [...result.warnings],
+    });
+    const enteredBasic = new Map<string, boolean>();
+    for (const l of result.lines) if (!l.statutory) enteredBasic.set(l.code, enteredBasic.get(l.code) ?? false);
+    let lineNumber = 0;
+    for (const l of result.lines) {
+      lineNumber += 1;
+      await input.store.create(input.tenantId, PAYROLL_ENTITY.line, {
+        payslip_id: String(slip["id"]),
+        line_number: lineNumber,
+        code: l.code,
+        label: l.label.slice(0, 200),
+        kind: l.kind,
+        amount: renderMinor(l.amountMinor, currency),
+        currency,
+        statutory: l.statutory,
+        basic: basicOf(l, facts as PayrollEmployeeFacts, components),
+        ...(l.liability !== null ? { liability: l.liability } : {}),
+        basis: l.basis,
+        created_at: now,
+        updated_at: now,
+        ...auditStamp,
+      });
+    }
+    gross += BigInt(result.grossMinor);
+    deductions += BigInt(deductionMinor);
+    net += BigInt(result.netMinor);
+    employerCost += BigInt(result.employerCostMinor);
+  }
+
+  const q = quantumOfCurrency(currency);
+  await input.store.update(input.tenantId, PAYROLL_ENTITY.run, runId, {
+    tax_year: taxYear,
+    period_number: periodNumber,
+    currency,
+    payslip_count: profiles.length,
+    refused_count: refusedCount,
+    gross_total: renderLedgerUnits(gross * q),
+    deductions_total: renderLedgerUnits(deductions * q),
+    net_total: renderLedgerUnits(net * q),
+    employer_cost_total: renderLedgerUnits(employerCost * q),
+    calculated_by: actor,
+    calculated_at: now,
+    approved_by: null,
+    approved_at: null,
+    updated_at: now,
+  });
+}
+
+/** Whether an entered line is part of basic wage: read from its component, by code. */
+function basicOf(line: CalculatedPayLine, _facts: PayrollEmployeeFacts, components: ReadonlyMap<string, EntityRecord>): boolean {
+  if (line.statutory || line.kind !== "earning") return false;
+  for (const c of components.values()) if (str(c, "code") === line.code) return bool(c, "basic");
+  return false;
+}
+
+// ---- posting ----------------------------------------------------------------------------------
+
+interface SignedLine {
+  readonly account: string;
+  readonly description: string;
+  /** Positive on the line's natural side (debit for an expense, credit for a liability). */
+  readonly units: bigint;
+  readonly natural: "debit" | "credit";
+}
+
+const LIABILITY_DESCRIPTIONS: Readonly<Record<PayrollLiability, string>> = {
+  income_tax: "Payroll — income tax withheld",
+  social_insurance_employee: "Payroll — social insurance, employee share",
+  social_insurance_employer: "Payroll — social insurance, employer share",
+  pension_employee: "Payroll — pension, employee contribution",
+  pension_employer: "Payroll — pension, employer contribution",
+  student_loan: "Payroll — student loan deductions",
+  other_statutory: "Payroll — other statutory deductions",
+  other_deduction: "Payroll — other deductions",
+  end_of_service: "Payroll — end of service",
+};
+
+async function accountFor(input: WriteEffectInput, codes: PayrollAccountCodes, setting: string): Promise<string> {
+  const code = codes[setting];
+  if (code === undefined || code.trim().length === 0) {
+    throw new PostingRefused(422, "payroll_account_unset", `set finance.${setting} to the ledger account this payroll posting uses`, {
+      setting: `finance.${setting}`,
+    });
+  }
+  const id = await resolveAccountId(input, LEDGER, code);
+  if (id === null) {
+    throw new PostingRefused(422, "payroll_account_unresolved", `finance.${setting} is ${code}, and no ledger account has that code`, {
+      setting: `finance.${setting}`,
+    });
+  }
+  return id;
+}
+
+async function runPayslips(input: WriteEffectInput, runId: string): Promise<EntityRecord[]> {
+  return (
+    await drainAll(input.store, input.tenantId, PAYROLL_ENTITY.payslip, [{ field: "run_id", op: "eq", value: runId }], PAYROLL_RUN_MAX_EMPLOYEES + 1, "the run's payslips")
+  ).filter((p) => str(p, "run_id") === runId);
+}
+
+async function postSignedEntry(
+  input: WriteEffectInput,
+  config: PayrollConfig,
+  header: { number: string; memo: string; date: string; currency: string },
+  lines: readonly SignedLine[],
+  actor: string | null,
+): Promise<string> {
+  const planned = lines
+    .filter((l) => l.units !== 0n)
+    .map((l) => {
+      const debitSide = (l.natural === "debit") === l.units > 0n;
+      const a = l.units < 0n ? -l.units : l.units;
+      return { account: l.account, description: l.description, debit: debitSide ? a : 0n, credit: debitSide ? 0n : a };
+    });
+  let balance = 0n;
+  for (const l of planned) balance += l.debit - l.credit;
+  if (balance !== 0n) throw new Error(`payroll posting ${header.number} does not balance`);
+  if (planned.length === 0) {
+    throw new PostingRefused(409, "payroll_nothing_to_post", "this payroll run carries no amount to post");
+  }
+  const conversion = await resolvePostingConversion(input, config.fx, {}, header.currency, header.date, `the payroll posting ${header.number}`);
+  const converted = convertBalanced(planned.map((l) => ({ d: l.debit, c: l.credit })), conversion.rate, conversion.quantum);
+  const now = nowIso(config);
+  const stamp = actor === null ? {} : { created_by: actor, updated_by: actor };
+  const entry = await createPostedEntry(
+    input,
+    "JournalEntry",
+    {
+      entry_number: header.number,
+      entry_date: header.date,
+      source: "payroll",
+      state: "posted",
+      memo: header.memo,
+      posted_at: now,
+      created_at: now,
+      updated_at: now,
+      ...stamp,
+    },
+    config.periods,
+  );
+  for (let i = 0; i < planned.length; i++) {
+    const l = planned[i]!;
+    const f = converted[i]!;
+    await input.store.create(input.tenantId, "JournalLine", {
+      journal_entry_id: String(entry["id"]),
+      ledger_account_id: l.account,
+      description: l.description,
+      debit: renderLedgerUnits(l.debit),
+      credit: renderLedgerUnits(l.credit),
+      currency: header.currency,
+      fx_rate: rateWire(conversion.rate),
+      functional_debit: renderLedgerUnits(f.d),
+      functional_credit: renderLedgerUnits(f.c),
+      created_at: now,
+      updated_at: now,
+      ...stamp,
+    });
+  }
+  return String(entry["id"]);
+}
+
+/**
+ * The journal lines a run posts, aggregated over its payslips' lines. Earnings are salary expense
+ * and employer contributions employer cost expense, each credited to the liability it is owed to;
+ * deductions are credited to their liability; net pay to net pay payable. Information lines post
+ * nothing. Signed throughout: a tax refund is a negative deduction and debits the tax account.
+ */
+async function postingLinesFor(input: WriteEffectInput, payslips: readonly EntityRecord[], currency: string, codes: PayrollAccountCodes): Promise<SignedLine[]> {
+  let earnings = 0n;
+  let employer = 0n;
+  let netTotal = 0n;
+  const liabilities = new Map<PayrollLiability, bigint>();
+  for (const slip of payslips) {
+    const id = String(slip["id"]);
+    const slipNet = ledgerUnits(slip["net"]);
+    if (slipNet === null) throw new PostingRefused(409, "payroll_payslip_unreadable", "a payslip of this run carries no readable net pay");
+    netTotal += slipNet;
+    const lines = await drainAll(input.store, input.tenantId, PAYROLL_ENTITY.line, [{ field: "payslip_id", op: "eq", value: id }], PER_EMPLOYEE_CEILING, "a payslip's lines");
+    for (const line of lines) {
+      if (str(line, "payslip_id") !== id) continue;
+      const amount = ledgerUnits(line["amount"]);
+      if (amount === null) throw new PostingRefused(409, "payroll_payslip_unreadable", "a payslip line of this run carries no readable amount");
+      const kind = str(line, "kind");
+      if (kind === "information") continue;
+      if (kind === "earning") {
+        earnings += amount;
+        continue;
+      }
+      const raw = str(line, "liability");
+      const liability: PayrollLiability = (PAYROLL_LIABILITIES as readonly string[]).includes(raw ?? "")
+        ? (raw as PayrollLiability)
+        : "other_deduction";
+      if (kind === "employer_contribution") employer += amount;
+      liabilities.set(liability, (liabilities.get(liability) ?? 0n) + amount);
+    }
+  }
+  const out: SignedLine[] = [];
+  if (earnings !== 0n) {
+    out.push({ account: await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.salaryExpense), description: "Payroll — salaries and wages", units: earnings, natural: "debit" });
+  }
+  if (employer !== 0n) {
+    out.push({
+      account: await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.employerCostExpense),
+      description: "Payroll — employer contributions",
+      units: employer,
+      natural: "debit",
+    });
+  }
+  if (netTotal !== 0n) {
+    out.push({ account: await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.netPay), description: "Payroll — net pay payable", units: netTotal, natural: "credit" });
+  }
+  for (const liability of PAYROLL_LIABILITIES) {
+    const units = liabilities.get(liability) ?? 0n;
+    if (units === 0n) continue;
+    out.push({ account: await accountFor(input, codes, PAYROLL_LIABILITY_SETTINGS[liability]), description: LIABILITY_DESCRIPTIONS[liability], units, natural: "credit" });
+  }
+  void currency;
+  return out;
+}
+
+async function setPayslipStatus(input: WriteEffectInput, payslips: readonly EntityRecord[], status: string, extra: EntityRecord): Promise<void> {
+  for (const p of payslips) {
+    await input.store.update(input.tenantId, PAYROLL_ENTITY.payslip, String(p["id"]), { status, ...extra });
+  }
+}
+
+async function postRun(input: WriteEffectInput, config: PayrollConfig): Promise<void> {
+  const runId = input.id!;
+  const run = input.after;
+  const payslips = await runPayslips(input, runId);
+  if (payslips.length === 0) throw new PostingRefused(409, "payroll_run_empty", "this run has no payslips to post");
+  if (payslips.some((p) => str(p, "status") !== "calculated")) {
+    throw new PostingRefused(409, "payroll_run_has_refused_payslips", "every payslip of a run must be calculated before it is posted");
+  }
+  const currency = str(run, "currency");
+  if (currency === null) throw new PostingRefused(409, "payroll_run_not_calculated", "this run was never calculated");
+  const codes = config.resolveAccountCodes !== undefined ? await config.resolveAccountCodes(input.tenantId) : {};
+  const lines = await postingLinesFor(input, payslips, currency, codes);
+  const number = `PAY-${str(run, "run_number") ?? runId}`;
+  const date = day(run, "pay_date") ?? nowIso(config).slice(0, 10);
+  const entryId = await postSignedEntry(
+    input,
+    config,
+    { number, memo: `Payroll ${str(run, "run_number") ?? ""} for ${day(run, "period_start") ?? ""} – ${day(run, "period_end") ?? ""}`, date, currency },
+    lines,
+    str(run, "updated_by"),
+  );
+  const now = nowIso(config);
+  await setPayslipStatus(input, payslips, "posted", { updated_at: now });
+  await input.store.update(input.tenantId, PAYROLL_ENTITY.run, runId, { journal_entry_id: entryId, updated_at: now });
+}
+
+async function payRun(input: WriteEffectInput, config: PayrollConfig): Promise<void> {
+  const runId = input.id!;
+  const run = input.after;
+  const currency = str(run, "currency");
+  const netUnits = ledgerUnits(run["net_total"]);
+  if (currency === null || netUnits === null) throw new PostingRefused(409, "payroll_run_not_calculated", "this run carries no net total to pay");
+  const codes = config.resolveAccountCodes !== undefined ? await config.resolveAccountCodes(input.tenantId) : {};
+  const netPay = await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.netPay);
+  const cash = await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.cash);
+  const now = nowIso(config);
+  const entryId = await postSignedEntry(
+    input,
+    config,
+    { number: `PAY-${str(run, "run_number") ?? runId}-PAID`, memo: `Net pay of payroll ${str(run, "run_number") ?? ""} paid`, date: now.slice(0, 10), currency },
+    [
+      { account: netPay, description: "Payroll — net pay paid", units: netUnits, natural: "debit" },
+      { account: cash, description: "Payroll — net pay paid from bank", units: netUnits, natural: "credit" },
+    ],
+    str(run, "updated_by"),
+  );
+  const payslips = await runPayslips(input, runId);
+  await setPayslipStatus(input, payslips, "paid", { paid_at: now, updated_at: now });
+  await input.store.update(input.tenantId, PAYROLL_ENTITY.run, runId, { payment_entry_id: entryId, paid_at: now, updated_at: now });
+}
+
+async function reverseRun(input: WriteEffectInput, config: PayrollConfig): Promise<void> {
+  const runId = input.id!;
+  const run = input.after;
+  const entryId = str(run, "journal_entry_id");
+  if (entryId === null) throw new PostingRefused(409, "payroll_run_not_posted", "this run has no posted entry to reverse");
+  const original = await input.store.get(input.tenantId, "JournalEntry", entryId);
+  if (original === null) throw new PostingRefused(409, "payroll_run_not_posted", "the run's journal entry no longer exists");
+  const lines = (
+    await drainAll(input.store, input.tenantId, "JournalLine", [{ field: "journal_entry_id", op: "eq", value: entryId }], 10_000, "the run's journal lines")
+  ).filter((l) => str(l, "journal_entry_id") === entryId);
+  const now = nowIso(config);
+  const actor = str(run, "updated_by");
+  const stamp = actor === null ? {} : { created_by: actor, updated_by: actor };
+  const mirror = await createPostedEntry(
+    input,
+    "JournalEntry",
+    {
+      entry_number: `${str(original, "entry_number") ?? `PAY-${runId}`}-REV`,
+      entry_date: now.slice(0, 10),
+      source: "payroll",
+      state: "posted",
+      memo: `Reversal of payroll ${str(run, "run_number") ?? ""}`,
+      posted_at: now,
+      created_at: now,
+      updated_at: now,
+      ...stamp,
+    },
+    config.periods,
+  );
+  for (const l of lines) {
+    await input.store.create(input.tenantId, "JournalLine", {
+      journal_entry_id: String(mirror["id"]),
+      ledger_account_id: l["ledger_account_id"],
+      description: `Reversal — ${str(l, "description") ?? "payroll"}`.slice(0, 500),
+      debit: l["credit"],
+      credit: l["debit"],
+      currency: l["currency"],
+      fx_rate: l["fx_rate"],
+      functional_debit: l["functional_credit"],
+      functional_credit: l["functional_debit"],
+      created_at: now,
+      updated_at: now,
+      ...stamp,
+    });
+  }
+  await input.store.update(input.tenantId, "JournalEntry", entryId, { state: "reversed", updated_at: now });
+  const payslips = await runPayslips(input, runId);
+  await setPayslipStatus(input, payslips, "reversed", { updated_at: now });
+  await input.store.update(input.tenantId, PAYROLL_ENTITY.run, runId, { reversal_entry_id: String(mirror["id"]), updated_at: now });
+}
+
+async function calculateEndOfService(input: WriteEffectInput, config: PayrollConfig): Promise<void> {
+  const id = input.id!;
+  const r = input.after;
+  const profile = await input.store.get(input.tenantId, PAYROLL_ENTITY.profile, str(r, "profile_id") ?? "");
+  if (profile === null) throw new PostingRefused(422, "payroll_end_of_service_profile_missing", "the settlement names no payroll profile");
+  const jurisdiction = profile["jurisdiction"];
+  if (!isJurisdiction(jurisdiction)) throw new PostingRefused(422, "payroll_jurisdiction_invalid", "the payroll profile names no jurisdiction");
+  const module = PAYROLL_MODULES[jurisdiction];
+  if (module.endOfService === undefined) {
+    throw new PostingRefused(422, "payroll_end_of_service_not_supported", `${jurisdiction} payroll has no statutory end of service award in this build`);
+  }
+  const currency = str(r, "currency") ?? "";
+  if (currency !== module.currency) {
+    throw new PostingRefused(422, "payroll_currency_mismatch", `${jurisdiction} end of service is paid in ${module.currency}, not ${currency}`);
+  }
+  const facts = employeeFactsOf(profile, jurisdiction);
+  if (isRefusal(facts)) throw new PostingRefused(422, "payroll_facts_invalid", facts.detail);
+  const basic = minorUnitsOf(r["last_basic_monthly"], currency);
+  const wage = minorUnitsOf(r["last_monthly_wage"], currency);
+  const termination = day(r, "termination_date");
+  if (basic === null || wage === null || termination === null) {
+    throw new PostingRefused(422, "payroll_end_of_service_input_invalid", "the settlement needs a termination date and whole amounts for the last basic and monthly wage");
+  }
+  const unpaid = typeof r["unpaid_leave_days"] === "number" ? r["unpaid_leave_days"] : Number(r["unpaid_leave_days"] ?? 0);
+  let result;
+  try {
+    result = module.endOfService({
+      employee: facts,
+      terminationDate: termination,
+      reason: str(r, "reason") as Parameters<NonNullable<JurisdictionModule["endOfService"]>>[0]["reason"],
+      lastBasicMonthlyMinor: basic,
+      lastMonthlyWageMinor: wage,
+      unpaidLeaveDays: Number.isFinite(unpaid) ? unpaid : 0,
+      currency,
+    });
+  } catch (e) {
+    if (!(e instanceof PayrollRefusal)) throw e;
+    throw new PostingRefused(422, `payroll_${e.code}`, e.message.slice(0, 2_000));
+  }
+  const now = nowIso(config);
+  await input.store.update(input.tenantId, PAYROLL_ENTITY.endOfService, id, {
+    amount: renderMinor(result.amountMinor, currency),
+    basis: result.basis,
+    rule_set_id: result.ruleSetId,
+    rule_set_verified: ruleSetVerified(module, result.ruleSetId) ?? false,
+    calculated_by: str(r, "updated_by"),
+    calculated_at: now,
+    approved_by: null,
+    approved_at: null,
+    updated_at: now,
+  });
+}
+
+function entered(input: WriteEffectInput, state: string): boolean {
+  return input.operation === "transition" && input.transitionTo === state && input.id !== null;
+}
+
+export function payrollEffects(config: PayrollConfig = {}): readonly WriteEffect[] {
+  return [
+    async (input) => {
+      if (input.entity === PAYROLL_ENTITY.run) {
+        if (entered(input, "calculated")) return calculateRun(input, config);
+        if (entered(input, "approved")) {
+          const now = nowIso(config);
+          await input.store.update(input.tenantId, PAYROLL_ENTITY.run, input.id!, {
+            approved_by: str(input.after, "updated_by"),
+            approved_at: now,
+            updated_at: now,
+          });
+          return;
+        }
+        if (entered(input, "draft")) {
+          await input.store.update(input.tenantId, PAYROLL_ENTITY.run, input.id!, { approved_by: null, approved_at: null });
+          return;
+        }
+        if (entered(input, "posted")) return postRun(input, config);
+        if (entered(input, "paid")) return payRun(input, config);
+        if (entered(input, "reversed")) return reverseRun(input, config);
+        return;
+      }
+      if (input.entity === PAYROLL_ENTITY.endOfService) {
+        if (entered(input, "calculated")) return calculateEndOfService(input, config);
+        if (entered(input, "approved")) {
+          const now = nowIso(config);
+          await input.store.update(input.tenantId, PAYROLL_ENTITY.endOfService, input.id!, {
+            approved_by: str(input.after, "updated_by"),
+            approved_at: now,
+            updated_at: now,
+          });
+        }
+      }
+    },
+  ];
+}

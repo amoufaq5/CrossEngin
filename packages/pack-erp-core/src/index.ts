@@ -23,3 +23,4 @@ export * from "./workflows.js";
 export * from "./workflows-ext.js";
 export * from "./i18n.js";
 export * from "./recruiting.js";
+export * from "./payroll.js";

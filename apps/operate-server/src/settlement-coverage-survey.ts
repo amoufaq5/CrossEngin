@@ -50,6 +50,7 @@ import { resolvedFields } from "@crossengin/kernel/ddl";
 import {
   PAYMENT_DIRECTION,
   paymentAllocationShape,
+  PAYROLL_ENTITY,
   SETTLED_DOCUMENT_STATE,
   SETTLEMENT_COVERAGE_DOCUMENTS,
   TAX_REMITTANCE_POSTING_MODES,
@@ -318,6 +319,9 @@ function settleableEntities(manifest: Manifest): ReadonlyMap<string, string[]> {
   for (const workflow of Object.values(manifest.workflows ?? {})) {
     if (workflow.kind !== "entityLifecycle") continue;
     const lifecycle: LifecycleWorkflow = workflow;
+    // A payroll run reaches 'paid' by posting its own net-pay settlement (ADR-0606): it owes
+    // nothing a Payment could cover, so it is not a document this survey is about.
+    if (lifecycle.entity === PAYROLL_ENTITY.run) continue;
     for (const transition of lifecycle.transitions) {
       if (transition.to !== SETTLED_DOCUMENT_STATE) continue;
       const names = found.get(lifecycle.entity) ?? [];

@@ -166,6 +166,35 @@ export const FinanceSettingsSchema = z
       .optional(),
     /** Whether marking a tax return paid posts its remittance; absent is `manual_journal`. */
     taxRemittancePosting: z.enum(TAX_REMITTANCE_POSTING_MODES).optional(),
+    /*
+     * Payroll's accounts (ADR-0606). No fallback for any of them: a payroll posting to an account
+     * nobody named would be wages or a liability nobody can find, so posting a run refuses by name
+     * until each account it needs is set. Paying a run credits `cashAccountCode`.
+     */
+    /** LedgerAccount.account_code debited with a run's earnings (salaries and wages). */
+    payrollSalaryExpenseAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code debited with the employer's own contributions. */
+    payrollEmployerCostAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code credited with net pay at posting and debited when the run is paid. */
+    payrollNetPayAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code credited with income tax withheld (PAYE, Egyptian salary tax). */
+    payrollIncomeTaxAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code credited with the employee's social insurance (NIC, GOSI, GPSSA). */
+    payrollSocialInsuranceEmployeeAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code credited with the employer's social insurance. */
+    payrollSocialInsuranceEmployerAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code credited with the employee's pension contributions. */
+    payrollPensionEmployeeAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code credited with the employer's pension contributions. */
+    payrollPensionEmployerAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code credited with student and postgraduate loan deductions. */
+    payrollStudentLoanAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code credited with any other statutory deduction. */
+    payrollOtherStatutoryAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code credited with entered deductions (a loan repayment, a union fee). */
+    payrollOtherDeductionsAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code credited with an end of service provision. */
+    payrollEndOfServiceAccountCode: z.string().max(32).optional(),
   })
   .strict();
 
@@ -349,6 +378,19 @@ export const EinvoicingSettingsSchema = z
 
 export type EinvoicingSettings = z.infer<typeof EinvoicingSettingsSchema>;
 
+/**
+ * The employer's facts a salary transfer file carries, per payroll jurisdiction (ADR-0606): the
+ * Saudi WPS establishment ids and debit IBAN, the Emirati MOHRE employer id and routing code. Each
+ * jurisdiction's module validates its own on every download, so this schema only bounds the shape.
+ */
+export const PayrollSettingsSchema = z
+  .object({
+    employerFacts: z.record(z.enum(["GB", "EG", "SA", "AE"]), z.record(z.string().max(64), z.unknown())).optional(),
+  })
+  .strict();
+
+export type PayrollSettings = z.infer<typeof PayrollSettingsSchema>;
+
 export const TenantSettingsSchema = z
   .object({
     company: CompanyProfileSchema.optional(),
@@ -368,6 +410,8 @@ export const TenantSettingsSchema = z
     einvoicing: EinvoicingSettingsSchema.optional(),
     /** The careers page and the talent pool (ADR-0564). */
     recruiting: RecruitingSettingsSchema.optional(),
+    /** The employer facts payroll's salary transfer files carry (ADR-0606). */
+    payroll: PayrollSettingsSchema.optional(),
   })
   .strict();
 

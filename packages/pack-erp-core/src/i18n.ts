@@ -1,6 +1,7 @@
 import { derivedEnglishLabel, type Manifest } from "@crossengin/kernel/manifest";
 
 import { ERP_CORE_CRM_ARABIC_LABELS } from "./i18n-crm.js";
+import { PAYROLL_ARABIC_LABELS, PAYROLL_ENGLISH_LABELS } from "./payroll.js";
 import { RECRUITING_ARABIC_LABELS, RECRUITING_MODULE_ENGLISH } from "./recruiting.js";
 import { ERP_CORE_ROLES } from "./roles.js";
 
@@ -812,13 +813,19 @@ const MODULE_ENGLISH: Readonly<Record<string, string>> = {
 function withRecruitingLabels(): Readonly<Record<string, string>> {
   const relabelled = Object.keys(RECRUITING_ARABIC_LABELS).filter((k) => Object.hasOwn(CORE_ARABIC_LABELS, k));
   if (relabelled.length > 0) throw new Error(`erp-core i18n: recruiting relabels ${relabelled.join(", ")}`);
-  return { ...CORE_ARABIC_LABELS, ...RECRUITING_ARABIC_LABELS };
+  const merged = { ...CORE_ARABIC_LABELS, ...RECRUITING_ARABIC_LABELS };
+  // Payroll (ADR-0606) under the same rule.
+  const payrollRelabels = Object.keys(PAYROLL_ARABIC_LABELS).filter((k) => Object.hasOwn(merged, k));
+  if (payrollRelabels.length > 0) throw new Error(`erp-core i18n: payroll relabels ${payrollRelabels.join(", ")}`);
+  return { ...merged, ...PAYROLL_ARABIC_LABELS };
 }
 
 export const ERP_CORE_ARABIC_LABELS: Readonly<Record<string, string>> = withRecruitingLabels();
 
 /** The English twin of every Arabic key: what the console showed before, so English is unchanged. */
 function englishFor(key: string): string {
+  const payroll = PAYROLL_ENGLISH_LABELS[key];
+  if (payroll !== undefined) return payroll;
   const derived = derivedEnglishLabel(key);
   if (derived !== null) return derived;
   const module = MODULE_ENGLISH[key];

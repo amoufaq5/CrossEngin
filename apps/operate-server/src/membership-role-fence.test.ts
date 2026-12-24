@@ -114,11 +114,11 @@ describe("checkMembershipRoles — an undeclared primary role", () => {
    * 0 of 255 (entity, operation) pairs and 0 of 51 entities allowed, where `erp_admin` reaches
    * 250 and 50 — so the warning below is reporting a total authorization denial.
    */
-  it("warns for platform_admin against erp-core's sixteen declared roles", async () => {
+  it("warns for platform_admin against erp-core's seventeen declared roles", async () => {
     const core = await loadBuiltinPack("erp-core");
     const declared = new Set(Object.keys(core.roles ?? {}));
-    // Sixteen since ADR-0564 declared `recruiter`.
-    expect(declared.size).toBe(16);
+    // Sixteen since ADR-0564 declared `recruiter`, seventeen since ADR-0606 declared `payroll_officer`.
+    expect(declared.size).toBe(17);
     expect(declared.has("platform_admin")).toBe(false);
     expect(declared.has("erp_admin")).toBe(true);
 
@@ -127,7 +127,7 @@ describe("checkMembershipRoles — an undeclared primary role", () => {
     );
     expect(ws).toHaveLength(1);
     expect(ws[0]?.verdict).toBe("not_declared");
-    expect(ws[0]?.declaredRoles).toHaveLength(16);
+    expect(ws[0]?.declaredRoles).toHaveLength(17);
 
     const control = await checkMembershipRoles(grant({ primaryRole: "erp_admin" }), () =>
       Promise.resolve(declared),

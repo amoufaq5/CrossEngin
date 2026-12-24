@@ -241,9 +241,10 @@ describe("entitySchemas over the real erp-core pack", () => {
     // `Invoice.preceding_invoice_id`; 558 and 794 since ADR-0565's Activity and Lead conversion links
     // (+15 own, +19 resolved) and ADR-0564's recruiting entities (+59, +75); 560 and 796 since
     // ADR-0573's `Interview.location` and `Interview.meeting_link`; 576 and 820 since ADR-0594's
-    // BankStatementBalance (nine own) and InventoryOpeningBalance (seven own), each with four auditable fields.
-    expect(own).toBe(576);
-    expect(resolved).toBe(820);
+    // BankStatementBalance (nine own) and InventoryOpeningBalance (seven own), each with four auditable fields;
+    // 675 and 947 since ADR-0606's seven payroll entities (+99 own, each with four auditable fields).
+    expect(own).toBe(675);
+    expect(resolved).toBe(947);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });
@@ -285,11 +286,13 @@ describe("entitySchemas over the real erp-core pack", () => {
     // 412 until ADR-0522's Item.expiry_tracked, which carries a default.
     // 445 since ADR-0565's Activity (+5) and ADR-0564's recruiting entities (+27); 457 since ADR-0594's
     // BankStatementBalance (+6) and InventoryOpeningBalance (+2, of which the server fills neither).
-    expect(declared).toBe(457);
+    // 523 since ADR-0606's payroll entities (+66).
+    expect(declared).toBe(523);
     expect(required).toBe(noDefault);
     // 149 until ADR-0565's Activity `subject` and ADR-0564's seven required, undefaulted recruiting
-    // fields; 164 with ADR-0594's (five on BankStatementBalance, the item and warehouse of an opening value).
-    expect(required).toBe(164);
+    // fields; 164 with ADR-0594's (five on BankStatementBalance, the item and warehouse of an opening value);
+    // 202 with ADR-0606's payroll entities (+38).
+    expect(required).toBe(202);
   });
 
   it("names currency and due_date as required, which is the understating defect's exact members", () => {
