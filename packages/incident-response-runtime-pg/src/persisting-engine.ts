@@ -101,6 +101,11 @@ export class PersistentIncidentEngine {
     return this.store.findOpenFor(autoDeclaredFor);
   }
 
+  /** The most recent ended incident for an automated signal — see `findLatestEndedFor`. */
+  async findLatestEndedFor(autoDeclaredFor: string): Promise<StoredIncident | null> {
+    return this.store.findLatestEndedFor(autoDeclaredFor);
+  }
+
   /**
    * Builds the next version of a stored incident without writing it.
    *

@@ -122,6 +122,15 @@ export class FallbackIncidentDeclarer implements IncidentDeclarer {
   }
 
   /**
+   * The primary's answer, propagated like `findOpen`'s, for the same reason: it is asked before a
+   * declaration, and a throw there reads as "no ended incident", which declares as before. The
+   * fallback is never asked — nothing it mints is ever closed by a person.
+   */
+  async findLatestEnded(autoDeclaredFor: string): Promise<IncidentRecord | null> {
+    return (await this.primary.findLatestEnded?.(autoDeclaredFor)) ?? null;
+  }
+
+  /**
    * The record behind an id, from whichever declarer can still answer for it.
    *
    * Routed by origin like `closeOut`, and for the sharper version of its reason. A fallback id came

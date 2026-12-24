@@ -3,6 +3,12 @@ import { quoteIdent } from "@crossengin/kernel/ddl";
 import type { PgConnection } from "@crossengin/kernel-pg";
 import type { DeletionAttestation, RetentionObligation } from "@crossengin/tenant-lifecycle";
 
+import {
+  TENANT_RETIRE_COLUMNS,
+  USER_ANONYMISED_COLUMNS,
+  USER_READ_COLUMNS,
+} from "./identity-erasure.js";
+
 /**
  * Erasing a tenant's rows from the **shared** schema, which is the other half of what makes a tenant
  * deletion true.
@@ -698,6 +704,19 @@ export interface BootSchemaErasureInput {
    * non-empty list is refused `boot_schema_order_unrunnable` before anything is destroyed.
    */
   readonly blockingCycle: readonly string[];
+  /**
+   * The schema this deployment's column store writes boot-manifest entity tables to, **whether or
+   * not it serves them there now** (ADR-0610, register P2.11). Censused for leftover entity tables
+   * even when `targets` is empty, which is the case the target-derived census could not see: a
+   * deployment that served `--store pg-columns` and now serves `--store pg` passes `[]`, and the
+   * tables it left on disk — with this tenant's rows in them — were examined by nothing while the
+   * proof attested the tenant's records gone.
+   *
+   * Optional only so the many fixtures building this object need no edit; both deletion call sites
+   * in the server pass it. Ignored when it is the catalogued schema itself, whose own tables carry
+   * the same policy signature and are compared against the catalog by `partitionSharedTables`.
+   */
+  readonly declaredSchema?: string;
 }
 
 export interface SharedTableErasureOptions {
@@ -742,7 +761,13 @@ export interface SharedTableErasureOptions {
 /** A privilege the deletion pipeline needs on a table in the catalogued schema (ADR-0458). */
 export interface PipelinePrivilege {
   readonly table: string;
-  readonly privilege: "SELECT" | "INSERT";
+  readonly privilege: "SELECT" | "INSERT" | "DELETE" | "UPDATE";
+  /**
+   * When present, the privilege is needed on these columns only and is asked column by column
+   * (ADR-0610). The eraser reads two columns of `meta.users` and updates the ones the anonymisation
+   * overwrites; a table-level grant there would hand it every email and credential hash.
+   */
+  readonly columns?: readonly string[];
 }
 
 /**
@@ -751,7 +776,10 @@ export interface PipelinePrivilege {
  * `tenants` (`readTenantState`), the chain's tail is read and its entry inserted
  * (`appendWithin` → `tailWithin`, `insertWithin`), the tombstone is inserted (`insertWithin`) and
  * the lifecycle event appended (`appendWithin`). None of the three `INSERT`s has `RETURNING` or
- * `ON CONFLICT`, and no column defaults from a sequence, so `INSERT` alone is what each needs. The
+ * `ON CONFLICT`, and no column defaults from a sequence, so `INSERT` alone is what each needs.
+ * ADR-0610 added the company row's lock and retirement (`lockTenantRowWithin`,
+ * `retireTenantWithin`) and the former members' deletion or anonymisation
+ * (`eraseFormerMembersWithin`), each asked at the columns it touches. The
  * dedicated eraser role's grants are this list plus the targets, which is why a drift here is a test
  * failure against `deploy/postgres/roles/eraser-role.sql` and not a discovery.
  */
@@ -761,6 +789,15 @@ export const DELETION_PIPELINE_PRIVILEGES: readonly PipelinePrivilege[] = Object
   Object.freeze({ table: "forensic_chain_entries", privilege: "INSERT" as const }),
   Object.freeze({ table: "tenant_tombstones", privilege: "INSERT" as const }),
   Object.freeze({ table: "tenant_lifecycle_events", privilege: "INSERT" as const }),
+  // ADR-0610: the company row is locked `FOR UPDATE` for the whole deletion and retired inside it,
+  // and the members it leaves behind are deleted or anonymised. Column grants, every one of them, so
+  // the eraser can neither read an email or a credential hash nor rewrite a column it has no reason to.
+  Object.freeze({ table: "tenants", privilege: "UPDATE" as const, columns: TENANT_RETIRE_COLUMNS }),
+  Object.freeze({ table: "users", privilege: "SELECT" as const, columns: USER_READ_COLUMNS }),
+  Object.freeze({ table: "users", privilege: "UPDATE" as const, columns: USER_ANONYMISED_COLUMNS }),
+  Object.freeze({ table: "users", privilege: "DELETE" as const }),
+  Object.freeze({ table: "user_phone_verifications", privilege: "SELECT" as const, columns: ["user_id"] }),
+  Object.freeze({ table: "user_phone_verifications", privilege: "DELETE" as const }),
 ]);
 
 /**
@@ -775,21 +812,42 @@ export async function probePipelinePrivileges(
 ): Promise<{ readonly missing: readonly string[]; readonly ungranted: readonly string[] }> {
   if (privileges.length === 0) return { missing: [], ungranted: [] };
   if (!IDENT_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
-  const result = await tx.query<{ table_name: unknown; privilege: unknown; present: unknown; granted: unknown }>(
-    `SELECT q.table_name, q.privilege, c.oid IS NOT NULL AS present,
-            CASE WHEN c.oid IS NULL THEN false ELSE has_table_privilege(c.oid, q.privilege) END AS granted
-       FROM unnest($2::text[], $3::text[]) AS q(table_name, privilege)
+  // One row per (table, privilege, column), the column NULL for a table-level ask. A column the
+  // database lacks answers `granted = false` rather than raising: `has_column_privilege` is strict,
+  // so a NULL attnum is NULL, and `coalesce` reads that as not granted.
+  const asks = privileges.flatMap((p) =>
+    p.columns === undefined
+      ? [{ table: p.table, privilege: p.privilege, column: null as string | null }]
+      : p.columns.map((column) => ({ table: p.table, privilege: p.privilege, column })),
+  );
+  const result = await tx.query<{
+    table_name: unknown;
+    privilege: unknown;
+    column_name: unknown;
+    present: unknown;
+    granted: unknown;
+  }>(
+    `SELECT q.table_name, q.privilege, q.column_name, c.oid IS NOT NULL AS present,
+            CASE WHEN c.oid IS NULL THEN false
+                 WHEN q.column_name IS NULL THEN has_table_privilege(c.oid, q.privilege)
+                 ELSE coalesce(has_column_privilege(c.oid,
+                        (SELECT a.attnum FROM pg_attribute a
+                          WHERE a.attrelid = c.oid AND a.attname = q.column_name AND NOT a.attisdropped),
+                        q.privilege), false) END AS granted
+       FROM unnest($2::text[], $3::text[], $4::text[]) AS q(table_name, privilege, column_name)
        LEFT JOIN pg_namespace n ON n.nspname = $1
        LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = q.table_name
                            AND c.relkind IN ('r', 'p')`,
-    [schema, privileges.map((p) => p.table), privileges.map((p) => p.privilege)],
+    [schema, asks.map((a) => a.table), asks.map((a) => a.privilege), asks.map((a) => a.column)],
   );
   const missing = new Set<string>();
   const ungranted = new Set<string>();
   for (const row of result.rows) {
     const name = `${schema}.${String(row.table_name)}`;
+    const column =
+      row.column_name === null || row.column_name === undefined ? "" : `.${String(row.column_name)}`;
     if (!truthy(row.present)) missing.add(name);
-    else if (!truthy(row.granted)) ungranted.add(`${name} (${String(row.privilege)})`);
+    else if (!truthy(row.granted)) ungranted.add(`${name}${column} (${String(row.privilege)})`);
   }
   return { missing: [...missing].sort(), ungranted: [...ungranted].sort() };
 }
@@ -1311,24 +1369,41 @@ export async function eraseSharedTablesWithin(
   // boot targets name: the catalogued half's schema is compared by `partitionSharedTables` against
   // `META_TABLES` already, and censusing `meta` here would report all 146 of them as undeclared.
   //
-  // A deployment holding **no** boot targets names no schema and so is not censused, which is a
-  // stated limit rather than an oversight: a deployment that served `--store pg-columns` and now
-  // serves `--store pg` has those tables still on disk and passes `[]`, so this detector cannot see
-  // them. Closing that needs the boot schema declared independently of the targets, which is a
-  // deployment declaration and not something derivable from the manifest.
-  const bootSchemas = [...new Set(bootTargets.map((t) => t.schema))];
+  // A deployment holding **no** boot targets used to name no schema and so went uncensused, so one
+  // that served `--store pg-columns` and now serves `--store pg` had its leftover tables examined by
+  // nothing. `declaredSchema` is the deployment's own declaration of where those tables would be,
+  // independent of the targets (ADR-0610).
+  // Since ADR-0610 also over the declared column-store schema, so a deployment holding no boot
+  // targets is censused too — never over the catalogued schema, whose 115 isolation policies share
+  // the signature this census keys on.
+  const declared =
+    opts.bootSchema.declaredSchema !== undefined && IDENT_RE.test(opts.bootSchema.declaredSchema)
+      ? [opts.bootSchema.declaredSchema]
+      : [];
+  const bootSchemas = [...new Set([...bootTargets.map((t) => t.schema), ...declared])].filter(
+    (n) => n !== schema,
+  );
   const undeclared = (await censusBootSchemaTables(tx, bootSchemas)).filter(
-    (q) => !claimed.has(q),
+    (q) => !claimed.has(q) && !cataloguedRelations.has(q),
   );
   if (undeclared.length > 0) {
     probed.push({
       reason: "boot_schema_table_undeclared",
+      // Two causes with two remedies, told apart by whether this deployment erases any typed table
+      // at all: none means it serves the document store, and the tables are a previous store's.
       detail:
-        `${undeclared.length.toString()} table(s) in ${bootSchemas.join(", ")} were created by the` +
-        ` column store and this manifest does not declare them: ${undeclared.join(", ")}. A previous` +
-        " manifest's entity table is the usual cause; nothing would examine it, and the proof would" +
-        " attest that this tenant's rows are gone from the schema it still sits in. Drop it, or" +
-        " serve a manifest that declares its entity",
+        bootTargets.length === 0
+          ? `${undeclared.length.toString()} table(s) in ${bootSchemas.join(", ")} were created by the` +
+            ` column store, and this deployment serves no typed tables, so nothing would examine` +
+            ` them: ${undeclared.join(", ")}. A deployment that served --store pg-columns and now` +
+            " serves --store pg is the usual cause; the proof would attest that this tenant's rows" +
+            " are gone while they still sit there. Serve --store pg-columns again, or move and drop" +
+            " those tables"
+          : `${undeclared.length.toString()} table(s) in ${bootSchemas.join(", ")} were created by the` +
+            ` column store and this manifest does not declare them: ${undeclared.join(", ")}. A previous` +
+            " manifest's entity table is the usual cause; nothing would examine it, and the proof would" +
+            " attest that this tenant's rows are gone from the schema it still sits in. Drop it, or" +
+            " serve a manifest that declares its entity",
     });
   }
   if (probed.length > 0) return refused(probed);

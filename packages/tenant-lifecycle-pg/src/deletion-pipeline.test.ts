@@ -107,6 +107,18 @@ function harness(
      */
     readonly tenantStatus?: string | null;
     readonly lifecycleInsertThrows?: boolean;
+    /** The company's members, read before the erasure (ADR-0610). */
+    readonly members?: readonly string[];
+    /** Of those, the ones holding a membership row in another company after the erasure. */
+    readonly membersElsewhere?: readonly string[];
+    /** Users whose `DELETE` a retained reference refuses `23503`, so they are anonymised. */
+    readonly referencedUsers?: readonly string[];
+    /** Phone-verification rows the identity step deletes. */
+    readonly phoneRows?: number;
+    /** `schema.table[.column] (PRIVILEGE)` the pipeline's privilege probe reports ungranted. */
+    readonly ungranted?: readonly string[];
+    /** Whether `meta.tenants` holds the company row the pipeline locks; true by default. */
+    readonly tenantRow?: boolean;
   } = {},
 ): Harness {
   const calls: { sql: string; params: readonly unknown[] }[] = [];
@@ -122,6 +134,55 @@ function harness(
       }
       if (opts.insertThrows === true && sql.startsWith("INSERT INTO")) {
         throw new Error("insert exploded");
+      }
+      if (sql.includes("AS q(table_name, privilege, column_name)")) {
+        const schema = String(params?.[0] ?? "");
+        const tables = (params?.[1] ?? []) as readonly string[];
+        const privileges = (params?.[2] ?? []) as readonly string[];
+        const columns = (params?.[3] ?? []) as readonly (string | null)[];
+        const rows = tables.map((table, i) => {
+          const column = columns[i] ?? null;
+          const name = `${schema}.${table}${column === null ? "" : `.${column}`} (${privileges[i] ?? ""})`;
+          return {
+            table_name: table,
+            privilege: privileges[i],
+            column_name: column,
+            present: true,
+            granted: !(opts.ungranted ?? []).includes(name),
+          };
+        });
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.startsWith("SELECT id FROM meta.tenants")) {
+        return opts.tenantRow === false ? { rows: [], rowCount: 0 } : { rows: [{ id: TENANT }], rowCount: 1 };
+      }
+      if (sql.startsWith("UPDATE meta.tenants SET status = 'deleted'")) {
+        return opts.tenantRow === false ? { rows: [], rowCount: 0 } : { rows: [{ id: TENANT }], rowCount: 1 };
+      }
+      if (sql.startsWith("SELECT DISTINCT user_id FROM meta.user_tenant_membership WHERE tenant_id")) {
+        const rows = (opts.members ?? []).map((user_id) => ({ user_id }));
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.startsWith("SELECT DISTINCT user_id FROM meta.user_tenant_membership WHERE user_id")) {
+        const asked = (params?.[0] ?? []) as readonly string[];
+        const rows = (opts.membersElsewhere ?? []).filter((u) => asked.includes(u)).map((user_id) => ({ user_id }));
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.startsWith("SELECT id FROM meta.users")) {
+        const asked = (params?.[0] ?? []) as readonly string[];
+        return { rows: asked.map((id) => ({ id })), rowCount: asked.length };
+      }
+      if (sql.startsWith("WITH d AS (DELETE FROM meta.user_phone_verifications")) {
+        return { rows: [{ n: opts.phoneRows ?? 0 }], rowCount: 1 };
+      }
+      if (sql.startsWith("WITH d AS (DELETE FROM meta.users")) {
+        if ((opts.referencedUsers ?? []).includes(String(params?.[0]))) {
+          throw Object.assign(new Error("update or delete violates foreign key"), { code: "23503" });
+        }
+        return { rows: [{ n: 1 }], rowCount: 1 };
+      }
+      if (sql.startsWith("UPDATE meta.users SET email")) {
+        return { rows: [{ id: params?.[0] }], rowCount: 1 };
       }
       if (sql.startsWith("SELECT status FROM")) {
         const status = opts.tenantStatus;
@@ -723,7 +784,9 @@ describe("deleteTenantAtomically", () => {
     // 125 since ADR-0592's `meta.scim_group_children`, which of the company's groups sit inside which.
     // 126 since ADR-0604's `meta.tenant_payment_gateways` (the company's sealed Stripe key goes with it).
     // 128 since ADR-0616's bank feeds: a company's connections (sealed credentials) and its feed links.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(128);
+    // 130 since ADR-0610's `meta.users` and `meta.user_phone_verifications`, where the members the
+    // company leaves behind are examined.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(130);
     expect(out.erasedSharedTables.retainedTables).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 
@@ -1204,7 +1267,12 @@ describe("the boot-schema target seam", () => {
     // 128 catalogued (ADR-0538, ADR-0543, ADR-0566, ADR-0574, ADR-0575, ADR-0576, ADR-0578, ADR-0579,
     // ADR-0580, ADR-0582, ADR-0587, ADR-0592, ADR-0604, ADR-0616) plus the two handed over, in deletion
     // order — the only list in which a boot target this tenant had no rows in is visible at all.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(130);
+    // Plus ADR-0610's two identity tables, examined last.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(132);
+    expect(out.erasedSharedTables.examinedTables.slice(-2)).toEqual([
+      "meta.user_phone_verifications",
+      "meta.users",
+    ]);
     expect(out.erasedSharedTables.examinedTables.slice(0, 2)).toEqual([
       "public.encounter",
       "public.patient",
@@ -1281,8 +1349,15 @@ describe("the boot-schema target seam", () => {
     // transaction opens, decides, and commits having destroyed nothing. It is a *return* and not a
     // throw — an exception here would be indistinguishable from an unknown failure, which ADR-0321's
     // runner files `aborted` and leaves `in_progress`, where a deterministic refusal is `rejected`
-    // with the remedy named.
-    expect(h.sql()).toEqual(["BEGIN", "COMMIT"]);
+    // with the remedy named. The three reads before it are the pipeline's own (ADR-0610): the
+    // privilege probe, the company row's lock and the member list — none of them writes.
+    expect(h.sql().map((q) => q.split(" ").slice(0, 2).join(" "))).toEqual([
+      "BEGIN",
+      "SELECT q.table_name,",
+      "SELECT id",
+      "SELECT DISTINCT",
+      "COMMIT",
+    ]);
   });
 
   it("returns a refusal — destroying nothing — when a boot target has no tenant_id column", async () => {
@@ -1343,8 +1418,9 @@ describe("the boot-schema target seam", () => {
     expect(out.ok).toBe(true);
     if (!out.ok) return;
     // Identical to what a deployment with no entity tables of its own always got: 97 catalogued
-    // tables examined and a scope naming only the catalogued rows and the dropped schema's.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(128);
+    // tables examined and a scope naming only the catalogued rows and the dropped schema's (and,
+    // since ADR-0610, the two identity tables).
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(130);
     expect(out.stored.record.scope.tables).toEqual([
       "meta.operate_entity_records",
       "meta.operate_sequences",
@@ -1425,7 +1501,7 @@ describe("the record-storage declaration", () => {
     expect(out.stored.record.recordStorage?.relationCount).toBe(targets.length);
   });
 
-  it("signs it as v4, and the proof reads back as covering it", async () => {
+  it("signs it (as v5 since ADR-0610), and the proof reads back as covering it", async () => {
     const h = harness({}, { sharedRows: { ...SHARED_ROWS, "public.patient": 1 } });
     const out = await deleteTenantAtomically(
       h.conn,
@@ -1435,7 +1511,7 @@ describe("the record-storage declaration", () => {
     );
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    expect(out.stored.record.proofVersion).toBe("v4");
+    expect(out.stored.record.proofVersion).toBe("v5");
     expect(readRecordStorage(out.stored.record)).toEqual({
       declarationState: "covered_by_proof",
       recordStorage: { model: "typed_tables", schema: "public", relationCount: 2 },
@@ -1711,5 +1787,106 @@ describe("the lifecycle event", () => {
       }),
     );
     expect(out.ok).toBe(true);
+  });
+});
+
+describe("the members a company leaves behind, and the company row (ADR-0610)", () => {
+  const SOLE = "0193a0f1-0000-7000-8000-000000000001";
+  const SHARED = "0193a0f1-0000-7000-8000-000000000002";
+  const REFERENCED = "0193a0f1-0000-7000-8000-000000000003";
+  const ACTOR = "0193a0f1-0000-7000-8000-000000000004";
+
+  it("deletes a sole member, keeps one who belongs elsewhere, and names meta.users in the proof", async () => {
+    const h = harness({}, { sharedRows: SHARED_ROWS, members: [SOLE, SHARED], membersElsewhere: [SHARED], phoneRows: 1 });
+    const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf());
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.identities).toEqual({
+      examined: 2,
+      deleted: 1,
+      anonymised: 0,
+      keptForOtherCompanies: 1,
+      keptAsDeletionActor: 0,
+      phoneVerificationsDeleted: 1,
+    });
+    // Only the sole member's row is deleted; the shared one is never addressed by a DELETE.
+    const userDeletes = h.calls.filter((c) => c.sql.startsWith("WITH d AS (DELETE FROM meta.users"));
+    expect(userDeletes.map((c) => c.params[0])).toEqual([SOLE]);
+    // Named in the signed scope, so the proof says the person's row went.
+    expect(out.stored.record.scope.tables).toContain("meta.users");
+    expect(out.stored.record.scope.tables).toContain("meta.user_phone_verifications");
+    expect(out.stored.record.proofVersion).toBe("v5");
+    expect(out.stored.record.erasureCoverage?.examinedTables).toContain("meta.users");
+    expect(verifyTombstoneHashes(out.stored.record).contentManifestOk).toBe(true);
+  });
+
+  it("anonymises a sole member a retained record references, inside a savepoint", async () => {
+    const h = harness({}, { sharedRows: SHARED_ROWS, members: [REFERENCED], referencedUsers: [REFERENCED] });
+    const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf());
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.identities.anonymised).toBe(1);
+    expect(out.identities.deleted).toBe(0);
+    const at = h.sql().findIndex((q) => q.startsWith("WITH d AS (DELETE FROM meta.users"));
+    expect(h.sql().slice(at - 1, at + 4).map((q) => q.split(" ").slice(0, 3).join(" "))).toEqual([
+      "SAVEPOINT ce_identity_erasure",
+      "WITH d AS",
+      "ROLLBACK TO SAVEPOINT",
+      "RELEASE SAVEPOINT ce_identity_erasure",
+      "UPDATE meta.users SET",
+    ]);
+    const update = h.calls.find((c) => c.sql.startsWith("UPDATE meta.users SET"));
+    expect(update?.params).toEqual([REFERENCED, `erased+${REFERENCED}@erased.invalid`]);
+    expect(update?.sql).toContain("credential_hash = NULL");
+    expect(update?.sql).toContain("status = 'deleted'");
+    expect(out.stored.record.scope.tables).toContain("meta.users");
+  });
+
+  it("keeps a member who executed or approved this deletion", async () => {
+    const h = harness({}, { sharedRows: SHARED_ROWS, members: [ACTOR] });
+    const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf({ executedBy: ACTOR }));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.identities.keptAsDeletionActor).toBe(1);
+    expect(h.sql().some((q) => q.startsWith("WITH d AS (DELETE FROM meta.users"))).toBe(false);
+    expect(out.stored.record.scope.tables).not.toContain("meta.users");
+  });
+
+  it("locks the company row first and retires it inside the transaction, after the tombstone", async () => {
+    const h = harness({}, { sharedRows: SHARED_ROWS });
+    const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf());
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.tenantRetiredWithin).toBe(true);
+    const sql = h.sql();
+    const lock = sql.indexOf("SELECT id FROM meta.tenants WHERE id = $1::uuid FOR UPDATE");
+    const firstDelete = sql.findIndex((q) => q.startsWith("WITH deleted AS (DELETE FROM"));
+    const tombstone = sql.findIndex((q) => q.startsWith("INSERT INTO") && q.includes("tenant_tombstones"));
+    const retire = sql.findIndex((q) => q.startsWith("UPDATE meta.tenants SET status = 'deleted'"));
+    expect(lock).toBeGreaterThan(0);
+    expect(lock).toBeLessThan(firstDelete);
+    expect(retire).toBeGreaterThan(tombstone);
+    expect(sql.at(-1)).toBe("COMMIT");
+  });
+
+  it("does not retire a company that has no row, and says so", async () => {
+    const h = harness({}, { sharedRows: SHARED_ROWS, tenantRow: false });
+    const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf());
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.tenantRetiredWithin).toBe(false);
+    expect(h.sql().some((q) => q.startsWith("UPDATE meta.tenants"))).toBe(false);
+  });
+
+  it("refuses a missing column grant before locking anything, and destroys nothing", async () => {
+    const h = harness({}, { sharedRows: SHARED_ROWS, ungranted: ["meta.users.email (UPDATE)"] });
+    const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf());
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.refusals.map((r) => `${r.stage}/${r.reason}`)).toEqual(["erase/table_privilege_missing"]);
+    expect(out.refusals[0]?.detail).toContain("meta.users.email (UPDATE)");
+    // Retryable: established before the first destructive statement.
+    expect(deletionRefusalDisposition(out.refusals)).toBe("retry");
+    expect(h.sql().map((q) => q.split(" ").slice(0, 2).join(" "))).toEqual(["BEGIN", "SELECT q.table_name,", "COMMIT"]);
   });
 });

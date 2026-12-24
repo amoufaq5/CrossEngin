@@ -3,10 +3,12 @@ import { sha256 } from "@crossengin/crypto";
 import type { RetentionObligation } from "./gdpr-deletion.js";
 import {
   proofVersionCoversDeclaration,
+  proofVersionCoversErasureCoverage,
   proofVersionCoversRecordStorage,
   proofVersionCoversRetentionClaim,
   type DeletionScope,
   type TombstoneCapabilityDeclaration,
+  type TombstoneErasureCoverage,
   type TombstoneProofVersion,
   type TombstoneRecord,
   type TombstoneRecordStorageDeclaration,
@@ -66,7 +68,16 @@ const CONTENT_MANIFEST_DOMAIN_TAG_V3 = "crossengin.tombstone.content.v3\n";
 const CONTENT_MANIFEST_DOMAIN_TAG_V4 = "crossengin.tombstone.content.v4\n";
 
 /**
- * Unchanged, for all four versions. The proof payload commits to `contentManifestSha256`, which is
+ * v5 adds the erasure's coverage — which tables it examined and which it deliberately left
+ * (ADR-0610). A **fifth tag**, for v2's reason restated: `crossengin.tombstone.content.v4` is what
+ * every stored v4 digest commits to. The scope names only the tables that lost rows, so a deletion
+ * that examined every erasable table and one that examined a dozen composed the same bytes whenever
+ * the same tables happened to hold rows.
+ */
+const CONTENT_MANIFEST_DOMAIN_TAG_V5 = "crossengin.tombstone.content.v5\n";
+
+/**
+ * Unchanged, for all five versions. The proof payload commits to `contentManifestSha256`, which is
  * itself version-bound by its tag, so the proof inherits the version without its own bytes moving —
  * and a v2, v3 or v4 record's `proofSha256` therefore still verifies with the same function and the
  * same stored digest semantics the forensic chain anchors (ADR-0318). The chain commits to
@@ -248,6 +259,49 @@ export function computeContentManifestSha256V4(
   );
 }
 
+/**
+ * The v5 body: the v4 fields plus the coverage, under one more key. Both lists are already sorted
+ * and duplicate-free — `TombstoneErasureCoverageSchema` refuses anything else — so they go in as
+ * they are; sorting here would hide a caller's unsorted list behind a digest that agrees with it.
+ */
+export function canonicalContentManifestV5(
+  scope: DeletionScope,
+  capabilityDeclaration: TombstoneCapabilityDeclaration,
+  retentionClaim: TombstoneRetentionClaim,
+  recordStorage: TombstoneRecordStorageDeclaration,
+  erasureCoverage: TombstoneErasureCoverage,
+): string {
+  return canonicalStringify({
+    ...canonicalScopeFields(scope),
+    capabilityDeclaration,
+    retentionClaim: canonicalRetentionClaimFields(retentionClaim),
+    recordStorage,
+    erasureCoverage: {
+      examinedTables: [...erasureCoverage.examinedTables],
+      retainedTables: [...erasureCoverage.retainedTables],
+    },
+  });
+}
+
+export function computeContentManifestSha256V5(
+  scope: DeletionScope,
+  capabilityDeclaration: TombstoneCapabilityDeclaration,
+  retentionClaim: TombstoneRetentionClaim,
+  recordStorage: TombstoneRecordStorageDeclaration,
+  erasureCoverage: TombstoneErasureCoverage,
+): string {
+  return sha256(
+    CONTENT_MANIFEST_DOMAIN_TAG_V5 +
+      canonicalContentManifestV5(
+        scope,
+        capabilityDeclaration,
+        retentionClaim,
+        recordStorage,
+        erasureCoverage,
+      ),
+  );
+}
+
 /** What a content manifest is computed over, once the version and what it carries agree. */
 export type ContentManifestSubject =
   | { readonly proofVersion: "v1"; readonly scope: DeletionScope }
@@ -268,6 +322,14 @@ export type ContentManifestSubject =
       readonly capabilityDeclaration: TombstoneCapabilityDeclaration;
       readonly retentionClaim: TombstoneRetentionClaim;
       readonly recordStorage: TombstoneRecordStorageDeclaration;
+    }
+  | {
+      readonly proofVersion: "v5";
+      readonly scope: DeletionScope;
+      readonly capabilityDeclaration: TombstoneCapabilityDeclaration;
+      readonly retentionClaim: TombstoneRetentionClaim;
+      readonly recordStorage: TombstoneRecordStorageDeclaration;
+      readonly erasureCoverage: TombstoneErasureCoverage;
     };
 
 /** The fields a content manifest is derived from. A `TombstoneRecord` satisfies it. */
@@ -279,6 +341,7 @@ export interface ContentManifestSource {
   readonly retainedReason?: string;
   readonly retainedDataReference?: string;
   readonly recordStorage?: TombstoneRecordStorageDeclaration;
+  readonly erasureCoverage?: TombstoneErasureCoverage;
 }
 
 /**
@@ -310,6 +373,33 @@ export function contentManifestSubjectOf(
   // its tag does not cover claims coverage it never had.
   if (proofVersionCoversRecordStorage(version) !== (source.recordStorage !== undefined)) {
     return null;
+  }
+  if (proofVersionCoversErasureCoverage(version) !== (source.erasureCoverage !== undefined)) {
+    return null;
+  }
+  if (version === "v5") {
+    if (
+      declaration === undefined ||
+      source.retainedObligations === undefined ||
+      source.recordStorage === undefined ||
+      source.erasureCoverage === undefined
+    ) {
+      return null;
+    }
+    return {
+      proofVersion: "v5",
+      scope: source.scope,
+      capabilityDeclaration: declaration,
+      retentionClaim: {
+        obligations: source.retainedObligations,
+        ...(source.retainedReason !== undefined ? { retainedReason: source.retainedReason } : {}),
+        ...(source.retainedDataReference !== undefined
+          ? { retainedDataReference: source.retainedDataReference }
+          : {}),
+      },
+      recordStorage: source.recordStorage,
+      erasureCoverage: source.erasureCoverage,
+    };
   }
   if (version === "v4") {
     // Narrowed by the three guards above; TypeScript cannot see through the membership tests, so
@@ -361,6 +451,14 @@ export function contentManifestSubjectOf(
 
 export function canonicalContentManifestFor(subject: ContentManifestSubject): string {
   switch (subject.proofVersion) {
+    case "v5":
+      return canonicalContentManifestV5(
+        subject.scope,
+        subject.capabilityDeclaration,
+        subject.retentionClaim,
+        subject.recordStorage,
+        subject.erasureCoverage,
+      );
     case "v4":
       return canonicalContentManifestV4(
         subject.scope,
@@ -383,6 +481,14 @@ export function canonicalContentManifestFor(subject: ContentManifestSubject): st
 
 export function computeContentManifestSha256For(subject: ContentManifestSubject): string {
   switch (subject.proofVersion) {
+    case "v5":
+      return computeContentManifestSha256V5(
+        subject.scope,
+        subject.capabilityDeclaration,
+        subject.retentionClaim,
+        subject.recordStorage,
+        subject.erasureCoverage,
+      );
     case "v4":
       return computeContentManifestSha256V4(
         subject.scope,

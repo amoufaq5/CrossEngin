@@ -155,7 +155,15 @@ export type TombstoneAnchor = z.infer<typeof TombstoneAnchorSchema>;
  * boot manifest declared none. Both are legitimate; one is a configuration error the boot report
  * warns about; and the proof said the same thing about both.
  */
-export const TOMBSTONE_PROOF_VERSIONS = ["v1", "v2", "v3", "v4"] as const;
+/*
+ * `v5` adds the **erasure coverage** (ADR-0610): which tables the deletion examined and which it
+ * deliberately left, for the fifth instance. The scope names only the tables that lost rows, so a
+ * deletion that looked at every one of a deployment's 127 erasable tables and one that looked at 12
+ * composed byte-identical bytes whenever the tables with rows were the same — "we looked and found
+ * nothing there" and "we did not look there" were one claim. The coverage lists were reported in the
+ * deletion's response and signed nowhere.
+ */
+export const TOMBSTONE_PROOF_VERSIONS = ["v1", "v2", "v3", "v4", "v5"] as const;
 export type TombstoneProofVersion = (typeof TOMBSTONE_PROOF_VERSIONS)[number];
 export const TombstoneProofVersionSchema = z.enum(TOMBSTONE_PROOF_VERSIONS);
 
@@ -187,14 +195,16 @@ export const PROOF_VERSION_COVERAGE: Readonly<
       readonly declaration: boolean;
       readonly retentionClaim: boolean;
       readonly recordStorage: boolean;
+      readonly erasureCoverage: boolean;
     }
   >
 > = Object.freeze({
   /** The scope alone, and the only tag whose bytes carry nothing else. */
-  v1: { declaration: false, retentionClaim: false, recordStorage: false },
-  v2: { declaration: true, retentionClaim: false, recordStorage: false },
-  v3: { declaration: true, retentionClaim: true, recordStorage: false },
-  v4: { declaration: true, retentionClaim: true, recordStorage: true },
+  v1: { declaration: false, retentionClaim: false, recordStorage: false, erasureCoverage: false },
+  v2: { declaration: true, retentionClaim: false, recordStorage: false, erasureCoverage: false },
+  v3: { declaration: true, retentionClaim: true, recordStorage: false, erasureCoverage: false },
+  v4: { declaration: true, retentionClaim: true, recordStorage: true, erasureCoverage: false },
+  v5: { declaration: true, retentionClaim: true, recordStorage: true, erasureCoverage: true },
 });
 
 export const DECLARATION_BEARING_PROOF_VERSIONS: readonly TombstoneProofVersion[] = Object.freeze(
@@ -205,6 +215,13 @@ export const RETENTION_BEARING_PROOF_VERSIONS: readonly TombstoneProofVersion[] 
 );
 export const RECORD_STORAGE_BEARING_PROOF_VERSIONS: readonly TombstoneProofVersion[] =
   Object.freeze(TOMBSTONE_PROOF_VERSIONS.filter((v) => PROOF_VERSION_COVERAGE[v].recordStorage));
+
+export const ERASURE_COVERAGE_BEARING_PROOF_VERSIONS: readonly TombstoneProofVersion[] =
+  Object.freeze(TOMBSTONE_PROOF_VERSIONS.filter((v) => PROOF_VERSION_COVERAGE[v].erasureCoverage));
+
+export function proofVersionCoversErasureCoverage(version: TombstoneProofVersion): boolean {
+  return PROOF_VERSION_COVERAGE[version].erasureCoverage;
+}
 
 export function proofVersionCoversDeclaration(version: TombstoneProofVersion): boolean {
   return PROOF_VERSION_COVERAGE[version].declaration;
@@ -351,6 +368,66 @@ export const TombstoneRecordStorageDeclarationSchema = z
 export type TombstoneRecordStorageDeclaration = z.infer<
   typeof TombstoneRecordStorageDeclarationSchema
 >;
+
+const QUALIFIED_TABLE_RE = /^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/;
+
+function sortedUnique(field: string) {
+  return z
+    .array(z.string().regex(QUALIFIED_TABLE_RE))
+    .superRefine((list, ctx) => {
+      for (let i = 1; i < list.length; i++) {
+        const prev = list[i - 1] ?? "";
+        const cur = list[i] ?? "";
+        if (cur <= prev) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [i],
+            message:
+              `${field} must be sorted and free of duplicates, so the signed bytes cannot depend on` +
+              ` the order a caller happened to list them in (${JSON.stringify(prev)} then ${JSON.stringify(cur)})`,
+          });
+          return;
+        }
+      }
+    });
+}
+
+/**
+ * Which tables a deletion examined and which it deliberately left, as the v5 bytes commit to them
+ * (ADR-0610).
+ *
+ * A **declaration of coverage**, not a measurement: both lists are fixed before a row is read — the
+ * catalog's tenant-scoped tables, the boot manifest's targets, the identity tables, and the two
+ * retention sets — which is why it rides beside `recordStorage` rather than on an attestation. It
+ * carries no figure: the figures in a proof describe what was destroyed, and a count of tables
+ * examined beside `rowCount` would be read as part of the destroyed total.
+ *
+ * Both lists are schema-qualified, **sorted and duplicate-free**, and refused otherwise rather than
+ * normalised: a caller handing in an unsorted list and receiving a signed sorted one would hold a
+ * proof that disagrees with what it was told. A table in both lists is refused too, because examined
+ * means "emptied of this tenant's rows" and retained means "left with them", and a table cannot be
+ * both.
+ */
+export const TombstoneErasureCoverageSchema = z
+  .object({
+    examinedTables: sortedUnique("examinedTables"),
+    retainedTables: sortedUnique("retainedTables"),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    const retained = new Set(v.retainedTables);
+    const both = v.examinedTables.filter((t) => retained.has(t));
+    if (both.length > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["retainedTables"],
+        message:
+          `${both.join(", ")} cannot be both examined (emptied of this tenant's rows) and retained` +
+          " (left holding them)",
+      });
+    }
+  });
+export type TombstoneErasureCoverage = z.infer<typeof TombstoneErasureCoverageSchema>;
 
 /**
  * The disposition vocabulary, restated rather than imported as a value: `tombstone-assembly.ts`
@@ -500,6 +577,12 @@ export const TombstoneRecordSchema = z
      * distinguish from a deployment that has no typed relations at all.
      */
     recordStorage: TombstoneRecordStorageDeclarationSchema.optional(),
+    /**
+     * Which tables the deletion examined and which it left, when the proof commits to them
+     * (ADR-0610). Optional because v1 to v4 bytes do not cover it, and paired with `proofVersion` in
+     * both directions by the refinement below.
+     */
+    erasureCoverage: TombstoneErasureCoverageSchema.optional(),
     contentManifestSha256: z.string().regex(SHA256_REGEX),
     proofSha256: z.string().regex(SHA256_REGEX),
     anchors: z.array(TombstoneAnchorSchema).min(1),
@@ -664,6 +747,24 @@ export const TombstoneRecordSchema = z
         message:
           `a recordStorage declaration on a '${v.proofVersion}' record is outside the signed bytes; ` +
           `${declareOneOf(RECORD_STORAGE_BEARING_PROOF_VERSIONS)}, or carry no declaration`,
+      });
+    }
+    if (proofVersionCoversErasureCoverage(v.proofVersion) && v.erasureCoverage === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["erasureCoverage"],
+        message:
+          `proofVersion '${v.proofVersion}' commits to the erasure's coverage; without it the` +
+          " digest covers a claim the record does not carry",
+      });
+    }
+    if (!proofVersionCoversErasureCoverage(v.proofVersion) && v.erasureCoverage !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["proofVersion"],
+        message:
+          `erasureCoverage on a '${v.proofVersion}' record is outside the signed bytes; ` +
+          `${declareOneOf(ERASURE_COVERAGE_BEARING_PROOF_VERSIONS)}, or carry no coverage`,
       });
     }
     const anchorKinds = new Set<string>();
@@ -889,6 +990,31 @@ export type RecordStorageReading =
        */
       readonly reason: "pre_v4_proof" | "record_storage_missing";
     };
+
+/**
+ * What a stored proof says about which tables its deletion examined and left (ADR-0610), and — as
+ * with the other readers — the difference between "the proof covers it" and "this proof cannot say".
+ */
+export type ErasureCoverageReading =
+  | {
+      readonly coverageState: "covered_by_proof";
+      readonly erasureCoverage: TombstoneErasureCoverage;
+    }
+  | {
+      readonly coverageState: "unknown_not_in_proof";
+      readonly reason: "pre_v5_proof" | "erasure_coverage_missing";
+    };
+
+export function readErasureCoverage(record: TombstoneRecord): ErasureCoverageReading {
+  if (!proofVersionCoversErasureCoverage(record.proofVersion)) {
+    return { coverageState: "unknown_not_in_proof", reason: "pre_v5_proof" };
+  }
+  const erasureCoverage = record.erasureCoverage;
+  if (erasureCoverage === undefined) {
+    return { coverageState: "unknown_not_in_proof", reason: "erasure_coverage_missing" };
+  }
+  return { coverageState: "covered_by_proof", erasureCoverage };
+}
 
 export function readRecordStorage(record: TombstoneRecord): RecordStorageReading {
   if (!proofVersionCoversRecordStorage(record.proofVersion)) {

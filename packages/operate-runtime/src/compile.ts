@@ -1758,6 +1758,9 @@ export function manifestDerivedOperationIds(manifest: Manifest): readonly string
     ...manifestAssociationRoutes(manifest).map((s) => s.operationId),
     ...manifestAssociationWriteRoutes(manifest).map((s) => s.operationId),
     ...manifestAssociationCountRoutes(manifest).map((s) => s.operationId),
+    // Literal routes a manifest switches on by the entities it declares (ADR-0533, ADR-0606).
+    ...(pharmacovigilanceWired(manifest) ? [PV_ICSR_OPERATION_ID] : []),
+    ...(payrollWired(manifest) ? [PAYROLL_PAYMENT_FILE_OPERATION_ID, PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID] : []),
   ];
 }
 

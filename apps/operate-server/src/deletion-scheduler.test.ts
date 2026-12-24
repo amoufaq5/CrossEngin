@@ -640,6 +640,7 @@ describe("DeletionScheduler — the tombstone sweep (ADR-0327)", () => {
       tenantId: "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8",
       reference: "unreferenced",
       relatedDeletionRequestId: null,
+      check: { defects: ["scope_tampered"] },
       detail: "does not verify: scope_tampered",
     };
   }
@@ -1005,6 +1006,7 @@ describe("DeletionScheduler — lap accounting (ADR-0328)", () => {
       tenantId: "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8",
       reference: "unreferenced",
       relatedDeletionRequestId: null,
+      check: { defects: ["scope_tampered"] },
       detail: "does not verify: scope_tampered",
     };
   }

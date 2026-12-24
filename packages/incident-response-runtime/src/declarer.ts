@@ -89,6 +89,20 @@ export interface IncidentDeclarer {
    */
   findById?(incidentId: string): Promise<IncidentRecord | null>;
   /**
+   * The most recent incident for this signal that has **ended** — `closed` or `cancelled` — or null.
+   *
+   * What it is for (ADR-0610): a finding that re-derives every tick and has no automatic recovery
+   * re-declares the moment a person closes its incident, because `findOpen` no longer answers. A
+   * caller that wants a person's close to stand reads this and compares the finding it holds with the
+   * one the ended incident was declared for. Both statuses are returned, not only `closed`, so a
+   * caller can tell "the last episode was closed by a person" from "a later episode was cancelled
+   * because its signal recovered", which is what stops an old close from covering a recurrence.
+   *
+   * Optional for `findById`'s reason, and **absent means what null means**: no ended incident is
+   * known, so the caller declares as it always did.
+   */
+  findLatestEnded?(autoDeclaredFor: string): Promise<IncidentRecord | null>;
+  /**
    * Closes out an incident whose signal recovered, returning what became of it. An incident nobody
    * took is cancelled; one a human has triaged is left alone (`human_owned`), because `triaged`
    * requires the on-call roles to be assigned and no automated recovery can claim a response that

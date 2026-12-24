@@ -5,11 +5,13 @@ import { populateTombstoneHashes, verifyTombstoneHashes } from "./tombstone-proo
 import {
   DeletionScopeSchema,
   TombstoneRecordSchema,
+  TombstoneErasureCoverageSchema,
   TombstoneRecordStorageDeclarationSchema,
   asCapabilityDeclaration,
   proofVersionCoversRetentionClaim,
   type DeletionScope,
   type TombstoneAnchor,
+  type TombstoneErasureCoverage,
   type TombstoneKind,
   type TombstoneRecord,
   type TombstoneRecordStorageDeclaration,
@@ -665,6 +667,13 @@ export const ASSEMBLY_REFUSAL_REASONS = [
    * count, or `typed_tables` naming no schema.
    */
   "record_storage_invalid",
+  /**
+   * Erasure coverage on the legacy `requiredSubsystems` path, whose v1 bytes cover nothing
+   * (ADR-0610) — `record_storage_outside_proof`'s reason, one field across.
+   */
+  "erasure_coverage_outside_proof",
+  /** The coverage does not parse: an unqualified, unsorted or duplicated table, or one in both lists. */
+  "erasure_coverage_invalid",
 ] as const;
 export type AssemblyRefusalReason = (typeof ASSEMBLY_REFUSAL_REASONS)[number];
 
@@ -784,6 +793,18 @@ export interface TombstoneAssemblyInput {
    * broken — the figures in a proof describe what was destroyed.
    */
   readonly recordStorage?: TombstoneRecordStorageDeclaration;
+  /**
+   * Which tables the deletion examined and which it left, for the v5 signed bytes (ADR-0610).
+   *
+   * **Optional on the capabilities path, and its presence is what moves the proof from v4 to v5** —
+   * which is the one place this input departs from ADR-0351's rule that a version must not be a
+   * function of the caller's completeness. The departure is bounded: the version is an explicit,
+   * signed field, so a v4 proof says in its own bytes that it covers no coverage, and the only
+   * producer of tombstones (the deletion pipeline) always supplies it, which its own test fences.
+   * Required would have made every caller of this function a v5 caller at once, including stored
+   * fixtures whose digests are pinned byte for byte.
+   */
+  readonly erasureCoverage?: TombstoneErasureCoverage;
   readonly attestations: readonly DeletionAttestation[];
   readonly invalidationOfPriorTombstoneId?: string | null;
 }
@@ -834,6 +855,30 @@ export function assembleTombstone(input: TombstoneAssemblyInput): TombstoneAssem
   // and a totality rule enforced only at the boundary is a totality rule one `as` defeats.
   let declaration: DeletionCapabilities | undefined;
   let recordStorage: TombstoneRecordStorageDeclaration | undefined;
+  let erasureCoverage: TombstoneErasureCoverage | undefined;
+  if (input.erasureCoverage !== undefined) {
+    if (input.capabilities === undefined) {
+      refusals.push({
+        reason: "erasure_coverage_outside_proof",
+        detail:
+          "erasure coverage was given on the requiredSubsystems path, whose bytes are" +
+          " crossengin.tombstone.content.v1 and cover none; declare capabilities instead, or carry" +
+          " no coverage",
+      });
+    } else {
+      const parsedCoverage = TombstoneErasureCoverageSchema.safeParse(input.erasureCoverage);
+      if (parsedCoverage.success) {
+        erasureCoverage = parsedCoverage.data;
+      } else {
+        refusals.push({
+          reason: "erasure_coverage_invalid",
+          detail: parsedCoverage.error.issues
+            .map((i) => `${i.path.join(".")}: ${i.message}`)
+            .join("; "),
+        });
+      }
+    }
+  }
   if (input.capabilities !== undefined) {
     const parsedCapabilities = DeletionCapabilitiesSchema.safeParse(input.capabilities);
     if (parsedCapabilities.success) {
@@ -1044,12 +1089,17 @@ export function assembleTombstone(input: TombstoneAssemblyInput): TombstoneAssem
     // Both fields together or neither: `recordStorage` is assigned only inside the branch that
     // assigns `declaration`, so the pair cannot come apart, and the schema refuses the mixture in
     // both directions if it ever did.
+    //
+    // ADR-0610 moves it to `v5` when the caller supplies the erasure's coverage — which tables it
+    // examined and which it left — so "we looked and found nothing" stops composing the same bytes
+    // as "we did not look".
     ...(declaration !== undefined && recordStorage !== undefined
       ? {
-          proofVersion: "v4" as const,
+          proofVersion: erasureCoverage !== undefined ? ("v5" as const) : ("v4" as const),
           capabilityDeclaration: asCapabilityDeclaration(declaration),
           retainedObligations: [...retainedObligations(parsed)],
           recordStorage,
+          ...(erasureCoverage !== undefined ? { erasureCoverage } : {}),
         }
       : {}),
   };

@@ -17,6 +17,9 @@ import {
   DELETION_EVIDENCE_SIGNAL,
   DeletionEvidenceEscalator,
   ESCALATING_VERDICTS,
+  FINDING_FINGERPRINT_METADATA_KEY,
+  findingFingerprint,
+  isAcknowledged,
   ESCALATION_SUBJECT_KINDS,
   RESOLVING_VERDICTS,
   SWEEP_EPISODE_PREFIX,
@@ -169,6 +172,8 @@ interface Harness {
 function harness(
   behaviour: {
     readonly open?: IncidentRecord | null;
+    /** What `findLatestEnded` answers; absent leaves the method off the declarer entirely. */
+    readonly ended?: IncidentRecord | null;
     readonly declareThrows?: boolean;
     readonly findOpenThrows?: boolean;
     readonly closeOutThrows?: boolean;
@@ -196,6 +201,9 @@ function harness(
       if (behaviour.findOpenThrows === true) throw new Error("lookup failed");
       return behaviour.open ?? null;
     },
+    ...(behaviour.ended !== undefined
+      ? { findLatestEnded: async (): Promise<IncidentRecord | null> => behaviour.ended ?? null }
+      : {}),
     closeOut: async (id, input): Promise<IncidentCloseOut> => {
       closedOut.push({ id, reason: input.reason });
       if (behaviour.closeOutThrows === true) throw new Error("close-out failed");
@@ -243,6 +251,84 @@ function harness(
     errors,
   };
 }
+
+describe("a person's close stands while the same finding does (ADR-0610)", () => {
+  function ended(status: string, fingerprint: string | undefined): IncidentRecord {
+    const record = incidentOf(
+      "INC-2026-0009",
+      "sev1",
+      fingerprint === undefined ? {} : { [FINDING_FINGERPRINT_METADATA_KEY]: fingerprint },
+    );
+    return { ...record, status } as unknown as IncidentRecord;
+  }
+  const SAME = findingFingerprint({ defects: ["scope_tampered"] });
+
+  it("records the finding's fingerprint on the declaration", async () => {
+    const h = harness();
+    await h.escalator.onVerdict(verdictOf());
+    expect(h.declared[0]?.metadata?.[FINDING_FINGERPRINT_METADATA_KEY]).toBe(SAME);
+  });
+
+  it("declares nothing, pages nobody and writes no row once a person closed the same finding", async () => {
+    const h = harness({ ended: ended("closed", SAME) });
+    const out = await h.escalator.onVerdict(verdictOf());
+    expect(out.action).toBe("acknowledged");
+    expect(out.incidentId).toBe("INC-2026-0009");
+    expect(h.declared).toEqual([]);
+    expect(h.pages).toEqual([]);
+    expect(h.emitted).toEqual([]);
+  });
+
+  it("holds whichever path re-finds the record: the sweep's check carries the same defects", async () => {
+    const h = harness({ ended: ended("closed", SAME) });
+    const out = await h.escalator.onAuditFinding({
+      ...findingOf(),
+      defects: undefined,
+      check: { defects: ["scope_tampered"] },
+    } as EscalatableFinding);
+    expect(out.action).toBe("acknowledged");
+  });
+
+  it("declares again when the finding changed after the close", async () => {
+    const h = harness({ ended: ended("closed", SAME) });
+    const out = await h.escalator.onVerdict(
+      verdictOf({ defects: ["scope_tampered", "proof_mismatch"] }),
+    );
+    expect(out.action).toBe("declared");
+    expect(h.declared).toHaveLength(1);
+  });
+
+  it("does not treat a cancellation as a person's close: a recovery is not a decision", async () => {
+    const h = harness({ ended: ended("cancelled", SAME) });
+    expect((await h.escalator.onVerdict(verdictOf())).action).toBe("declared");
+  });
+
+  it("does not let an incident declared before the fingerprint existed acknowledge anything", async () => {
+    const h = harness({ ended: ended("closed", undefined) });
+    expect((await h.escalator.onVerdict(verdictOf())).action).toBe("declared");
+  });
+
+  it("never asks for an ended incident while one is open", async () => {
+    let asked = false;
+    const declarer: IncidentDeclarer = {
+      declare: async () => incidentOf(),
+      findOpen: async () => incidentOf(),
+      findLatestEnded: async () => {
+        asked = true;
+        return null;
+      },
+      closeOut: async () => "cancelled",
+    };
+    const escalator = new DeletionEvidenceEscalator({ declarer, config: configOf() });
+    expect((await escalator.onVerdict(verdictOf())).action).toBe("adopted");
+    expect(asked).toBe(false);
+  });
+
+  it("is the same fingerprint for the same defects in any order and with repeats", () => {
+    expect(findingFingerprint({ defects: ["b", "a", "a"] })).toBe(findingFingerprint({ defects: ["a", "b"] }));
+    expect(isAcknowledged(null, SAME)).toBe(false);
+  });
+});
 
 describe("the config", () => {
   it("defaults to a sev1 security incident and requires somewhere to page", () => {

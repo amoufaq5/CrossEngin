@@ -59,6 +59,8 @@ export interface TombstoneSweepPage {
     readonly tenantId: string;
     readonly reference: string;
     readonly relatedDeletionRequestId: string | null;
+    /** The evidence check; its defects fingerprint the finding for an escalation (ADR-0610). */
+    readonly check: { readonly defects: readonly string[] };
     readonly detail: string;
   }[];
   /**

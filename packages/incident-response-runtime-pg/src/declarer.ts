@@ -45,6 +45,12 @@ export class PostgresIncidentDeclarer implements IncidentDeclarer {
     return stored === null ? null : stored.record;
   }
 
+  /** The most recent ended incident for the signal — see `findLatestEndedFor` on the store. */
+  async findLatestEnded(autoDeclaredFor: string): Promise<IncidentRecord | null> {
+    const stored = await this.engine.findLatestEndedFor(autoDeclaredFor);
+    return stored === null ? null : stored.record;
+  }
+
   /**
    * The stored incident with this id, so a recovery reads the grade its declaration paged at
    * instead of guessing one — which is what lets a restart between a breach and its recovery
