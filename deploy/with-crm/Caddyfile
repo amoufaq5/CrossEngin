@@ -1,0 +1,58 @@
+# The edge for the ERP and the pharma CRM on one VM (ADR-0614, deploy/ERP-AND-CRM.md).
+#
+# Mounted at /etc/caddy/Caddyfile by with-crm/docker-compose.crm.yml, which mounts deploy/Caddyfile
+# at /etc/caddy/erp.Caddyfile. Importing it rather than copying it keeps the ERP's sites — the
+# console at {$DOMAIN}, the API at api.{$DOMAIN}, the optional website and legacy API alias, the
+# header strip and the Android asset links — defined in one file that the ERP-only stack also
+# serves. Its global options block comes first through this import, which is where Caddy requires it.
+import /etc/caddy/erp.Caddyfile
+
+# The CRM: the field web app and its API on ONE origin, as the CRM's own deploy/Caddyfile serves it.
+# That arrangement is load-bearing: the browser downloads the app from this host and calls /v1 on
+# this host, so it never makes a cross-origin request and the web app needs no CORS. The phone app is
+# the one other origin, and the CRM API's own deny-by-default policy decides that
+# (CORS_ALLOW_NATIVE_APP); Caddy passes the Origin header through untouched.
+{$CRM_DOMAIN} {
+	encode zstd gzip
+
+	# The CRM API's own paths, including /.well-known/jwks.json. Everything else is the app.
+	#
+	# The health check keeps the CRM's rule that a misconfigured API never takes traffic: its
+	# /healthz answers 503 when it is connected as a role row-level security does not apply to, and
+	# Caddy then answers 503 for these paths until it recovers. It replaces the CRM compose file's
+	# `depends_on: service_healthy` gate, which here would hold the ERP's sites hostage to the CRM.
+	@api path /v1/* /healthz /.well-known/*
+	handle @api {
+		reverse_proxy crm-api:8080 {
+			health_uri /healthz
+			health_interval 10s
+			health_timeout 5s
+		}
+	}
+
+	handle {
+		# Copied into the crm-web volume by the crm-web-files one-shot. A single-page app: a deep
+		# link is the shell, which then renders the route.
+		root * /srv/crm
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# config.json carries the API base url, and an operator changing it must not be fighting a
+	# cached copy on every device.
+	@config path /config.json
+	header @config Cache-Control "no-store"
+
+	log {
+		output stdout
+		format json
+	}
+}

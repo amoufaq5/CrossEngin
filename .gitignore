@@ -50,3 +50,4 @@ pnpm-debug.log*
 
 # The website build served by Caddy at SITE_DOMAIN (ADR-0520): copied onto the VM, never committed here.
 deploy/site/
+deploy/with-crm/secrets/

@@ -1174,6 +1174,12 @@ services:
       SITE_WWW_DOMAIN: ${SITE_WWW_DOMAIN:-}
       # The API's previous domain, proxied while integrations move (ADR-0520). Unset is inert.
       LEGACY_API_DOMAIN: ${LEGACY_API_DOMAIN:-}
+      # /.well-known/assetlinks.json for an Android Trusted Web Activity wrapping the console
+      # (ADR-0614). Not secrets: a package name and the public fingerprints of signing keys. Unset
+      # or malformed, that path answers 404.
+      TWA_PACKAGE_NAME: ${TWA_PACKAGE_NAME:-}
+      TWA_SHA256_CERT_FINGERPRINT: ${TWA_SHA256_CERT_FINGERPRINT:-}
+      TWA_SHA256_CERT_FINGERPRINT_2: ${TWA_SHA256_CERT_FINGERPRINT_2:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # The website's built static files. Read-only: Caddy serves them and never writes them.
