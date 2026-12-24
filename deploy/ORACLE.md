@@ -684,8 +684,10 @@ docker compose logs -f backup    # "[backup] off-host: uploaded and verified cro
 ```
 
 Leave `BACKUP_S3_CHECKSUM` at `md5` here: Oracle checks every request's `Content-MD5` but its ETags
-are not MD5 digests, so the service verifies a stored copy by its size and the SHA-256 it records
-on the object, and says nothing about the ETag. A copy that fails that check is deleted and the
+are not MD5 digests, so after the upload the service can check a stored copy only by its size (and
+that the digest metadata it wrote is there), and says nothing about the ETag. Every part was
+checked against its `Content-MD5` when Oracle accepted it, and a restore checks the decrypted
+dump's SHA-256 against the one the copy records. A copy that fails that check is deleted and the
 service turns **unhealthy** in `docker compose ps`, exactly as for a failed restore, retrying only
 the upload every ten minutes. It keeps the newest 30 copies (`BACKUP_S3_KEEP`) — at a daily dump,
 a month.

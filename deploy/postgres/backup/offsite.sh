@@ -13,12 +13,23 @@
 # anyone who can run `ps` (ADR-0301). Nothing set means nothing uploaded, and `check` says so; some
 # set and not all is a refusal, because a half-configured copy is a copy that silently never ran.
 #
+# The upload STREAMS (ADR-0596): the dump is read from disk once, through age when encryption is
+# on, and cut into parts as it is read. No encrypted copy of the dump is ever written anywhere, and
+# no part of either form is written to disk: the one part in flight sits in a memory filesystem
+# (BACKUP_S3_BUFFER_DIR, a tmpfs the compose service mounts), because SigV4 over the real payload
+# hash and Content-MD5 both need a part's digest before its first byte is sent, and S3 accepts no
+# body of unknown length without its own chunked signing. So the memory cost is one part, and the
+# disk cost is nothing beyond the verified local dump that already exists.
+#
 # Subcommands:
 #   check                     validate the configuration; exit 0 configured or not, 2 if broken
 #   upload <dump>             encrypt (optional), upload, verify, prune the bucket
 #   list                      the backups in the bucket, oldest first
 #   fetch <key|latest> <dest> download one, verify its size and digest, write it to <dest>
 set -euo pipefail
+# Everything this script creates — the scratch directory, the part buffer, the request headers that
+# carry a signature — is readable by this user alone.
+umask 077
 
 say() { echo "[backup] off-host: $*"; }
 die() { echo "[backup] off-host: $*" >&2; exit 1; }
@@ -34,8 +45,11 @@ part_mb="${BACKUP_S3_PART_SIZE_MB:-64}"
 checksum_mode="${BACKUP_S3_CHECKSUM:-md5}"
 addressing="${BACKUP_S3_ADDRESSING:-path}"
 recipient="${BACKUP_ENCRYPTION_RECIPIENT:-}"
-# Scratch space for the encrypted copy and one part at a time: the backup volume, which is writable
-# and already sized for dumps.
+# Where the one part in flight is held: a memory filesystem, never the disk (ADR-0596). `check`
+# refuses a directory that is not tmpfs or ramfs, or that has no room for a part.
+buffer_dir="${BACKUP_S3_BUFFER_DIR:-/run/crossengin-offsite}"
+# Scratch for `list` and `fetch`, which buffer no part: the memory directory when it is there, else
+# the backup volume. Only request headers and listings land in it.
 work=/backups
 
 # The one shape a key this script writes may have. Retention deletes only keys matching it, so an
@@ -90,6 +104,31 @@ check_config() {
     echo "[backup] BACKUP_ENCRYPTION_RECIPIENT is not an age public key (age1…)" >&2; return 2
   fi
   return 0
+}
+
+# The part buffer must be memory, writable, and hold one part plus a mebibyte for the headers, the
+# listing and the CompleteMultipartUpload body that share it. A directory on the disk is refused
+# rather than used: the point of streaming is that neither an encrypted copy nor a slice of one is
+# written to disk, and a fallback that quietly wrote there would make that a sometimes-property.
+check_buffer() {
+  if [ ! -d "$buffer_dir" ] || [ ! -w "$buffer_dir" ]; then
+    echo "[backup] BACKUP_S3_BUFFER_DIR ($buffer_dir) is not a writable directory; the compose service mounts a tmpfs there" >&2
+    return 1
+  fi
+  local fstype
+  fstype="$(stat -f -c %T "$buffer_dir")"
+  case "$fstype" in
+    tmpfs|ramfs) ;;
+    *) echo "[backup] BACKUP_S3_BUFFER_DIR ($buffer_dir) is on '$fstype', not a memory filesystem; a part of the dump would be written to disk. Mount a tmpfs there" >&2; return 1 ;;
+  esac
+  local avail need
+  # Free blocks available to this user times the block size, from the filesystem itself.
+  avail="$(stat -f -c '%a %S' "$buffer_dir" | awk '{ printf "%d", $1 * $2 }')"
+  need=$(((part_mb + 1) * 1048576))
+  if [ "$avail" -lt "$need" ]; then
+    echo "[backup] BACKUP_S3_BUFFER_DIR ($buffer_dir) has $((avail / 1048576)) MiB free and one part needs $((need / 1048576)); lower BACKUP_S3_PART_SIZE_MB or raise BACKUP_OFFSITE_BUFFER_SIZE (the tmpfs size in docker-compose.yml)" >&2
+    return 1
+  fi
 }
 
 # ------------------------------------------------------------------------------------- signing
@@ -220,8 +259,10 @@ s3_request() {
 }
 
 header_value() {
-  # The named response header's value, case-insensitively, without its CR.
-  grep -i "^$1:" "$resp_headers" | tail -n1 | cut -d: -f2- | sed 's/^ *//' | tr -d '\r'
+  # The named response header's value, case-insensitively, without its CR; empty when absent. The
+  # `|| true` matters: under pipefail a grep that matches nothing would end the script, and a header
+  # an object does not carry (an older copy's metadata) is an answer, not an error.
+  { grep -i "^$1:" "$resp_headers" || true; } | tail -n1 | cut -d: -f2- | sed 's/^ *//' | tr -d '\r'
 }
 
 fail_request() {
@@ -235,65 +276,134 @@ fail_request() {
 # ------------------------------------------------------------------------------------- upload
 
 scratch=""
+src_pid=""
 cleanup_scratch() { [ -n "$scratch" ] && rm -rf "$scratch"; }
 
+# The encryption process feeding fd 3, stopped if the upload ends early: it would otherwise block on
+# a full pipe nobody reads. Waited for, so no process outlives the script.
+close_source() {
+  exec 3<&-
+  if [ -n "$src_pid" ]; then
+    kill "$src_pid" 2>/dev/null || true
+    wait "$src_pid" 2>/dev/null || true
+    src_pid=""
+  fi
+}
+on_exit() { close_source; cleanup_scratch; }
+
 new_scratch() {
-  scratch="$(mktemp -d "$work/.offsite-XXXXXX")"
-  trap cleanup_scratch EXIT
+  local base="$work"
+  if [ "${1:-}" = memory ]; then
+    base="$buffer_dir"
+  elif [ -d "$buffer_dir" ] && [ -w "$buffer_dir" ]; then
+    base="$buffer_dir"
+  fi
+  scratch="$(mktemp -d "$base/.offsite-XXXXXX")"
+  trap on_exit EXIT
   resp_headers="$scratch/headers"
   resp_body="$scratch/body"
+}
+
+# Read up to one part from fd 3 into the buffer; prints the number of bytes read (0 at the end).
+# `iflag=fullblock` so a pipe's short reads still fill whole mebibytes, and dd never reads past the
+# count it was given, so nothing meant for the next part is consumed.
+read_part() {
+  local part="$1"
+  dd of="$part" bs=1048576 count="$part_mb" iflag=fullblock status=none <&3 || return 1
+  stat -c %s "$part"
+}
+
+# Wait for the encryption to finish and report whether it succeeded. Called once the stream has
+# ended and before anything is completed, so a copy age did not finish is never made visible.
+source_succeeded() {
+  exec 3<&-
+  if [ -n "$src_pid" ]; then
+    local pid="$src_pid"
+    src_pid=""
+    if ! wait "$pid"; then
+      echo "[backup] off-host: encryption with age failed" >&2
+      return 1
+    fi
+  fi
+  return 0
 }
 
 upload() {
   local dump="$1"
   [ -f "$dump" ] || die "no such dump: $dump"
-  new_scratch
-  local src="$dump" name
+  check_buffer || exit 2
+  new_scratch memory
+  local name dump_sha
   name="$(basename "$dump")"
+  # The dump's own digest, from the verified file on disk. For a plain copy it IS the object's
+  # digest; for an encrypted one it is what decrypting the object must give back.
+  dump_sha="$(sha256_hex_file "$dump")"
+  local part_bytes=$((part_mb * 1024 * 1024))
+  local -a meta=()
   if [ -n "$recipient" ]; then
     # age, to a public key: the server holds only the recipient, so a compromised server cannot
-    # decrypt a single copy in the bucket — the private key lives offline with the operator.
-    src="$scratch/$name.age"
-    age -r "$recipient" -o "$src" "$dump" || die "encryption with age failed"
+    # decrypt a single copy in the bucket — the private key lives offline with the operator. Its
+    # output goes straight into the parts below; the ciphertext's own digest is not known until the
+    # last byte is read, after the object's metadata is fixed, so the object records the PLAINTEXT
+    # digest and the part size, and the ciphertext is checked part by part and by its ETag.
+    exec 3< <(age -r "$recipient" "$dump")
+    src_pid=$!
     name="$name.age"
+    meta=("x-amz-meta-crossengin-plaintext-sha256:$dump_sha" "x-amz-meta-crossengin-encryption:age"
+      "x-amz-meta-crossengin-part-bytes:$part_bytes")
+  else
+    exec 3< "$dump"
+    meta=("x-amz-meta-crossengin-sha256:$dump_sha")
   fi
-  local key="$prefix$name" size whole_sha
-  size="$(stat -c %s "$src")"
-  whole_sha="$(sha256_hex_file "$src")"
-  local part_bytes=$((part_mb * 1024 * 1024))
-  local -a meta=("x-amz-meta-crossengin-sha256:$whole_sha")
-  [ -n "$recipient" ] && meta+=("x-amz-meta-crossengin-encryption:age")
-  local expect_etag expect_sha=""
-  if [ "$size" -le "$part_bytes" ]; then
-    local md5
+  local key="$prefix$name" part="$scratch/part" first
+  first="$(read_part "$part")" || { echo "[backup] off-host: reading the dump failed" >&2; return 1; }
+  [ "$first" -gt 0 ] || { source_succeeded || true; echo "[backup] off-host: the stream for $key was empty" >&2; return 1; }
+  local size expect_etag expect_sha="" meta_name meta_value
+  if [ -n "$recipient" ]; then
+    meta_name=x-amz-meta-crossengin-plaintext-sha256
+  else
+    meta_name=x-amz-meta-crossengin-sha256
+  fi
+  meta_value="$dump_sha"
+  if [ "$first" -lt "$part_bytes" ]; then
+    # The whole object fitted in one part, so the stream has ended: one PUT from the buffer.
+    source_succeeded || return 1
+    size="$first"
+    local md5 psha
     local -a sum=()
-    md5="$(md5_hex_file "$src")"
+    md5="$(md5_hex_file "$part")"
+    psha="$(sha256_hex_file "$part")"
     sum=("content-md5:$(hex_to_b64 "$md5")")
-    [ "$checksum_mode" = sha256 ] && sum+=("x-amz-checksum-sha256:$(hex_to_b64 "$whole_sha")")
-    s3_request PUT "$key" "" "$src" "${meta[@]}" "${sum[@]}"
+    [ "$checksum_mode" = sha256 ] && sum+=("x-amz-checksum-sha256:$(hex_to_b64 "$psha")")
+    s3_request PUT "$key" "" "$part" "${meta[@]}" "${sum[@]}"
+    rm -f "$part"
     [ "$resp_status" = 200 ] || { fail_request "PUT $key"; return 1; }
     expect_etag="$md5"
-    [ "$checksum_mode" = sha256 ] && expect_sha="$(hex_to_b64 "$whole_sha")"
+    [ "$checksum_mode" = sha256 ] && expect_sha="$(hex_to_b64 "$psha")"
   else
-    multipart "$src" "$key" "$size" "$part_bytes" "${meta[@]}" || return 1
+    multipart "$key" "$part" "$first" "$part_bytes" "${meta[@]}" || return 1
+    size="$mp_size"
     expect_etag="$mp_etag"
     expect_sha="$mp_sha"
   fi
-  if ! verify_stored "$key" "$size" "$whole_sha" "$expect_etag" "$expect_sha"; then
+  if ! verify_stored "$key" "$size" "$meta_name" "$meta_value" "$expect_etag" "$expect_sha"; then
     # A stored copy that does not match is removed rather than left to count towards retention and
     # to be what `fetch latest` hands an operator on the worst day they have.
     s3_request DELETE "$key" "" ""
     echo "[backup] off-host: removed the mismatched $key from the bucket (HTTP $resp_status)" >&2
     return 1
   fi
-  say "uploaded and verified $key ($size bytes${recipient:+, encrypted with age})"
+  say "uploaded and verified $key ($size bytes${recipient:+, encrypted with age, streamed})"
   prune || return 1
 }
 
 mp_etag=""
 mp_sha=""
+mp_size=0
+# The stream is already one full part in: $part holds it, and fd 3 holds the rest. Each part is sent
+# as soon as it is read and the buffer reused, so the stream's length never needs knowing up front.
 multipart() {
-  local src="$1" key="$2" size="$3" part_bytes="$4"
+  local key="$1" part="$2" first="$3" part_bytes="$4"
   shift 4
   local -a create_hdrs=("$@")
   [ "$checksum_mode" = sha256 ] && create_hdrs+=("x-amz-checksum-algorithm:SHA256")
@@ -302,14 +412,19 @@ multipart() {
   local upload_id
   upload_id="$(grep -o '<UploadId>[^<]*</UploadId>' "$resp_body" | head -n1 | sed 's/<[^>]*>//g')"
   [ -n "$upload_id" ] || { echo "[backup] off-host: no UploadId in the CreateMultipartUpload answer" >&2; return 1; }
-  local enc_id parts=$(((size + part_bytes - 1) / part_bytes)) n
+  local enc_id n=1 got="$first"
   enc_id="$(uri_encode "$upload_id")"
-  local complete="$scratch/complete.xml" part="$scratch/part" md5s="" shas=""
+  local complete="$scratch/complete.xml" md5s="" shas=""
+  mp_size=0
   printf '<CompleteMultipartUpload>' > "$complete"
-  for ((n = 1; n <= parts; n++)); do
-    # Whole MiB blocks, so `dd` needs no byte-granular flags; the last part is whatever remains.
-    dd if="$src" of="$part" bs=1M skip=$(((n - 1) * part_bytes / 1048576)) count=$((part_bytes / 1048576)) status=none \
-      || { abort_upload "$key" "$enc_id"; return 1; }
+  while [ "$got" -gt 0 ]; do
+    # S3's ceiling: ten thousand parts. Past it the copy cannot be completed, so stop and say which
+    # setting buys room rather than sending parts that will be refused at the end.
+    if [ "$n" -gt 10000 ]; then
+      echo "[backup] off-host: $key needs more than 10000 parts at ${part_mb} MiB; raise BACKUP_S3_PART_SIZE_MB" >&2
+      abort_upload "$key" "$enc_id"
+      return 1
+    fi
     local pmd5 psha
     local -a phdr=()
     pmd5="$(md5_hex_file "$part")"
@@ -318,7 +433,7 @@ multipart() {
     [ "$checksum_mode" = sha256 ] && phdr+=("x-amz-checksum-sha256:$(hex_to_b64 "$psha")")
     s3_request PUT "$key" "partNumber=$n&uploadId=$enc_id" "$part" "${phdr[@]}"
     if [ "$resp_status" != 200 ]; then
-      fail_request "UploadPart $n of $parts for $key"
+      fail_request "UploadPart $n for $key"
       abort_upload "$key" "$enc_id"
       return 1
     fi
@@ -329,8 +444,25 @@ multipart() {
     printf '</Part>' >> "$complete"
     md5s+="$pmd5"
     shas+="$psha"
+    mp_size=$((mp_size + got))
+    # A short part is the last one; reading again would only confirm the end.
+    if [ "$got" -lt "$part_bytes" ]; then
+      break
+    fi
+    n=$((n + 1))
+    got="$(read_part "$part")" || { echo "[backup] off-host: reading the dump failed" >&2; abort_upload "$key" "$enc_id"; return 1; }
+    if [ "$got" -eq 0 ]; then
+      n=$((n - 1))
+      break
+    fi
   done
   rm -f "$part"
+  # The stream has ended. Only an encryption that finished is completed: age failing late would
+  # otherwise leave a well-formed object holding a truncated ciphertext.
+  if ! source_succeeded; then
+    abort_upload "$key" "$enc_id"
+    return 1
+  fi
   printf '</CompleteMultipartUpload>' >> "$complete"
   s3_request POST "$key" "uploadId=$enc_id" "$complete"
   # S3 can answer CompleteMultipartUpload 200 with an <Error> body, so the body is read too.
@@ -341,9 +473,9 @@ multipart() {
   fi
   # The multipart ETag S3 computes: the MD5 of the parts' binary MD5s, then "-<count>". The same
   # composition for the SHA-256 checksum, base64.
-  mp_etag="$(hex_to_bin "$md5s" | openssl dgst -md5 -r | cut -d' ' -f1)-$parts"
+  mp_etag="$(hex_to_bin "$md5s" | openssl dgst -md5 -r | cut -d' ' -f1)-$n"
   if [ "$checksum_mode" = sha256 ]; then
-    mp_sha="$(hex_to_bin "$shas" | openssl dgst -sha256 -binary | base64 -w0)-$parts"
+    mp_sha="$(hex_to_bin "$shas" | openssl dgst -sha256 -binary | base64 -w0)-$n"
   fi
 }
 
@@ -353,25 +485,30 @@ abort_upload() {
     || echo "[backup] off-host: could not abort the multipart upload of $1 (HTTP $resp_status); the bucket may hold its parts until a lifecycle rule removes them" >&2
 }
 
+# verify_stored KEY SIZE META-NAME META-VALUE ETAG CHECKSUM: the stored object, read back with a
+# HEAD. The metadata digest is x-amz-meta-crossengin-sha256 for a plain copy (the object's own
+# digest, which `fetch` checks the download against) and x-amz-meta-crossengin-plaintext-sha256 for
+# an encrypted one (what decrypting it must give back); both are checked to have been stored as
+# written, because the restore relies on them.
 verify_stored() {
-  local key="$1" size="$2" sha="$3" etag="$4" csum="$5"
+  local key="$1" size="$2" meta_name="$3" meta_value="$4" etag="$5" csum="$6"
   local -a h=()
   [ "$checksum_mode" = sha256 ] && h=("x-amz-checksum-mode:ENABLED")
   s3_request HEAD "$key" "" "" "${h[@]}"
   [ "$resp_status" = 200 ] || { fail_request "HEAD $key after upload"; return 1; }
   local got_len got_meta got_etag
   got_len="$(header_value content-length)"
-  got_meta="$(header_value x-amz-meta-crossengin-sha256)"
+  got_meta="$(header_value "$meta_name")"
   got_etag="$(header_value etag | tr -d '"')"
   if [ "$got_len" != "$size" ]; then
     echo "[backup] off-host: $key is $got_len bytes in the bucket, $size here" >&2; return 1
   fi
-  if [ "$got_meta" != "$sha" ]; then
-    echo "[backup] off-host: $key carries digest '$got_meta' in the bucket, not this upload's" >&2; return 1
+  if [ "$got_meta" != "$meta_value" ]; then
+    echo "[backup] off-host: $key carries $meta_name '$got_meta' in the bucket, not this upload's" >&2; return 1
   fi
   # An MD5-shaped ETag is compared; a provider whose ETag is something else (an encrypted bucket
   # under a KMS key, some S3-compatible stores) has already refused a body that did not match the
-  # Content-MD5 sent with it, so the size and the digest above are what is left to check.
+  # Content-MD5 sent with it, so the size above is what is left to check.
   if printf '%s' "$got_etag" | grep -Eq '^[0-9a-f]{32}(-[0-9]+)?$'; then
     if [ "$got_etag" != "$etag" ]; then
       echo "[backup] off-host: $key has ETag $got_etag in the bucket, expected $etag" >&2; return 1
@@ -434,6 +571,22 @@ list() {
   list_keys
 }
 
+# The ETag S3 would compute for a file cut into parts of PART_BYTES: the plain MD5 for a single PUT,
+# the MD5 of the parts' binary MD5s and "-<count>" for a multipart upload. Read straight from the
+# file a part at a time, so nothing is copied.
+etag_of_file() {
+  local file="$1" part_bytes="$2" parts="$3"
+  if [ -z "$parts" ]; then
+    md5_hex_file "$file"
+    return 0
+  fi
+  local pmb=$((part_bytes / 1048576)) i md5s=""
+  for ((i = 0; i < parts; i++)); do
+    md5s+="$(dd if="$file" bs=1048576 skip=$((i * pmb)) count="$pmb" status=none | openssl dgst -md5 -r | cut -d' ' -f1)"
+  done
+  printf '%s-%s\n' "$(hex_to_bin "$md5s" | openssl dgst -md5 -r | cut -d' ' -f1)" "$parts"
+}
+
 fetch() {
   local want="$1" dest="$2"
   new_scratch
@@ -446,31 +599,69 @@ fetch() {
   fi
   s3_request HEAD "$key" "" ""
   [ "$resp_status" = 200 ] || { fail_request "HEAD $key"; exit 1; }
-  local want_len want_sha
+  local want_len want_sha plain_sha part_bytes etag
   want_len="$(header_value content-length)"
   want_sha="$(header_value x-amz-meta-crossengin-sha256)"
+  plain_sha="$(header_value x-amz-meta-crossengin-plaintext-sha256)"
+  part_bytes="$(header_value x-amz-meta-crossengin-part-bytes)"
+  etag="$(header_value etag | tr -d '"')"
   local saved_body="$resp_body"
   resp_body="$dest.partial"
   s3_request GET "$key" "" ""
   resp_body="$saved_body"
   if [ "$resp_status" != 200 ]; then rm -f "$dest.partial"; die "GET $key failed: HTTP $resp_status"; fi
-  local got_len got_sha
+  local got_len checked=""
   got_len="$(stat -c %s "$dest.partial")"
-  got_sha="$(sha256_hex_file "$dest.partial")"
-  if [ "$got_len" != "$want_len" ] || { [ -n "$want_sha" ] && [ "$got_sha" != "$want_sha" ]; }; then
+  if [ "$got_len" != "$want_len" ]; then
     rm -f "$dest.partial"
-    die "$key downloaded as $got_len bytes / $got_sha, the bucket says $want_len / $want_sha"
+    die "$key downloaded as $got_len bytes, the bucket says $want_len"
+  fi
+  if [ -n "$want_sha" ]; then
+    # A plain copy, or an encrypted one written before uploads streamed: the object's own digest.
+    local got_sha
+    got_sha="$(sha256_hex_file "$dest.partial")"
+    if [ "$got_sha" != "$want_sha" ]; then
+      rm -f "$dest.partial"
+      die "$key downloaded with digest $got_sha, the bucket records $want_sha"
+    fi
+    checked="digest verified"
+  elif [ -n "$plain_sha" ]; then
+    # A streamed encrypted copy. Its ciphertext digest was never known before the upload began, so
+    # the download is checked against the ETag where the store's ETag is an MD5 (recomputed from the
+    # part size the object records), and the plaintext digest is written beside it for the check
+    # after decryption — age's own authentication refuses any ciphertext that was altered.
+    if printf '%s' "$etag" | grep -Eq '^[0-9a-f]{32}(-[0-9]+)?$'; then
+      local parts="" got_etag
+      case "$etag" in *-*) parts="${etag##*-}" ;; esac
+      if [ -n "$parts" ] && ! printf '%s' "$part_bytes" | grep -Eq '^[0-9]+$'; then
+        rm -f "$dest.partial"
+        die "$key is a multipart copy that records no part size, so its ETag cannot be checked"
+      fi
+      got_etag="$(etag_of_file "$dest.partial" "${part_bytes:-0}" "$parts")"
+      if [ "$got_etag" != "$etag" ]; then
+        rm -f "$dest.partial"
+        die "$key downloaded with ETag $got_etag, the bucket says $etag"
+      fi
+      checked="ETag verified"
+    else
+      checked="size verified; this store's ETag is not an MD5, so decryption is the content check"
+    fi
+    printf '%s\n' "$plain_sha" > "$dest.plaintext-sha256"
   fi
   mv -- "$dest.partial" "$dest"
-  say "fetched $key into $dest ($got_len bytes, digest verified)"
+  say "fetched $key into $dest ($got_len bytes${checked:+, $checked})"
+  if [ -n "$plain_sha" ] && [ -z "$want_sha" ]; then
+    say "decrypting it must give a file whose SHA-256 is $plain_sha (also in $dest.plaintext-sha256)"
+  fi
 }
 
 cmd="${1:-}"
 case "$cmd" in
   check)
     if ! check_config; then exit 2; fi
+    if configured && ! check_buffer; then exit 2; fi
     if configured; then
-      say "every verified dump is copied to $(scheme_of)://$(host_of) bucket '$bucket' under '$prefix', keeping $keep, checksum $checksum_mode${recipient:+, encrypted with age}"
+      say "every verified dump is copied to $(scheme_of)://$(host_of) bucket '$bucket' under '$prefix', keeping $keep, checksum $checksum_mode${recipient:+, encrypted with age}, streamed through $part_mb MiB parts held in $buffer_dir"
     else
       echo "[backup] off-host copy: not configured (BACKUP_S3_* unset) — the dumps stay on this host's disk only"
     fi

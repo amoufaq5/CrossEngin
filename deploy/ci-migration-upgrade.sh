@@ -6,10 +6,16 @@
 # Two databases in one throwaway cluster:
 #   fresh    — the current catalog applied to an empty database; the re-plan must be empty.
 #   upgrade  — the base ref's own `crossengin apply` run first (built from a git worktree of that
-#              ref), rows seeded (deploy/migration-upgrade-seed.sql), then the current
-#              `crossengin apply`; the re-plan after it must hold no statement, no uncompared
-#              expression, and no unreconciled difference that deploy/migration-upgrade-allowed.txt
-#              does not name.
+#              ref), rows seeded, then the current `crossengin apply`; the re-plan after it must
+#              hold no statement, no uncompared expression, and no unreconciled difference that
+#              deploy/migration-upgrade-allowed.txt does not name, and every row seeded must still
+#              be there, column for column.
+#
+# The seed is two passes (ADR-0596): deploy/migration-upgrade-seed.sql writes a handful of realistic
+# rows by hand (tenants, users, memberships, document-store records, audit rows), and then
+# deploy/migration-upgrade-seed.mjs puts one row in every other catalogued table it can, derived from
+# the live base catalog — values its types and CHECKs admit, foreign keys in parent-first order,
+# tenant context set for tables under row-level security — and names every table it skips and why.
 #
 # The base ref is the first argument, else MIGRATION_BASE_REF, else the pull request's target
 # branch in CI (GITHUB_BASE_REF), else the commit before HEAD — on a push to main, the previous
@@ -186,14 +192,15 @@ check_converged "fresh database" "$work/fresh.json"
 PGDATABASE="$db_upgrade" node "$base_cli" apply --confirm --format json > "$work/base.json" \
   || { echo "migration-upgrade: the base ref's own apply failed" >&2; tail -c 4000 "$work/base.json" >&2; exit 1; }
 psql -d "$db_upgrade" -f "$repo/deploy/migration-upgrade-seed.sql"
-seeded="$("$pg_bin/psql" -X -tA -d "$db_upgrade" -c "SELECT (SELECT count(*) FROM meta.tenants) + (SELECT count(*) FROM meta.operate_entity_records)")"
-echo "ok: base catalog applied and seeded ($seeded rows across tenants and records)"
+# The generic pass runs against the BASE catalog the database now holds, from this tree's script (it
+# reads pg_catalog, not either tree's META_TABLES, so it fits whichever base it is given).
+seeder="$repo/deploy/migration-upgrade-seed.mjs"
+PGDATABASE="$db_upgrade" node "$seeder" seed "$work/seed.json"
+PGDATABASE="$db_upgrade" node "$seeder" snapshot "$work/snapshot.json"
+echo "ok: base catalog applied and seeded ($(node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log(`${s.seeded + s.held} of ${s.total} catalogued tables hold rows, ${s.skipped} skipped`)' "$work/seed.json"))"
 apply_json "$head_cli" "$db_upgrade" > "$work/upgrade.json" || { tail -c 4000 "$work/upgrade.json" >&2; exit 1; }
 check_converged "upgrade from $base_sha" "$work/upgrade.json"
-# The rows the seed wrote are still there: an upgrade that converged by emptying a table is not one.
-after="$("$pg_bin/psql" -X -tA -d "$db_upgrade" -c "SELECT (SELECT count(*) FROM meta.tenants) + (SELECT count(*) FROM meta.operate_entity_records)")"
-if [ "$after" != "$seeded" ]; then
-  echo "migration-upgrade: the seeded rows changed across the upgrade ($seeded before, $after after)" >&2
-  exit 1
-fi
+# The rows the seed wrote are still there, in every table: an upgrade that converged by emptying or
+# rewriting a table is not one.
+PGDATABASE="$db_upgrade" node "$seeder" compare "$work/snapshot.json"
 echo "migration-upgrade: passed"

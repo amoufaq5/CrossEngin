@@ -270,8 +270,9 @@ export const CI_MEASURED_STEP_SECONDS: Readonly<Record<string, number | null>> =
   // 478 s — the head CLI's closure built (37 packages), the base ref checked out, installed (12 s)
   // and its closure built (223 s) — and the database half took 38 s on a second run with both trees
   // already built. Recorded as their sum, which overcounts the fresh apply once: the safe direction
-  // for a figure a budget is derived from.
-  "bash deploy/ci-migration-upgrade.sh": 516,
+  // for a figure a budget is derived from. ADR-0596 added the generic seed, the snapshot and the
+  // compare: 3.7 s, 0.6 s and 0.5 s on a 4-vCPU host under a load average of 12, rounded up to 5 s.
+  "bash deploy/ci-migration-upgrade.sh": 521,
 });
 
 /**
@@ -509,7 +510,7 @@ export const CI_PIPELINE: CiPipeline = CiPipelineSchema.parse({
       id: "migration-upgrade",
       /**
        * `integration`: a real Postgres, the real applier and two real builds of the CLI. Its own
-       * job and not a step of `verify`, whose slack is 69.5 s against a script measured at 516.
+       * job and not a step of `verify`, whose slack is 69.5 s against a script measured at 521.
        */
       runs: ["integration"],
       triggers: ["pull_request", "push_main"],

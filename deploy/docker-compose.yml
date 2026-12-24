@@ -1053,10 +1053,18 @@ services:
       # An age public key (age1…). Set, each copy is encrypted before it leaves the host and only the
       # holder of the matching private key — kept off this server — can read it.
       BACKUP_ENCRYPTION_RECIPIENT: ${BACKUP_ENCRYPTION_RECIPIENT:-}
+      # Where the one part in flight is held while a copy streams to the bucket (ADR-0596): the
+      # tmpfs below, so neither an encrypted copy of the dump nor a slice of one touches the disk.
+      # The script refuses a directory that is not a memory filesystem or has no room for a part.
+      BACKUP_S3_BUFFER_DIR: ${BACKUP_S3_BUFFER_DIR:-/run/crossengin-offsite}
     user: postgres
     entrypoint: ["crossengin-backup"]
     volumes:
       - ${BACKUP_DIR:-db-backups}:/backups
+    # One part (BACKUP_S3_PART_SIZE_MB, 64 by default) plus a mebibyte of headers must fit; memory is
+    # used only while an upload runs, and counts against mem_limit below. Raise it with the part size.
+    tmpfs:
+      - ${BACKUP_S3_BUFFER_DIR:-/run/crossengin-offsite}:size=${BACKUP_OFFSITE_BUFFER_SIZE:-96m}
     # Healthy while the newest verified dump is younger than two intervals AND the latest run did not
     # fail. The age alone kept a failing service healthy for up to two days after its last good run
     # (measured: FAILED in the log, `(healthy)` in `ps`); the script writes .last-failed on a failed
