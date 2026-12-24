@@ -1,3 +1,6 @@
+import { isIP } from "node:net";
+
+import { DEFAULT_METRICS_HOST } from "./metrics-listener.js";
 import {
   DEFAULT_REPORT_RUN_RETENTION_DAYS,
   MAX_REPORT_RUN_RETENTION_DAYS,
@@ -145,6 +148,13 @@ export type StoreKind = "memory" | "pg" | "pg-columns";
 
 export interface ServeOptions {
   readonly port: number;
+  /**
+   * Prometheus metrics on a separate listener (ADR-0597), or `null` for none. Never the API port:
+   * the metrics carry no credential and must not ride on the surface Caddy publishes.
+   */
+  readonly metricsPort: number | null;
+  /** The metrics listener's bind address; loopback unless an operator names another. */
+  readonly metricsHost: string;
   readonly pack: string | null;
   readonly manifestPath: string | null;
   readonly store: StoreKind;
@@ -1112,6 +1122,8 @@ function isInline(arg: string): boolean {
  */
 export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let port = DEFAULT_PORT;
+  let metricsPort: number | null = null;
+  let metricsHost: string | null = null;
   let pack: string | null = null;
   let manifestPath: string | null = null;
   let store: StoreKind = "memory";
@@ -1360,6 +1372,25 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         throw new CliUsageError(`invalid --port: ${raw}`);
       }
       port = n;
+      i += consumed();
+    } else if (arg === "--metrics-port" || arg.startsWith("--metrics-port=")) {
+      const raw = takeValue(arg, next, "--metrics-port");
+      const n = Number(raw);
+      if (!/^[0-9]+$/.test(raw) || !Number.isInteger(n) || n > 65535) {
+        throw new CliUsageError(`invalid --metrics-port: ${raw}`);
+      }
+      if (metricsPort !== null) throw new CliUsageError("--metrics-port given more than once");
+      metricsPort = n;
+      i += consumed();
+    } else if (arg === "--metrics-host" || arg.startsWith("--metrics-host=")) {
+      const raw = takeValue(arg, next, "--metrics-host");
+      // An address literal or `localhost`, never a name to resolve: what the listener binds to must
+      // be decided by the flag and not by whatever DNS answers at boot.
+      if (raw !== "localhost" && isIP(raw) === 0) {
+        throw new CliUsageError(`invalid --metrics-host: ${raw} (an IPv4 or IPv6 address, or localhost)`);
+      }
+      if (metricsHost !== null) throw new CliUsageError("--metrics-host given more than once");
+      metricsHost = raw;
       i += consumed();
     } else if (arg === "--pack" || arg.startsWith("--pack=")) {
       pack = takeValue(arg, next, "--pack");
@@ -3485,6 +3516,15 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         " production-only flag on a staging deployment",
     );
   }
+  if (metricsHost !== null && metricsPort === null) {
+    throw new CliUsageError("--metrics-host needs --metrics-port: there is no metrics listener to bind");
+  }
+  if (metricsPort !== null && metricsPort !== 0 && metricsPort === port) {
+    throw new CliUsageError(
+      `--metrics-port ${String(metricsPort)} is the API port: metrics are served on a separate listener` +
+        " so they never sit on the public surface",
+    );
+  }
   // A pool bound with no pool is a setting read, validated and ignored, which reads to an operator
   // as tuned.
   try {
@@ -3756,6 +3796,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
 
   return {
     port,
+    metricsPort,
+    metricsHost: metricsHost ?? DEFAULT_METRICS_HOST,
     pack,
     manifestPath,
     store,
@@ -4461,6 +4503,11 @@ Manifest source (exactly one):
 
 Options:
   --port <n>           Port to listen on (default 8787)
+  --metrics-port <n>   Serve Prometheus metrics on a separate listener at this port (GET /metrics;
+                       no credential, never the API port). Off unless given. No tenant, user,
+                       record or path appears in any label (ADR-0597)
+  --metrics-host <ip>  Address the metrics listener binds to (default 127.0.0.1); a non-loopback
+                       address is warned about at boot. Needs --metrics-port
   --store <kind>       Entity store: memory | pg (JSONB) | pg-columns (typed
                        per-entity tables) (default memory)
   --allow-plaintext-phi

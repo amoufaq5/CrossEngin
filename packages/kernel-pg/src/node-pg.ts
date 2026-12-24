@@ -33,6 +33,45 @@ interface PgPool {
   connect(): Promise<PgPoolClient>;
   end(): Promise<void>;
   on(event: "error", listener: (err: Error) => void): unknown;
+  /** node-postgres's own counters; read only by `nodePgPoolStats`. */
+  readonly totalCount?: number;
+  readonly idleCount?: number;
+  readonly waitingCount?: number;
+}
+
+/**
+ * A pool's occupancy at the moment it is asked, for a metrics scrape (ADR-0597).
+ *
+ * `null` from `nodePgPoolStats` means the pool does not exist yet — a negotiated-TLS connection
+ * builds it on the first statement — which is a different fact from a pool holding zero connections,
+ * so the two are not folded into zeros.
+ */
+export interface PgPoolStats {
+  /** Connections open, idle and checked out together. */
+  readonly total: number;
+  readonly idle: number;
+  /** Acquirers queued for a free connection: the figure that says the pool is too small. */
+  readonly waiting: number;
+  /** The configured ceiling (`--pg-pool-max`). */
+  readonly max: number;
+}
+
+/**
+ * The statistics reader for each connection this module built, keyed by the connection object.
+ *
+ * A side table rather than a method on `PgConnection`, because that interface has well over a
+ * hundred fakes across the workspace and a pool's occupancy is a question only the real binding can
+ * answer; a caller holding any other connection gets `null` rather than a fabricated zero.
+ */
+const POOL_STATS = new WeakMap<PgConnection, () => PgPoolStats | null>();
+
+/**
+ * The occupancy of the pool behind a connection `createNodePgConnection` returned, or `null` when the
+ * connection was not built here or its pool has not been built yet. Synchronous and free: it reads
+ * three counters node-postgres already keeps, so a scrape costs no round trip.
+ */
+export function nodePgPoolStats(conn: PgConnection): PgPoolStats | null {
+  return POOL_STATS.get(conn)?.() ?? null;
 }
 
 /**
@@ -349,6 +388,7 @@ export function createNodePgConnection(
         throw new Error(
           `PGSSLMODE=${mode}: neither attempt connected (${firstAttemptError}; then ` +
             `${messageOf(fallbackErr)})`,
+          { cause: fallbackErr },
         );
       }
       chosen = plan.fallback;
@@ -433,6 +473,16 @@ export function createNodePgConnection(
     },
   };
 
+  const max = settings.maxConnections;
+  POOL_STATS.set(connection, () => {
+    if (ready === null) return null;
+    return {
+      total: ready.totalCount ?? 0,
+      idle: ready.idleCount ?? 0,
+      waiting: ready.waitingCount ?? 0,
+      max,
+    };
+  });
   return connection;
 }
 
