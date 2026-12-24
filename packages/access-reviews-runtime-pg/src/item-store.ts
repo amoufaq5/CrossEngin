@@ -146,16 +146,25 @@ export class PostgresAccessReviewItemStore {
     tenantId: string,
     campaignId: string,
   ): Promise<RowRead<AccessReviewItem>> {
-    return withTenantContext(this.conn, tenantId, async (tx) => {
-      const result = await tx.query<ItemRow>(
-        `${SELECT_JOINED}
-          WHERE c.campaign_id = $1
-            AND ${tenantScopePredicate("i", 2)}
-            AND ${tenantScopePredicate("c", 2)}
-          ORDER BY i.created_at ASC, i.item_id ASC`,
-        [campaignId, tenantId],
-      );
-      return readRowsWithUnreadable(result.rows, rowToItem, (row) => textIdentity(row, "item_id"));
-    });
+    return withTenantContext(this.conn, tenantId, (tx) =>
+      this.listByCampaignWithUnreadableWithin(tx, tenantId, campaignId),
+    );
+  }
+
+  /** The same read on a caller's transaction, for the replayer's one snapshot (ADR-0612). */
+  async listByCampaignWithUnreadableWithin(
+    tx: PgConnection,
+    tenantId: string,
+    campaignId: string,
+  ): Promise<RowRead<AccessReviewItem>> {
+    const result = await tx.query<ItemRow>(
+      `${SELECT_JOINED}
+        WHERE c.campaign_id = $1
+          AND ${tenantScopePredicate("i", 2)}
+          AND ${tenantScopePredicate("c", 2)}
+        ORDER BY i.created_at ASC, i.item_id ASC`,
+      [campaignId, tenantId],
+    );
+    return readRowsWithUnreadable(result.rows, rowToItem, (row) => textIdentity(row, "item_id"));
   }
 }

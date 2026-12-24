@@ -145,18 +145,27 @@ export class PostgresAccessReviewDecisionStore {
     tenantId: string,
     campaignId: string,
   ): Promise<RowRead<AccessReviewDecision>> {
-    return withTenantContext(this.conn, tenantId, async (tx) => {
-      const result = await tx.query<DecisionRow>(
-        `${SELECT_JOINED}
-          WHERE c.campaign_id = $1
-            AND ${tenantScopePredicate("d", 2)}
-            AND ${tenantScopePredicate("i", 2)}
-            AND ${tenantScopePredicate("c", 2)}
-          ORDER BY d.decided_at ASC, d.decision_id ASC`,
-        [campaignId, tenantId],
-      );
-      return readRowsWithUnreadable(result.rows, rowToDecision, (row) => textIdentity(row, "decision_id"));
-    });
+    return withTenantContext(this.conn, tenantId, (tx) =>
+      this.listByCampaignWithUnreadableWithin(tx, tenantId, campaignId),
+    );
+  }
+
+  /** The same read on a caller's transaction, for the replayer's one snapshot (ADR-0612). */
+  async listByCampaignWithUnreadableWithin(
+    tx: PgConnection,
+    tenantId: string,
+    campaignId: string,
+  ): Promise<RowRead<AccessReviewDecision>> {
+    const result = await tx.query<DecisionRow>(
+      `${SELECT_JOINED}
+        WHERE c.campaign_id = $1
+          AND ${tenantScopePredicate("d", 2)}
+          AND ${tenantScopePredicate("i", 2)}
+          AND ${tenantScopePredicate("c", 2)}
+        ORDER BY d.decided_at ASC, d.decision_id ASC`,
+      [campaignId, tenantId],
+    );
+    return readRowsWithUnreadable(result.rows, rowToDecision, (row) => textIdentity(row, "decision_id"));
   }
 
   /**
@@ -189,27 +198,36 @@ export class PostgresAccessReviewDecisionStore {
     tenantId: string,
     campaignId: string,
   ): Promise<readonly DecisionCampaignMismatch[]> {
-    return withTenantContext(this.conn, tenantId, async (tx) => {
-      const result = await tx.query<{ decision_id: string; item_campaign_id: string }>(
-        `SELECT d.decision_id, ic.campaign_id AS item_campaign_id
-           FROM ${SCHEMA}.${TABLE} d
-           JOIN ${SCHEMA}.access_review_items i ON i.id = d.item_id
-           JOIN ${SCHEMA}.access_review_campaigns dc ON dc.id = d.campaign_id
-           JOIN ${SCHEMA}.access_review_campaigns ic ON ic.id = i.campaign_id
-          WHERE dc.campaign_id = $1
-            AND d.campaign_id <> i.campaign_id
-            AND ${tenantScopePredicate("d", 2)}
-            AND ${tenantScopePredicate("i", 2)}
-            AND ${tenantScopePredicate("dc", 2)}
-            AND ${tenantScopePredicate("ic", 2)}
-          ORDER BY d.decision_id ASC`,
-        [campaignId, tenantId],
-      );
-      return result.rows.map((row) => ({
-        decisionId: row.decision_id,
-        itemCampaignId: row.item_campaign_id,
-      }));
-    });
+    return withTenantContext(this.conn, tenantId, (tx) =>
+      this.campaignMismatchesWithin(tx, tenantId, campaignId),
+    );
+  }
+
+  /** The same statement on a caller's transaction, for the replayer's one snapshot (ADR-0612). */
+  async campaignMismatchesWithin(
+    tx: PgConnection,
+    tenantId: string,
+    campaignId: string,
+  ): Promise<readonly DecisionCampaignMismatch[]> {
+    const result = await tx.query<{ decision_id: string; item_campaign_id: string }>(
+      `SELECT d.decision_id, ic.campaign_id AS item_campaign_id
+         FROM ${SCHEMA}.${TABLE} d
+         JOIN ${SCHEMA}.access_review_items i ON i.id = d.item_id
+         JOIN ${SCHEMA}.access_review_campaigns dc ON dc.id = d.campaign_id
+         JOIN ${SCHEMA}.access_review_campaigns ic ON ic.id = i.campaign_id
+        WHERE dc.campaign_id = $1
+          AND d.campaign_id <> i.campaign_id
+          AND ${tenantScopePredicate("d", 2)}
+          AND ${tenantScopePredicate("i", 2)}
+          AND ${tenantScopePredicate("dc", 2)}
+          AND ${tenantScopePredicate("ic", 2)}
+        ORDER BY d.decision_id ASC`,
+      [campaignId, tenantId],
+    );
+    return result.rows.map((row) => ({
+      decisionId: row.decision_id,
+      itemCampaignId: row.item_campaign_id,
+    }));
   }
 }
 

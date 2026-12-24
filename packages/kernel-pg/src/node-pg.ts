@@ -3,6 +3,7 @@ import { checkServerIdentity, type PeerCertificate } from "node:tls";
 import pg from "pg";
 
 import {
+  PG_TRANSACTION_BEGIN,
   UNBOUNDED_POOL_SETTINGS,
   pgSessionParameters,
   sslModeChecksHostname,
@@ -12,6 +13,7 @@ import {
   type PgConnection,
   type PgPoolSettings,
   type PgQueryResult,
+  type PgTransactionOptions,
 } from "./connection.js";
 
 const { Pool, Client } = pg;
@@ -419,12 +421,17 @@ export function createNodePgConnection(
         await pool.query(sql, params === undefined ? undefined : Array.from(params)),
       );
     },
-    async transaction<T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> {
+    async transaction<T>(
+      fn: (tx: PgConnection) => Promise<T>,
+      options?: PgTransactionOptions,
+    ): Promise<T> {
       const client = await (await poolFor()).connect();
       const watch = watchCheckedOut(client, report);
       let discard: unknown = null;
       try {
-        await client.query("BEGIN");
+        // The level rides on the `BEGIN` and not on a following `SET TRANSACTION`, which Postgres
+        // refuses once any statement has run (`25001`) — see `PG_TRANSACTION_MODES`.
+        await client.query(PG_TRANSACTION_BEGIN[options?.mode ?? "read_write"]);
         const result = await fn(wrapClient(client));
         await client.query("COMMIT");
         return result;

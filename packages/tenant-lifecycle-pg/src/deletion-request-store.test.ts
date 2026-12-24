@@ -1,4 +1,4 @@
-import type { PgConnection } from "@crossengin/kernel-pg";
+import { PG_TRANSACTION_BEGIN, type PgConnection, type PgTransactionOptions } from "@crossengin/kernel-pg";
 import {
   DEADLINE_EXTENSION_REFUSALS,
   UNANSWERED_DELETION_REQUEST_STATUSES,
@@ -157,8 +157,10 @@ function fakePg(
       if (sql.includes("set_config(")) return { rows: [], rowCount: 0 };
       throw new Error(`fake has no model for this statement: ${sql.slice(0, 80)}`);
     }) as PgConnection["query"],
-    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => {
-      calls.push({ sql: "BEGIN", params: [] });
+    // Records the statement the real binding would open with, so a test can tell a snapshot
+    // (ADR-0612) from a plain transaction — `PG_TRANSACTION_BEGIN` is the one spelling of both.
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>, options?: PgTransactionOptions) => {
+      calls.push({ sql: PG_TRANSACTION_BEGIN[options?.mode ?? "read_write"], params: [] });
       const out = await fn(conn);
       calls.push({ sql: "COMMIT", params: [] });
       return out;
@@ -981,6 +983,40 @@ describe("the release: in_progress -> verified (ADR-0453)", () => {
     const update = calls.find((c) => c.sql.startsWith("UPDATE"));
     expect(update?.sql).toContain("verified_at =");
     expect(update?.sql.split("WHERE")[0]).not.toContain("last_attempt_refusal");
+  });
+});
+
+describe("deadlineAuditReads (ADR-0612)", () => {
+  it("reads the three Article 12(3) pages in ONE read-only snapshot, elevation first", async () => {
+    // Three transactions were three READ COMMITTED moments, so a request rejected between the reads
+    // arrived in two pages. One snapshot makes the three pages partition one moment of the table.
+    const { conn, calls } = fakePg([]);
+    const reads = await new PostgresDeletionRequestStore(conn).deadlineAuditReads(7);
+    const sql = calls.map((c) => c.sql);
+    expect(sql.filter((s) => s.startsWith("BEGIN"))).toEqual([
+      "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+    ]);
+    expect(sql[1]).toContain("app.platform_audit");
+    expect(sql[2]).toContain("status = ANY");
+    expect(sql[3]).toContain("status = 'completed' AND completed_at > deadline_at");
+    expect(sql[4]).toContain("status = 'rejected' AND rejected_at > deadline_at");
+    expect(sql[5]).toBe("COMMIT");
+    for (const c of calls.slice(2, 5)) expect(c.params).toContain(7);
+    expect(reads.waiting.rowsRead).toBe(0);
+    expect(reads.lateCompletions.rowsRead).toBe(0);
+    expect(reads.lateRefusals.rowsRead).toBe(0);
+  });
+
+  it("clamps the limit like each read alone", async () => {
+    const { conn, calls } = fakePg([]);
+    await new PostgresDeletionRequestStore(conn).deadlineAuditReads(9_999);
+    expect(calls.find((c) => c.sql.includes("status = ANY"))?.params[1]).toBe(500);
+  });
+
+  it("leaves each single read a plain transaction", async () => {
+    const { conn, calls } = fakePg([]);
+    await new PostgresDeletionRequestStore(conn).unanswered();
+    expect(calls[0]?.sql).toBe("BEGIN");
   });
 });
 

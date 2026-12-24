@@ -1327,9 +1327,10 @@ function unservedRefused(entity: string, unserved: UnservedListSurface): Handler
 
 /**
  * Why each cursor refusal is answered and under which error code, as a **total map** for
- * `WITHHELD_ADDRESSING`'s reason: a second refusal reason becomes a compile error rather than a 400
- * with no explanation. There is one today, and `CURSOR_REFUSALS` says why that is a property of the
- * cryptography and not a gap.
+ * `WITHHELD_ADDRESSING`'s reason: a new refusal reason is a compile error rather than a 400 with no
+ * explanation. `CURSOR_REFUSALS` says why the cryptographic half is one reason and the other two are
+ * decided from the envelope (ADR-0612). All three have one remedy — start the walk again — and are
+ * separate codes because what an operator does about each is not the same.
  */
 const CURSOR_REFUSAL_OUTPUTS: Readonly<
   Record<CursorRefusal, { readonly error: string; readonly detail: string }>
@@ -1338,6 +1339,16 @@ const CURSOR_REFUSAL_OUTPUTS: Readonly<
     error: "cursor_not_for_this_request",
     detail:
       "the page cursor was not issued for this request: a cursor is bound to the tenant, the entity and the sort it was issued under, and replaying it under any other is refused. Start the walk again with no cursor.",
+  },
+  key_generation_not_held: {
+    error: "cursor_key_retired",
+    detail:
+      "the page cursor was sealed under a key this deployment no longer holds — its cursor key was rotated and the previous key's window has closed. Start the walk again with no cursor.",
+  },
+  plaintext_not_accepted: {
+    error: "cursor_plaintext_refused",
+    detail:
+      "the page cursor is an unsealed keyset, which this deployment does not accept: it seals every cursor it issues, so an unsealed one was either issued before sealing was turned on or built by hand. Start the walk again with no cursor.",
   },
 };
 

@@ -26,7 +26,7 @@ import { DatetimeWireError } from "./datetime-store.js";
 import { DecimalWireError } from "./decimal-store.js";
 import { InMemorySequenceAllocator } from "./sequences.js";
 import { manifestRouteSpecs, routeFromSpec } from "./operations.js";
-import { SEALED_CURSOR_PREFIX, buildCursorSealer } from "./cursor-seal.js";
+import { SEALED_CURSOR_PREFIX, buildCursorSealer, singleGenerationKeyRing } from "./cursor-seal.js";
 import {
   InMemoryEntityStore,
   ListSurfaceUnserveable,
@@ -1712,11 +1712,19 @@ describe("operate handlers — addressing rows by a withheld field is refused", 
 // ---------------------------------------------------------------------------
 
 const CURSOR_KEY = new Uint8Array(32).fill(3);
-const CURSOR_SEALER = buildCursorSealer(() => CURSOR_KEY);
+const CURSOR_SEALER = buildCursorSealer(singleGenerationKeyRing(() => CURSOR_KEY, 1), {
+  legacyPlaintext: "refuse",
+});
+/** The ADR-0346 rollout bridge, still available behind `--accept-plaintext-cursors` (ADR-0612). */
+const CURSOR_SEALER_ACCEPTING_PLAINTEXT = buildCursorSealer(
+  singleGenerationKeyRing(() => CURSOR_KEY, 1),
+  { legacyPlaintext: "accept" },
+);
 
 /** Flips one character at the front of the sealed body — the end can carry unused base64 bits. */
 function tamper(sealed: string): string {
-  const at = SEALED_CURSOR_PREFIX.length;
+  // Past `s2.<generation>.`, so the body is what changes and not the generation tag.
+  const at = sealed.indexOf(".", SEALED_CURSOR_PREFIX.length) + 1;
   const was = sealed.slice(at, at + 1);
   return `${sealed.slice(0, at)}${was === "A" ? "B" : "A"}${sealed.slice(at + 1)}`;
 }
@@ -1804,10 +1812,55 @@ describe("operate handlers — the keyset cursor is sealed at the handler bounda
     expect(page(right).data.map((r) => r["id"])).toEqual(["r-2"]);
   });
 
-  it("accepts a legacy plaintext cursor and pages correctly", async () => {
-    // So a rollout does not break the walks already in flight. Safe for confidentiality because a
-    // client can only construct a plaintext cursor whose contents it already knows — the threat
-    // closed here is reading ours, not forging one, and forging was always possible.
+  it("refuses a legacy plaintext cursor by default, by name, without calling the store", async () => {
+    // ADR-0612: a sealed deployment refuses an unsealed keyset unless told to accept one. A plaintext
+    // cursor carries no binding, so it is also what a client builds by hand to name any position.
+    const store = await withRoster();
+    const legacy =
+      page(
+        await hit(clinicCtx(store, evaluator("satisfied")), "roster.list", {
+          role: "clinician",
+          query: { limit: "1", sort: "name" },
+        }),
+      ).nextCursor ?? "";
+    store.pageCalls = 0;
+    const out = await hit(
+      clinicCtx(store, evaluator("satisfied"), { cursorSealer: CURSOR_SEALER }),
+      "roster.list",
+      { role: "clinician", query: { limit: "1", sort: "name", cursor: legacy } },
+    );
+    expect(out.status).toBe(400);
+    expect(bodyOf(out)["error"]).toBe("cursor_plaintext_refused");
+    expect(store.pageCalls).toBe(0);
+  });
+
+  it("refuses a cursor sealed under a generation the deployment no longer holds, by name", async () => {
+    const store = await withRoster();
+    const before = buildCursorSealer(singleGenerationKeyRing(() => CURSOR_KEY, 1), {
+      legacyPlaintext: "refuse",
+    });
+    const after = buildCursorSealer(singleGenerationKeyRing(() => new Uint8Array(32).fill(4), 2), {
+      legacyPlaintext: "refuse",
+    });
+    const cursor =
+      page(
+        await hit(clinicCtx(store, evaluator("satisfied"), { cursorSealer: before }), "roster.list", {
+          role: "clinician",
+          query: { limit: "1", sort: "name" },
+        }),
+      ).nextCursor ?? "";
+    const out = await hit(clinicCtx(store, evaluator("satisfied"), { cursorSealer: after }), "roster.list", {
+      role: "clinician",
+      query: { limit: "1", sort: "name", cursor },
+    });
+    expect(out.status).toBe(400);
+    expect(bodyOf(out)["error"]).toBe("cursor_key_retired");
+  });
+
+  it("accepts a legacy plaintext cursor when told to, and pages correctly", async () => {
+    // The ADR-0346 rollout bridge, now behind `--accept-plaintext-cursors`. Safe for
+    // confidentiality because a client can only construct a plaintext cursor whose contents it
+    // already knows — the threat closed here is reading ours, not forging one.
     const store = await withRoster();
     const legacy =
       page(
@@ -1818,7 +1871,7 @@ describe("operate handlers — the keyset cursor is sealed at the handler bounda
       ).nextCursor ?? "";
     expect(legacy.startsWith(SEALED_CURSOR_PREFIX)).toBe(false);
     const out = await hit(
-      clinicCtx(store, evaluator("satisfied"), { cursorSealer: CURSOR_SEALER }),
+      clinicCtx(store, evaluator("satisfied"), { cursorSealer: CURSOR_SEALER_ACCEPTING_PLAINTEXT }),
       "roster.list",
       { role: "clinician", query: { limit: "1", sort: "name", cursor: legacy } },
     );

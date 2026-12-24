@@ -5,7 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   PG_SSL_MODES,
+  PG_TRANSACTION_BEGIN,
+  PG_TRANSACTION_MODES,
   SERVING_POOL_SETTINGS,
+  SNAPSHOT_READ_ONLY,
   UNBOUNDED_POOL_SETTINGS,
   sslModeChecksHostname,
   sslModeValidatesCertificate,
@@ -164,6 +167,37 @@ describe("createNodePgConnection — pool error handling", () => {
     expect(client.statements).toEqual(["BEGIN", "COMMIT"]);
     expect(client.release).toHaveBeenCalledWith();
     expect(client.listenerCount("error")).toBe(0);
+  });
+
+  // ADR-0612. The level must ride on the BEGIN: a `SET TRANSACTION ISOLATION LEVEL` issued after the
+  // body's first statement (every tenant-scoped body opens with `set_config`) raises 25001.
+  it("opens a REPEATABLE READ READ ONLY snapshot on the BEGIN itself when asked", async () => {
+    const conn = createNodePgConnection(CONFIG);
+    const client = lastPool().client;
+    await expect(
+      conn.transaction(async (tx) => {
+        await tx.query("SELECT set_config('app.current_tenant_id', $1, true)", ["t"]);
+        return 3;
+      }, SNAPSHOT_READ_ONLY),
+    ).resolves.toBe(3);
+    expect(client.statements).toEqual([
+      "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+      "SELECT set_config('app.current_tenant_id', $1, true)",
+      "COMMIT",
+    ]);
+  });
+
+  it("opens a plain BEGIN for an explicit read_write mode, the default's own spelling", async () => {
+    const conn = createNodePgConnection(CONFIG);
+    const client = lastPool().client;
+    await conn.transaction(async () => 1, { mode: "read_write" });
+    expect(client.statements).toEqual(["BEGIN", "COMMIT"]);
+  });
+
+  it("renders every transaction mode, so a third member is a compile error and not a crash", () => {
+    for (const mode of PG_TRANSACTION_MODES) {
+      expect(PG_TRANSACTION_BEGIN[mode].startsWith("BEGIN")).toBe(true);
+    }
   });
 
   it("discards the session when an advisory unlock fails, keeping the work's result", async () => {

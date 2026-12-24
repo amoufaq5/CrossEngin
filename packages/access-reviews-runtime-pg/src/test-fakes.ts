@@ -9,7 +9,7 @@ import {
   type AccessReviewEvidence,
   type AccessReviewItem,
 } from "@crossengin/access-reviews";
-import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
+import type { PgConnection, PgQueryResult, PgTransactionOptions } from "@crossengin/kernel-pg";
 
 export const UUIDS = {
   tenant: "00000000-0000-4000-8000-000000000001",
@@ -70,6 +70,8 @@ export function assertStatementIsScoped(sql: string): void {
 
 export class FakeConn implements PgConnection {
   readonly calls: CapturedCall[] = [];
+  /** The options each `transaction` was opened with, so a test can assert a snapshot was asked for. */
+  readonly transactionOptions: (PgTransactionOptions | undefined)[] = [];
 
   constructor(
     private readonly responder: QueryResponder = defaultResponder,
@@ -86,7 +88,11 @@ export class FakeConn implements PgConnection {
     return Promise.resolve(this.responder(sql, params) as PgQueryResult<T>);
   }
 
-  transaction<T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> {
+  transaction<T>(
+    fn: (tx: PgConnection) => Promise<T>,
+    options?: PgTransactionOptions,
+  ): Promise<T> {
+    this.transactionOptions.push(options);
     return fn(this);
   }
 

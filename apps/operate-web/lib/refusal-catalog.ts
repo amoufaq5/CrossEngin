@@ -223,6 +223,14 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The list's page position no longer matches the list you are viewing.",
     "Go back to the first page of the list.",
   ),
+  "cursor_key_retired": e(
+    "The list's page position was made with a key this system has since replaced.",
+    "Go back to the first page of the list.",
+  ),
+  "cursor_plaintext_refused": e(
+    "The list's page position is in an old format this system no longer accepts.",
+    "Go back to the first page of the list.",
+  ),
   "cursor_unreadable": e("The list's page position could not be read.", "Go back to the first page of the list."),
   "limit_not_an_integer": badInput("The page size must be a whole number."),
   "status_not_a_declared_value": badInput("That status filter is not one of the allowed values."),

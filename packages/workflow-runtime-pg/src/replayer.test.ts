@@ -1,4 +1,9 @@
-import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
+import {
+  SNAPSHOT_READ_ONLY,
+  type PgConnection,
+  type PgQueryResult,
+  type PgTransactionOptions,
+} from "@crossengin/kernel-pg";
 import type { WorkflowDefinition, WorkflowEvent } from "@crossengin/workflow-engine";
 import { describe, expect, it, vi } from "vitest";
 
@@ -6,7 +11,7 @@ import {
   WorkflowDefinitionIdResolver,
   WorkflowInstanceIdResolver,
 } from "./id-mapping.js";
-import { RESYNC_REFUSALS, SNAPSHOT_SQL, WorkflowReplayer, timerProjectionSignature } from "./replayer.js";
+import { RESYNC_REFUSALS, WorkflowReplayer, timerProjectionSignature } from "./replayer.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const INSTANCE_UUID = "00000000-0000-4000-8000-000000000111";
@@ -39,6 +44,8 @@ interface MockState {
    * whole verification unobservable (ADR-0389) and every report `undefined`.
    */
   txStatements: string[];
+  /** The options each transaction was opened with (ADR-0612). */
+  txOptions: (PgTransactionOptions | undefined)[];
 }
 
 function fixtureDefinition(): WorkflowDefinition {
@@ -273,7 +280,11 @@ function buildMockConnection(state: MockState): PgConnection {
     });
   const conn: PgConnection = {
     query: query as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+    transaction: (async <T,>(
+      fn: (tx: PgConnection) => Promise<T>,
+      options?: PgTransactionOptions,
+    ): Promise<T> => {
+      state.txOptions.push(options);
       const tx: PgConnection = {
         ...conn,
         query: (async (sql: string, params?: readonly unknown[]) => {
@@ -315,6 +326,7 @@ function emptyState(events: WorkflowEvent[] = []): MockState {
     rlsEnabled: true,
     isOwner: true,
     txStatements: [],
+    txOptions: [],
   };
 }
 
@@ -586,9 +598,10 @@ describe("WorkflowReplayer.verifyInstance", () => {
     state.signals = [{ signal_id: "wfs_sig00001", status: "matched_to_instance" }];
     const replayer = buildReplayer(state);
     await replayer.verifyInstance("wfi_inst0001");
-    // The isolation level is the transaction's first statement: Postgres refuses it after any query.
-    expect(state.txStatements[0]).toBe(SNAPSHOT_SQL);
-    expect(SNAPSHOT_SQL).toBe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    // The isolation level rides on the BEGIN (ADR-0612): one transaction, opened as the snapshot,
+    // and no separate SET TRANSACTION inside it.
+    expect(state.txOptions).toEqual([SNAPSHOT_READ_ONLY]);
+    expect(state.txStatements.some((q) => q.includes("SET TRANSACTION"))).toBe(false);
     const inSnapshot = (fragment: string): boolean => state.txStatements.some((q) => q.includes(fragment));
     // Both sides of every comparison come from the snapshot — the log and all four projections.
     expect(inSnapshot("FROM meta.workflow_events")).toBe(true);

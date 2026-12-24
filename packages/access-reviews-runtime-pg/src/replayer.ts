@@ -5,11 +5,12 @@ import {
   type AutoRevokePolicy,
   type DecisionKind,
 } from "@crossengin/access-reviews";
-import { unreadableDetail, type UnreadableRow } from "@crossengin/kernel-pg";
+import { unreadableDetail, type PgConnection, type UnreadableRow } from "@crossengin/kernel-pg";
 
 import type { PostgresAccessReviewCampaignStore } from "./campaign-store.js";
 import type { PostgresAccessReviewDecisionStore } from "./decision-store.js";
 import type { PostgresAccessReviewItemStore } from "./item-store.js";
+import { withTenantSnapshot } from "./tenant-context.js";
 
 /**
  * Every kind this module can report, as a value rather than a type alone.
@@ -250,6 +251,14 @@ export interface AccessReviewCampaignSummary {
 }
 
 export interface AccessReviewReplayerStores {
+  /**
+   * The connection a campaign's reads share **one snapshot** on (ADR-0612). Required, because the
+   * replay compares the campaign record with its items and decisions, and three reads each opening
+   * their own transaction are three READ COMMITTED snapshots — an item added, moved or retired
+   * between them would be compared against a campaign record from a different moment. The stores
+   * below are used for their reads' SQL and mappers; the snapshot is opened here.
+   */
+  readonly conn: PgConnection;
   readonly campaignStore: PostgresAccessReviewCampaignStore;
   readonly itemStore: PostgresAccessReviewItemStore;
   readonly decisionStore: PostgresAccessReviewDecisionStore;
@@ -329,7 +338,7 @@ export class AccessReviewReplayer {
   constructor(private readonly stores: AccessReviewReplayerStores) {}
 
   /**
-   * The whole graph in three reads, which is also what `summarize` needs.
+   * The whole graph in four statements under one snapshot, which is also what `summarize` needs.
    *
    * `verifyCampaign` and `summarize` used to issue **six** statements between them for one answer,
    * because `summarize` read all three tables and then called `verifyCampaign`, which read them
@@ -337,9 +346,26 @@ export class AccessReviewReplayer {
    * reported summary came from two different reads of a table that can change between them.
    */
   async replayCampaign(tenantId: string, campaignId: string): Promise<CampaignReplay> {
+    // **One snapshot for the campaign and both of its child reads** (ADR-0612, register P2.17).
+    // `verifyItemRowShape` and `verifyDecisionRowShape` compare each child against the campaign
+    // record, so all three have to describe the same moment: read as three transactions they were
+    // three READ COMMITTED snapshots, and a campaign closed between the campaign read and the item
+    // read was compared against items from after the close. `REPEATABLE READ READ ONLY` makes every
+    // statement below read the moment the first one did. The mismatch statement is inside it too,
+    // so its answer is about the same graph the counts describe.
+    return withTenantSnapshot(this.stores.conn, tenantId, (tx) =>
+      this.replayCampaignIn(tx, tenantId, campaignId),
+    );
+  }
+
+  private async replayCampaignIn(
+    tx: PgConnection,
+    tenantId: string,
+    campaignId: string,
+  ): Promise<CampaignReplay> {
     let campaign: AccessReviewCampaign | null;
     try {
-      campaign = await this.stores.campaignStore.getByCampaignId(tenantId, campaignId);
+      campaign = await this.stores.campaignStore.getByCampaignIdWithin(tx, tenantId, campaignId);
     } catch (err) {
       // `getByCampaignId` is a point lookup, so it refuses rather than answers — right for
       // `AccessReviewCampaignLifecycle`, which acts on the row it gets back. Here it is a finding.
@@ -378,8 +404,13 @@ export class AccessReviewReplayer {
     // The `*WithUnreadable` siblings, because this is the verifier: the plain `listByCampaign`
     // refuses the whole read rather than hand a scheduler a short list, which is right for the
     // scheduler and would end the sweep here. See `recordsOrRefuse`.
-    const items = await this.stores.itemStore.listByCampaignWithUnreadable(tenantId, campaignId);
-    const decisions = await this.stores.decisionStore.listByCampaignWithUnreadable(
+    const items = await this.stores.itemStore.listByCampaignWithUnreadableWithin(
+      tx,
+      tenantId,
+      campaignId,
+    );
+    const decisions = await this.stores.decisionStore.listByCampaignWithUnreadableWithin(
+      tx,
       tenantId,
       campaignId,
     );
@@ -388,11 +419,15 @@ export class AccessReviewReplayer {
     // answer it: both filter on this campaign, so a decision whose item belongs to another one
     // arrives with its item permanently absent from the item set. ADR-0408's measurement.
     //
-    // Deliberately **not** order-sensitive, which is why it is placed after the pair rather than
-    // woven into it: the predicate is evaluated in one statement, so there is no pair of reads
-    // whose order could forge or clear it. A decision committed after this read is not covered
-    // yet — the conservative direction, and the next pass catches it (ADR-0407).
-    const mismatches = await this.stores.decisionStore.campaignMismatches(tenantId, campaignId);
+    // Deliberately **not** order-sensitive: the predicate is evaluated in one statement, so there
+    // is no pair of reads whose order could forge or clear it, and since ADR-0612 it reads the same
+    // snapshot as the pair above. A decision committed after the snapshot is not covered yet — the
+    // conservative direction, and the next pass catches it (ADR-0407).
+    const mismatches = await this.stores.decisionStore.campaignMismatchesWithin(
+      tx,
+      tenantId,
+      campaignId,
+    );
     const issues: AccessReviewDriftIssue[] = [
       ...unreadableIssues("unreadable_item_row", items.unreadable),
       ...unreadableIssues("unreadable_decision_row", decisions.unreadable),
