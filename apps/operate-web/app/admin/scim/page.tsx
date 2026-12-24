@@ -203,6 +203,16 @@ function GroupMappings({ configured }: { configured: boolean }) {
                       <div className="text-xs text-ink-muted">
                         {tr("adminScim.groupMembers", { count: g.memberCount })} · {groupLine(g)}
                       </div>
+                      {(g.childGroupIds?.length ?? 0) > 0 && (
+                        <div className="text-xs text-ink-muted">
+                          {tr("adminScim.groupContains", { count: g.childGroupIds?.length ?? 0 })}
+                        </div>
+                      )}
+                      {(g.inheritedRoles?.length ?? 0) > 0 && (
+                        <div className="text-xs text-ink-muted">
+                          {tr("adminScim.groupInherits", { roles: (g.inheritedRoles ?? []).join(", ") })}
+                        </div>
+                      )}
                     </div>
                     {g.role === null && (
                       <button

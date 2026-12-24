@@ -14776,6 +14776,46 @@ export const META_SCIM_GROUP_MEMBERS: TableDefinition = {
 };
 
 /**
+ * Which SCIM groups sit inside which (ADR-0592). A group the provider names as a member of type
+ * Group is stored here, not in `meta.scim_group_members`, so a user id and a group id never share a
+ * column. A person in the inner group inherits the role every outer group carries. Both ends belong
+ * to one company and cascade with their group; a group cannot contain itself, and a longer cycle is
+ * refused before the write (`applyGroupChange`). Erased with the company.
+ */
+export const META_SCIM_GROUP_CHILDREN: TableDefinition = {
+  schema: "meta",
+  name: "scim_group_children",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "parent_group_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "scim_groups", column: "id", onDelete: "CASCADE" },
+    },
+    {
+      name: "child_group_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "scim_groups", column: "id", onDelete: "CASCADE" },
+    },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["tenant_id", "parent_group_id", "child_group_id"],
+  constraints: [
+    { kind: "check", name: "scim_group_children_not_self_check", expression: "parent_group_id <> child_group_id" },
+  ],
+  indexes: [
+    { name: "idx_scim_group_children_parent", columns: ["parent_group_id"] },
+    { name: "idx_scim_group_children_child", columns: ["child_group_id"] },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "scim_group_children_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
  * A company administrator's mapping of a SCIM group to one role (ADR-0580): the group is named by
  * the provider's `external_id` or its `display_name`, and may be mapped before the provider pushes
  * it. When both kinds name one group, the `external_id` mapping decides. The role was one the
@@ -15588,6 +15628,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_SCIM_GROUPS,
   META_SCIM_GROUP_MEMBERS,
   META_SCIM_GROUP_ROLES,
+  META_SCIM_GROUP_CHILDREN,
   META_TENANT_MESSAGE_SENDERS,
 ];
 

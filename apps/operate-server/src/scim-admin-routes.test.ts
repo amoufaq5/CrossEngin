@@ -194,6 +194,27 @@ describe("Settings → SCIM: group mappings (ADR-0580)", () => {
     );
   });
 
+  it("maps an outer group, which a person in an inner group gains through nesting (ADR-0592)", async () => {
+    const h = harness();
+    await h.call("admin.scim.save", admin, { defaultRole: "employee" });
+    seedGroup(h, "Inner", null);
+    h.groups.state.groups.set("g-Outer", { id: "g-Outer", displayName: "Outer", externalId: null, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" });
+    h.groups.state.children.set("g-Outer", new Set(["g-Inner"]));
+    const mapped = await h.call("admin.scim.group_roles.map", admin, { match: "display_name", value: "Outer", role: "controller" });
+    expect(mapped.status).toBe(200);
+    expect(mapped.body["rolesChanged"]).toBe(1);
+    expect(h.people.get(MEMBER)?.secondaryRoles).toEqual(["controller"]);
+    const view = mapped.body["groups"] as { displayName: string; parentGroupIds: string[]; childGroupIds: string[]; inheritedRoles: string[] }[];
+    expect(view.find((g) => g.displayName === "Inner")).toEqual(
+      expect.objectContaining({ parentGroupIds: ["g-Outer"], childGroupIds: [], inheritedRoles: ["controller"] }),
+    );
+    expect(view.find((g) => g.displayName === "Outer")).toEqual(expect.objectContaining({ childGroupIds: ["g-Inner"], inheritedRoles: [] }));
+    const unmapped = await h.call("admin.scim.group_roles.unmap", admin, { match: "display_name", value: "Outer" });
+    expect(unmapped.status).toBe(200);
+    expect(h.people.get(MEMBER)?.secondaryRoles).toEqual([]);
+    expect(h.ended).toEqual([MEMBER]);
+  });
+
   it("holds a mapped role to the default role's three rules", async () => {
     const h = harness();
     await h.call("admin.scim.save", admin, { defaultRole: "employee" });

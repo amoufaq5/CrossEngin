@@ -58,6 +58,8 @@ export const adminScim: TranslationOf<typeof en> = {
   "adminScim.providerGroupsTitle": "المجموعات التي أرسلها المزوّد",
   "adminScim.noProviderGroups": "لم يرسل المزوّد أي مجموعات بعد.",
   "adminScim.groupMembers": "{count} عضو",
+  "adminScim.groupContains": "تضم {count} مجموعة",
+  "adminScim.groupInherits": "يحمل أعضاؤها أيضًا، من المجموعات التي تضمها: {roles}",
   "adminScim.groupGrants": "تمنح {role}",
   "adminScim.groupGrantsNothing": "غير مربوطة: لا تمنح شيئًا",
   "adminScim.groupRoleGone": "مربوطة بـ {role}، وهو دور لم يعد في مساحة العمل هذه",

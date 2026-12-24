@@ -14,7 +14,9 @@ import type { MembershipRecord, MembershipStatus, PostgresUserStore } from "./pl
 import {
   ScimGroupNameTaken,
   type MemberRoles,
+  type GroupEdge,
   type ScimGroupFilter,
+  type ScimGroupMembers,
   type ScimGroupRoleMapping,
   type ScimGroupTx,
   type StoredScimGroup,
@@ -165,6 +167,7 @@ export class PostgresScimStore {
   private readonly groups: string;
   private readonly groupMembers: string;
   private readonly groupRoles: string;
+  private readonly groupChildren: string;
   private readonly onUnreadable: UnreadableRowReporter;
 
   constructor(
@@ -184,6 +187,7 @@ export class PostgresScimStore {
     this.groups = `${schema}.scim_groups`;
     this.groupMembers = `${schema}.scim_group_members`;
     this.groupRoles = `${schema}.scim_group_roles`;
+    this.groupChildren = `${schema}.scim_group_children`;
     this.onUnreadable = options.onUnreadable ?? (() => undefined);
   }
 
@@ -661,6 +665,10 @@ export class PostgresScimStore {
         return this.rowToGroup(row);
       },
       deleteGroup: async (id) => {
+        await tx.query(
+          `DELETE FROM ${this.groupChildren} WHERE tenant_id = $1::uuid AND (parent_group_id = $2::uuid OR child_group_id = $2::uuid)`,
+          [tenantId, id],
+        );
         await tx.query(`DELETE FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND group_id = $2::uuid`, [tenantId, id]);
         await tx.query(`DELETE FROM ${this.groups} WHERE tenant_id = $1::uuid AND id = $2::uuid`, [tenantId, id]);
       },
@@ -685,6 +693,52 @@ export class PostgresScimStore {
         await tx.query(`UPDATE ${this.groups} SET updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, [
           tenantId,
           groupId,
+        ]);
+      },
+      groupsByIds: async (ids) => {
+        if (ids.length === 0) return new Set<string>();
+        const result = await tx.query<{ readonly id: unknown }>(
+          `SELECT id FROM ${this.groups} WHERE tenant_id = $1::uuid AND id = ANY($2::uuid[])`,
+          [tenantId, [...ids]],
+        );
+        return new Set(result.rows.map((r) => String(r.id)));
+      },
+      groupEdges: async () => {
+        const result = await tx.query<{ readonly parent_group_id: unknown; readonly child_group_id: unknown }>(
+          `SELECT parent_group_id, child_group_id FROM ${this.groupChildren} WHERE tenant_id = $1::uuid ORDER BY parent_group_id, child_group_id`,
+          [tenantId],
+        );
+        return result.rows.map((r) => ({ parentGroupId: String(r.parent_group_id), childGroupId: String(r.child_group_id) }));
+      },
+      addChildGroups: async (parentId, childIds) => {
+        if (childIds.length === 0) return;
+        // Both ends are read from this company's groups, so a link to another company's group cannot
+        // be written even if a caller skipped the check `applyGroupChange` makes (the foreign keys
+        // alone would accept it: a reference check does not apply row-level security).
+        const inserted = await tx.query(
+          `INSERT INTO ${this.groupChildren} (tenant_id, parent_group_id, child_group_id)` +
+            ` SELECT $1::uuid, p.id, c.id FROM ${this.groups} p JOIN ${this.groups} c ON c.tenant_id = p.tenant_id` +
+            " WHERE p.tenant_id = $1::uuid AND p.id = $2::uuid AND c.id = ANY($3::uuid[]) AND c.id <> p.id" +
+            " ON CONFLICT DO NOTHING",
+          [tenantId, parentId, [...childIds]],
+        );
+        if ((inserted.rowCount ?? 0) !== childIds.length) {
+          throw new Error("a nested group link named a group that is not this company's, or one already linked");
+        }
+        await tx.query(`UPDATE ${this.groups} SET updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, [
+          tenantId,
+          parentId,
+        ]);
+      },
+      removeChildGroups: async (parentId, childIds) => {
+        if (childIds.length === 0) return;
+        await tx.query(
+          `DELETE FROM ${this.groupChildren} WHERE tenant_id = $1::uuid AND parent_group_id = $2::uuid AND child_group_id = ANY($3::uuid[])`,
+          [tenantId, parentId, [...childIds]],
+        );
+        await tx.query(`UPDATE ${this.groups} SET updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, [
+          tenantId,
+          parentId,
         ]);
       },
       visibleMembers: async (userIds) => {
@@ -796,7 +850,7 @@ export class PostgresScimStore {
     offset: number,
     limit: number,
     withMembers: boolean,
-  ): Promise<{ readonly total: number; readonly groups: readonly { readonly group: StoredScimGroup; readonly members: readonly string[] | null }[] }> {
+  ): Promise<{ readonly total: number; readonly groups: readonly { readonly group: StoredScimGroup; readonly members: ScimGroupMembers | null }[] }> {
     const clause = this.groupFilterClause(filter);
     const n = clause.params.length;
     return withTenantContext(this.conn, tenantId, async (tx) => {
@@ -814,6 +868,7 @@ export class PostgresScimStore {
       );
       const groups = page.rows.map((r) => this.rowToGroup(r));
       const members = new Map<string, string[]>();
+      const children = new Map<string, string[]>();
       if (withMembers && groups.length > 0) {
         const rows = await tx.query<{ readonly group_id: unknown; readonly user_id: unknown }>(
           `SELECT group_id, user_id FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND group_id = ANY($2::uuid[])` +
@@ -824,8 +879,24 @@ export class PostgresScimStore {
           const g = String(r.group_id);
           members.set(g, [...(members.get(g) ?? []), String(r.user_id)]);
         }
+        // The groups inside each group, served back as members of type Group (ADR-0592).
+        const nested = await tx.query<{ readonly parent_group_id: unknown; readonly child_group_id: unknown }>(
+          `SELECT parent_group_id, child_group_id FROM ${this.groupChildren}` +
+            " WHERE tenant_id = $1::uuid AND parent_group_id = ANY($2::uuid[]) ORDER BY parent_group_id, child_group_id",
+          [tenantId, groups.map((g) => g.id)],
+        );
+        for (const r of nested.rows) {
+          const g = String(r.parent_group_id);
+          children.set(g, [...(children.get(g) ?? []), String(r.child_group_id)]);
+        }
       }
-      return { total, groups: groups.map((group) => ({ group, members: withMembers ? (members.get(group.id) ?? []) : null })) };
+      return {
+        total,
+        groups: groups.map((group) => ({
+          group,
+          members: withMembers ? { users: members.get(group.id) ?? [], groups: children.get(group.id) ?? [] } : null,
+        })),
+      };
     });
   }
 
@@ -834,15 +905,19 @@ export class PostgresScimStore {
     tenantId: string,
     id: string,
     withMembers: boolean,
-  ): Promise<{ readonly group: StoredScimGroup; readonly members: readonly string[] | null } | null> {
+  ): Promise<{ readonly group: StoredScimGroup; readonly members: ScimGroupMembers | null } | null> {
     const page = await this.listGroups(tenantId, { attribute: "id", value: id }, 0, 1, withMembers);
     return page.groups[0] ?? null;
   }
 
-  /** The console's picture: every group with its member count, and every mapping. */
+  /**
+   * The console's picture: every group with its member count, every mapping, and every
+   * group-inside-group link (ADR-0592), so the console can say which roles a group inherits.
+   */
   async groupOverview(tenantId: string): Promise<{
     readonly groups: readonly { readonly group: StoredScimGroup; readonly memberCount: number }[];
     readonly mappings: readonly ScimGroupRoleMapping[];
+    readonly edges: readonly GroupEdge[];
   }> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const groups = await tx.query<Record<string, unknown>>(
@@ -851,10 +926,13 @@ export class PostgresScimStore {
           ` FROM ${this.groups} g WHERE g.tenant_id = $1::uuid ORDER BY g.display_name, g.id LIMIT 1000`,
         [tenantId],
       );
-      const mappings = await this.groupTx(tx, tenantId).mappings();
+      const groupTx = this.groupTx(tx, tenantId);
+      const mappings = await groupTx.mappings();
+      const edges = await groupTx.groupEdges();
       return {
         groups: groups.rows.map((r) => ({ group: this.rowToGroup(r), memberCount: Number(r["member_count"] ?? 0) })),
         mappings,
+        edges,
       };
     });
   }

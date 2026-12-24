@@ -6,6 +6,7 @@ import { z } from "zod";
 import { roleNameIsScopeSafe } from "./platform-users.js";
 import {
   applyGroupChange,
+  GroupGraph,
   mappedRoleOf,
   mappingNamesGroup,
   SCIM_GROUP_LIMITS,
@@ -350,9 +351,19 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
     }
     const grantable = (role: string): boolean => served.has(role) && !ctx.platformAuthorityRoles.has(role);
     const overview = await ctx.store.groupOverview(tenantId);
+    // Groups inside groups (ADR-0592): a group's people also hold the role of every group it sits in.
+    const graph = GroupGraph.of(overview.edges);
+    const byId = new Map(overview.groups.map(({ group }) => [group.id, group]));
     return {
       groups: overview.groups.map(({ group, memberCount }) => {
         const mapped = mappedRoleOf(group, overview.mappings);
+        const outer = [...graph.ancestors([group.id])].filter((id) => id !== group.id);
+        const inherited = new Set<string>();
+        for (const id of outer) {
+          const g = byId.get(id);
+          const role = g === undefined ? null : mappedRoleOf(g, overview.mappings);
+          if (role !== null && grantable(role.role)) inherited.add(role.role);
+        }
         return {
           id: group.id,
           displayName: group.displayName,
@@ -361,6 +372,9 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
           role: mapped?.role ?? null,
           mappedBy: mapped?.match ?? null,
           roleGrantable: mapped === null ? null : grantable(mapped.role),
+          parentGroupIds: [...graph.parentsOf(group.id)].sort(),
+          childGroupIds: [...graph.childrenOf(group.id)].sort(),
+          inheritedRoles: [...inherited].sort(),
         };
       }),
       mappings: overview.mappings.map((m) => ({

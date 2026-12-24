@@ -184,7 +184,7 @@ describe("PostgresScimStore groups (ADR-0580)", () => {
     const out = await store.inGroupTransaction(TENANT, (tx) =>
       applyGroupChange(
         tx,
-        { kind: "create", id: GROUP, desired: { displayName: "Finance", externalId: null, members: [USER] } },
+        { kind: "create", id: GROUP, desired: { displayName: "Finance", externalId: null, members: [{ id: USER, type: null }] } },
         { grantable: new Set(["controller"]), audit: async (plan) => void audited.push(plan) },
       ),
     );
@@ -238,6 +238,76 @@ describe("PostgresScimStore groups (ADR-0580)", () => {
     expect(sqls.some((q) => /DELETE FROM meta\.scim_group_members WHERE tenant_id = \$1::uuid AND user_id = \$2::uuid/.test(q))).toBe(true);
   });
 
+  it("links a group inside another, reading both ends from this company's groups (ADR-0592)", async () => {
+    const INNER = "44444444-4444-4444-8444-444444444444";
+    const { conn, calls } = fakeConn((sql) => {
+      if (/FOR UPDATE$/.test(sql) && /scim_connections/.test(sql)) return { rows: [{ id: "c1" }], rowCount: 1 };
+      if (/SELECT id FROM meta\.scim_groups WHERE tenant_id = \$1::uuid AND id = ANY/.test(sql)) return { rows: [{ id: INNER }], rowCount: 1 };
+      if (/INSERT INTO meta\.scim_groups /.test(sql)) {
+        return { rows: [{ id: GROUP, display_name: "Outer", external_id: null, created_at: at, updated_at: at }], rowCount: 1 };
+      }
+      if (/INSERT INTO meta\.scim_group_children/.test(sql)) return { rows: [], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    });
+    const store = new PostgresScimStore(conn, userStore(conn));
+    const out = await store.inGroupTransaction(TENANT, (tx) =>
+      applyGroupChange(
+        tx,
+        { kind: "create", id: GROUP, desired: { displayName: "Outer", externalId: null, members: [{ id: INNER, type: null }] } },
+        { grantable: new Set(), audit: async () => undefined },
+      ),
+    );
+    expect(out.ok && out.members).toEqual({ users: [], groups: [INNER] });
+    expect(calls.some((c) => /SELECT parent_group_id, child_group_id FROM meta\.scim_group_children WHERE tenant_id = \$1::uuid/.test(c.sql))).toBe(
+      true,
+    );
+    const link = calls.find((c) => /INSERT INTO meta\.scim_group_children/.test(c.sql));
+    expect(link?.sql).toMatch(/FROM meta\.scim_groups p JOIN meta\.scim_groups c ON c\.tenant_id = p\.tenant_id/);
+    expect(link?.sql).toMatch(/p\.tenant_id = \$1::uuid AND p\.id = \$2::uuid AND c\.id = ANY\(\$3::uuid\[\]\)/);
+    expect(link?.params).toEqual([TENANT, GROUP, [INNER]]);
+    expect(link?.inTx).toBe(true);
+  });
+
+  it("refuses to write a link the confined insert could not make, rolling the change back", async () => {
+    const INNER = "44444444-4444-4444-8444-444444444444";
+    const { conn } = fakeConn((sql) => {
+      if (/FOR UPDATE$/.test(sql) && /scim_connections/.test(sql)) return { rows: [{ id: "c1" }], rowCount: 1 };
+      if (/SELECT id FROM meta\.scim_groups WHERE tenant_id = \$1::uuid AND id = ANY/.test(sql)) return { rows: [{ id: INNER }], rowCount: 1 };
+      if (/INSERT INTO meta\.scim_groups /.test(sql)) {
+        return { rows: [{ id: GROUP, display_name: "Outer", external_id: null, created_at: at, updated_at: at }], rowCount: 1 };
+      }
+      // The join found no company group to link: another company's id, which the check above missed.
+      return { rows: [], rowCount: 0 };
+    });
+    const store = new PostgresScimStore(conn, userStore(conn));
+    await expect(
+      store.inGroupTransaction(TENANT, (tx) =>
+        applyGroupChange(
+          tx,
+          { kind: "create", id: GROUP, desired: { displayName: "Outer", externalId: null, members: [{ id: INNER, type: "Group" }] } },
+          { grantable: new Set(), audit: async () => undefined },
+        ),
+      ),
+    ).rejects.toThrow(/not this company's/);
+  });
+
+  it("deletes a group's links at both ends with its members", async () => {
+    const { conn, calls } = fakeConn((sql) => {
+      if (/FOR UPDATE$/.test(sql) && /scim_connections/.test(sql)) return { rows: [{ id: "c1" }], rowCount: 1 };
+      if (/FROM meta\.scim_groups WHERE tenant_id = \$1::uuid AND id = \$2::uuid/.test(sql)) {
+        return { rows: [{ id: GROUP, display_name: "Gone", external_id: null, created_at: at, updated_at: at }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const store = new PostgresScimStore(conn, userStore(conn));
+    await store.inGroupTransaction(TENANT, (tx) =>
+      applyGroupChange(tx, { kind: "delete", groupId: GROUP }, { grantable: new Set(), audit: async () => undefined }),
+    );
+    const del = calls.find((c) => /DELETE FROM meta\.scim_group_children/.test(c.sql));
+    expect(del?.sql).toMatch(/tenant_id = \$1::uuid AND \(parent_group_id = \$2::uuid OR child_group_id = \$2::uuid\)/);
+    expect(del?.params).toEqual([TENANT, GROUP]);
+  });
+
   it("lists groups with members in one more statement, scoped to the tenant", async () => {
     const { conn, calls } = fakeConn((sql) =>
       /count\(\*\)/.test(sql)
@@ -251,7 +321,7 @@ describe("PostgresScimStore groups (ADR-0580)", () => {
     const store = new PostgresScimStore(conn, userStore(conn));
     const out = await store.listGroups(TENANT, { attribute: "displayName", value: "Finance" }, 0, 10, true);
     expect(out.total).toBe(1);
-    expect(out.groups[0]?.members).toEqual([USER]);
+    expect(out.groups[0]?.members).toEqual({ users: [USER], groups: [] });
     expect(out.groups[0]?.group.createdAt).toBe("2026-01-01T00:00:00.000Z");
     expect(calls.find((c) => /LIMIT/.test(c.sql))?.params).toEqual([TENANT, "Finance", 10, 0]);
   });
