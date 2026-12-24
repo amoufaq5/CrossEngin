@@ -9,16 +9,49 @@ import {
   type ClaimedActivity,
 } from "@crossengin/workflow-worker";
 
-import { claimDueActivities, releaseActivityClaim, renewActivityClaim } from "./activity-claim.js";
+import { claimDueActivitiesPerTenant, releaseActivityClaim, renewActivityClaim } from "./activity-claim.js";
+import { listClaimTenants, type TenantClaimFailure } from "./per-tenant-claim.js";
+import { runInWorkflowTenant } from "./workflow-tenant-scope.js";
 
 /** The engine surface an activity processor needs — the log-driven, targeted execute. */
 export type ActivityExecutingEngine = Pick<WorkflowEngine, "executeScheduledActivity">;
 
 /** Adapts the Postgres `claimDueActivities` / `releaseActivityClaim` SQL to the worker's `ActivityClaimer`. */
-export function buildActivityClaimer(conn: PgConnection, opts: { readonly schema?: string } = {}): ActivityClaimer {
+export interface BuildActivityClaimerOptions {
+  readonly schema?: string;
+  /**
+   * A tenant whose claim raised. Required: the claim rolls that tenant's transaction back and goes
+   * on to the next one, so the failure is otherwise invisible — the poll still returns the other
+   * tenants' rows, and an empty share reads exactly like nothing due (ADR-0611).
+   */
+  readonly onTenantClaimFailed: (failure: TenantClaimFailure) => void;
+}
+
+/**
+ * Adapts the Postgres claim / release SQL to the worker's `ActivityClaimer`.
+ *
+ * The claim is **per tenant** (`claimDueActivitiesPerTenant`), each tenant in its own transaction under its own
+ * context, the job claimer's shape and for its reason: the table carries only a tenant-isolation
+ * policy, so the unscoped single statement this replaced claimed nothing for the confined serving
+ * role (ADR-0424). Per tenant works for that role and for an exempt one alike, so there is one path.
+ * The rotation index lives here, so successive polls start with successive tenants.
+ */
+export function buildActivityClaimer(conn: PgConnection, opts: BuildActivityClaimerOptions): ActivityClaimer {
   const schemaOpt = opts.schema !== undefined ? { schema: opts.schema } : {};
+  let startIndex = 0;
   return {
-    claim: (o) => claimDueActivities(conn, { ...o, ...schemaOpt }),
+    claim: async (o) => {
+      const tenantIds = await listClaimTenants(conn, schemaOpt);
+      const result = await claimDueActivitiesPerTenant(conn, {
+        ...o,
+        ...schemaOpt,
+        tenantIds,
+        startIndex,
+        onTenantClaimFailed: opts.onTenantClaimFailed,
+      });
+      startIndex = result.nextStartIndex;
+      return result.claimed;
+    },
     release: (o) => releaseActivityClaim(conn, { ...o, ...schemaOpt }),
   };
 }
@@ -59,9 +92,9 @@ export interface ActivityRenewalConfig {
 
 /**
  * An `ActivityProcessor` that runs a claimed activity by executing it from the durable event log
- * (`engine.executeScheduledActivity`). The worker connection is platform-scoped (RLS-bypassing), so
- * one engine serves every tenant and the correct `tenant_id` rides on each appended event from the
- * projected instance state. Execution is idempotent — an already-run activity is a no-op — which is
+ * (`engine.executeScheduledActivity`). One engine serves every tenant: the execute runs inside
+ * `runInWorkflowTenant` as the claimed row's tenant, so the engine's reads are made under that
+ * tenant's context (ADR-0611), and the correct `tenant_id` rides on each appended event. Execution is idempotent — an already-run activity is a no-op — which is
  * exactly what the worker's at-least-once retry semantics require.
  */
 export function buildActivityProcessor(
@@ -71,7 +104,7 @@ export function buildActivityProcessor(
   const renewal = opts.renewal;
   return {
     process: async (activity: ClaimedActivity) => {
-      const execute = engine.executeScheduledActivity(activity.instanceId, activity.activityId);
+      const execute = runInWorkflowTenant(activity.tenantId, () => engine.executeScheduledActivity(activity.instanceId, activity.activityId));
       if (renewal === undefined) {
         await execute;
         return;
@@ -102,6 +135,8 @@ export interface BuildWorkflowActivityWorkerInput {
   readonly now?: () => Date;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly onError?: (err: unknown) => void;
+  /** A tenant whose claim raised and was rolled back alone; see `buildActivityClaimer`. */
+  readonly onTenantClaimFailed: (failure: TenantClaimFailure) => void;
   readonly onBatch?: (result: { claimed: number }) => void;
   /** Enable lease renewal during an execute, heartbeating every N ms (default: off). Needs `leaseMs`. */
   readonly renewIntervalMs?: number;
@@ -114,7 +149,10 @@ export interface BuildWorkflowActivityWorkerInput {
  * batch and executes its activities. `now` drives the claim's due-check.
  */
 export function buildWorkflowActivityWorker(input: BuildWorkflowActivityWorkerInput): WorkflowActivityWorker {
-  const claimer = buildActivityClaimer(input.conn, input.schema !== undefined ? { schema: input.schema } : {});
+  const claimer = buildActivityClaimer(input.conn, {
+    ...(input.schema !== undefined ? { schema: input.schema } : {}),
+    onTenantClaimFailed: input.onTenantClaimFailed,
+  });
   // Optional lease renewal: heartbeat the claim while an execute runs so a slow handler isn't stolen.
   // Built whether or not the heartbeat is on: the batch reaffirms every claim before its item starts,
   // which is what keeps an item queued behind a slow one from running on a lease it no longer holds.

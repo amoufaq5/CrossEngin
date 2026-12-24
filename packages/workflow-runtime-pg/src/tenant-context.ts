@@ -51,14 +51,17 @@ import { assertScopeTenantId, type PgConnection } from "@crossengin/kernel-pg";
  * policy — so on the shipped serving role (ADR-0424) the worker claimed **nothing**. A platform arm
  * cannot serve them for the NOT NULL reason above. `claimDueJobsPerTenant` reads the tenant list
  * from `meta.tenants`, which carries no RLS, and claims each tenant's queue under that tenant's
- * context inside one transaction, with the tenant also in the predicate so an exempt session claims
- * no other tenant's runs under it.
+ * context, each tenant in **its own** transaction since ADR-0611 (one transaction over every tenant
+ * held every company's claim-limit locks to the end and exhausted the shared lock table at 2,000
+ * tenants), with the tenant also in the predicate so an exempt session claims no other tenant's runs
+ * under it. The timer and activity claims run the same way (`claimAcrossTenants`).
  *
  * *Release and renew carry the tenant now.* They took `{jobId, workerId}` and no tenant, so as a
  * non-owner a release did not release and a renew answered *lease lost* for a lease still held. The
  * worker always held the fact (`ClaimedJob.tenantId`); `ClaimRenewer` and the three `*Claimer.release`
  * contracts in `@crossengin/workflow-worker` take a required `tenantId`, and the timer and activity
- * paths are scoped the same way.
+ * paths are scoped the same way. The engine's own reads — which carry only an instance id — are
+ * scoped by the caller's `runInWorkflowTenant` (`workflow-tenant-scope.ts`, ADR-0611).
  *
  * A **ninth** spelling of a function this workspace already holds in eight packages, which is a known
  * and named debt: CLAUDE.md records it for `scopeFilter` — "copies exist for want of a shared home;

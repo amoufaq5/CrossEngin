@@ -26,6 +26,22 @@ export interface ColumnDefinition {
    * ambiguous and is reported; neither live is an ordinary addition.
    */
   readonly renamedFrom?: string;
+  /**
+   * The column of the same table whose value an **added** column takes on the rows that already
+   * exist, so a new `NOT NULL` column lands on a populated table with the right values rather than
+   * with its default (ADR-0611).
+   *
+   * Invisible to the emitter, like `renamedFrom`: a fresh `CREATE TABLE` has no rows. The reconciler
+   * reads it only when the column is being *added* to a table that holds rows, and then plans one
+   * guarded statement — add the column nullable, copy every row's source value, then set the default
+   * and `NOT NULL` — under the confinement assertion every row-reading guard carries, because a copy
+   * a confined session made would cover only the rows it can see. It is a statement of what the new
+   * column means for old rows, decided in the catalog where a reviewer reads it, and not a decision
+   * the migrator makes: the source must be a column the catalog still declares, of the same type,
+   * and `NOT NULL` whenever this one is, or the plan reports the column rather than copying NULLs
+   * into a column that refuses them.
+   */
+  readonly backfillFrom?: string;
 }
 
 export interface IndexSpec {

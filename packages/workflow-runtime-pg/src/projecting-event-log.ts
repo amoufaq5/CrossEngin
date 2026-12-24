@@ -49,9 +49,9 @@ export type AppendUnit = <T>(
  *
  * The tenant context is set because the five tables carry one isolation policy each and nothing
  * else, so a confined session's writes are refused without it; the scope is a fact about the event,
- * not something a caller chooses. The *reads* the engine makes outside an append are still unscoped
- * (CLAUDE.md, "Four stores in `workflow-runtime-pg` set no tenant context"), so this does not by
- * itself make the engine usable as a confined role.
+ * not something a caller chooses. The *reads* the engine makes outside an append are scoped by the
+ * caller's `runInWorkflowTenant` (ADR-0611); the stores bound to this transaction read through it
+ * instead, since they already carry the event's tenant and cannot open a nested transaction.
  */
 export function transactionalAppendUnit(
   conn: PgConnection,
@@ -67,7 +67,7 @@ export function transactionalAppendUnit(
       const instanceResolver = resolvers.instanceResolver.boundTo(tx);
       const definitionResolver = resolvers.definitionResolver.boundTo(tx);
       return work({
-        inner: new PostgresEventLog({ conn: tx, instanceResolver }),
+        inner: new PostgresEventLog({ conn: tx, instanceResolver, ambientTenantScope: false }),
         instanceStore: new PostgresInstanceStore({ conn: tx, instanceResolver, definitionResolver }),
         activityStore: new PostgresActivityStore({ conn: tx, instanceResolver }),
         signalStore: new PostgresSignalStore({ conn: tx, instanceResolver }),

@@ -5,10 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   JOB_CLAIM_EXCLUDED_TENANT_STATUSES,
   JOB_CLAIM_LOCK_SQL,
-  JOB_CLAIM_TENANT_SAVEPOINT,
   JOB_QUEUE_VISIBILITY,
   JOB_RUN_STATUSES_WRITTEN,
-  type TenantClaimFailure,
   claimDueJobs,
   claimDueJobsPerTenant,
   listJobClaimTenants,
@@ -16,6 +14,7 @@ import {
   releaseJobClaim,
   renewJobClaim,
 } from "./job-claim.js";
+import type { TenantClaimFailure } from "./per-tenant-claim.js";
 import { SET_TENANT_CONTEXT_SQL } from "./tenant-context.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
@@ -63,7 +62,9 @@ describe("claimDueJobs", () => {
     expect(sql).toContain("FROM meta.job_runs");
     expect(sql).toContain("FOR UPDATE SKIP LOCKED");
     expect(sql).toContain("status = 'pending'");
-    expect(sql).toContain("started_at <= $1::timestamptz");
+    expect(sql).toContain("due_at <= $1::timestamptz");
+    expect(sql).toContain("ORDER BY due_at ASC");
+    expect(sql).not.toContain("started_at");
     expect(sql).toContain("claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1");
     expect(params).toEqual([NOW, 8, "worker-A", "2026-05-17T12:00:30.000Z", NOW]);
     // Every claim stamps when it was made — the start a rate limit counts (ADR-0554).
@@ -178,13 +179,12 @@ describe("claimDueJobsPerTenant", () => {
     throw new Error(`no tenant should fail here: ${f.tenantId} ${String(f.error)}`);
   };
 
-  const SAVEPOINT_RE = /^(SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT) [a-z_]+$/;
-
   /**
    * A queue of due runs per tenant; each claim takes from the head of the tenant it is confined to.
    * `failing` names tenants whose claim raises, and the fake then models Postgres' aborted
-   * transaction: every statement but a `ROLLBACK TO SAVEPOINT` raises `25P02` until one runs — so a
-   * claimer that does not roll back to a savepoint loses every later tenant, as the real one did.
+   * transaction: every statement raises `25P02` until that transaction ends — so a claimer that
+   * visited the next tenant in the same transaction would lose it, as the pre-ADR-0469 one did. The
+   * transaction's rollback is what clears it (ADR-0611: each tenant is its own transaction).
    */
   function queueConnection(
     due: Record<string, number>,
@@ -197,12 +197,7 @@ describe("claimDueJobsPerTenant", () => {
     const conn: PgConnection = {
       query: (async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
         assertBindArity(sql, params);
-        if (SAVEPOINT_RE.test(sql)) {
-          log.push(sql);
-          if (sql.startsWith("ROLLBACK TO")) aborted = false;
-          else if (aborted) throw new Error("25P02 current transaction is aborted");
-          return { rows: [], rowCount: 0 };
-        }
+        if (/SAVEPOINT/.test(sql)) throw new Error(`a savepoint is no longer issued: ${sql}`);
         if (aborted) throw new Error("25P02 current transaction is aborted");
         if (sql === SET_TENANT_CONTEXT_SQL) {
           current = String(params?.[0]);
@@ -226,9 +221,16 @@ describe("claimDueJobsPerTenant", () => {
       }) as PgConnection["query"],
       transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
         log.push("BEGIN");
-        const out = await fn(conn);
-        log.push("COMMIT");
-        return out;
+        try {
+          const out = await fn(conn);
+          log.push("COMMIT");
+          return out;
+        } catch (err) {
+          log.push("ROLLBACK");
+          aborted = false;
+          current = null;
+          throw err;
+        }
       }) as PgConnection["transaction"],
       withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
       close: (async () => undefined) as PgConnection["close"],
@@ -236,7 +238,7 @@ describe("claimDueJobsPerTenant", () => {
     return conn;
   }
 
-  it("sets each tenant's context before claiming its runs, all in one transaction", async () => {
+  it("claims each tenant in its own transaction under its own context (ADR-0611)", async () => {
     const log: string[] = [];
     const result = await claimDueJobsPerTenant(queueConnection({ [T(1)]: 1, [T(2)]: 1 }, log), {
       onTenantClaimFailed: unexpected,
@@ -246,19 +248,17 @@ describe("claimDueJobsPerTenant", () => {
       tenantIds: [T(1), T(2)],
     });
     expect(result.claimed.map((j) => j.tenantId)).toEqual([T(1), T(2)]);
-    expect(log[0]).toBe("BEGIN");
-    expect(log.at(-1)).toBe("COMMIT");
-    expect(log.filter((l) => l === "BEGIN")).toHaveLength(1);
-    const sp = JOB_CLAIM_TENANT_SAVEPOINT;
-    expect(log.slice(1, 9)).toEqual([
-      `SAVEPOINT ${sp}`,
+    // One transaction per tenant, so a company's claim-limit locks are released at its own commit
+    // rather than held to the end of a poll over every company.
+    expect(log).toEqual([
+      "BEGIN",
       `ctx ${T(1)}`,
       `claim ${T(1)} 5 -> 1`,
-      `RELEASE SAVEPOINT ${sp}`,
-      `SAVEPOINT ${sp}`,
+      "COMMIT",
+      "BEGIN",
       `ctx ${T(2)}`,
       `claim ${T(2)} 5 -> 1`,
-      `RELEASE SAVEPOINT ${sp}`,
+      "COMMIT",
     ]);
     expect(result.tenantsVisited).toBe(2);
     expect(result.failedTenants).toEqual([]);
@@ -339,7 +339,7 @@ describe("claimDueJobsPerTenant", () => {
     expect(log).toEqual([]);
   });
 
-  it("rolls one tenant's failed visit back to its savepoint and still claims for the others", async () => {
+  it("rolls one tenant's failed visit back with its own transaction and still claims for the others", async () => {
     const log: string[] = [];
     const failures: TenantClaimFailure[] = [];
     const result = await claimDueJobsPerTenant(
@@ -356,10 +356,8 @@ describe("claimDueJobsPerTenant", () => {
     expect(result.failedTenants).toEqual([T(2)]);
     expect(failures.map((f) => f.tenantId)).toEqual([T(2)]);
     expect(String(failures[0]?.error)).toContain(`claim refused for ${T(2)}`);
-    const sp = JOB_CLAIM_TENANT_SAVEPOINT;
     const b = log.indexOf(`claim ${T(2)} raised`);
-    // ROLLBACK TO and then RELEASE: the savepoint survives a rollback to it (ADR-0360).
-    expect(log.slice(b, b + 3)).toEqual([`claim ${T(2)} raised`, `ROLLBACK TO SAVEPOINT ${sp}`, `RELEASE SAVEPOINT ${sp}`]);
+    expect(log.slice(b, b + 4)).toEqual([`claim ${T(2)} raised`, "ROLLBACK", "BEGIN", `ctx ${T(3)}`]);
     expect(log.at(-1)).toBe("COMMIT");
   });
 
@@ -821,9 +819,14 @@ describe("claimDueJobsPerTenant and per-company limits (ADR-0554)", () => {
       }) as PgConnection["query"],
       transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
         log.push("BEGIN");
-        const out = await fn(conn);
-        log.push("COMMIT");
-        return out;
+        try {
+          const out = await fn(conn);
+          log.push("COMMIT");
+          return out;
+        } catch (err) {
+          log.push("ROLLBACK");
+          throw err;
+        }
       }) as PgConnection["transaction"],
       withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
       close: (async () => undefined) as PgConnection["close"],
@@ -848,6 +851,28 @@ describe("claimDueJobsPerTenant and per-company limits (ADR-0554)", () => {
     expect(log.indexOf("BEGIN")).toBeGreaterThan(log.indexOf(`limits ${T1}`));
     expect(log.indexOf("BEGIN")).toBeGreaterThan(log.indexOf(`limits ${T2}`));
     expect(log.filter((l) => l.startsWith("lock "))).toEqual([`lock ${T1} ["sweep"]`]);
+  });
+
+  it("commits each company's limit locks before the next company is visited (ADR-0611)", async () => {
+    // The lock-memory fix: one poll over N companies held N companies' transaction-scoped try-locks
+    // until a single commit, which exhausted the shared lock table at 2,000 tenants. Each company's
+    // locks now end with its own transaction.
+    const log: string[] = [];
+    const limited = [{ jobId: "sweep", concurrency: 1, rate: null, keyFinerThanCompany: false }];
+    await claimDueJobsPerTenant(recording(log), {
+      workerId: "w",
+      now: NOW,
+      tenantIds: [T1, T2],
+      limitsFor: async () => limited,
+      onTenantClaimFailed: (f) => {
+        throw new Error(String(f.error));
+      },
+    });
+    const txLog = log.filter((l) => !l.startsWith("limits"));
+    expect(txLog).toEqual([
+      "BEGIN", `lock ${T1} ["sweep"]`, "claim", "COMMIT",
+      "BEGIN", `lock ${T2} ["sweep"]`, "claim", "COMMIT",
+    ]);
   });
 
   it("does not claim for a company whose limits could not be read, and says so", async () => {

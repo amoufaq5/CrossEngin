@@ -110,6 +110,14 @@ export interface WorkflowCancellationRoutesContext {
   readonly allowedRoles: ReadonlySet<string>;
   /** Observes each decided request, for a log line. Never handed the reason text. */
   readonly onDecided?: (result: InstanceCancelResultLike, tenantId: string, instanceId: string) => void;
+  /**
+   * Runs the canceller's work as the credential's tenant, so the engine's reads set that tenant's
+   * context (`runInWorkflowTenant`, ADR-0611). **Required**: the workflow tables carry only a
+   * tenant-isolation policy, so without it the confined serving role reads no instance at all and
+   * every request answers `unknown_instance` for an instance that exists. It narrows rather than
+   * widens — the snapshot's tenant check below stays the isolation the route enforces itself.
+   */
+  readonly inTenant: <T>(tenantId: string, work: () => Promise<T>) => Promise<T>;
 }
 
 function json(status: number, body: unknown): HandlerOutput {
@@ -324,7 +332,7 @@ function buildCancelHandler(ctx: WorkflowCancellationRoutesContext): Handler {
 
     let snapshot: InstanceSnapshotLike | null;
     try {
-      snapshot = await ctx.canceller.getInstanceState(instanceId);
+      snapshot = await ctx.inTenant(tenantId, () => ctx.canceller.getInstanceState(instanceId));
     } catch {
       // Nothing was attempted, so "try again" is the honest answer. Distinguished from the throw
       // below, which cannot say that.
@@ -349,13 +357,15 @@ function buildCancelHandler(ctx: WorkflowCancellationRoutesContext): Handler {
     const actor = actorForInstanceCancel(principal);
     let result: InstanceCancelResultLike;
     try {
-      result = await ctx.canceller.cancelInstance({
-        instanceId,
-        disposition: read.body.disposition,
-        reason: read.body.reason,
-        requestedByUserId: actor.requestedByUserId,
-        requestedBySystem: actor.requestedBySystem,
-      });
+      result = await ctx.inTenant(tenantId, () =>
+        ctx.canceller.cancelInstance({
+          instanceId,
+          disposition: read.body.disposition,
+          reason: read.body.reason,
+          requestedByUserId: actor.requestedByUserId,
+          requestedBySystem: actor.requestedBySystem,
+        }),
+      );
     } catch {
       // `cancelInstance` appends `instance_cancellation_requested` *first*, so a failure partway
       // through leaves the instance fenced — no timer will fire and no activity will start — and

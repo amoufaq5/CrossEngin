@@ -113,7 +113,7 @@ describe("RETENTION_TABLE_SPECS", () => {
   // The row is the cron scheduler's memory: a deleted newest run is re-derived and re-inserted.
   it("keeps every job's newest run and every unfinished one", () => {
     const sql = RETENTION_TABLE_SPECS.job_runs.tenantSql;
-    expect(sql).toContain("n.started_at > r.started_at");
+    expect(sql).toContain("n.due_at > r.due_at");
     expect(sql).toContain("status IN ('completed', 'failed', 'dead-lettered', 'cancelled')");
     expect(sql).not.toMatch(/'pending'|'running'/);
   });

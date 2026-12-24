@@ -106,6 +106,7 @@ function ctxFor(
       secondaryRoles: [],
     }),
     allowedRoles: new Set(["erp_admin"]),
+    inTenant: (_tenantId, work) => work(),
     ...over,
   };
 }
@@ -333,6 +334,31 @@ describe("the cancel handler", () => {
         requestedBySystem: null,
       },
     ]);
+  });
+
+  it("runs both engine calls inside the credential's own tenant scope (ADR-0611)", async () => {
+    // The engine reads the instance by id alone; under the confined serving role an unscoped read
+    // sees no row, so every cancellation answered "no such instance". The route supplies the scope,
+    // and it is the credential's tenant and never a value from the request.
+    const { canceller } = recordingCanceller();
+    const scopes: string[] = [];
+    let depth = 0;
+    const res = await callWith(
+      ctxFor(canceller, {
+        inTenant: async (tenantId, work) => {
+          scopes.push(tenantId);
+          depth += 1;
+          try {
+            return await work();
+          } finally {
+            depth -= 1;
+          }
+        },
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(scopes).toEqual([TENANT, TENANT]);
+    expect(depth).toBe(0);
   });
 
   it("names the unreversed activities a disposition left standing", async () => {

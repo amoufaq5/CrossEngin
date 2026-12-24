@@ -10,9 +10,23 @@ import {
   buildWorkflowTimerWorker,
   type TimerFiringEngine,
 } from "./timer-worker.js";
+import { currentWorkflowTenant } from "./workflow-tenant-scope.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const NOW = "2026-05-17T12:00:00.000Z";
+
+function unexpected(failure: unknown): never {
+  throw new Error(`unexpected tenant claim failure: ${JSON.stringify(failure)}`);
+}
+
+function claimStatement(capture: Array<{ sql: string; params: readonly unknown[] | undefined }>): {
+  sql: string;
+  params: readonly unknown[] | undefined;
+} {
+  const found = capture.find((c) => c.sql.includes("FOR UPDATE SKIP LOCKED"));
+  if (found === undefined) throw new Error("no claim statement was issued");
+  return found;
+}
 
 function claimRow(id = "wft_tim00001"): Record<string, unknown> {
   return {
@@ -33,6 +47,9 @@ function mockConn(
   const conn: PgConnection = {
     query: (async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
       if (capture !== undefined) capture.push({ sql, params });
+      // Each poll lists the tenants it claims for, then claims per tenant under its context.
+      if (/FROM [a-z_]+\.tenants WHERE status/.test(sql)) return { rows: [{ id: TENANT }], rowCount: 1 };
+      if (sql.includes("set_config")) return { rows: [], rowCount: 1 };
       // The pre-start reaffirmation: the claim this fake handed out is still this worker's.
       if (sql.includes("SET claim_expires_at = $3")) return { rows: [], rowCount: rowsForClaim.length > 0 ? 1 : 0 };
       // The claim is the only statement that RETURNs rows.
@@ -64,16 +81,23 @@ function recordingEngine(): { engine: TimerFiringEngine; fired: Array<{ instance
 describe("buildTimerClaimer", () => {
   it("claims via claimDueTimers (mapping rows) and passes the schema through", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
-    const claimer = buildTimerClaimer(mockConn([claimRow()], capture), { schema: "tenant_wf" });
+    const claimer = buildTimerClaimer(mockConn([claimRow()], capture), { schema: "tenant_wf", onTenantClaimFailed: unexpected });
     const claimed = await claimer.claim({ workerId: "w", now: NOW, limit: 5, leaseMs: 30_000 });
     expect(claimed[0]?.timerId).toBe("wft_tim00001");
-    expect(capture[0]!.sql).toContain("tenant_wf.workflow_timers");
-    expect(capture[0]!.sql).toContain("FOR UPDATE SKIP LOCKED");
+    // Tenants first, then that tenant's context, then a claim confined to it (ADR-0611): the
+    // confined serving role sees no rows on an unscoped claim, so a fleet of one read empty forever.
+    expect(capture[0]!.sql).toContain("FROM tenant_wf.tenants");
+    expect(capture[1]!.sql).toContain("set_config('app.current_tenant_id'");
+    expect(capture[1]!.params).toEqual([TENANT]);
+    const claim = claimStatement(capture);
+    expect(claim.sql).toContain("tenant_wf.workflow_timers");
+    expect(claim.sql).toContain("AND tenant_id = $5::uuid");
+    expect(claim.params?.[4]).toBe(TENANT);
   });
 
   it("releases via releaseTimerClaim", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
-    await buildTimerClaimer(mockConn([], capture)).release({ timerId: "wft_tim00001", workerId: "w", tenantId: "00000000-0000-4000-8000-000000000001" });
+    await buildTimerClaimer(mockConn([], capture), { onTenantClaimFailed: unexpected }).release({ timerId: "wft_tim00001", workerId: "w", tenantId: "00000000-0000-4000-8000-000000000001" });
     expect(capture[0]!.sql).toContain("set_config('app.current_tenant_id'");
     expect(capture[1]!.sql).toContain("SET claimed_by = NULL");
   });
@@ -94,6 +118,30 @@ describe("buildTimerProcessor", () => {
     };
     await processor.process(timer);
     expect(fired).toEqual([{ instanceId: "inst-123", nowMs: Date.parse(NOW) }]);
+  });
+
+  it("fires inside the timer's own tenant scope, so the engine's reads are scoped (ADR-0611)", async () => {
+    const seen: Array<string | null> = [];
+    const processor = buildTimerProcessor(
+      {
+        fireDueTimersForInstance: async (instanceId) => {
+          seen.push(currentWorkflowTenant());
+          return { firedTimerIds: [], affectedInstanceIds: [instanceId] };
+        },
+      },
+      { now: () => new Date(NOW) },
+    );
+    await processor.process({
+      timerId: "wft_tim00001",
+      instanceId: "inst-123",
+      tenantId: TENANT,
+      timerName: "deadline",
+      fireAt: "2026-05-17T11:59:00.000Z",
+      transitionToTrigger: null,
+      claimExpiresAt: "2026-05-17T12:00:30.000Z",
+    });
+    expect(seen).toEqual([TENANT]);
+    expect(currentWorkflowTenant()).toBeNull();
   });
 });
 
@@ -150,6 +198,7 @@ describe("buildWorkflowTimerWorker — end to end", () => {
       engine,
       workerId: "worker-A",
       now: () => new Date(NOW),
+      onTenantClaimFailed: unexpected,
     });
     const result = await worker.runOnce();
     expect(result.claimed).toBe(1);
@@ -172,7 +221,7 @@ describe("buildWorkflowTimerWorker — end to end", () => {
       transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
         fn(conn)) as PgConnection["transaction"],
     };
-    const worker = buildWorkflowTimerWorker({ conn, engine, workerId: "worker-A", now: () => new Date(NOW) });
+    const worker = buildWorkflowTimerWorker({ conn, engine, workerId: "worker-A", now: () => new Date(NOW), onTenantClaimFailed: unexpected });
     const result = await worker.runOnce();
     expect(result.skipped).toEqual([{ timerId: "wft_tim00001", reason: "lease_lost" }]);
     expect(fired).toEqual([]);
@@ -182,7 +231,7 @@ describe("buildWorkflowTimerWorker — end to end", () => {
 
   it("reports an empty poll when the queue is drained", async () => {
     const { engine } = recordingEngine();
-    const worker = buildWorkflowTimerWorker({ conn: mockConn([]), engine, workerId: "w", now: () => new Date(NOW) });
+    const worker = buildWorkflowTimerWorker({ conn: mockConn([]), engine, workerId: "w", now: () => new Date(NOW), onTenantClaimFailed: unexpected });
     expect((await worker.runOnce()).claimed).toBe(0);
   });
 });

@@ -1,4 +1,10 @@
-import type { PgConnection } from "@crossengin/kernel-pg";
+import { assertScopeTenantId, type PgConnection } from "@crossengin/kernel-pg";
+
+import {
+  claimAcrossTenants,
+  type ClaimAcrossTenantsResult,
+  type TenantClaimFailure,
+} from "./per-tenant-claim.js";
 import { withTenantContext } from "./tenant-context.js";
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
@@ -30,6 +36,14 @@ export interface ClaimDueActivitiesOptions {
   readonly limit?: number;
   readonly leaseMs?: number;
   readonly schema?: string;
+  /**
+   * Confines the claim to one tenant (`tenant_id = …` inside the `due` CTE). Absent, the claim spans
+   * every tenant the session can see, which is every tenant only for a session Postgres exempts from
+   * the table's policy and **none** for the confined serving role (ADR-0424). The per-tenant claimer
+   * passes it under that tenant's own context; the predicate is the second belt beside the context,
+   * and the one that keeps an exempt session from claiming another tenant's rows under it (ADR-0611).
+   */
+  readonly tenantId?: string;
 }
 
 interface ClaimRow {
@@ -56,8 +70,9 @@ function int(v: unknown, fallback: number): number {
  * using `FOR UPDATE SKIP LOCKED` — so concurrent workers get disjoint batches and never execute the
  * same activity twice. An activity is claimable when it is unclaimed **or** its lease lapsed (so a
  * crashed worker's activities are recovered). Executing an activity flips its status out of
- * `scheduled` (running → succeeded/failed), removing it from the claim set. The worker connection is
- * platform-scoped (RLS-bypassing), so one fleet serves every tenant; `tenant_id` rides back per row.
+ * `scheduled` (running → succeeded/failed), removing it from the claim set. With `tenantId` it is
+ * confined to one tenant and meant to run under that tenant's context — the form
+ * `claimDueActivitiesPerTenant` uses (ADR-0611); `tenant_id` rides back per row either way.
  * (The engine's deferred-scheduling mode — leaving activities `scheduled` for a worker rather than
  * running them inline — is the follow-up; this is the queue substrate it plugs into.)
  */
@@ -73,13 +88,20 @@ export async function claimDueActivities(
   if (!Number.isInteger(leaseMs) || leaseMs < 1) throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
   const claimExpiresAt = new Date(new Date(options.now).getTime() + leaseMs).toISOString();
 
+  let tenantPredicate = "";
+  const tenantParam: string[] = [];
+  if (options.tenantId !== undefined) {
+    assertScopeTenantId(options.tenantId);
+    tenantParam.push(options.tenantId);
+    tenantPredicate = "\n          AND tenant_id = $5::uuid";
+  }
   const result = await conn.query<ClaimRow>(
     `WITH due AS (
        SELECT id
          FROM ${schema}.workflow_activities
         WHERE status = 'scheduled'
           AND scheduled_at <= $1::timestamptz
-          AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1::timestamptz)
+          AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1::timestamptz)${tenantPredicate}
         ORDER BY scheduled_at ASC
         LIMIT $2
         FOR UPDATE SKIP LOCKED
@@ -90,7 +112,7 @@ export async function claimDueActivities(
       WHERE a.id = due.id AND i.id = a.instance_id
      RETURNING a.activity_id, i.instance_id, a.tenant_id, a.definition_activity_key, a.kind,
                a.attempt_number, a.max_attempts, a.claim_expires_at`,
-    [options.now, limit, options.workerId, claimExpiresAt],
+    [options.now, limit, options.workerId, claimExpiresAt, ...tenantParam],
   );
 
   return result.rows.map((r) => ({
@@ -160,3 +182,37 @@ export async function renewActivityClaim(
   );
   return (result.rowCount ?? 0) > 0;
 }
+
+export interface ClaimDueActivitiesPerTenantOptions extends Omit<ClaimDueActivitiesOptions, "tenantId"> {
+  /** The tenants to visit — `listClaimTenants`, read once per poll. */
+  readonly tenantIds: readonly string[];
+  /** Where in `tenantIds` this poll starts; the caller carries `nextStartIndex` between polls. */
+  readonly startIndex?: number;
+  /** Told about each tenant whose visit failed and was rolled back. Required, for the job claim's reason. */
+  readonly onTenantClaimFailed: (failure: TenantClaimFailure) => void;
+}
+
+/**
+ * Claims due activity rows one tenant at a time, each in its own transaction under that tenant's context
+ * (ADR-0611), so the confined serving role claims at all.
+ *
+ * The table carries one tenant-isolation policy and nothing else, so the unscoped `claimDueActivities` matched
+ * **0 rows** as that role — silently, which reads exactly like a queue with nothing due — and
+ * `--workflow-workers` advanced nothing in any deployment that does not connect as the table's owner.
+ * The tenant is a fact about the row, enumerated from `meta.tenants` (no row security), the job
+ * queue's answer for the same reason; see `claimAcrossTenants` for why each tenant commits alone.
+ */
+export async function claimDueActivitiesPerTenant(
+  conn: PgConnection,
+  options: ClaimDueActivitiesPerTenantOptions,
+): Promise<ClaimAcrossTenantsResult<ClaimedActivity>> {
+  const { tenantIds, startIndex, onTenantClaimFailed, ...claimOpts } = options;
+  return claimAcrossTenants<ClaimedActivity>(conn, {
+    tenantIds,
+    limit: options.limit ?? DEFAULT_LIMIT,
+    ...(startIndex !== undefined ? { startIndex } : {}),
+    onTenantClaimFailed,
+    claimFor: (tx, tenantId, cap) => claimDueActivities(tx, { ...claimOpts, limit: cap, tenantId }),
+  });
+}
+

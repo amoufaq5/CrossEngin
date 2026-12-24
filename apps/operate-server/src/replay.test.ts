@@ -217,7 +217,7 @@ describe("selectReplaySubsystems (ADR-0483)", () => {
   const stub: ReplaySubsystemRunner = {
     run: async () => ({ complete: true, scanned: 0, refusal: null, findings: [] }),
   };
-  // `node.ts`'s wiring today: five runners, no `workflow`.
+  // `node.ts`'s wiring before ADR-0611: five runners, no `workflow` — kept as the unwired-subsystem case.
   const wired: Partial<Record<ReplaySubsystem, ReplaySubsystemRunner>> = {
     dr: stub,
     slo: stub,

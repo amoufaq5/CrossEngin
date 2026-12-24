@@ -66,12 +66,12 @@ export const RETENTION_TABLE_SPECS: Readonly<Record<RetentionTable, RetentionTab
     keeps: "pending and running runs, and every job's newest run",
     tenantSql: `DELETE FROM meta.job_runs WHERE id IN (
   SELECT r.id FROM meta.job_runs r
-   WHERE r.tenant_id = $1 AND r.started_at < $2::timestamptz
+   WHERE r.tenant_id = $1 AND r.due_at < $2::timestamptz
      AND r.status IN ('completed', 'failed', 'dead-lettered', 'cancelled')
      AND EXISTS (SELECT 1 FROM meta.job_runs n
                   WHERE n.tenant_id = r.tenant_id AND n.job_id = r.job_id
-                    AND n.started_at > r.started_at)
-   ORDER BY r.started_at LIMIT $3)`,
+                    AND n.due_at > r.due_at)
+   ORDER BY r.due_at LIMIT $3)`,
     platformSql: null,
   },
   gateway_pipeline_executions: {

@@ -2734,6 +2734,18 @@ transaction, and signs a `v5` proof naming every table it examined and retained.
   tables in `public` censused: a deletion is refused `boot_schema_table_undeclared` while they hold
   rows nothing erases. Serve `pg-columns` again, or move and drop those tables.
 
+### Upgrading to a job run's due time (ADR-0611)
+
+`meta.job_runs` gained `due_at`, the instant a run becomes claimable, and `started_at` now means
+the instant its handler last began (empty until then). `migrate` does this by itself, on a populated
+table too: it adds `due_at`, copies each existing row's `started_at` into it, then sets its default
+and `NOT NULL`, in one guarded step that holds an `ACCESS EXCLUSIVE` lock on `meta.job_runs` for the
+copy; it then drops `started_at`'s default and `NOT NULL` and rebuilds `idx_job_runs_due` on
+`due_at`. On a large queue, run it in a quiet minute: job producers and workers wait on that lock.
+Rows written before the upgrade keep their old `started_at`, which is their due time, not a handler
+start. A `migrate` run as a role that row security confines reports the step with its SQL instead of
+running it; run that SQL once as the owner.
+
 ### Before an upgrade that changes the schema
 
 - **Take a dump, because there is no down-migration.** That is a property of how `migrate` works

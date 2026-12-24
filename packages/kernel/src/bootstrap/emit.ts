@@ -329,6 +329,50 @@ export function emitAlterColumnTypeIfEmpty(
 }
 
 /**
+ * Adds a column to a table that holds rows, giving every existing row the value of the column the
+ * declaration names in `backfillFrom` (ADR-0611), in **one** guarded statement.
+ *
+ * `ADD COLUMN … NOT NULL DEFAULT now()` would succeed on a populated table and stamp every existing
+ * row with the moment the migration ran — a value nobody declared, for a column whose meaning for
+ * old rows the catalog *does* declare. So the column goes in nullable, every row takes its source's
+ * value, and only then do the default and `NOT NULL` land, all inside the one transaction the
+ * applier gives a statement, so no reader sees the column half-filled and no writer can insert a
+ * NULL between the copy and the constraint (`ACCESS EXCLUSIVE`, which `ALTER TABLE` takes anyway).
+ *
+ * The confinement assertion comes first, for the reason every row-reading guard here carries it: a
+ * confined session's `UPDATE` matches only the rows it can see, so the copy would leave the rest NULL
+ * and the `SET NOT NULL` after it would raise — or, on a nullable target, succeed with the hidden rows
+ * silently unfilled. `WHERE … IS NULL` keeps the copy from overwriting a row a racing writer filled
+ * between the plan and the apply, since `IF NOT EXISTS` tolerates the column having appeared.
+ */
+export function emitAddColumnWithBackfill(
+  table: TableDefinition,
+  col: ColumnDefinition,
+  sourceColumn: string,
+): string {
+  const fq = qualifyTable(table.schema, table.name);
+  const target = quoteIdent(col.name);
+  // The default lands after the copy, so an existing row never takes it.
+  const { default: deferredDefault, ...withoutDefault } = col;
+  void deferredDefault;
+  const nullable = emitColumn({ ...withoutDefault, notNull: false });
+  const act = `fill ${table.schema}.${table.name}.${col.name} from ${sourceColumn}`;
+  return [
+    "DO $$",
+    "BEGIN",
+    ...rlsConfinementGuard(table, act),
+    tableQuiesceLock(table),
+    `  ALTER TABLE ${fq} ADD COLUMN IF NOT EXISTS ${nullable};`,
+    `  UPDATE ${fq} SET ${target} = ${quoteIdent(sourceColumn)} WHERE ${target} IS NULL;`,
+    ...(col.default !== undefined
+      ? [`  ALTER TABLE ${fq} ALTER COLUMN ${target} SET DEFAULT ${col.default};`]
+      : []),
+    ...(col.notNull === true ? [`  ALTER TABLE ${fq} ALTER COLUMN ${target} SET NOT NULL;`] : []),
+    "END $$;",
+  ].join("\n");
+}
+
+/**
  * Adds a table-level constraint, but only to an empty table, re-checking that in the same
  * transaction.
  *

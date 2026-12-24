@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   emitAddColumn,
+  emitAddColumnWithBackfill,
   emitAddForeignKey,
   emitAddTableConstraint,
   emitAddTableConstraintIfEmpty,
@@ -929,6 +930,49 @@ describe("emitRenameColumn", () => {
     expect(emitCreateTable(table)).toBe(
       `CREATE TABLE "meta"."feature_flags" (\n  "default_json" JSONB\n);`,
     );
+  });
+});
+
+describe("emitAddColumnWithBackfill (ADR-0611)", () => {
+  const due = {
+    name: "due_at",
+    type: "TIMESTAMPTZ",
+    notNull: true,
+    default: "now()",
+    check: "due_at > '1970-01-01'",
+    backfillFrom: "started_at",
+  } as const;
+  const table: TableDefinition = {
+    schema: "meta",
+    name: "job_runs",
+    columns: [due, { name: "started_at", type: "TIMESTAMPTZ" }],
+  };
+  const sql = emitAddColumnWithBackfill(table, due, "started_at");
+
+  it("asserts the session is not confined before it reads or writes a row", () => {
+    expect(sql.indexOf("row_security_active")).toBeLessThan(sql.indexOf("UPDATE"));
+    expect(sql.indexOf("LOCK TABLE")).toBeLessThan(sql.indexOf("ADD COLUMN"));
+  });
+
+  it("adds the column nullable with its CHECK, copies, then sets the default and NOT NULL", () => {
+    expect(sql).toContain(
+      `ALTER TABLE "meta"."job_runs" ADD COLUMN IF NOT EXISTS "due_at" TIMESTAMPTZ CHECK (due_at > '1970-01-01');`,
+    );
+    const copy = sql.indexOf(`UPDATE "meta"."job_runs" SET "due_at" = "started_at" WHERE "due_at" IS NULL;`);
+    expect(copy).toBeGreaterThan(0);
+    expect(sql.indexOf("SET DEFAULT now()")).toBeGreaterThan(copy);
+    expect(sql.indexOf("SET NOT NULL")).toBeGreaterThan(sql.indexOf("SET DEFAULT now()"));
+  });
+
+  it("omits the default and NOT NULL when the column declares neither", () => {
+    const loose = emitAddColumnWithBackfill(table, { name: "due_at", type: "TIMESTAMPTZ" }, "started_at");
+    expect(loose).not.toContain("SET DEFAULT");
+    expect(loose).not.toContain("SET NOT NULL");
+  });
+
+  it("leaves emission alone — backfillFrom is history, not DDL", () => {
+    expect(emitCreateTable(table)).toContain(`"due_at" TIMESTAMPTZ NOT NULL DEFAULT now()`);
+    expect(emitCreateTable(table)).not.toContain("started_at\" =");
   });
 });
 

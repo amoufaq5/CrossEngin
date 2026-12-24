@@ -1,4 +1,4 @@
-import { SNAPSHOT_READ_ONLY, type PgConnection, type UnreadableRow } from "@crossengin/kernel-pg";
+import { SNAPSHOT_READ_ONLY, assertScopeTenantId, type PgConnection, type UnreadableRow } from "@crossengin/kernel-pg";
 import type { WorkflowDefinition } from "@crossengin/workflow-engine";
 import {
   type ProjectedInstance,
@@ -30,6 +30,7 @@ import { projectPersistableSignals } from "./signal-provenance.js";
 import { PostgresSignalStore } from "./signal-store.js";
 import { projectPersistableTimers } from "./timer-provenance.js";
 import { PostgresTimerStore } from "./timer-store.js";
+import { SET_TENANT_CONTEXT_SQL, withTenantContext } from "./tenant-context.js";
 
 const SCHEMA = "meta";
 
@@ -573,13 +574,50 @@ export class WorkflowReplayer {
     );
   }
 
+  /**
+   * Verifies one tenant's instances, each read under that tenant's own context (ADR-0611).
+   *
+   * The cross-tenant `verifyInstance` needs a session Postgres exempts from the five tables'
+   * isolation policy — which the confined serving role is not, so for it every instance read as
+   * absent and every report was `verifiable: false`. Under a tenant's context the policy's
+   * confinement *is* the scope: the tenant's own rows are exactly what the read is asking about, so
+   * the report is verifiable by construction and needs no catalog probe. This is the form
+   * `operate-server replay --tenant` and `--all-tenants` run.
+   *
+   * Instances are taken in `instance_id` order (the keyset `listInstanceIds` explains), at most
+   * `limit` of them; `complete` is `false` when the limit cut the set. Each instance is its own
+   * `REPEATABLE READ` snapshot for `verifyInstance`'s reason, the level riding on the `BEGIN`
+   * (ADR-0612) so the tenant context can be the transaction's first statement.
+   */
+  async verifyTenant(
+    tenantId: string,
+    options: { readonly limit?: number } = {},
+  ): Promise<{ readonly reports: readonly VerifyReport[]; readonly complete: boolean }> {
+    assertScopeTenantId(tenantId);
+    const limit = options.limit ?? 1000;
+    if (!Number.isInteger(limit) || limit < 1) throw new Error(`invalid limit: ${String(limit)}`);
+    const ids = await withTenantContext(this.conn, tenantId, (tx) =>
+      this.listInstanceIdsIn(tx, { tenantId, limit: limit + 1 }),
+    );
+    const reports: VerifyReport[] = [];
+    for (const instanceId of ids.slice(0, limit)) {
+      reports.push(
+        await this.conn.transaction(async (tx) => {
+          await tx.query(SET_TENANT_CONTEXT_SQL, [tenantId]);
+          return this.verifyInstanceIn(tx, instanceId, true);
+        }, SNAPSHOT_READ_ONLY),
+      );
+    }
+    return { reports, complete: ids.length <= limit };
+  }
+
   private async verifyInstanceIn(
     db: PgConnection,
     instanceId: string,
     verifiable: boolean,
   ): Promise<VerifyReport> {
     const resolver = this.instanceResolver.boundTo(db);
-    const eventLog = new PostgresEventLog({ conn: db, instanceResolver: resolver });
+    const eventLog = new PostgresEventLog({ conn: db, instanceResolver: resolver, ambientTenantScope: false });
     const log = await eventLog.listByInstanceWithUnreadable(instanceId);
     const unreadableEvents = log.unreadable;
     const events = log.records;
@@ -729,6 +767,18 @@ export class WorkflowReplayer {
     /** Exclusive lower bound — the last `instance_id` of the previous page. */
     readonly after?: string;
   } = {}): Promise<readonly string[]> {
+    return this.listInstanceIdsIn(this.conn, opts);
+  }
+
+  private async listInstanceIdsIn(
+    db: PgConnection,
+    opts: {
+      readonly tenantId?: string;
+      readonly status?: string;
+      readonly limit?: number;
+      readonly after?: string;
+    },
+  ): Promise<readonly string[]> {
     const limit = opts.limit ?? 1000;
     const filters: string[] = [];
     const params: unknown[] = [];
@@ -746,7 +796,7 @@ export class WorkflowReplayer {
     }
     const where = filters.length > 0 ? `WHERE ${filters.join(" AND ")}` : "";
     params.push(limit);
-    const result = await this.conn.query<{ instance_id: string }>(
+    const result = await db.query<{ instance_id: string }>(
       `SELECT instance_id FROM ${SCHEMA}.workflow_instances ${where}
         ORDER BY instance_id ASC
         LIMIT $${params.length.toString()}`,
@@ -1070,3 +1120,44 @@ function compareSimpleProjections(
   return { missingIds, extraIds, mismatchedIds };
 }
 
+
+/**
+ * One verification as finding lines, for `operate-server replay` (ADR-0611).
+ *
+ * Every line names the instance and what disagreed, and nothing else: a stored value can be a
+ * workflow variable, so the drift fields are named and their values are not printed. An instance
+ * with nothing to report contributes no line. The `definition_unresolved` line comes first because
+ * it governs how the `status` line beside it reads — see `VerifyReport.definitionResolved`.
+ */
+export function describeVerifyReport(report: VerifyReport): readonly string[] {
+  const id = report.instanceId;
+  const lines: string[] = [];
+  if (!report.verifiable) lines.push(`unverifiable [${id}]: this session could not see the instance's rows`);
+  if (report.hasEvents && !report.definitionResolved) {
+    lines.push(
+      `definition_unresolved [${id}]: definition ${report.definitionId ?? "(none)"} is not loaded, so a status finding below may be a false positive`,
+    );
+  }
+  if (report.logUnprojectable !== null) lines.push(`log_unprojectable [${id}]: ${report.logUnprojectable}`);
+  if (report.unreadableEvents.length > 0) {
+    lines.push(`unreadable_events [${id}]: ${report.unreadableEvents.length.toString()} event row(s) the contract refused`);
+  }
+  if (report.instance.instanceMissing) lines.push(`instance_missing [${id}]: the log has events and no instance row`);
+  if (report.instance.instanceOrphaned) lines.push(`instance_orphaned [${id}]: an instance row with no events`);
+  if (report.instance.fields.length > 0) {
+    lines.push(`instance_fields [${id}]: ${report.instance.fields.map((f) => f.field).join(", ")}`);
+  }
+  for (const [label, drift] of [
+    ["activities", report.activities],
+    ["signals", report.signals],
+    ["timers", report.timers],
+  ] as const) {
+    const parts = [
+      ...(drift.missingIds.length > 0 ? [`missing ${drift.missingIds.join(", ")}`] : []),
+      ...(drift.extraIds.length > 0 ? [`extra ${drift.extraIds.join(", ")}`] : []),
+      ...(drift.mismatchedIds.length > 0 ? [`mismatched ${drift.mismatchedIds.join(", ")}`] : []),
+    ];
+    if (parts.length > 0) lines.push(`${label} [${id}]: ${parts.join("; ")}`);
+  }
+  return lines;
+}

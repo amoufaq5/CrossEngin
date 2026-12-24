@@ -1605,19 +1605,9 @@ export const UNREACHABLE_STORES: readonly UnreachableDeclaration[] = Object.free
     note: "The in-memory implementation of `EntitlementResolver`, constructed by 22 of its own tests. Declared rather than excused by `test_surface` because only this package's own tests build it, so the rule cannot distinguish it from a dead driver without the declaration — and that is the right place for the judgement, since the fact that no *other* package needs it is exactly what makes it a local fixture rather than public test surface.",
   },
 
-  /* ------------------------------------------------------- workflow-runtime-pg (1) */
-  {
-    scope: "symbol",
-    pkg: "packages/workflow-runtime-pg",
-    symbol: "WorkflowReplayer",
-    reason: "prerequisite_of_unbuilt_surface",
-    blockedBy:
-      "the verification surface the other five replayers want, and this is the second one bug-fixed while callerless: ADR-0330 found `compareInstanceProjection` reporting drift on **every healthy instance** that had any timestamp column set, because it compared a node-postgres `Date` with `!==` against an ISO string, and ADR-0334 gave `timerProjectionSignature` the `fireCount`/`nextFireAt` comparison that makes a stopped cron timer visible. Both fixes are to a detector that has never run. Ordering, not shape.",
-    tables: [],
-    consequence:
-      "A workflow instance whose projected row disagrees with its event log is never detected and never resynced, so ADR-0334's stopped cron timer and any projection the fold and the table disagree about persist silently — in the one subsystem whose authority is an append-only log that the projection is only a cache of.",
-    note: "`resyncInstance` is the repair this replayer drives. Constructed only by `replayer.test.ts`.",
-  },
+  /* workflow-runtime-pg (0): `WorkflowReplayer` was declared here as a prerequisite of an unbuilt
+   * verification surface; ADR-0611 gave it the runner (`operate-server replay`, per tenant), so the
+   * declaration went `overtaken` and is deleted rather than kept. */
 
   /* ----------------------------------------------------- workflow-signal-bridge (3) */
   {

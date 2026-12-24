@@ -86,9 +86,8 @@ export type ReplayScopeSupport =
  * Which scopes each subsystem's tables can actually serve.
  *
  * `access_reviews`: `access_review_campaigns` / `_items` / `_decisions`, isolation-only.
- * `workflow`: `workflow_instances` / `_events` / `_timers`, isolation-only — and its replayer
- * additionally requires an RLS-bypassing session by its own account, so the refusal below is the
- * cheaper of two gates rather than the only one.
+ * `workflow`: `workflow_instances` / `_events` / `_timers`, isolation-only; its runner verifies one
+ * tenant's instances under that tenant's context (ADR-0611), so the tenant scope is the only one.
  * `dr`: `dr_failover_executions` and `dr_drill_executions`, both with the full split.
  * (Not `dr_drills` — that is a separate Phase-1 table nothing reads or writes, declared on the
  * writerless census. Probing it instead was my own measurement error and it produced a false
@@ -219,7 +218,7 @@ export interface ReplaySelection {
  * subsystem must not exit 0).
  *
  * **The default selection is what this build can actually read under this scope.** It was every
- * subsystem, so it always held `workflow`, which no runner serves, and under `--tenant` also
+ * subsystem, so it always held `workflow`, which no runner served until ADR-0611, and under `--tenant` also
  * `incidents`, which a tenant scope cannot serve — and so every default invocation exited 1 on a
  * healthy deployment, which teaches an operator to ignore the exit code (ADR-0416 Q9). The
  * omissions are named in one info line rather than dropped silently.

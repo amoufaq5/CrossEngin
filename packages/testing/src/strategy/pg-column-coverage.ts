@@ -84,11 +84,11 @@ export const CatalogColumnSchema = z.object({
    * The `//` prose immediately above the column's `name:`, joined, or `null` where there is none.
    *
    * This is the **only** semantic signal the catalog carries about a column: `ColumnDefinition` has
-   * `name`, `type`, `notNull`, `primaryKey`, `default`, `unique`, `references`, `check` and
-   * `renamedFrom` and no comment field, so nothing here is ever emitted as a SQL `COMMENT` and no
+   * `name`, `type`, `notNull`, `primaryKey`, `default`, `unique`, `references`, `check`,
+   * `renamedFrom` and `backfillFrom` and no comment field, so nothing here is ever emitted as a SQL `COMMENT` and no
    * `COMMENT` exists on any column of any of the 146 tables. A column whose name does not say what
    * it holds can therefore only be explained in source — which is what makes requiring it a real
-   * cost (ADR-0355's `column_overloaded`).
+   * cost (ADR-0355's `column_overloaded`, retired with its one member by ADR-0611).
    *
    * Read from the **unstripped** source against line numbers, because `stripComments` preserves
    * newlines and not offsets; one rule covers both spellings the catalog uses, since the `//` lines
@@ -1597,6 +1597,12 @@ export const PG_SCAN_GAPS: readonly PgScanGap[] = [
     file: "packages/kernel-pg/src/encryption-writepath.ts",
     expression: "${baseTable}",
     reason: "the view's base table, derived from the caller's table name",
+  },
+  {
+    file: "packages/kernel/src/bootstrap/emit.ts",
+    expression: "${fq}",
+    reason:
+      "`emitAddColumnWithBackfill` (ADR-0611) renders DDL for whatever table the reconciler hands it; the copy's two columns are the declared column and its `backfillFrom`, which `backfillSourceProblem` checks against the live table before the step is planned",
   },
   {
     file: "packages/kernel-pg/src/migration-log.ts",

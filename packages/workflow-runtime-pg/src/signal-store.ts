@@ -10,6 +10,7 @@ import type {
 } from "@crossengin/workflow-runtime";
 
 import type { WorkflowInstanceIdResolver } from "./id-mapping.js";
+import { withTenantContext } from "./tenant-context.js";
 
 const SCHEMA = "meta";
 const TABLE = "workflow_signals";
@@ -171,7 +172,9 @@ export class PostgresSignalDeduplicator implements SignalDeduplicator {
   constructor(private readonly conn: PgConnection) {}
 
   async lookup(key: SignalIdempotency): Promise<readonly SignalDelivery[] | null> {
-    const result = await this.conn.query<{
+    // Under the key's own tenant: the table carries only a tenant-isolation policy, so unscoped the
+    // confined serving role read 0 rows and answered "never seen" for a key it had (ADR-0611).
+    const result = await withTenantContext(this.conn, key.tenantId, (tx) => tx.query<{
       signal_id: string;
       instance_id: string | null;
     }>(
@@ -181,7 +184,7 @@ export class PostgresSignalDeduplicator implements SignalDeduplicator {
         WHERE s.tenant_id = $1 AND s.signal_name = $2 AND s.idempotency_key = $3
         ORDER BY s.received_at, s.signal_id`,
       [key.tenantId, key.signalName, key.idempotencyKey],
-    );
+    ));
     if (result.rows.length === 0) return null;
     const deliveries: SignalDelivery[] = [];
     for (const row of result.rows) {

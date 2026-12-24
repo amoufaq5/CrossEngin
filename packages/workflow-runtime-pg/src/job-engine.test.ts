@@ -22,6 +22,14 @@ interface Call {
 
 const CONTEXT_MARK = "set_config('app.current_tenant_id'";
 const isContext = (c: Call): boolean => c.sql.includes(CONTEXT_MARK);
+/**
+ * The stamp of the instant the handler began (ADR-0611). It is its own statement in its own short
+ * transaction, between the read and the handler, so the positional assertions below read past it
+ * the way they read past the context lines; its own tests assert it directly through `stamps`.
+ */
+const START_STAMP_MARK = "SET started_at = $3::timestamptz";
+const isStartStamp = (c: Call): boolean => c.sql.includes(START_STAMP_MARK);
+const stamps = (calls: readonly Call[]): readonly Call[] => calls.filter(isStartStamp);
 
 /**
  * The statements the engine issued, with the per-transaction tenant-context lines filtered out.
@@ -33,7 +41,8 @@ const isContext = (c: Call): boolean => c.sql.includes(CONTEXT_MARK);
  * gains or loses a wrapper. So the assertions read through these two predicates instead, which is
  * what makes them indifferent to how many transactions the engine opens.
  */
-const statements = (calls: readonly Call[]): readonly Call[] => calls.filter((c) => !isContext(c));
+const statements = (calls: readonly Call[]): readonly Call[] =>
+  calls.filter((c) => !isContext(c) && !isStartStamp(c));
 /** The per-transaction tenant-context lines, in issue order. */
 const contexts = (calls: readonly Call[]): readonly Call[] => calls.filter(isContext);
 
@@ -72,6 +81,9 @@ function runRow(overrides: Record<string, unknown> = {}): Record<string, unknown
 function mockConnection(opts: {
   readonly readRows: readonly Record<string, unknown>[];
   readonly updateRowCount?: number;
+  /** What the handler-start stamp matches (default 1). Separate, so a finalize can lose its row
+   *  after a handler ran without the stamp having lost it first. */
+  readonly stampRowCount?: number;
   readonly calls?: Call[];
 }): PgConnection {
   const conn: PgConnection = {
@@ -83,6 +95,7 @@ function mockConnection(opts: {
       if (/^\s*SELECT/i.test(sql)) {
         return { rows: opts.readRows, rowCount: opts.readRows.length };
       }
+      if (sql.includes(START_STAMP_MARK)) return { rows: [], rowCount: opts.stampRowCount ?? 1 };
       const rowCount = opts.updateRowCount ?? 1;
       return { rows: [], rowCount };
     }) as PgConnection["query"],
@@ -204,7 +217,7 @@ describe("PostgresJobRunEngine.executeJobRun", () => {
     expect(update.sql).toContain("claimed_by = NULL, claim_expires_at = NULL");
   });
 
-  it("defers the re-claim by the RetryPolicy backoff (started_at = now + delay)", async () => {
+  it("defers the re-claim by the RetryPolicy backoff (due_at = now + delay)", async () => {
     const calls: Call[] = [];
     const registry = new JobHandlerRegistry().register("overdue-invoice-reminder", {
       handler: async () => ({ status: "failed", error: { code: "smtp_down" }, retryable: true }),
@@ -220,7 +233,9 @@ describe("PostgresJobRunEngine.executeJobRun", () => {
 
     expect(result).toEqual({ runId: RUN, executed: true, disposition: "retry_scheduled", attempts: 3 });
     const update = statements(calls)[1]!;
-    expect(update.sql).toContain("started_at = $4::timestamptz");
+    expect(update.sql).toContain("due_at = $4::timestamptz");
+    // The due time moves; the start time is the handler's, never a backoff.
+    expect(update.sql).not.toContain("started_at");
     // attempt 2 failed → exponential 30s * 2^(2-1) = 60s after 12:00:00
     expect(update.params?.[3]).toBe("2026-05-17T12:01:00.000Z");
   });
@@ -393,6 +408,29 @@ describe("PostgresJobRunEngine — the claim fences the run", () => {
     const retry = statements(calls).find((c) => c.sql.includes("attempts = attempts + 1"))!;
     expect(retry.sql).toContain("AND claimed_by = $5");
     expect(retry.params?.[4]).toBe(WORKER);
+  });
+
+  it("fences the handler-start stamp, and a stamp that loses the row never runs the handler (ADR-0611)", async () => {
+    const calls: Call[] = [];
+    let invoked = false;
+    const engine = new PostgresJobRunEngine(
+      mockConnection({ readRows: [runRow()], calls, stampRowCount: 0 }),
+      new JobHandlerRegistry().register("overdue-invoice-reminder", {
+        handler: async () => {
+          invoked = true;
+          return { status: "completed" };
+        },
+      }),
+      { now: FIXED_NOW },
+    );
+    const result = await engine.executeJobRun(RUN, TENANT, { claimedBy: WORKER });
+    expect(result).toEqual({ runId: RUN, executed: false, disposition: "not_claimable" });
+    expect(invoked).toBe(false);
+    const stamp = stamps(calls)[0]!;
+    expect(stamp.sql).toContain("AND claimed_by = $4");
+    expect(stamp.params).toEqual([RUN, TENANT, "2026-05-17T12:00:00.000Z", WORKER]);
+    // Only the read and the stamp ran: no finalize for a run this worker no longer holds.
+    expect(statements(calls)).toHaveLength(1);
   });
 
   it("fences the terminal-failure and cancellation writes", async () => {
@@ -622,6 +660,7 @@ function deadLetterConnection(opts: {
       opts.calls.push({ sql, params });
       if (sql.includes("set_config('app.current_tenant_id'")) return { rows: [], rowCount: 1 };
       if (/^\s*SELECT/i.test(sql)) return { rows: opts.readRows, rowCount: opts.readRows.length };
+      if (sql.includes(START_STAMP_MARK)) return { rows: [], rowCount: 1 };
       if (/INSERT INTO\s+\w+\.dead_letter_jobs/i.test(sql)) {
         if (opts.insertThrows === true) throw new Error("dead_letter_jobs is unreachable");
         return { rows: [], rowCount: opts.insertRowCount ?? 1 };
@@ -721,11 +760,12 @@ describe("PostgresJobRunEngine dead-letter rows", () => {
     expect(before.params).toEqual([TENANT]);
     // Bound, never interpolated: the id must not reach the SQL text (log_statement, pg_stat_statements).
     expect(before.sql).not.toContain(TENANT);
-    // One context per statement, each carrying the run's own tenant: the read, the finalize `UPDATE`
-    // and this insert.
-    expect(contexts(calls)).toHaveLength(3);
+    // One context per statement, each carrying the run's own tenant: the read, the handler-start
+    // stamp (ADR-0611), the finalize `UPDATE` and this insert.
+    expect(contexts(calls)).toHaveLength(4);
+    expect(stamps(calls)).toHaveLength(1);
     expect(statements(calls)).toHaveLength(3);
-    expect(contexts(calls).map((c) => c.params)).toEqual([[TENANT], [TENANT], [TENANT]]);
+    expect(contexts(calls).map((c) => c.params)).toEqual([[TENANT], [TENANT], [TENANT], [TENANT]]);
   });
 
   it("records a dead letter with the max-retries reason and the run's attempt count", async () => {
@@ -1058,8 +1098,9 @@ describe("PostgresJobRunEngine — tenant context per statement", () => {
     expect(context.sql).not.toContain(TENANT);
     expect(result.disposition).toBe("failed");
     expect(result.deadLetter).toBe("recorded");
-    // Its own transaction, not the dead letter's: three statements, three contexts.
-    expect(contexts(calls)).toHaveLength(3);
+    // Its own transaction, not the dead letter's: four statements (the stamp among them), four contexts.
+    expect(contexts(calls)).toHaveLength(4);
+    expect(stamps(calls)).toHaveLength(1);
     expect(statements(calls)).toHaveLength(3);
   });
 
@@ -1081,12 +1122,14 @@ describe("PostgresJobRunEngine — tenant context per statement", () => {
     );
     await engine.executeJobRun(RUN, TENANT, UNFENCED);
 
-    // context, read, context, finalize — the pairing and the ordering in one assertion.
-    expect(calls.map(isContext)).toEqual([true, false, true, false]);
-    // The read's transaction had already closed when the handler ran, and the finalize's had not
-    // yet opened.
-    expect(atHandler).toBe(2);
-    expect(calls).toHaveLength(4);
+    // context, read, context, start stamp, context, finalize — the pairing and the ordering in one
+    // assertion.
+    expect(calls.map(isContext)).toEqual([true, false, true, false, true, false]);
+    expect(isStartStamp(calls[3]!)).toBe(true);
+    // The read's and the stamp's transactions had already closed when the handler ran, and the
+    // finalize's had not yet opened.
+    expect(atHandler).toBe(4);
+    expect(calls).toHaveLength(6);
   });
 });
 

@@ -155,9 +155,10 @@ export function derivationTargets(
  *
  * **Settled from the adjudications rather than before them.** Every one of the 28 divergences was
  * read by an agent given the store, the catalogued column and the contract field and asked to name
- * the convention in its own words; **17 distinct convention names** came back, and these five are
- * what they collapse onto once the two derivations above are taken out. Four of the six kinds this
- * module was first drafted with had no member at all and are gone.
+ * the convention in its own words; **17 distinct convention names** came back, and five kinds are
+ * what they collapsed onto once the two derivations above were taken out. Four of the six kinds this
+ * module was first drafted with had no member at all and are gone, and a fifth, `column_overloaded`,
+ * lost its one member when ADR-0611 gave `meta.job_runs` a `due_at` column, so four remain.
  *
  * The axis is *what a reader has to check*, which is why `act_parameter` and `qualifier_differs`
  * are separate: for the first the two names denote different things and the question is whether the
@@ -187,53 +188,28 @@ export const NAME_DIVERGENCE_KINDS = [
    * `error_message` <- `SUPERSEDED_ERROR_MESSAGE`. Check: the column may carry it.
    */
   "statement_local",
-  /**
-   * The column's **name denotes a different fact** than the value, deliberately, because the column
-   * serves a second purpose: `started_at` holds a job's due instant. The one kind that admits the
-   * name is wrong rather than merely vaguer, so it is the one a real transposition could hide in —
-   * which is why `requiresCatalogComment` makes it cost something the next reader will see.
-   */
-  "column_overloaded",
 ] as const;
 export type NameDivergenceKind = (typeof NAME_DIVERGENCE_KINDS)[number];
 
 export interface DivergenceKindRule {
   /** What a reader must check to believe a declaration of this kind. */
   readonly check: string;
-  /**
-   * Whether the catalogued column must carry a source comment naming itself.
-   *
-   * Required for `column_overloaded` alone: that declaration asserts the column's name is wrong,
-   * and a declaration living only in this directory leaves the catalog — where the next person
-   * reads — still saying the wrong thing. The comment must contain the column's own name, so a
-   * comment attributed from the line above cannot satisfy it.
-   */
-  readonly requiresCatalogComment: boolean;
 }
 
-/** A total map, so a sixth kind cannot land without saying what believing it requires. */
+/** A total map, so a new kind cannot land without saying what believing it requires. */
 export const DIVERGENCE_KIND_RULES: Readonly<Record<NameDivergenceKind, DivergenceKindRule>> =
   Object.freeze({
     nested_record: {
       check: "the prefix names the sub-record the property was read off",
-      requiresCatalogComment: false,
     },
     act_parameter: {
       check: "the act's parameter is this field and not another of the same type",
-      requiresCatalogComment: false,
     },
     qualifier_differs: {
       check: "the qualifier one side omits does not change which fact it is",
-      requiresCatalogComment: false,
     },
     statement_local: {
       check: "the column is one the constant may live in",
-      requiresCatalogComment: false,
-    },
-    column_overloaded: {
-      check:
-        "nothing reads the column as its name says, and the catalog says so where the next reader looks",
-      requiresCatalogComment: true,
     },
   });
 
@@ -254,8 +230,9 @@ export type BindingNameDivergence = z.infer<typeof BindingNameDivergenceSchema>;
  * All 28 were adjudicated against the store, the catalogued column and the contract field, and
  * **none was a defect**: the two that read as suspicious were handed to an independent verifier
  * asked to refute them and both were dismissed on facts the first pass had not established — see
- * the `rate_limit_decisions.route` and `job_runs.started_at` notes, which carry those facts rather
- * than the suspicion.
+ * the `rate_limit_decisions.route` note, which carries those facts rather than the suspicion. The
+ * other, `job_runs.started_at` holding a due instant, was a naming divergence and not a defect, and
+ * ADR-0611 retired it by giving that instant its own `due_at` column; 27 remain.
  *
  * The key is `(table, column, property)` and deliberately not the call site: the same divergence in
  * an `INSERT` and in its `ON CONFLICT … DO UPDATE` arm is one decision, and `EXCLUDED.<col>`
@@ -591,29 +568,6 @@ export const BINDING_NAME_DIVERGENCES: readonly BindingNameDivergence[] = Object
       "with no alternative column to carry it.",
   },
 
-  /* -------------------------------------------- column_overloaded (1) */
-  {
-    table: "job_runs",
-    column: "started_at",
-    property: "fireAt",
-    kind: "column_overloaded",
-    note:
-      "The column is the queue's visibility column, not a start time: the enqueuer writes the " +
-      "cron tick (`cronPrevOnOrBefore`, so <= now and immediately claimable), the claim filters " +
-      "`started_at <= $1` and orders by it, and a retry pushes it **forward** to `now + backoff`, " +
-      "a future instant relative to any start. Two facts make it the right value rather than a " +
-      "defect, and an adversarial pass established both. First, the contract that would say " +
-      "otherwise is dead: nothing in `packages/` or `apps/` constructs or serves a " +
-      "`JobRunRecord`, and the producer provably does not implement it — " +
-      "`JobRunTriggerInfoSchema`'s scheduled member is `{kind, scheduledFor}` and the writer emits " +
-      "`{kind, cron, fireAt}`. Second, no read path can return the wrong field: every `SELECT` " +
-      "against `meta.job_runs` names its columns and none names this one, so it appears only in " +
-      "the claim predicate, the `ORDER BY` and the retry `SET`. `duration_ms` comes from an " +
-      "in-process `execStart` and never from this column, and the tick is independently preserved " +
-      "under its honest name inside the `trigger` JSONB as `fireAt`. The honest remedy is a " +
-      "separate `due_at` column, which is a schema change and not a different source for this " +
-      "parameter.",
-  },
 ]);
 
 /* --------------------------------------------------------------- findings */
@@ -626,15 +580,17 @@ export const BINDING_NAME_DIVERGENCES: readonly BindingNameDivergence[] = Object
  * declared type*, and — confirmed — two columns in one statement each bound from the other's name.
  * `transposed_pair` is the only finding no declaration can resolve.
  *
- * `sibling_unaddressed` and `overload_uncommented` are the price of the two declarations that could
- * otherwise wave the signature away: resolving a sibling collision requires naming the column it
- * could have been confused with, and declaring a column's name wrong requires the catalog to say so.
+ * `sibling_unaddressed` is the price of the one declaration that could otherwise wave the signature
+ * away: resolving a sibling collision requires naming the column it could have been confused with.
+ * A second such price, `overload_uncommented`, charged a declaration that a column's *name* was wrong
+ * for a catalog comment saying so; its one member was `meta.job_runs.started_at`, and ADR-0611 gave
+ * the due instant its own `due_at` column, so the kind, its rule and its finding are gone rather than
+ * kept with no case left (ADR-0375).
  */
 export const BINDING_NAME_FINDING_KINDS = [
   "transposed_pair",
   "property_names_sibling_column",
   "sibling_unaddressed",
-  "overload_uncommented",
   "derivation_ambiguous",
   "undeclared_divergence",
   "divergence_overtaken",
@@ -725,24 +681,6 @@ export function auditBindingNames(
         }),
       );
       continue;
-    }
-    if (
-      DIVERGENCE_KIND_RULES[d.kind].requiresCatalogComment &&
-      !(column.comment ?? "").includes(d.column)
-    ) {
-      findings.push(
-        BindingNameFindingSchema.parse({
-          kind: "overload_uncommented",
-          table: d.table,
-          column: d.column,
-          detail:
-            `BINDING_NAME_DIVERGENCES declares \`${d.column}\` as \`${d.kind}\` — that the column's ` +
-            `name denotes a different fact than the value — and the catalog carries no comment on ` +
-            `it naming it. A declaration living only in this directory leaves the catalog, where ` +
-            `the next person reads, still saying the wrong thing: ` +
-            `${DIVERGENCE_KIND_RULES[d.kind].check}.`,
-        }),
-      );
     }
   }
 

@@ -16,22 +16,19 @@ export const WORKFLOW_ENGINE_UNREACHABLE_REASONS = [
   // route would not reach the engine until a restart: the route would report success and change
   // nothing a request can observe.
   "definitions_load_at_boot",
-  // The engine's reads — the event log, the projections it re-reads after each append — issue no
-  // tenant context, and the five workflow tables carry only a tenant-isolation policy, so as the
-  // confined serving role every instance read answers "not found" (register: "Four stores in
-  // `workflow-runtime-pg` set no tenant context"). A start route would write the instance and then
-  // fail its own read-back.
-  "engine_reads_are_unscoped",
+  // `engine_reads_are_unscoped` was the second reason, and ADR-0611 retired it: the engine's reads
+  // are scoped by the caller's `runInWorkflowTenant`, the timer and activity claims run per tenant,
+  // and the cancellation route runs as the credential's tenant, so the confined serving role reads
+  // and advances an instance. A reason with no case left is not a reason (ADR-0375).
 ] as const;
 export type WorkflowEngineUnreachableReason = (typeof WORKFLOW_ENGINE_UNREACHABLE_REASONS)[number];
 
 /** A total map, so a fifth visibility is a compile error here rather than a silent boot line. */
 const EVENTS_VISIBILITY_WARNING: Readonly<Record<JobQueueVisibility, string | null>> = {
   visible: null,
-  confined_by_rls:
-    "row-level security confines this connection on meta.workflow_events and the engine's reads " +
-    "set no tenant context, so every instance read answers not found: cancellation reports an " +
-    "unknown instance and a worker cannot advance one",
+  // The serving role's expected state since ADR-0611: the claims run per tenant and every engine
+  // read is made as the instance's tenant, so a confined connection serves the engine.
+  confined_by_rls: null,
   unguarded: "meta.workflow_events carries no row-level security for this connection",
   absent: "meta.workflow_events does not exist for this connection",
 };
