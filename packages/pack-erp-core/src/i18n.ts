@@ -182,6 +182,7 @@ const CORE_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "field.opening_date": "تاريخ الرصيد الافتتاحي",
   "field.opening_quantity": "الكمية الافتتاحية",
   "field.opening_value": "القيمة الافتتاحية",
+  "field.pre_revaluation_standard_cost": "التكلفة المعيارية قبل إعادة التقييم",
   "field.statement_reference": "مرجع الكشف",
   "field.booking_rate": "سعر صرف القيد",
   "field.budget": "الميزانية",

@@ -1316,7 +1316,13 @@ function storeRefused(err: ListSurfaceUnserveable): HandlerOutput {
 }
 
 function unservedRefused(entity: string, unserved: UnservedListSurface): HandlerOutput {
-  const { error, reason, remedy } = UNSERVED_LIST_OUTPUTS[unserved.reason];
+  const { error, reason } = UNSERVED_LIST_OUTPUTS[unserved.reason];
+  // A field whose served operators are narrower than every operator (the record's own `id`,
+  // ADR-0599) is told its own set, so the remedy never names an operator that would also be refused.
+  const remedy =
+    unserved.servedOperators !== undefined
+      ? `this field serves only ${unserved.servedOperators.join(" and ")}, and a bare \`?${unserved.field ?? ""}=value\` means eq`
+      : UNSERVED_LIST_OUTPUTS[unserved.reason].remedy;
   const subject = unserved.field === null ? `'?q' on '${entity}'` : `'${unserved.field}' on '${entity}'`;
   return json(400, {
     error,

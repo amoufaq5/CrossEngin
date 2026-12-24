@@ -91,6 +91,11 @@ export function documentListAdapter(valueTypes: ListQuery["valueTypes"]): ListSq
       // honest answer from here is still the SQL, because `document ->> 'nope' = $1` is a real
       // predicate over a real document.
       if (!FIELD_RE.test(field)) return columnUnavailable("unsafe_field_name");
+      // The record's own id is its key column, not a path into the document (ADR-0599): `insertOp`
+      // writes `record_id` and `document.id` from one `resolveRecordId`, so the two hold one value,
+      // and only the column is indexed — through the `(tenant_id, entity, record_id)` unique key —
+      // so `?id[in]=…` is an index probe per id rather than a scan of every document of the entity.
+      if (field === "id") return sqlColumn("record_id");
       const json = `document ->> '${field}'`;
       switch (valueTypeOf(field)) {
         case "numeric":

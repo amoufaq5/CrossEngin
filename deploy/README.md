@@ -1415,6 +1415,28 @@ account with no ledger account of its own has nothing to compare (its cash is po
 bank's), and the panel says so. It is read-only and read as you: a person who cannot read the journal
 is refused, as they would be reading it by hand.
 
+Since ADR-0599:
+
+- **Choosing the statement.** `GET /v1/bank-statements/statements?bankAccountId=<id>` lists every
+  recorded statement of the account, newest first, with its opening and closing balances and how it
+  follows the one before it. The panel's statement picker uses it, and
+  `…/ledger-reconciliation?bankAccountId=<id>&statementId=<id>` compares against that statement
+  (`404 bank_statement_unknown` for one this account did not record; naming both `statementId` and
+  `asOf` is a `400`). Without either, the latest statement on or before today is used, as before.
+- **Breaks between statements.** A bank that states only the previous closing (`PRCD`) as each
+  statement's opening is read the same as one that sends `OPBD`. When a statement's opening is not the
+  previous statement's closing, the reconciliation names a **balance break** with the difference; when
+  the balances agree but the dates leave whole days uncovered, it names a **date gap**, and only when a
+  posting with no statement line is dated in those days (a weekend with nothing posted is not a gap).
+  These are listed under their own heading and are not added into what is explained, because the
+  postings a gap holds are already counted under the ledger postings without a line.
+- **Where the unmatched ledger postings came from.** The ledger postings no line records are grouped:
+  payments recorded by **another bank account on the same ledger account** (named), payments recording
+  no statement line, hand journal entries, and each other posting source. If another account sharing
+  the ledger account has too many lines to read, its payments are grouped as not checked against it
+  and the account is named under `otherAccountsUnread`.
+- The journal entries are read in batches of 100 with `id[in]` rather than one by one.
+
 ### Valuing stock that predates inventory posting (ADR-0594)
 
 Stock typed into **Stock levels** before receipts and shipments posted their value (ADR-0431) has no
@@ -1435,6 +1457,14 @@ cost, for the quantity on hand less what the movements since already posted.
    `{"pairs":[{"itemId":"…","warehouseId":"…"}]}` the ones named. Each is its own write, as you, through
    the same checks as any record: one `InventoryOpeningBalance` and one posted journal entry
    (`INV-OPEN-…`) per item and warehouse, each with an audit row naming you.
+5. An item whose standard cost was changed after inventory posting began is `revalued`: the revaluation
+   already valued at the new cost the stock that was there, so posting at today's cost would count it
+   twice. Name the standard cost the item carried **before its first revaluation** —
+   `{"pairs":[{"itemId":"…","warehouseId":"…","preRevaluationStandardCost":"10.0000"}]}` (at most four
+   decimal places; ADR-0599) — and the opening value is posted at it. It is stored on the opening
+   balance as `pre_revaluation_standard_cost`, recorded in its audit row (the figure withheld, as every
+   commercially sensitive value is) and said in the entry's memo. The plan shows no value for a
+   `revalued` pair, because the cost is yours to name; nothing checks the figure against history.
 
 ```bash
 curl -s -H "x-api-key: <token>" https://api.example.com/v1/inventory/opening-balances/plan
@@ -1448,8 +1478,11 @@ second attempt, or two at the same moment, is refused `409 inventory_opening_bal
 nothing more, and a posted value cannot be edited or deleted (`409 inventory_opening_balance_fixed`;
 correct it with a journal entry). It is also refused by name when there is nothing to value
 (`inventory_opening_nothing_to_value`), when the item is not a stocked item, has no standard cost or
-was already revalued at a new standard cost (`inventory_opening_item_not_stocked`,
-`inventory_opening_standard_cost_unset`, `inventory_opening_item_revalued`), when either account
+was already revalued at a new standard cost and no pre-revaluation cost was named
+(`inventory_opening_item_not_stocked`, `inventory_opening_standard_cost_unset`,
+`inventory_opening_item_revalued`), when a pre-revaluation cost is named for an item never revalued or
+is not a cost (`inventory_opening_cost_basis_not_applicable`, `inventory_opening_cost_basis_invalid`),
+when either account
 setting is unset or names no usable account (`inventory_opening_account_unset`,
 `inventory_opening_account_unresolved`), and when today's period is closed (`period_locked`). A `207`
 answer lists each pair refused beside those posted.

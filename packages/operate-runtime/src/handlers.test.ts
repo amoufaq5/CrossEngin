@@ -738,6 +738,8 @@ const CLINIC = {
         { name: "name", type: { kind: "text", maxLength: 40 } },
         { name: "ward", type: { kind: "text", maxLength: 10 } },
         { name: "handle", type: { kind: "text", maxLength: 40 }, classification: "pii" },
+        // Declared and in no view column, so it is in `config.fields` and not `filterableFields`.
+        { name: "notes", type: { kind: "text", maxLength: 40 } },
       ],
     },
   ],
@@ -1887,17 +1889,18 @@ class RefusingStore extends CapturingStore {
 
 describe("operate handlers — an unserveable list surface is refused, not dropped", () => {
   it("refuses a filter the manifest does not expose, naming the field", async () => {
-    // `id` is a declared field of Roster and is not one of the view's columns, so it is in
+    // `notes` is a declared field of Roster and is not one of the view's columns, so it is in
     // `config.fields` and not in `filterableFields` — the exact pair the refusal turns on. Every
-    // view column (`name`, `ward`, `handle`) IS filterable here.
+    // view column (`name`, `ward`, `handle`) IS filterable here. (This probed `id` until ADR-0599
+    // made the record's own id filterable on every entity with `eq` and `in`.)
     const store = await withRoster();
     const out = await hit(clinicCtx(store, evaluator("satisfied")), "roster.list", {
       role: "clinician",
-      query: { id: "r1" },
+      query: { notes: "r1" },
     });
     expect(out.status).toBe(400);
     expect(bodyOf(out)["error"]).toBe("filter_not_served");
-    expect(bodyOf(out)["field"]).toBe("id");
+    expect(bodyOf(out)["field"]).toBe("notes");
     // And nothing was read: the refusal is decidable from the request alone, so the store is not
     // asked a question whose answer would be thrown away.
     expect(store.pageCalls).toBe(0);

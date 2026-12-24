@@ -1659,6 +1659,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The date, amount, currency and bank id of an imported line are what the bank reported and cannot be edited.",
     "Delete the line and import the statement again if the import was wrong.",
   ),
+  "bank_statement_unknown": e(
+    "That statement is not one recorded for this bank account, or you cannot see it.",
+    "Choose a statement from the list on the bank page.",
+  ),
   "bank_statement_fixed": e(
     "A recorded statement's dates, balances and currency are what the bank reported and cannot be edited.",
     "Delete the statement balance and import the statement again if the import was wrong.",
