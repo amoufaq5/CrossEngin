@@ -243,10 +243,10 @@ describe("the real workspace", () => {
     expect(web?.typeScriptFileCount).toBeGreaterThan(40);
     // 266 tracked after ADR-0532 added the English and Arabic message catalogs (64 area files each;
     // 112 after ADR-0493 – ADR-0499, 76 at ADR-0478), 291 after ADR-0535 – ADR-0545's pages and
-    // catalogs, 321 after ADR-0565 – ADR-0567's chat, CRM and integrations pages, and
-    // `.next/types/**` holds about 40 more after a build — so a count at or past 400 means build
-    // output is being read. A ceiling against that trap, not a cap on the app: raise it with the
-    // tracked count.
+    // catalogs, 321 after ADR-0565 – ADR-0567's chat, CRM and integrations pages, 402 after
+    // ADR-0606's payroll pages, and `.next/types/**` holds about 40 more after a build — so a count
+    // at or past 500 means build output is being read. A ceiling against that trap, not a cap on
+    // the app: raise it with the tracked count.
     expect(web?.typeScriptFileCount).toBeLessThan(500);
     // ADR-0478: the app runs its own tests now. A member whose test files all vanished would still
     // pass the biconditional (a config and a script with nothing to run), so this is the floor.

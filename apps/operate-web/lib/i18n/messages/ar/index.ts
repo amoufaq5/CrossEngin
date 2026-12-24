@@ -79,6 +79,7 @@ import { pharmacovigilance } from "./pharmacovigilance";
 import { teamChat } from "./teamChat";
 import { crm } from "./crm";
 import { recruiting } from "./recruiting";
+import { payroll } from "./payroll";
 import { careers } from "./careers";
 import { adminScim } from "./adminScim";
 import { adminMessageSender } from "./adminMessageSender";
@@ -99,6 +100,7 @@ export const AR: Readonly<Record<keyof typeof EN, Message>> = {
   ...teamChat,
   ...crm,
   ...recruiting,
+  ...payroll,
   ...careers,
   ...adminScim,
   ...adminMessageSender,

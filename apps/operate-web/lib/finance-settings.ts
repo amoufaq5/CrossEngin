@@ -38,6 +38,18 @@ export const ACCOUNT_CODE_FIELDS: readonly AccountCodeField[] = Object.freeze([
   { key: "inventoryWriteOffAccountCode", label: tr("financeSettings.inventoryWriteOffCodeStock") },
   { key: "sampleDisbursementAccountCode", label: tr("financeSettings.sampleDisbursementCodeSamplesPrescribers") },
   { key: "openingBalanceEquityAccountCode", label: tr("financeSettings.openingBalanceEquityCode") },
+  { key: "payrollSalaryExpenseAccountCode", label: tr("financeSettings.payrollSalaryExpenseCode") },
+  { key: "payrollEmployerCostAccountCode", label: tr("financeSettings.payrollEmployerCostCode") },
+  { key: "payrollNetPayAccountCode", label: tr("financeSettings.payrollNetPayCode") },
+  { key: "payrollIncomeTaxAccountCode", label: tr("financeSettings.payrollIncomeTaxCode") },
+  { key: "payrollSocialInsuranceEmployeeAccountCode", label: tr("financeSettings.payrollSocialInsuranceEmployeeCode") },
+  { key: "payrollSocialInsuranceEmployerAccountCode", label: tr("financeSettings.payrollSocialInsuranceEmployerCode") },
+  { key: "payrollPensionEmployeeAccountCode", label: tr("financeSettings.payrollPensionEmployeeCode") },
+  { key: "payrollPensionEmployerAccountCode", label: tr("financeSettings.payrollPensionEmployerCode") },
+  { key: "payrollStudentLoanAccountCode", label: tr("financeSettings.payrollStudentLoanCode") },
+  { key: "payrollOtherStatutoryAccountCode", label: tr("financeSettings.payrollOtherStatutoryCode") },
+  { key: "payrollOtherDeductionsAccountCode", label: tr("financeSettings.payrollOtherDeductionsCode") },
+  { key: "payrollEndOfServiceAccountCode", label: tr("financeSettings.payrollEndOfServiceCode") },
 ]);
 
 /** The finance keys the form edits other than the account codes. */

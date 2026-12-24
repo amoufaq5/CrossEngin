@@ -100,11 +100,11 @@ describe.each(BUILTIN_PACK_NAMES.map((p) => [p]))("the starter chart on %s", (pa
     const report = await h.ensure();
     expect(report.outcome).toBe("complete");
     expect([...report.created].sort()).toEqual([...CODES].sort());
-    expect(report.created).toHaveLength(29);
+    expect(report.created).toHaveLength(41);
     expect(report.existing).toEqual([]);
     expect(report.refused).toEqual([]);
     expect([...report.settingsFilled].sort()).toEqual(SETTING_KEYS);
-    expect(report.settingsFilled).toHaveLength(22);
+    expect(report.settingsFilled).toHaveLength(34);
     // Every built-in pack carries TaxReturn's reverse_payment, so the wiring is real on each and the
     // decision gets as far as the currency check, which this harness's settings do not satisfy
     // (ADR-0467). An unwired pack would stop one step earlier, at `skipped_unwired`.
@@ -114,7 +114,7 @@ describe.each(BUILTIN_PACK_NAMES.map((p) => [p]))("the starter chart on %s", (pa
     expect(report.settingsError).toBeUndefined();
 
     const rows = await h.accounts();
-    expect(rows).toHaveLength(29);
+    expect(rows).toHaveLength(41);
     for (const row of rows) {
       expect(row["currency"]).toBe("USD");
       expect(row["status"]).toBe("active");
@@ -125,7 +125,7 @@ describe.each(BUILTIN_PACK_NAMES.map((p) => [p]))("the starter chart on %s", (pa
       expect((settings.finance as Record<string, unknown> | undefined)?.[key]).toBe(account.code);
     }
 
-    expect(h.audited).toHaveLength(29);
+    expect(h.audited).toHaveLength(41);
     for (const e of h.audited) {
       expect(e.entity).toBe("LedgerAccount");
       expect(e.origin).toEqual({ kind: "provisioning", operation: "starter_chart", provisioningId: PROVISIONING });
@@ -142,8 +142,8 @@ describe.each(BUILTIN_PACK_NAMES.map((p) => [p]))("the starter chart on %s", (pa
     expect(second.settingsFilled).toEqual([]);
     expect(second.settingsSkipped).toEqual([]);
     expect(second.settingsDangling).toEqual([]);
-    expect(await h.accounts()).toHaveLength(29);
-    expect(h.audited).toHaveLength(29);
+    expect(await h.accounts()).toHaveLength(41);
+    expect(h.audited).toHaveLength(41);
   });
 
   it("takes the tenant's default currency for every account", async () => {
@@ -161,7 +161,7 @@ describe("the starter chart's refusals and settings", () => {
     expect(report.outcome).toBe("refused");
     expect(report.created).toEqual([]);
     expect(report.existing).toEqual([]);
-    expect(report.refused).toHaveLength(29);
+    expect(report.refused).toHaveLength(41);
     expect(report.refused.map((r) => r.code)).toEqual(CODES);
     for (const r of report.refused) expect(r).toMatchObject({ status: 403, error: "forbidden" });
     // A setting naming a code with no account would read as a remedy already applied.
@@ -185,10 +185,10 @@ describe("the starter chart's refusals and settings", () => {
     const report = await h.ensure();
     expect(report.outcome).toBe("complete");
     expect(report.existing).toEqual(["4000"]);
-    expect(report.created).toHaveLength(28);
+    expect(report.created).toHaveLength(40);
     expect(report.settingsFilled).not.toContain("arAccountCode");
     expect(report.settingsFilled).toContain("revenueAccountCode");
-    expect(report.settingsFilled).toHaveLength(21);
+    expect(report.settingsFilled).toHaveLength(33);
     expect(report.settingsSkipped).toEqual([]);
     expect(report.settingsDangling).toEqual([]);
     const finance = (await h.settingsStore.get(TENANT)).finance as Record<string, unknown>;
@@ -210,11 +210,11 @@ describe("the starter chart's refusals and settings", () => {
     const report = await h.ensure();
     expect(report.outcome).toBe("partial");
     expect(report.existing).toEqual(["4000"]);
-    expect(report.created).toHaveLength(28);
+    expect(report.created).toHaveLength(40);
     expect(report.refused).toEqual([]);
     expect(report.settingsSkipped).toEqual([{ key: "revenueAccountCode", code: "4000", reason: "type_mismatch" }]);
     expect(report.settingsFilled).not.toContain("revenueAccountCode");
-    expect(report.settingsFilled).toHaveLength(21);
+    expect(report.settingsFilled).toHaveLength(33);
     expect(report.settingsDangling).toEqual([]);
     const finance = (await h.settingsStore.get(TENANT)).finance as Record<string, unknown>;
     expect(finance["revenueAccountCode"]).toBeUndefined();
@@ -241,12 +241,12 @@ describe("the starter chart's refusals and settings", () => {
     const h = await harness(await loadBuiltinPack("erp-core"), { finance: { arAccountCode: "AR" } });
     const report = await h.ensure();
     expect(report.outcome).toBe("partial");
-    expect(report.created).toHaveLength(29);
+    expect(report.created).toHaveLength(41);
     expect(report.refused).toEqual([]);
     expect(report.settingsSkipped).toEqual([]);
     expect(report.settingsDangling).toEqual([{ key: "arAccountCode", code: "AR" }]);
     expect(report.settingsFilled).not.toContain("arAccountCode");
-    expect(report.settingsFilled).toHaveLength(21);
+    expect(report.settingsFilled).toHaveLength(33);
     const finance = (await h.settingsStore.get(TENANT)).finance as Record<string, unknown>;
     expect(finance["arAccountCode"]).toBe("AR");
   });

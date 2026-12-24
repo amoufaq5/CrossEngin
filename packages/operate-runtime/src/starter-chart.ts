@@ -36,7 +36,7 @@ export interface StarterAccount {
 }
 
 /** Recorded with each provisioning, so a later reader knows which chart a workspace was given. */
-export const STARTER_CHART_VERSION = "2026-12-3";
+export const STARTER_CHART_VERSION = "2026-12-4";
 
 export const STARTER_CHART_ENTITY = "LedgerAccount";
 
@@ -67,6 +67,25 @@ export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey,
   grniAccountCode: { code: "2100", name: "Goods received not invoiced", accountType: "liability" },
   taxPayableAccountCode: { code: "2200", name: "Output tax payable", accountType: "liability" },
   whtPayableAccountCode: { code: "2210", name: "Withholding tax payable", accountType: "liability" },
+  // Payroll (ADR-0606, chart 2026-12-4): one liability per authority a payslip deduction is owed to.
+  payrollNetPayAccountCode: { code: "2400", name: "Net pay payable", accountType: "liability" },
+  payrollIncomeTaxAccountCode: { code: "2410", name: "Income tax withheld from pay", accountType: "liability" },
+  payrollSocialInsuranceEmployeeAccountCode: {
+    code: "2420",
+    name: "Social insurance payable — employee share",
+    accountType: "liability",
+  },
+  payrollSocialInsuranceEmployerAccountCode: {
+    code: "2421",
+    name: "Social insurance payable — employer share",
+    accountType: "liability",
+  },
+  payrollPensionEmployeeAccountCode: { code: "2430", name: "Pension payable — employee contributions", accountType: "liability" },
+  payrollPensionEmployerAccountCode: { code: "2431", name: "Pension payable — employer contributions", accountType: "liability" },
+  payrollStudentLoanAccountCode: { code: "2440", name: "Student loan deductions payable", accountType: "liability" },
+  payrollOtherStatutoryAccountCode: { code: "2450", name: "Other statutory deductions payable", accountType: "liability" },
+  payrollOtherDeductionsAccountCode: { code: "2460", name: "Other payroll deductions payable", accountType: "liability" },
+  payrollEndOfServiceAccountCode: { code: "2470", name: "End of service provision", accountType: "liability" },
   revenueAccountCode: { code: "4000", name: "Sales revenue", accountType: "revenue" },
   fxGainLossAccountCode: { code: "4900", name: "Realized foreign exchange gain/loss", accountType: "revenue" },
   unrealizedFxGainLossAccountCode: {
@@ -83,6 +102,8 @@ export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey,
   inventoryWriteOffAccountCode: { code: "5200", name: "Inventory write-offs", accountType: "expense" },
   expenseAccountCode: { code: "6000", name: "Operating expenses", accountType: "expense" },
   bankChargesAccountCode: { code: "6100", name: "Bank charges", accountType: "expense" },
+  payrollSalaryExpenseAccountCode: { code: "6300", name: "Salaries and wages", accountType: "expense" },
+  payrollEmployerCostAccountCode: { code: "6310", name: "Employer payroll contributions", accountType: "expense" },
   depreciationExpenseAccountCode: { code: "6500", name: "Depreciation expense", accountType: "expense" },
   // A sample handed to a prescriber is a promotional material given away, so it posts to the account
   // ADR-0521 added for that category (ADR-0522).

@@ -22,7 +22,14 @@ export const MinorAmountSchema = z.number().int().safe();
 
 const ISO_DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
-/** A line a person enters on a payslip: basic salary, an allowance, a bonus, a voluntary deduction. */
+/**
+ * A line a person enters on a payslip: basic salary, an allowance, a bonus, a voluntary deduction.
+ *
+ * On an **earning**, `taxable` / `insurable` / `pensionable` put the amount into that base. On a
+ * **deduction** the same flags mean the deduction comes **off** that base before it is charged
+ * (salary sacrifice, a pre-tax deduction); a plain post-tax deduction sets them all false. Every
+ * module reads them this way.
+ */
 export const PayLineInputSchema = z
   .object({
     code: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),

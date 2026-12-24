@@ -583,12 +583,12 @@ describe("the real packs", () => {
     // `BankStatementLine.counterparty`, and 56 since ADR-0522's `StockMovement.recipient_reference`
     // (the survey counts it once, erp-core's own entity), and 70 since ADR-0564's fourteen recruiting
     // personal fields (candidate, application and interview), and 72 since ADR-0594's
-    // `InventoryOpeningBalance.standard_cost` and `opening_value`, and 73 since ADR-0599's
-    // `pre_revaluation_standard_cost`. It is what makes
+    // `InventoryOpeningBalance.standard_cost` and `opening_value`, 73 since ADR-0599's
+    // `pre_revaluation_standard_cost`, and 96 since ADR-0606's payroll figures and identity facts. It is what makes
     // the read/write asymmetry's scale concrete. If a pack gains or loses a classified field this
     // number moves, and whoever moved it should see this test and re-read the survey it feeds.
     const total = SEVEN_PACKS.reduce((n, m) => n + survey({ manifest: m }).totalSensitive, 0);
-    expect(total).toBe(73);
+    expect(total).toBe(96);
   });
 
   it("counts no uncreatable field across the seven packs, where there were 12", () => {

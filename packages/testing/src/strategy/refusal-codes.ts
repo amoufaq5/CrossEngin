@@ -105,6 +105,19 @@ const POSTING_REFUSED: RefusalCodeSource = {
   },
 };
 
+/** ADR-0606: `PAYROLL_REFUSAL_CODES` from @crossengin/payroll, as the routes relay them. */
+const PAYROLL_MODULE_REFUSALS: readonly string[] = [
+  "jurisdiction_not_implemented",
+  "rule_set_not_found",
+  "facts_invalid",
+  "period_invalid",
+  "currency_mismatch",
+  "negative_net_pay",
+  "end_of_service_not_supported",
+  "payment_file_not_supported",
+  "payment_facts_invalid",
+].map((c) => `payroll_${c}`);
+
 /** ADR-0577: the codes a received e-invoice's reading, buyer and content refusals carry. */
 const RECEIVED_EINVOICE_SOURCES: readonly RefusalCodeSource[] = [
   { kind: "vocabulary", file: `${RUNTIME}/received-einvoice.ts`, constant: "RECEIVED_EINVOICE_REQUEST_INVALID", take: "members" },
@@ -475,6 +488,28 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "vocabulary", file: `${SERVER}/message-sender-routes.ts`, constant: "MESSAGE_SENDER_ROUTE_REFUSALS", take: "keys" }],
   },
+  // ── payroll (ADR-0606) ──
+  // A module's refusal, prefixed: the salary transfer file and the end-of-service calculation relay
+  // a `PayrollRefusal` from @crossengin/payroll, whose codes are `PAYROLL_REFUSAL_CODES`.
+  [`${RUNTIME}/payroll-handler.ts::\`payroll_\${e.code}\``]: {
+    occurrences: 1,
+    sources: [{ kind: "enumerated", codes: PAYROLL_MODULE_REFUSALS, reason: "a PayrollRefusal code, which the payment file can raise" }],
+  },
+  // The guards' `refusal(status, error, detail)` and the effects' `PostingRefused`.
+  [`${RUNTIME}/payroll.ts::error`]: {
+    occurrences: 1,
+    sources: [
+      { kind: "helper_argument", callee: "refusal", argument: 1, files: [`${RUNTIME}/payroll.ts`] },
+      {
+        kind: "helper_argument",
+        callee: "PostingRefused",
+        argument: 1,
+        files: [`${RUNTIME}/payroll.ts`],
+        forwarding: { "`payroll_${e.code}`": "a PayrollRefusal code, enumerated at payroll-handler.ts' site" },
+      },
+    ],
+  },
+  // ── end payroll ──
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ──
   [`${RUNTIME}/pharmacovigilance.ts::code`]: {
     occurrences: 2,

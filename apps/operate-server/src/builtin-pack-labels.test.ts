@@ -66,7 +66,7 @@ function strayKeys(own: Manifest, bundle: Readonly<Record<string, string>>): rea
   const stray: string[] = [];
   for (const key of Object.keys(bundle)) {
     if (declared.has(key)) continue;
-    const scoped = /^entity\.([A-Z][A-Za-z0-9]*)\.(field|transition)\.([a-z0-9_]+)(?:\.value\.([a-z0-9_]+))?$/.exec(key);
+    const scoped = /^entity\.([A-Z][A-Za-z0-9]*)\.(field|transition)\.([a-z0-9_]+)(?:\.value\.([A-Za-z0-9_]+))?$/.exec(key);
     const entity = scoped === null ? undefined : byEntity.get(scoped[1]!);
     if (scoped === null || entity === undefined) {
       stray.push(key);

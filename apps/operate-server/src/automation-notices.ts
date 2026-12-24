@@ -44,6 +44,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   packReminder: "automation.pack_reminder",
   subjectAccessDeadline: "automation.subject_access_deadline",
   bankFeed: "automation.bank_feed",
+  payslipReady: "automation.payslip_ready",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -446,6 +447,35 @@ export function buildPackReminderDispatches(
       queuedAt: now,
     }),
   );
+}
+
+/**
+ * A payslip ready to read (ADR-0606). Raised when a payroll run is paid, for each employee whose
+ * payroll profile names a `meta.users` id. The notice carries a link and the pay date and nothing
+ * else: no figure, no name, no run number. The payslip page applies its own access check, so a link
+ * that reaches the wrong person shows nothing.
+ */
+export interface PayslipReadyNotice {
+  readonly payslipId: string;
+  /** The run's pay date, `YYYY-MM-DD`. */
+  readonly payDate: string;
+  /** The `meta.users` id of the employee. */
+  readonly userId: string;
+}
+
+export function buildPayslipReadyDispatch(tenantId: string, notice: PayslipReadyNotice, now: string): DispatchInput {
+  if (!RECORD_ID.test(notice.payslipId) || !RUN_ID.test(notice.userId) || !DAY.test(notice.payDate)) {
+    throw new Error("a payslip notice needs a payslip id, the employee's user id and a pay date");
+  }
+  return baseDispatch({
+    tenantId,
+    templateId: AUTOMATION_NOTICE_TEMPLATES.payslipReady,
+    idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.payslipReady}:${notice.payslipId}`,
+    correlationId: `${notice.payslipId}:${notice.payDate}`,
+    audience: { kind: "specific_user", userId: notice.userId },
+    priority: "normal",
+    queuedAt: now,
+  });
 }
 
 /**
@@ -891,6 +921,16 @@ export function automationNoticeContent(
           detail: `An activity you own is due today (${dueOn}). Open it to log the outcome when it is done.`,
           href,
         };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.payslipReady) {
+    if (parts.length !== 2) return null;
+    const [payslipId, payDate] = parts as [string, string];
+    if (!RECORD_ID.test(payslipId) || !DAY.test(payDate)) return null;
+    return {
+      title: "Your payslip is ready",
+      detail: `Your payslip for the pay date ${payDate} is ready. Open it to read and print it.`,
+      href: `/payroll/payslips/${payslipId}`,
+    };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.reportDelivered) {
     if (parts.length !== 3) return null;

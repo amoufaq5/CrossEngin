@@ -65,20 +65,23 @@ describe("buildErpCorePack — full kernel cross-validation", () => {
 });
 
 describe("buildErpCorePack — counts", () => {
-  it("has 61 entities", () => {
+  it("has 68 entities", () => {
     // 51 until ADR-0504 added BankAccount and BankStatementLine; ADR-0565's Activity and ADR-0564's
-    // recruiting four; ADR-0594's BankStatementBalance and InventoryOpeningBalance.
-    expect(buildErpCorePack().entities).toHaveLength(61);
+    // recruiting four; ADR-0594's BankStatementBalance and InventoryOpeningBalance; ADR-0606's seven
+    // payroll entities.
+    expect(buildErpCorePack().entities).toHaveLength(68);
   });
 
-  it("has 96 relations", () => {
+  it("has 107 relations", () => {
     // +8 with ADR-0565 (three lead-conversion links, five activity links), +16 with ADR-0564, +4 with
-    // ADR-0594 (a statement's account; an opening stock value's item, warehouse and entry).
-    expect(buildErpCorePack().relations).toHaveLength(96);
+    // ADR-0594 (a statement's account; an opening stock value's item, warehouse and entry), +11 with
+    // ADR-0606's payroll.
+    expect(buildErpCorePack().relations).toHaveLength(107);
   });
 
-  it("has 16 roles", () => {
-    expect(Object.keys(buildErpCorePack().roles ?? {})).toHaveLength(16);
+  it("has 17 roles", () => {
+    // ADR-0606's payroll_officer is the seventeenth.
+    expect(Object.keys(buildErpCorePack().roles ?? {})).toHaveLength(17);
   });
 
   it("grants every entity it declares, by name", () => {
@@ -99,16 +102,18 @@ describe("buildErpCorePack — counts", () => {
     expect(granted.size).toBe(entities.length);
   });
 
-  it("has 24 workflows", () => {
-    expect(Object.keys(buildErpCorePack().workflows ?? {})).toHaveLength(24);
+  it("has 26 workflows", () => {
+    // ADR-0606 adds the payroll run's and the end of service settlement's.
+    expect(Object.keys(buildErpCorePack().workflows ?? {})).toHaveLength(26);
   });
 
   it("has 16 jobs", () => {
     expect(Object.keys(buildErpCorePack().jobs ?? {})).toHaveLength(16);
   });
 
-  it("has 26 views", () => {
-    expect(Object.keys(buildErpCorePack().views ?? {})).toHaveLength(26);
+  it("has 33 views", () => {
+    // ADR-0606 adds one list view per payroll entity.
+    expect(Object.keys(buildErpCorePack().views ?? {})).toHaveLength(33);
   });
 });
 

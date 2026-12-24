@@ -309,6 +309,18 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
               }`}
             >{tr("recruiting.navLabel")}</Link>
           )}
+        {/* Payroll (ADR-0606): offered when the viewer may list payroll runs. */}
+        {schema !== null &&
+          schema.entities.some((e) => e.name === "PayrollRun" && canAccess(schema, e, "list")) && (
+            <Link
+              href="/payroll"
+              className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
+                pathname === "/payroll" || pathname.startsWith("/payroll/")
+                  ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                  : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+              }`}
+            >{tr("payroll.navLabel")}</Link>
+          )}
         {/* Pharma distribution (ADR-0533): offered when this workspace holds the pharma pack's
             batches and the viewer may list them. */}
         {schema !== null &&

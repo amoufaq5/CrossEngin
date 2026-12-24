@@ -1,5 +1,6 @@
 import type { RoleDefinition } from "@crossengin/auth";
 
+import { ROLE_PAYROLL_OFFICER } from "./payroll.js";
 import { ROLE_RECRUITER } from "./recruiting.js";
 
 export const ROLE_ADMIN: RoleDefinition = {
@@ -111,4 +112,5 @@ export const ERP_CORE_ROLES: Readonly<Record<string, RoleDefinition>> = {
   asset_manager: ROLE_ASSET_MANAGER,
   tax_manager: ROLE_TAX_MANAGER,
   recruiter: ROLE_RECRUITER,
+  payroll_officer: ROLE_PAYROLL_OFFICER,
 };

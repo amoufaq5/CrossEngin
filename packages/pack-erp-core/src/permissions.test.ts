@@ -1,3 +1,4 @@
+import { ERP_CORE_PAYROLL_PERMISSIONS } from "./payroll.js";
 import { ERP_CORE_RECRUITING_PERMISSIONS } from "./recruiting.js";
 import {
   EntityPermissionsSchema,
@@ -107,7 +108,16 @@ const DECLARED_PERMISSIONS: Readonly<Record<string, EntityPermissions>> = {
   ...ERP_CORE_PERMISSIONS,
   ...ERP_EXT_PERMISSIONS,
   ...ERP_CORE_RECRUITING_PERMISSIONS,
+  ...ERP_CORE_PAYROLL_PERMISSIONS,
 };
+
+/**
+ * Entities written by the server alone (ADR-0606): a payslip and its lines are the payroll run's
+ * calculation, no role holds an entity create, update or delete on them, and so a field write arm
+ * would name a role outside the entity grant. Their classified fields carry a read arm and no write
+ * arm, asserted below in place of the read-and-update rule.
+ */
+const COMPUTED_ONLY_ENTITIES = new Set(["Payslip", "PayslipLine"]);
 
 interface SensitiveField {
   readonly entity: string;
@@ -159,8 +169,9 @@ describe("sensitive-classified field grants", () => {
     // would make them all pass having checked nothing.
     // 31 before ADR-0564; recruiting adds 7 on Candidate, 6 on JobApplication and Interview.notes;
     // ADR-0594 adds InventoryOpeningBalance's standard cost and value, ADR-0599 its
-    // pre-revaluation standard cost.
-    expect(SENSITIVE.length).toBe(48);
+    // pre-revaluation standard cost, and ADR-0606 23 payroll fields (salary figures and an
+    // employee's payroll facts).
+    expect(SENSITIVE.length).toBe(71);
     expect(SENSITIVE.filter((s) => s.required).map((s) => `${s.entity}.${s.field}`).sort()).toEqual([
       "Account.billing_email",
       "Candidate.family_name",
@@ -171,15 +182,28 @@ describe("sensitive-classified field grants", () => {
       "Employee.family_name",
       "Employee.given_name",
       "Employee.work_email",
+      "EmployeePayComponent.amount",
       "FixedAsset.acquisition_cost",
+      "GratuitySettlement.last_basic_monthly",
+      "GratuitySettlement.last_monthly_wage",
       "Lead.full_name",
       "Opportunity.amount",
+      "PayrollProfile.jurisdiction_facts",
+      "PayrollProfile.nationality",
+      "PayslipLine.amount",
     ]);
   });
 
   it("declares a grant with both read and update arms for every one of them", () => {
     for (const { entity, field, perms } of SENSITIVE) {
       const fp = perms.fields?.[field];
+      if (COMPUTED_ONLY_ENTITIES.has(entity)) {
+        expect(roles(fp?.read), `${entity}.${field} read`).not.toEqual([]);
+        expect(roles(fp?.update), `${entity}.${field} is written by the calculation alone`).toEqual([]);
+        expect(fp?.create, `${entity}.${field} is written by the calculation alone`).toBeUndefined();
+        expect(perms.create ?? perms.update ?? perms.delete, `${entity} is written by the calculation alone`).toBeUndefined();
+        continue;
+      }
       expect(fp, `${entity}.${field} has no field grant`).toBeDefined();
       expect(roles(fp?.read), `${entity}.${field} read`).not.toEqual([]);
       expect(roles(fp?.update), `${entity}.${field} update`).not.toEqual([]);

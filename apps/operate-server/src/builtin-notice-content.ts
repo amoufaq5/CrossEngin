@@ -77,7 +77,8 @@ export type NoticeProducer =
   | "scheduled_report"
   | "marketplace_tenancy_revisit"
   | "subject_access_deadline"
-  | "subject_access_extension";
+  | "subject_access_extension"
+  | "payroll_paid";
 
 /*
  * The design-review ids are spelled out because `DESIGN_NOTIFICATION_TEMPLATES` is typed `string`,
@@ -105,6 +106,7 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline,
   SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice,
   AUTOMATION_NOTICE_TEMPLATES.bankFeed,
+  AUTOMATION_NOTICE_TEMPLATES.payslipReady,
   RECRUITING_NOTICE_TEMPLATES.applicationReceived,
   APPLICANT_NOTICE_TEMPLATES.acknowledgement,
   APPLICANT_NOTICE_TEMPLATES.interview,
@@ -572,6 +574,26 @@ const PACK_TENANCY_LAPSED_KIND: BuiltinNoticeKind = {
 };
 
 /**
+ * A payslip ready to read (ADR-0606): in-app, email and push, each a link with the pay date and no
+ * figure, so a copy on a lock screen or in a mailbox discloses nothing about pay.
+ */
+const PAYSLIP_READY_KIND: BuiltinNoticeKind = {
+  producer: "payroll_paid",
+  reader: MEMBER,
+  copies: { email: true, sms: false, push_mobile: true },
+  read: (correlationId, language, ctx) => {
+    const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.payslipReady, correlationId, ctx);
+    if (en === null || language === "en") return en;
+    const [, payDate = ""] = parts(correlationId);
+    return {
+      title: "قسيمة راتبك جاهزة",
+      detail: `قسيمة راتبك لتاريخ الدفع ${payDate} جاهزة. افتحها لقراءتها وطباعتها.`,
+      href: en.href,
+    };
+  },
+};
+
+/**
  * A scheduled saved report's result (ADR-0582). Email and in-app, no push: a report is something a
  * person reads when they choose to, not something that asks them to act.
  */
@@ -919,6 +941,7 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline]: SUBJECT_ACCESS_DEADLINE_KIND,
   [SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice]: SUBJECT_ACCESS_EXTENSION_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.bankFeed]: BANK_FEED_KIND,
+  [AUTOMATION_NOTICE_TEMPLATES.payslipReady]: PAYSLIP_READY_KIND,
   [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: APPLICATION_RECEIVED_KIND,
   [APPLICANT_NOTICE_TEMPLATES.acknowledgement]: ACKNOWLEDGEMENT_KIND,
   [APPLICANT_NOTICE_TEMPLATES.interview]: INTERVIEW_KIND,

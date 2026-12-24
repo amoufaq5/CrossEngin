@@ -544,6 +544,7 @@ import {
 } from "./careers.js";
 import { careersWithdrawalLink, signConsentWithdrawalToken, verifyConsentWithdrawalToken } from "./careers-consent.js";
 import { applicantNoticeEffect } from "./applicant-notice-effect.js";
+import { payslipNoticeEffect } from "./payslip-notice-effect.js";
 import { APPLICANT_WITHHELD_CODES, applicantAddressOf, interviewPlaceOf } from "./applicant-notices.js";
 import {
   buildApplicationReceivedDispatches,
@@ -2943,6 +2944,30 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     }
   }
   // ── An applicant's own emails ── end
+  // ── A payslip ready (ADR-0606) ── begin
+  // Recorded in the pay transition's own transaction, for each employee whose payroll profile names a
+  // user. A link and a pay date only; the payslip page checks the reader again.
+  let payslipNoticesMounted = false;
+  if (conn !== undefined && ambient !== undefined) {
+    const heldAmbient = ambient;
+    const payslipNotices = (): PostgresNotificationStore => {
+      const store = automationNoticeStore();
+      if (store === null) throw new Error("a payslip notice needs the notification store");
+      return store;
+    };
+    additionalWriteEffects.push(
+      payslipNoticeEffect({
+        notices: {
+          recordWithin: (tx, dispatch) => payslipNotices().recordWithin(tx, dispatch),
+          record: (dispatch) => payslipNotices().record(dispatch),
+        },
+        currentTransaction: () => heldAmbient.current(),
+        onRecorded: (tenantId, count) => console.info(`[payroll] tenant ${tenantId}: ${count.toString()} payslip notice(s) queued`),
+      }),
+    );
+    payslipNoticesMounted = true;
+  }
+  // ── A payslip ready ── end
   const erpJobCoverageOptions = {
     segregationOfDuties: options.segregationOfDuties,
     fxRatesSources: options.fxRatesSources,
@@ -8675,6 +8700,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ...(subjectAccessRequests?.queuesExtensionNotices === true ? (["subject_access_extension"] as const) : []),
         // A scheduled saved report's result or refusal (ADR-0582), whenever its scheduler runs.
         ...(reportScheduleScheduler !== null ? (["scheduled_report"] as const) : []),
+        // A payslip ready (ADR-0606), whenever its effect is recorded.
+        ...(payslipNoticesMounted ? (["payroll_paid"] as const) : []),
       ]),
       drainMounted: options.notificationDrainMs !== null && conn !== undefined,
       storeKind: options.store,

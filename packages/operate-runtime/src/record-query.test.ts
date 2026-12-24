@@ -88,7 +88,7 @@ function refusalOf(answer: unknown, opts?: Parameters<typeof translate>[1]): str
 
 describe("recordQueryCatalog", () => {
   it("offers every erp-core entity with a list route, at the path its list route serves", () => {
-    expect(server.recordQuery.catalog.size).toBe(61);
+    expect(server.recordQuery.catalog.size).toBe(68);
     const invoice = server.recordQuery.catalog.get("Invoice")!;
     expect(invoice.path).toBe("/v1/invoices");
     expect(invoice.slug).toBe("invoices");
@@ -199,8 +199,9 @@ describe("recordQueryPrompt", () => {
 
   it("stays small enough for one bounded request over every erp-core entity", () => {
     const { system, user } = recordQueryPrompt({ question: "x", offers: admin, clock: CLOCK });
-    // 16 000 until ADR-0564's recruiting entities took the catalog to 58 (17 590 measured).
-    expect(system.length + user.length).toBeLessThan(20_000);
+    // 16 000 until ADR-0564's recruiting entities took the catalog to 58 (17 590 measured); 20 000
+    // until ADR-0606's seven payroll entities (21 364 measured).
+    expect(system.length + user.length).toBeLessThan(24_000);
   });
 });
 

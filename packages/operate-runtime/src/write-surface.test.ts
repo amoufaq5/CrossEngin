@@ -152,7 +152,8 @@ describe("the write surface over resolved erp-core", () => {
     // seventh is the one a goods receipt advances on the order line it receives, which both the
     // receipt and the three-way match read back; and three are the tax remittance's on the return
     // it posts for (ADR-0467), and the eleventh is the close time a period's own close stamps
-    // (ADR-0480). `credit_disposition` is the caller's and is not among them.
+    // (ADR-0480). `credit_disposition` is the caller's and is not among them. Payroll's run and
+    // end-of-service figures are stamped by the payroll effects (ADR-0606).
     const stamps = defaultEffectStamps(CORE)
       .map((s) => `${s.entity}.${s.field}`)
       .sort();
@@ -164,6 +165,14 @@ describe("the write surface over resolved erp-core", () => {
       "Candidate.pool_consent_expires_on",
       "Candidate.pooled_at",
       "FiscalPeriod.closed_at",
+      "GratuitySettlement.amount",
+      "GratuitySettlement.approved_at",
+      "GratuitySettlement.approved_by",
+      "GratuitySettlement.basis",
+      "GratuitySettlement.calculated_at",
+      "GratuitySettlement.calculated_by",
+      "GratuitySettlement.rule_set_id",
+      "GratuitySettlement.rule_set_verified",
       "InventoryOpeningBalance.currency",
       "InventoryOpeningBalance.journal_entry_id",
       "InventoryOpeningBalance.opening_quantity",
@@ -177,6 +186,23 @@ describe("the write surface over resolved erp-core", () => {
       "JobApplication.fit_score",
       "JobApplication.screened_at",
       "JobOpening.published_at",
+      "PayrollRun.approved_at",
+      "PayrollRun.approved_by",
+      "PayrollRun.calculated_at",
+      "PayrollRun.calculated_by",
+      "PayrollRun.currency",
+      "PayrollRun.deductions_total",
+      "PayrollRun.employer_cost_total",
+      "PayrollRun.gross_total",
+      "PayrollRun.journal_entry_id",
+      "PayrollRun.net_total",
+      "PayrollRun.paid_at",
+      "PayrollRun.payment_entry_id",
+      "PayrollRun.payslip_count",
+      "PayrollRun.period_number",
+      "PayrollRun.refused_count",
+      "PayrollRun.reversal_entry_id",
+      "PayrollRun.tax_year",
       "PurchaseOrderLine.received_quantity",
       "TaxReturn.remittance_count",
       "TaxReturn.remittance_entry_number",
@@ -533,10 +559,13 @@ describe("segregation of duties", () => {
       "Bill.mark_paid",
       "Expense.approve",
       "Expense.reimburse",
+      "GratuitySettlement.approve",
       "Invoice.mark_paid",
       "JournalEntry.post",
       "LeaveRequest.approve",
       "Payment.complete",
+      "PayrollRun.approve",
+      "PayrollRun.post",
       "PurchaseOrder.approve",
       "TaxReturn.mark_paid",
       "Timesheet.approve",
@@ -586,7 +615,7 @@ describe("segregation of duties", () => {
     const off = formatSegregationOfDuties(CORE, false, true);
     expect(off).toMatch(/^\[sod\] segregation of duties: off/);
     expect(off).toContain("--segregation-of-duties");
-    expect(off).toContain("11 approve-class transition(s)");
+    expect(off).toContain("14 approve-class transition(s)");
     const on = formatSegregationOfDuties(CORE, true, true);
     expect(on).toMatch(/^\[sod\] segregation of duties: on/);
     expect(on).toContain("Payment.complete");
@@ -771,9 +800,12 @@ describe("segregation of duties", () => {
       "Bill.mark_paid",
       "Expense.approve",
       "Expense.reimburse",
+      "GratuitySettlement.approve",
       "Invoice.mark_paid",
       "LeaveRequest.approve",
       "Payment.complete",
+      "PayrollRun.approve",
+      "PayrollRun.post",
       "PurchaseOrder.approve",
       "TaxReturn.mark_paid",
       "Timesheet.approve",

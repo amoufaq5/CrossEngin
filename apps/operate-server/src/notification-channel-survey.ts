@@ -56,6 +56,7 @@ const PRODUCER_DESCRIPTION: Readonly<Record<DispatchProducer, string>> = {
     "a data subject's access request close to or past its Article 12(3) deadline, mounted by --subject-access-role (ADR-0600)",
   subject_access_extension:
     "the Article 12(3) notice of an extension, emailed to the requester's contact address, mounted by --subject-access-role (ADR-0600)",
+  payroll_paid: "a payslip ready when a payroll run is paid, for an employee whose profile names a user (ADR-0606)",
 };
 
 /** The channels a notice is copied to, rather than originally written on (ADR-0568). */

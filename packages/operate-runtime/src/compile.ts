@@ -167,6 +167,21 @@ import {
 import { buildPvIcsrHandler, PV_ICSR_OPERATION_ID } from "./pv-icsr.js";
 import { RECRUITING_EFFECT_STAMPS, recruitingEffects, recruitingGuards, recruitingWired } from "./recruiting.js";
 import {
+  PAYROLL_ACCOUNT_SETTINGS,
+  PAYROLL_EFFECT_STAMPS,
+  PAYROLL_LIABILITY_SETTINGS,
+  payrollEffects,
+  payrollGuards,
+  payrollWired,
+  type PayrollAccountCodes,
+} from "./payroll.js";
+import {
+  buildPayrollPaymentFileHandler,
+  buildPayslipDocumentHandler,
+  PAYROLL_PAYMENT_FILE_OPERATION_ID,
+  PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
+} from "./payroll-handler.js";
+import {
   buildOpenApiHandler,
   OPENAPI_OPERATION_ID,
   OPENAPI_PATH_SEGMENTS,
@@ -836,6 +851,10 @@ function defaultWriteGuards(
   // readable screening rules, and the pool only with consent.
   if (recruitingWired(manifest)) guards.push(...recruitingGuards());
   // ── end recruiting ──
+  // ── payroll (ADR-0606) ── facts checked by the module, one open run per period, four-eyes
+  // approval, read-only payslips.
+  if (payrollWired(manifest)) guards.push(...payrollGuards());
+  // ── end payroll ──
   return guards;
 }
 
@@ -1524,6 +1543,30 @@ function defaultWriteEffectsWithStamps(
     stamps.push(...RECRUITING_EFFECT_STAMPS);
   }
   // ── end recruiting ──
+  // ── payroll (ADR-0606) ── the calculation, the posting, the payment and the reversal of a run,
+  // and an end of service award.
+  if (payrollWired(manifest)) {
+    const accountSettings = [...Object.values(PAYROLL_ACCOUNT_SETTINGS), ...Object.values(PAYROLL_LIABILITY_SETTINGS)];
+    effects.push(
+      ...payrollEffects({
+        ...clockOpt,
+        ...periodsOpt,
+        ...(hasFx ? { fx: { ...functionalResolver } } : {}),
+        ...(settingsStore !== undefined
+          ? {
+              resolveAccountCodes: async (tenantId: string): Promise<PayrollAccountCodes> => {
+                const f = ((await settingsStore.get(tenantId)).finance ?? {}) as Record<string, unknown>;
+                return Object.fromEntries(
+                  accountSettings.map((k) => [k, typeof f[k] === "string" ? (f[k] as string) : undefined]),
+                );
+              },
+            }
+          : {}),
+      }),
+    );
+    stamps.push(...PAYROLL_EFFECT_STAMPS);
+  }
+  // ── end payroll ──
   return { effects, stamps };
 }
 
@@ -2290,6 +2333,21 @@ export function compileOperateServer(
     );
   }
   // ── end pack-erp-pharma pharmacovigilance ──
+  // ── payroll (ADR-0606) ── an approved run's salary transfer file, and one payslip's document.
+  if (payrollWired(manifest)) {
+    const payrollCtx = { ctx, store, ...(options.clock !== undefined ? { clock: options.clock } : {}) };
+    routes.register({
+      ...literalRoute(PAYROLL_PAYMENT_FILE_OPERATION_ID, "GET", []),
+      pathSegments: [lit("v1"), lit("payroll"), lit("runs"), { kind: "parameter", name: "id", pattern: null }, lit("payment-file")],
+    });
+    handlers.register(PAYROLL_PAYMENT_FILE_OPERATION_ID, gate(buildPayrollPaymentFileHandler(payrollCtx), "read"));
+    routes.register({
+      ...literalRoute(PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID, "GET", []),
+      pathSegments: [lit("v1"), lit("payroll"), lit("payslips"), { kind: "parameter", name: "id", pattern: null }, lit("document")],
+    });
+    handlers.register(PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID, gate(buildPayslipDocumentHandler(payrollCtx), "read"));
+  }
+  // ── end payroll ──
 
   // AR/AP aging report, when the manifest models invoices/bills + payments.
   const agingNames = new Set((manifest.entities ?? []).map((e) => e.name));
