@@ -28,6 +28,16 @@ COPY . .
 RUN pnpm install --frozen-lockfile \
  && pnpm -r build
 
+# The release this image is (ADR-0601). The binary already carries it — operate-server's build stamps
+# the root package.json version into its own source before compiling — so this argument only labels
+# the image for a registry. It is optional, and when given it must be that same version: a label
+# naming one release on an image built from another is refused here rather than pushed.
+ARG CROSSENGIN_VERSION=
+RUN stamped="$(node -p "require('./package.json').version")" \
+ && if [ -n "$CROSSENGIN_VERSION" ] && [ "$CROSSENGIN_VERSION" != "$stamped" ]; then \
+      echo "CROSSENGIN_VERSION=$CROSSENGIN_VERSION does not match package.json version $stamped" >&2; exit 1; \
+    fi
+
 # Reinstall node_modules from scratch with only what the three shipped apps need at run time.
 #
 # Both halves are load-bearing and each was measured failing alone. `pnpm install --prod` over the
@@ -54,6 +64,10 @@ RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules \
            "$PNPM_HOME" /root/.cache /root/.local/share/pnpm
 
 FROM ${NODE_IMAGE} AS runtime
+
+ARG CROSSENGIN_VERSION=
+LABEL org.opencontainers.image.title="crossengin" \
+      org.opencontainers.image.version="${CROSSENGIN_VERSION}"
 
 ENV NODE_ENV=production
 WORKDIR /app

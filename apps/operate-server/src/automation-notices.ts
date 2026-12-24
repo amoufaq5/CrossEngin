@@ -39,6 +39,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   activityDue: "automation.activity_due",
   reportDelivered: "automation.report_delivered",
   reportRunRefused: "automation.report_run_refused",
+  packTenancyLapsed: "automation.pack_tenancy_lapsed",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -405,6 +406,53 @@ function bandWords(band: string): string {
 }
 
 /**
+ * An installed marketplace pack that requires a dedicated tenant, on a deployment that is no longer
+ * dedicated for its company (ADR-0601): declared `shared`, or declared `dedicated` and now holding a
+ * second company. Told to the platform's administrators, because the pack was admitted under a fact
+ * that has since changed and nothing uninstalls it on its own. The correlation id is the company, the
+ * pack, its version and why — ids and a version, nothing the company wrote.
+ */
+export const PACK_TENANCY_LAPSED_STANDINGS = ["shared_declared", "disproven"] as const;
+export type PackTenancyLapsedStanding = (typeof PACK_TENANCY_LAPSED_STANDINGS)[number];
+
+export interface PackTenancyLapsedNotice {
+  readonly affectedTenantId: string;
+  readonly installationId: string;
+  readonly packId: string;
+  /** The installed version, or null for an install no installer completed (it records none). */
+  readonly version: string | null;
+  /** When the pack was installed or requested; a reinstall is a new install and is told again. */
+  readonly installedAt: string | null;
+  readonly standing: PackTenancyLapsedStanding;
+}
+
+/**
+ * One notice per (recipient role, install), dispatched into the tenant where the role's holders are.
+ * The ledger's `(tenant_id, idempotency_key)` makes a second revisit of the same install a no-op.
+ */
+export function buildPackTenancyLapsedDispatch(
+  recipient: { readonly tenantId: string; readonly roleSlug: string },
+  notice: PackTenancyLapsedNotice,
+  now: string,
+): DispatchInput {
+  const template = AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed;
+  return baseDispatch({
+    tenantId: recipient.tenantId,
+    templateId: template,
+    idempotencyKey: `${template}:${recipient.roleSlug}:${notice.affectedTenantId}:${notice.installationId}:${notice.installedAt ?? "-"}`,
+    correlationId: `${notice.affectedTenantId}:${notice.packId}:${notice.version ?? UNRECORDED_PACK_VERSION}:${notice.standing}`,
+    audience: { kind: "role_in_tenant", tenantId: recipient.tenantId, roleSlug: recipient.roleSlug },
+    priority: "high",
+    queuedAt: now,
+  });
+}
+
+/** The version field of a correlation id for an install that records no version. */
+const UNRECORDED_PACK_VERSION = "-";
+const PACK_ID = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*){1,3}$/;
+const PACK_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/**
  * A scheduled saved report's result for one person (ADR-0582). The correlation id carries the report,
  * the delivery and whether its result was kept — ids and a state, never the report's name, which is
  * free text a person typed. The inbox links to the report page, which opens the delivery only for its
@@ -666,6 +714,29 @@ export function automationNoticeContent(
         REPORT_RUN_REFUSAL_SENTENCES[code] ??
         `Your scheduled report did not run because it no longer runs for you ("${code}"). Open it to see why and edit it. Nothing was sent to anyone.`,
       href: `/reports/builder/${reportId}`,
+    };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed) {
+    if (parts.length !== 4) return null;
+    const [tenantId, packId, version, standing] = parts as [string, string, string, string];
+    if (
+      !RUN_ID.test(tenantId) ||
+      !PACK_ID.test(packId) ||
+      (version !== UNRECORDED_PACK_VERSION && !PACK_VERSION.test(version)) ||
+      !(PACK_TENANCY_LAPSED_STANDINGS as readonly string[]).includes(standing)
+    ) {
+      return null;
+    }
+    const why =
+      standing === "disproven"
+        ? "This deployment is declared dedicated (--marketplace-tenancy dedicated) and now holds another company"
+        : "This deployment is now declared shared (--marketplace-tenancy shared)";
+    return {
+      title: `An installed pack needs a dedicated deployment: ${packId}`,
+      detail:
+        `Company ${tenantId} has ${version === UNRECORDED_PACK_VERSION ? packId : `${packId} ${version}`} installed, and the pack requires a dedicated tenant. ${why}, so the pack would not be admitted today.` +
+        " Nothing was uninstalled. Decide whether it may stay; a pack administrator of that company can uninstall it.",
+      href: `/platform/${tenantId}`,
     };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift) {

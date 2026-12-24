@@ -24,10 +24,28 @@ describe("constants", () => {
     expect(PLAN_TIER_RANK.non_profit).toBeGreaterThan(PLAN_TIER_RANK.trial);
   });
 
-  it("COMPLIANCE_PACKS has 5 entries", () => {
-    expect(COMPLIANCE_PACKS).toContain("hipaa");
-    expect(COMPLIANCE_PACKS).toContain("gdpr");
-    expect(COMPLIANCE_PACKS).toContain("uae_moh");
+  it("COMPLIANCE_PACKS names the original five and the five regimes the shipped industry packs declare", () => {
+    expect([...COMPLIANCE_PACKS]).toEqual([
+      "hipaa",
+      "gdpr",
+      "uae_moh",
+      "soc2",
+      "iso_27001",
+      "pci",
+      "haccp",
+      "osha",
+      "ferpa",
+      "nist_800_53",
+    ]);
+  });
+
+  it("a requirement on one of the new regimes is decided like any other", () => {
+    const compat = PackCompatibilitySchema.parse({ minPlatformVersion: "0.0.0", requiredCompliancePacks: ["pci"] });
+    const known = { platformVersion: null, region: null, planTier: null, isDedicatedTenant: null };
+    expect(checkCompatibility(compat, { ...known, compliancePacks: ["pci"] }).compatible).toBe(true);
+    expect(checkCompatibility(compat, { ...known, compliancePacks: ["hipaa"] }).definite).toEqual([
+      "compliance pack 'pci' is required but not installed",
+    ]);
   });
 });
 

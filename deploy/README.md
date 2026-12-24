@@ -716,6 +716,29 @@ who may list, install and uninstall packs for their workspace under `/v1/admin/p
 `[marketplace] pack installs: … is granted to …` says which roles hold it. Any other caller
 gets 403 `admin role required`.
 
+A pack is checked against the installing company's facts (ADR-0593, ADR-0601), and the boot line
+`[marketplace] tenant facts for pack compatibility` says where each comes from:
+
+- **Platform version** — this build's own release, stamped from the repository's root
+  `package.json` when the image is built. `--marketplace-platform-version <semver>` overrides it,
+  and the boot line then says so.
+- **Plan tier** — under `--module-billing`, `trial` while a company is trialing, otherwise the tier
+  the module catalog grants its ERP Core band: up to 25 users `base`, 50 and 100 users
+  `professional`, 200 users or a quoted plan `enterprise`. Without module billing it is unknown.
+- **Compliance** — the regimes the company's served manifest declares in `meta.compliancePacks`
+  (`hipaa`, `gdpr`, `uae-moh`, `soc2`, `iso-27001`, `pci`, `haccp`, `osha`, `ferpa`,
+  `nist-800-53`). This is a declaration: nothing installs or enforces a regime's controls.
+- **Dedicated tenancy** — `--marketplace-tenancy dedicated|shared`. A dedicated declaration reads
+  false while another live company exists. When a second company is provisioned, or the
+  deployment is restarted as `shared`, every install that needed a dedicated tenant is named in a
+  `[marketplace] dedicated-tenancy installs` line and in one notice to the platform
+  administrators (holders of `--platform-admin-role`). Nothing is uninstalled: a pack
+  administrator of that company decides. The live tenant set is compared every five minutes
+  (`--marketplace-tenancy-revisit-ms`).
+
+A fact the deployment does not know refuses a pack that constrains it, as
+`compatibility_fact_unknown` with the remedy.
+
 Four things the boot log tells you about this deployment's exposure, which are worth
 reading once after the first `up`:
 
@@ -2214,6 +2237,13 @@ pnpm — and runs as the image's unprivileged `node` user with the code owned by
 compromised process cannot rewrite what it runs; Next's cache directory is the one writable path.
 `web` starts Next directly with `node`, and its health check (`GET /login`) is what Caddy waits on
 along with the API's.
+
+The binary carries its release either way: `operate-server`'s build writes the root
+`package.json` version into its source before compiling, `operate-server --version` prints it,
+and `[server] platform version …` says it at boot. To label the image too, set
+`CROSSENGIN_VERSION` to that same version when building
+(`CROSSENGIN_VERSION=$(node -p "require('../package.json').version") docker compose build`);
+the build refuses a label that names another release.
 
 Every long-running service has a memory limit, and every service rotates its log at 5 × 10 MB.
 The limits are about ten times what each was measured using idle after light load on `erp-core`

@@ -65,7 +65,8 @@ export type NoticeProducer =
   | "scheduled_job_notice"
   | "careers_application"
   | "careers_applicant"
-  | "scheduled_report";
+  | "scheduled_report"
+  | "marketplace_tenancy_revisit";
 
 /*
  * The design-review ids are spelled out because `DESIGN_NOTIFICATION_TEMPLATES` is typed `string`,
@@ -88,6 +89,7 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   AUTOMATION_NOTICE_TEMPLATES.activityDue,
   AUTOMATION_NOTICE_TEMPLATES.reportDelivered,
   AUTOMATION_NOTICE_TEMPLATES.reportRunRefused,
+  AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed,
   RECRUITING_NOTICE_TEMPLATES.applicationReceived,
   APPLICANT_NOTICE_TEMPLATES.acknowledgement,
   APPLICANT_NOTICE_TEMPLATES.interview,
@@ -382,6 +384,32 @@ const ACTIVITY_DUE_KIND: BuiltinNoticeKind = {
           detail: `نشاط مسند إليك مستحق اليوم (${dueOn}). افتحه لتسجيل النتيجة عند إنجازه.`,
           href: en.href,
         };
+  },
+};
+
+/**
+ * An installed pack the deployment's tenancy no longer admits (ADR-0601). Pushed: it asks the
+ * platform's administrators to decide whether the pack may stay, and nothing else will.
+ */
+const PACK_TENANCY_LAPSED_KIND: BuiltinNoticeKind = {
+  producer: "marketplace_tenancy_revisit",
+  reader: MEMBER,
+  copies: { email: true, sms: false, push_mobile: true },
+  read: (correlationId, language, ctx) => {
+    const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed, correlationId, ctx);
+    if (en === null || language === "en") return en;
+    const [tenantId = "", packId = "", version = "", standing = ""] = parts(correlationId);
+    const why =
+      standing === "disproven"
+        ? "هذا النشر مُعلَن مخصصًا (--marketplace-tenancy dedicated) ويضم الآن شركة أخرى"
+        : "هذا النشر مُعلَن الآن مشتركًا (--marketplace-tenancy shared)";
+    return {
+      title: `حزمة مثبتة تتطلب نشرًا مخصصًا: ${packId}`,
+      detail:
+        `لدى الشركة ${tenantId} الحزمة ${version === "-" ? packId : `${packId} ${version}`} مثبتة، وهي تتطلب مستأجرًا مخصصًا. ${why}، لذا لن تُقبل الحزمة اليوم.` +
+        " لم يُلغَ تثبيت أي شيء. قرّر هل تبقى؛ يمكن لمسؤول الحزم في تلك الشركة إلغاء تثبيتها.",
+      href: en.href,
+    };
   },
 };
 
@@ -728,6 +756,7 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [AUTOMATION_NOTICE_TEMPLATES.activityDue]: ACTIVITY_DUE_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.reportDelivered]: REPORT_DELIVERED_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.reportRunRefused]: REPORT_RUN_REFUSED_KIND,
+  [AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed]: PACK_TENANCY_LAPSED_KIND,
   [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: APPLICATION_RECEIVED_KIND,
   [APPLICANT_NOTICE_TEMPLATES.acknowledgement]: ACKNOWLEDGEMENT_KIND,
   [APPLICANT_NOTICE_TEMPLATES.interview]: INTERVIEW_KIND,

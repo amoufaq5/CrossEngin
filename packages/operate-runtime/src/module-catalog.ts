@@ -135,9 +135,56 @@ export const CatalogCouponSchema = z
   });
 export type CatalogCoupon = z.infer<typeof CatalogCouponSchema>;
 
+/**
+ * The marketplace plan tiers a paid ERP Core band can grant (ADR-0601). The marketplace's own
+ * `PLAN_TIERS` also names `trial` and `non_profit`: `trial` is read from a trialing subscription and
+ * never from a band, and `non_profit` is never granted, because it is a coupon a company of any size
+ * holds and the marketplace ranks it below `base`. Spelled here rather than imported, because this
+ * package does not depend on `@crossengin/marketplace`; the server holds the two equal by test.
+ */
+export const MARKETPLACE_PAID_PLAN_TIERS = ["base", "professional", "enterprise"] as const;
+export type MarketplacePaidPlanTier = (typeof MARKETPLACE_PAID_PLAN_TIERS)[number];
+
+/**
+ * Which marketplace plan tier each ERP Core band grants, one entry per band and none optional, so a
+ * catalog that states the mapping states it for every band it sells.
+ */
+const MarketplacePaidPlanTierSchema = z.enum(MARKETPLACE_PAID_PLAN_TIERS);
+export const MarketplacePlanTierByBandSchema = z
+  .object({
+    u10: MarketplacePaidPlanTierSchema,
+    u25: MarketplacePaidPlanTierSchema,
+    u50: MarketplacePaidPlanTierSchema,
+    u100: MarketplacePaidPlanTierSchema,
+    u200: MarketplacePaidPlanTierSchema,
+    quoted: MarketplacePaidPlanTierSchema,
+  } satisfies Record<UserBandId, typeof MarketplacePaidPlanTierSchema>)
+  .strict();
+
+/**
+ * The product default (ADR-0601), by band size: up to 25 users is `base`, 50 and 100 users are
+ * `professional`, and 200 users or a quoted plan is `enterprise`. A band measures head count and not
+ * features, so this is a product decision stated once rather than something derived; a deployment
+ * whose packs need a different line states its own `marketplacePlanTierByErpCoreBand`.
+ */
+export const DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND: Readonly<Record<UserBandId, MarketplacePaidPlanTier>> =
+  Object.freeze({
+    u10: "base",
+    u25: "base",
+    u50: "professional",
+    u100: "professional",
+    u200: "enterprise",
+    quoted: "enterprise",
+  });
+
 export const ModuleCatalogDocumentSchema = z
   .object({
     modules: z.array(BillingModuleSchema).min(1),
+    /**
+     * The marketplace plan tier each ERP Core band grants (ADR-0601). Optional so a catalog document
+     * written before it still loads; absent, the product default applies.
+     */
+    marketplacePlanTierByErpCoreBand: MarketplacePlanTierByBandSchema.optional(),
     /** The monthly AI allowance in US dollars, by the company's ERP Core band. */
     aiAllowanceUsdByBand: z.record(z.enum(USER_BAND_IDS), z.number().nonnegative()),
     trial: z
@@ -212,6 +259,7 @@ export class ModuleCatalog {
   readonly coupons: readonly CatalogCoupon[];
   private readonly byId: ReadonlyMap<BillingModuleId, BillingModule>;
   private readonly allowance: Readonly<Partial<Record<UserBandId, number>>>;
+  private readonly planTiers: Readonly<Record<UserBandId, MarketplacePaidPlanTier>>;
   private readonly priceIds: Readonly<Record<string, string>>;
 
   constructor(doc: ModuleCatalogDocument) {
@@ -266,6 +314,7 @@ export class ModuleCatalog {
     }
     this.coupons = coupons;
     this.allowance = parsed.aiAllowanceUsdByBand;
+    this.planTiers = parsed.marketplacePlanTierByErpCoreBand ?? DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND;
     this.priceIds = parsed.priceIds;
   }
 
@@ -326,6 +375,11 @@ export class ModuleCatalog {
   /** Whether `a` is a larger band than `b` (the order of `USER_BAND_IDS`). */
   bandIsAbove(a: UserBandId, b: UserBandId): boolean {
     return USER_BAND_IDS.indexOf(a) > USER_BAND_IDS.indexOf(b);
+  }
+
+  /** The marketplace plan tier an ERP Core band grants (ADR-0601). */
+  marketplacePlanTier(band: UserBandId): MarketplacePaidPlanTier {
+    return this.planTiers[band];
   }
 
   /** The monthly AI allowance in US dollars for an ERP Core band; the largest declared for `quoted` when it has none. */
@@ -507,6 +561,7 @@ export const ACCEPTED_MODULE_CATALOG_DOCUMENT: ModuleCatalogDocument = Object.fr
     },
   ],
   aiAllowanceUsdByBand: { u10: 10, u25: 25, u50: 50, u100: 100, u200: 200 },
+  marketplacePlanTierByErpCoreBand: { ...DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND },
   trial: { days: 30, module: "erp_core", band: "u10" },
   nonProfitCoupon: { id: "crossengin_nonprofit_30", percentOff: 30 },
   coupons: [

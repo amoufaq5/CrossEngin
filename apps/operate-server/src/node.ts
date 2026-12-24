@@ -636,6 +636,11 @@ import {
   buildMarketplaceTenantContext,
   formatMarketplaceTenantFacts,
 } from "./marketplace-tenant-context.js";
+import {
+  PackTenancyRevisit,
+  findPlatformAdminAudiences,
+  formatPackTenancyRevisit,
+} from "./marketplace-tenancy-revisit.js";
 import { buildMarketplaceAuthoringRoutes } from "./marketplace-authoring.js";
 import { PreAuthLimiter, formatPreAuthLimit, preAuthLimitedResponse } from "./pre-auth-limit.js";
 import {
@@ -3017,14 +3022,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // sources (ADR-0593): a fact this deployment does not know is `null`, which refuses a pack that
   // constrains it by name (`compatibility_fact_unknown`) and never admits it on a guess.
   const extraRouteList: ExtraGatewayRoute[] = [];
+  // The dedicated-tenancy revisit (ADR-0601), built with the marketplace and started with the other
+  // schedulers once the server is listening.
+  let packTenancyRevisit: PackTenancyRevisit | null = null;
   // GET /v1/meta/billing — the company's modules, bands and AI use (ADR-0525).
   if (moduleBilling !== null) extraRouteList.push(moduleBilling.summaryRoute);
   const packPublishers = new PackPublisherRegistry(options.packPublisherKeys.map(parsePackPublisherSpec));
   if (options.packCatalogFile !== null && conn !== undefined) {
     const catalog = loadPackCatalog(await readFile(options.packCatalogFile, "utf8"));
     const deploymentRegion = RegionSchema.safeParse(options.region);
+    // The platform version is this build's, stamped from the root package.json (ADR-0601); the
+    // flag overrides it, and the boot line below says which one decides.
     const tenantFacts = {
-      platformVersion: options.marketplacePlatformVersion,
+      platformVersion: options.marketplacePlatformVersion ?? OPERATE_SERVER_VERSION,
       deploymentRegion: deploymentRegion.success ? deploymentRegion.data : null,
     };
     const liveTenants = new PostgresTenantSource(conn, { ...schemaOpt, statuses: MARKETPLACE_LIVE_TENANT_STATUSES });
@@ -3036,7 +3046,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     console.log(
       formatMarketplaceTenantFacts(
         {
-          ...tenantFacts,
+          buildVersion: OPERATE_SERVER_VERSION,
+          platformVersionOverride: options.marketplacePlatformVersion,
+          deploymentRegion: tenantFacts.deploymentRegion,
           residencyConfigured: options.residencyFile !== null || options.residencyStore,
           moduleBilling: moduleBilling !== null,
           tenancy: options.marketplaceTenancy,
@@ -3067,12 +3079,55 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ...tenantFacts,
           residency: () => residencyDirectory,
           servedManifest: (tenantId) => tenantServing.effectiveManifestFor(tenantId),
-          entitlement: moduleBilling !== null ? (tenantId) => moduleBilling.snapshots.resolve(tenantId) : null,
+          // A paid company's tier is what the module catalog grants its ERP Core band (ADR-0601).
+          entitlement:
+            moduleBilling !== null
+              ? {
+                  resolve: (tenantId) => moduleBilling.snapshots.resolve(tenantId),
+                  planTierForBand: (band) => moduleBilling.catalog.marketplacePlanTier(band),
+                }
+              : null,
           tenancy: options.marketplaceTenancy,
           liveTenantIds: () => liveTenants.activeTenantIds(),
         }),
       }),
     );
+    // Installs admitted only because the deployment was dedicated are revisited when the tenant set
+    // or the declared tenancy changes (ADR-0601): reported at boot and to the platform's
+    // administrators, never uninstalled.
+    const installationReader = new PostgresInstallationStore(conn, schemaOpt);
+    const adminAudienceResolver = new PostgresRecipientResolver(conn, {
+      ...schemaOpt,
+      adminRoles: options.notificationAdminRoles,
+    });
+    packTenancyRevisit = new PackTenancyRevisit({
+      catalog,
+      tenancy: options.marketplaceTenancy,
+      ...(options.marketplaceTenancyRevisitMs !== null ? { intervalMs: options.marketplaceTenancyRevisitMs } : {}),
+      liveTenantIds: () => liveTenants.activeTenantIds(),
+      installations: async (tenantId) => {
+        const read = await installationReader.listForTenant(tenantId);
+        if (read.unreadable.length > 0) {
+          console.warn(
+            `[marketplace] tenant ${tenantId}: ${read.unreadable.length.toString()} installation row(s) could not be read and were not revisited`,
+          );
+        }
+        return read.records;
+      },
+      platformAdminAudiences: (tenantIds) =>
+        findPlatformAdminAudiences(tenantIds, options.platformAdminRoles, async (tenantId, roleSlug) =>
+          (await adminAudienceResolver.resolveAudience(tenantId, { kind: "role_in_tenant", tenantId, roleSlug })).length,
+        ),
+      // Read late: `automationNoticeStore` reaches the shared notification store, which is built below.
+      notices: automationNoticeStore,
+      onReport: (report) => {
+        for (const { level, line } of formatPackTenancyRevisit(report)) {
+          if (level === "warn") console.warn(line);
+          else console.info(line);
+        }
+      },
+      onError: (err) => console.error("[marketplace] dedicated-tenancy revisit failed", err),
+    });
   }
   // Third-party authoring: the /v1/authoring/packs routes let an author submit a signed pack version and
   // a reviewer take it through security review → publish, persisting to meta.pack_versions. Enabled by
@@ -8387,6 +8442,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // A billing band notice (ADR-0525) and an e-invoice rejection (ADR-0530), whenever their
         // subsystems are built, and the notices served jobs raise, whenever the job worker runs.
         ...(moduleBilling !== null ? (["billing_band"] as const) : []),
+        // An installed pack the deployment's tenancy no longer admits (ADR-0601), whenever the
+        // marketplace's dedicated-tenancy revisit is built.
+        ...(packTenancyRevisit !== null ? (["marketplace_tenancy_revisit"] as const) : []),
         ...(einvoicing !== null ? (["einvoice_rejection"] as const) : []),
         ...(jobWorkerExecutes && conn !== undefined ? (["scheduled_job_notice"] as const) : []),
         // A new application through the public careers page (ADR-0570), whenever that page is served.
@@ -10179,6 +10237,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   workflowWorkers?.start();
   pruneScheduler?.start();
   automationNotices?.start();
+  packTenancyRevisit?.start();
   agentRunScheduler?.start();
   reportScheduleScheduler?.start();
   trackTrace?.scheduler.start(); // Drug track-and-trace (ADR-0543)
@@ -10278,6 +10337,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   });
   const httpListenerSettings = resolveHttpListenerSettings(options.httpListener);
   applyHttpListenerSettings(server, httpListenerSettings);
+  // The release this process is (ADR-0601): stamped into the build from the repository root's
+  // package.json, so it needs no git and no package file at run time.
+  console.info(`[server] platform version ${OPERATE_SERVER_VERSION} (stamped into this build)`);
   console.info(`[http] ${formatHttpListenerSettings(httpListenerSettings)} — tune with --http-* flags`);
   await new Promise<void>((resolve) => server.listen(options.port, resolve));
   const address = server.address();
@@ -10295,6 +10357,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         jobScheduler?.stop();
         pruneScheduler?.stop();
         automationNotices?.stop();
+        packTenancyRevisit?.stop();
         agentRunScheduler?.stop();
         reportScheduleScheduler?.stop();
         trackTrace?.scheduler.stop(); // Drug track-and-trace (ADR-0543)

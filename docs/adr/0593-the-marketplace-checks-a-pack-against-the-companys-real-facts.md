@@ -193,11 +193,11 @@ vocabulary.
 
 | Question | Owner | Deadline |
 |---|---|---|
-| A served manifest's `meta.compliancePacks` is a declaration: no compliance-pack resolver applies the pack's contributions. Should a requirement need the contributions applied (a resolver in the serving path) rather than the declaration? | CrossEngin platform | _unscheduled_ |
-| The platform version has no source in the build. Should releases stamp a real version into the binary, so the flag becomes an override rather than the only source? | CrossEngin platform | _unscheduled_ |
-| A paid company's plan tier stays unknown. Should the catalog say which feature tier each module and band grants, or should the marketplace's `PLAN_TIERS` be replaced by module and band requirements? | CrossEngin platform | _unscheduled_ |
-| Five of the six compliance ids the shipped packs declare (`pci`, `haccp`, `osha`, `ferpa`, `nist-800-53`) have no marketplace id, so they satisfy no requirement. Should the vocabulary grow? | CrossEngin platform | _unscheduled_ |
-| `isDedicatedTenant` is read per install from the tenant list. A second company provisioned after an install does not revisit installs already admitted. | CrossEngin platform | _unscheduled_ |
+| A served manifest's `meta.compliancePacks` is a declaration: no compliance-pack resolver applies the pack's contributions. Should a requirement need the contributions applied (a resolver in the serving path) rather than the declaration? | CrossEngin platform | Closed by ADR-0601 |
+| The platform version has no source in the build. Should releases stamp a real version into the binary, so the flag becomes an override rather than the only source? | CrossEngin platform | Closed by ADR-0601 |
+| A paid company's plan tier stays unknown. Should the catalog say which feature tier each module and band grants, or should the marketplace's `PLAN_TIERS` be replaced by module and band requirements? | CrossEngin platform | Closed by ADR-0601 |
+| Five of the six compliance ids the shipped packs declare (`pci`, `haccp`, `osha`, `ferpa`, `nist-800-53`) have no marketplace id, so they satisfy no requirement. Should the vocabulary grow? | CrossEngin platform | Closed by ADR-0601 |
+| `isDedicatedTenant` is read per install from the tenant list. A second company provisioned after an install does not revisit installs already admitted. | CrossEngin platform | Closed by ADR-0601 |
 
 ## References
 

@@ -8,6 +8,7 @@ import {
   buildEinvoiceRejectionDispatch,
   buildJobFailureDispatch,
   buildLotBalanceDriftDispatches,
+  buildPackTenancyLapsedDispatch,
   buildPvDeadlineDispatches,
   buildReportDeliveredDispatch,
   buildReportRunRefusedDispatch,
@@ -131,6 +132,18 @@ function samples(): Record<string, DispatchInput> {
     [AUTOMATION_NOTICE_TEMPLATES.reportRunRefused]: buildReportRunRefusedDispatch(
       TENANT,
       { reportId: REPORT, runId: DELIVERY, ownerId: USER, code: "report_owner_not_member" },
+      NOW,
+    ),
+    [AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed]: buildPackTenancyLapsedDispatch(
+      { tenantId: TENANT, roleSlug: "platform_admin" },
+      {
+        affectedTenantId: "00000000-0000-4000-8000-0000000000aa",
+        installationId: "inst_1",
+        packId: "acme.dedicated-pack",
+        version: "1.0.0",
+        installedAt: NOW,
+        standing: "disproven",
+      },
       NOW,
     ),
     [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: buildApplicationReceivedDispatches(

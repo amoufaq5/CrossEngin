@@ -54,6 +54,7 @@ import {
 import { COLUMN_ENCRYPTION_SECRET_VAR } from "./column-encryption.js";
 import { DEFAULT_DEADLINE_DAYS } from "./deletion-request-routes.js";
 import { MARKETPLACE_TENANCIES, type MarketplaceTenancy } from "./marketplace-tenant-context.js";
+import { MAX_MARKETPLACE_TENANCY_REVISIT_MS, MIN_MARKETPLACE_TENANCY_REVISIT_MS } from "./marketplace-tenancy-revisit.js";
 import {
   httpListenerSettingForFlag,
   parseHttpListenerSetting,
@@ -646,13 +647,21 @@ export interface ServeOptions {
    * marketplace surfaces refuse to mount with none.
    */
   readonly packPublisherKeys: readonly string[];
-  /** The platform version a pack's compatibility envelope is compared against; unknown when absent. */
+  /**
+   * `--marketplace-platform-version`: overrides the platform version a pack's compatibility is
+   * compared against. Absent, this build's stamped version is used (ADR-0601).
+   */
   readonly marketplacePlatformVersion: string | null;
   /**
    * `--marketplace-tenancy`: whether this deployment serves one company (`dedicated`) or several
    * (`shared`) — a fact only the operator knows. Unknown when absent (ADR-0593).
    */
   readonly marketplaceTenancy: MarketplaceTenancy | null;
+  /**
+   * `--marketplace-tenancy-revisit-ms`: how often the live tenant set is compared with the one the
+   * dedicated-tenancy revisit last read (ADR-0601). Null is the default, five minutes.
+   */
+  readonly marketplaceTenancyRevisitMs: number | null;
   /** Roles allowed to install and uninstall catalog packs for their tenant (default erp_admin). */
   readonly packAdminRoles: readonly string[];
   /** This instance's serving region id (from @crossengin/residency) — enables residency edge routing with --residency-file. */
@@ -1248,6 +1257,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const packPublisherKeys: string[] = [];
   let marketplacePlatformVersion: string | null = null;
   let marketplaceTenancy: MarketplaceTenancy | null = null;
+  let marketplaceTenancyRevisitMs: number | null = null;
   const packAdminRoles: string[] = [];
   let region: string | null = null;
   let residencyFile: string | null = null;
@@ -2051,6 +2061,16 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         throw new CliUsageError(`invalid --marketplace-platform-version: ${raw} (a semver such as 1.4.0)`);
       }
       marketplacePlatformVersion = raw;
+      i += consumed();
+    } else if (arg === "--marketplace-tenancy-revisit-ms" || arg.startsWith("--marketplace-tenancy-revisit-ms=")) {
+      const raw = takeValue(arg, next, "--marketplace-tenancy-revisit-ms");
+      const ms = Number(raw);
+      if (!Number.isInteger(ms) || ms < MIN_MARKETPLACE_TENANCY_REVISIT_MS || ms > MAX_MARKETPLACE_TENANCY_REVISIT_MS) {
+        throw new CliUsageError(
+          `invalid --marketplace-tenancy-revisit-ms: ${raw} (an integer from ${MIN_MARKETPLACE_TENANCY_REVISIT_MS.toString()} to ${MAX_MARKETPLACE_TENANCY_REVISIT_MS.toString()})`,
+        );
+      }
+      marketplaceTenancyRevisitMs = ms;
       i += consumed();
     } else if (arg === "--marketplace-tenancy" || arg.startsWith("--marketplace-tenancy=")) {
       const raw = takeValue(arg, next, "--marketplace-tenancy");
@@ -3636,6 +3656,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       ...(packAdminRoles.length > 0 ? ["--pack-admin-role"] : []),
       ...(marketplacePlatformVersion !== null ? ["--marketplace-platform-version"] : []),
       ...(marketplaceTenancy !== null ? ["--marketplace-tenancy"] : []),
+      ...(marketplaceTenancyRevisitMs !== null ? ["--marketplace-tenancy-revisit-ms"] : []),
       ...(packPublisherKeys.length > 0 && !marketplaceAuthoring ? ["--pack-publisher-key"] : []),
     ];
     if (inert.length > 0) {
@@ -3940,6 +3961,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     packPublisherKeys,
     marketplacePlatformVersion,
     marketplaceTenancy,
+    marketplaceTenancyRevisitMs,
     packAdminRoles: packAdminRoles.length > 0 ? packAdminRoles : ["erp_admin"],
     region,
     residencyFile,
@@ -5017,12 +5039,15 @@ Options:
                        pins (repeatable; required by --pack-catalog and --marketplace-authoring).
                        A pack must be signed by a registered key whose namespace covers its id, and
                        its manifest may claim only the author kind registered with that key
-  --marketplace-platform-version <semver>  The platform version pack compatibility is checked
-                       against. Unknown without it, which refuses every pack whose envelope or
-                       signed manifest constrains the platform version
+  --marketplace-platform-version <semver>  Override the platform version pack compatibility is
+                       checked against. Without it, this build's own version (stamped from the
+                       repository root's package.json) is used; the boot line says which decides
   --marketplace-tenancy dedicated|shared  Whether this deployment serves one company or several,
                        for packs that require a dedicated tenant. Unknown without it, which refuses
-                       such packs; dedicated reads false while another live tenant exists
+                       such packs; dedicated reads false while another live tenant exists, and an
+                       install it admitted is reported (never uninstalled) once it reads false
+  --marketplace-tenancy-revisit-ms <ms>  How often installs that require a dedicated tenant are
+                       revisited against the live tenant set (default 300000, 1000..3600000)
   --pack-admin-role <role>  Role allowed to install and uninstall catalog packs for its tenant
                        (repeatable; default erp_admin)
   --platform-admin     Expose the platform super-admin routes under /v1/platform — list/create/suspend/
