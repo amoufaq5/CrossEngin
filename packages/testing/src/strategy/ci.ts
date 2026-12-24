@@ -272,7 +272,12 @@ export const CI_MEASURED_STEP_SECONDS: Readonly<Record<string, number | null>> =
   // already built. Recorded as their sum, which overcounts the fresh apply once: the safe direction
   // for a figure a budget is derived from. ADR-0596 added the generic seed, the snapshot and the
   // compare: 3.7 s, 0.6 s and 0.5 s on a 4-vCPU host under a load average of 12, rounded up to 5 s.
-  "bash deploy/ci-migration-upgrade.sh": 521,
+  // ADR-0609 builds three more packages in each tree for the pg-columns stage (the column store and
+  // the two packs; the serving binary's closure would have been 43 more): with the CLI closure
+  // already built, `pnpm --filter` of the three took 7.4 s on a 4-vCPU host, which ADR-0588's own
+  // ratio for this build (223 s in CI against 59 s locally) scales to 28 s per tree. The database
+  // half grew by the second tenant and the two column-store runs, 3 s: 521 + 2 × 28 + 3.
+  "bash deploy/ci-migration-upgrade.sh": 580,
 });
 
 /**
@@ -510,7 +515,7 @@ export const CI_PIPELINE: CiPipeline = CiPipelineSchema.parse({
       id: "migration-upgrade",
       /**
        * `integration`: a real Postgres, the real applier and two real builds of the CLI. Its own
-       * job and not a step of `verify`, whose slack is 69.5 s against a script measured at 521.
+       * job and not a step of `verify`, whose slack is 69.5 s against a script figured at 580.
        */
       runs: ["integration"],
       triggers: ["pull_request", "push_main"],

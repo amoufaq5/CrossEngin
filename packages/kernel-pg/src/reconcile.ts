@@ -52,7 +52,13 @@ import {
   type TableDiff,
 } from "./diff.js";
 import { statementRunsOutsideTransaction, type ApplyReport } from "./applier.js";
-import { renderExpressions, type UncomparedExpression } from "./expression-render.js";
+import {
+  columnsReferencedAfterAdding,
+  renderExpressions,
+  type CheckColumnsRequest,
+  type RenderExpressionsOptions,
+  type UncomparedExpression,
+} from "./expression-render.js";
 import {
   introspectSchema,
   parseSessionPolicyVisibility,
@@ -231,6 +237,19 @@ export interface ReconciliationProbe {
    * the direction that costs wall-clock time rather than a write outage.
    */
   readonly emptyTables: ReadonlySet<string>;
+  /**
+   * For a table-level CHECK the catalog declares new on a table the plan adds columns to, the columns
+   * it references as Postgres parsed it against a copy of the table carrying those columns (ADR-0609).
+   * Keyed by `wideningProofKey(table, "table_constraint", name)`.
+   *
+   * A CHECK over nothing but columns this same plan adds is planned on a populated table: every row
+   * already there holds those columns' defaults or NULL, so whether it satisfies the CHECK is a count
+   * the step's own guard takes, and the live schema admitted no other value for a column it did not
+   * have — so applying it narrows nothing a write could have relied on. A missing entry, or null (the
+   * columns could not be asked), plans nothing, and so does a list naming any column the table
+   * already had.
+   */
+  readonly addedCheckColumns: ReadonlyMap<string, readonly string[] | null>;
 }
 
 /** The two things a declared CHECK can be, which decides what `target` names. */
@@ -577,6 +596,7 @@ function planTable(
     tableDiff,
     droppedForRetype,
     liveConstraintNames,
+    addedColumns,
     rowCount,
     probe,
     steps,
@@ -908,6 +928,7 @@ function planTableConstraints(
   tableDiff: TableDiff,
   droppedForRetype: ReadonlySet<string>,
   liveConstraintNames: ReadonlyMap<string, string>,
+  addedColumns: ReadonlySet<string>,
   rowCount: number | undefined,
   probe: ReconciliationProbe | undefined,
   steps: ReconcileStep[],
@@ -963,11 +984,20 @@ function planTableConstraints(
     // the emptiness guard rather than acquiring a second proof nothing would exercise.
     if (constraint.kind === "check") {
       const key = wideningProofKey(table.name, "table_constraint", constraint.name);
+      // ADR-0609: a new CHECK over nothing but columns this plan adds. `addedColumns` excludes a
+      // column the plan refused (a NOT NULL with no default on a populated table), so such a CHECK
+      // falls through to the ordinary decision rather than covering a column that will not exist.
+      const referenced = replacing ? undefined : probe?.addedCheckColumns.get(key);
       const decision = decideCheckPlan({
         implication: probe?.wideningImplications.get(key),
         proof: probe?.wideningProofs.get(key),
         rowCount: probe?.rowCounts.get(table.name),
         confined: probe?.confinedTables.has(table.name) ?? false,
+        overColumnsThisPlanAdds:
+          referenced !== undefined &&
+          referenced !== null &&
+          referenced.length > 0 &&
+          referenced.every((c) => addedColumns.has(c)),
       });
       if (!decision.plan) {
         unreconciled.push({
@@ -1061,6 +1091,8 @@ function planColumnChecks(
       proof: probe?.wideningProofs.get(key),
       rowCount: probe?.rowCounts.get(table.name),
       confined: probe?.confinedTables.has(table.name) ?? false,
+      // A column-level CHECK on a column the plan adds rides along on its `ADD COLUMN`.
+      overColumnsThisPlanAdds: false,
     };
   };
   for (const missing of tableDiff.missingColumnChecks) {
@@ -1203,11 +1235,22 @@ interface CheckPlanInput {
   /** Absent when nothing counted, which `confined` then explains. */
   readonly rowCount: number | undefined;
   readonly confined: boolean;
+  /**
+   * The declaration is a new table-level CHECK and Postgres says every column it references is one
+   * this plan adds (ADR-0609). The third sufficient gate, for ADR-0299's own reason one step on: the
+   * live schema admitted no value for a column it did not have, so the only values those columns
+   * hold when the step runs are the defaults or NULL the `ADD COLUMN` wrote, and the step's
+   * violation-count guard decides whether those satisfy it. No write the live rule permitted can be
+   * refused by it, because no such write could name these columns. Guarded on `confined` like the
+   * empty gate, because the guard refuses a session whose count it cannot believe.
+   */
+  readonly overColumnsThisPlanAdds: boolean;
 }
 
 function decideCheckPlan(input: CheckPlanInput): CheckPlanDecision {
   if (input.implication === "live_implies_declared") return { plan: true };
   if (!input.confined && input.rowCount === 0) return { plan: true };
+  if (!input.confined && input.overColumnsThisPlanAdds) return { plan: true };
   const proof = input.proof;
   if (proof === undefined) {
     return {
@@ -1756,7 +1799,13 @@ export async function planLiveReconciliation(
     options.probeLockTimeoutMs === undefined ? {} : { lockTimeoutMs: options.probeLockTimeoutMs },
   );
   const diff = diffSchema(tables, live, rendered);
-  const probe = await probeForReconciliation(conn, schema, diff, tables);
+  const probe = await probeForReconciliation(
+    conn,
+    schema,
+    diff,
+    tables,
+    options.probeLockTimeoutMs === undefined ? {} : { lockTimeoutMs: options.probeLockTimeoutMs },
+  );
   const plan = planSchemaReconciliation(diff, tables, probe, options);
   return { ...plan, uncompared: rendered.uncompared ?? [] };
 }
@@ -1766,6 +1815,7 @@ async function probeForReconciliation(
   schema: string,
   diff: SchemaDiff,
   tables: readonly TableDefinition[],
+  renderOptions: RenderExpressionsOptions = {},
 ): Promise<ReconciliationProbe> {
   // Every case that hinges on whether the table holds anything: rewriting a column's type, adding a
   // NOT NULL column with no default, and adding or replacing a table-level constraint the existing
@@ -1822,7 +1872,50 @@ async function probeForReconciliation(
     emptyTables,
     wideningProofs: widening.proofs,
     wideningImplications: widening.implications,
+    addedCheckColumns: await askAddedCheckColumns(conn, schema, diff, tables, renderOptions),
   };
+}
+
+/**
+ * The columns each new table-level CHECK references, on a table this plan adds columns to (ADR-0609).
+ *
+ * Asked only there — a new CHECK on a table gaining no column cannot be over columns this plan adds,
+ * so a schema in step, or one whose new CHECKs sit on unchanged tables, asks nothing. The columns
+ * added to the copy are every declared column the live table lacks, including one the plan will
+ * refuse to add; the planner compares the answer against the columns it really adds, so a CHECK
+ * over a refused column is not planned.
+ */
+async function askAddedCheckColumns(
+  conn: PgConnection,
+  schema: string,
+  diff: SchemaDiff,
+  tables: readonly TableDefinition[],
+  renderOptions: RenderExpressionsOptions,
+): Promise<ReadonlyMap<string, readonly string[] | null>> {
+  const byName = new Map(tables.map((t) => [t.name, t] as const));
+  const requests: CheckColumnsRequest[] = [];
+  for (const m of diff.modifiedTables) {
+    if (m.addedColumns.length === 0) continue;
+    const table = byName.get(m.table);
+    if (table === undefined) continue;
+    const declaredColumns = new Map(table.columns.map((c) => [c.name, c] as const));
+    const addColumns = m.addedColumns.flatMap((name) => {
+      const col = declaredColumns.get(name);
+      return col === undefined ? [] : [{ name, type: col.type }];
+    });
+    const declared = new Map((table.constraints ?? []).map((c) => [c.name, c] as const));
+    for (const added of m.addedConstraints) {
+      const constraint = declared.get(added.name);
+      if (constraint?.kind !== "check") continue;
+      requests.push({
+        key: wideningProofKey(m.table, "table_constraint", constraint.name),
+        table: m.table,
+        expression: constraint.expression,
+        addColumns,
+      });
+    }
+  }
+  return columnsReferencedAfterAdding(conn, schema, requests, renderOptions);
 }
 
 /**

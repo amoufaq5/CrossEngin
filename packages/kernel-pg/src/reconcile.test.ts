@@ -44,8 +44,16 @@ function probeOf(
   confinedTables: ReadonlySet<string> = new Set(),
   wideningImplications: ReadonlyMap<string, WideningImplication> = new Map(),
   emptyTables: ReadonlySet<string> = new Set(),
+  addedCheckColumns: ReadonlyMap<string, readonly string[] | null> = new Map(),
 ): ReconciliationProbe {
-  return { rowCounts, wideningProofs, confinedTables, wideningImplications, emptyTables };
+  return {
+    rowCounts,
+    wideningProofs,
+    confinedTables,
+    wideningImplications,
+    emptyTables,
+    addedCheckColumns,
+  };
 }
 
 const SAFE: WideningSafety = {
@@ -1796,6 +1804,130 @@ describe("table-level constraints — planning", () => {
     );
     const kinds = plan.steps.map((s) => s.kind);
     expect(kinds.indexOf("add_column")).toBeLessThan(kinds.indexOf("add_table_constraint"));
+  });
+
+  // ADR-0609: a new CHECK over nothing but columns this plan adds is planned on a populated table.
+  describe("a new CHECK over columns this plan adds", () => {
+    const KEY = wideningProofKey("comms", "table_constraint", "comms_bounces_check");
+    const UNREADABLE: WideningSafety = {
+      proof: "unknown_unreadable",
+      violatingRows: null,
+      detail: 'column "bounces_count" does not exist',
+    };
+    /** The live table before the upgrade: neither column the CHECK names exists yet. */
+    const beforeBothColumns: LiveTable = {
+      ...liveComms({ checkConstraints: [] }),
+      columns: liveComms().columns.filter(
+        (c) => c.name !== "bounces_count" && c.name !== "recipient_count",
+      ),
+    };
+    const withDefaults: TableDefinition = {
+      ...COMMS,
+      columns: COMMS.columns.map((c) =>
+        c.name === "bounces_count" || c.name === "recipient_count" ? { ...c, default: "0" } : c,
+      ),
+    };
+
+    function planOver(
+      table: TableDefinition,
+      liveTable: LiveTable,
+      referenced: readonly string[] | null | "absent",
+      opts: { rows?: number; confined?: boolean } = {},
+    ) {
+      const confined = opts.confined ?? false;
+      return planSchemaReconciliation(
+        diffSchema([table], live([liveTable]), RENDERED),
+        [table],
+        probeOf(
+          confined ? new Map() : new Map([["comms", opts.rows ?? 12]]),
+          new Map([[KEY, UNREADABLE]]),
+          confined ? new Set(["comms"]) : new Set(),
+          new Map([[KEY, "unknown_unreadable" as WideningImplication]]),
+          new Set(),
+          referenced === "absent" ? new Map() : new Map([[KEY, referenced]]),
+        ),
+      );
+    }
+
+    it("plans it on a populated table, guarded, after the columns it covers", () => {
+      const plan = planOver(withDefaults, beforeBothColumns, ["recipient_count", "bounces_count"]);
+      expect(plan.unreconciled).toEqual([]);
+      const kinds = plan.steps.map((s) => s.kind);
+      expect(kinds.filter((k) => k === "add_column")).toHaveLength(2);
+      const step = plan.steps.find((s) => s.kind === "add_table_constraint");
+      expect(step?.target).toBe("comms_bounces_check");
+      expect(step?.guarded).toBe(true);
+      // The guard counts the rows that violate it once the columns hold their defaults, so a default
+      // that breaks the CHECK refuses the step by name rather than adding a rule the data contradicts.
+      expect(step?.sql).toContain("INTO _ce_violating");
+      expect(step?.sql).toContain("row_security_active");
+      expect(kinds.lastIndexOf("add_column")).toBeLessThan(kinds.indexOf("add_table_constraint"));
+    });
+
+    it("plans it when the columns are nullable and so hold NULL", () => {
+      const nullable: TableDefinition = {
+        ...COMMS,
+        columns: COMMS.columns.map((c) =>
+          c.name === "bounces_count" || c.name === "recipient_count" ? { ...c, notNull: false } : c,
+        ),
+      };
+      const plan = planOver(nullable, beforeBothColumns, ["recipient_count", "bounces_count"]);
+      expect(plan.steps.find((s) => s.kind === "add_table_constraint")?.target).toBe(
+        "comms_bounces_check",
+      );
+      expect(plan.unreconciled).toEqual([]);
+    });
+
+    it("reports it when the CHECK also names a column the table already had", () => {
+      const beforeOne: LiveTable = {
+        ...liveComms({ checkConstraints: [] }),
+        columns: liveComms().columns.filter((c) => c.name !== "bounces_count"),
+      };
+      const plan = planOver(withDefaults, beforeOne, ["recipient_count", "bounces_count"]);
+      expect(plan.steps.some((s) => s.kind === "add_table_constraint")).toBe(false);
+      expect(plan.unreconciled.map((u) => u.target)).toEqual(["comms_bounces_check"]);
+    });
+
+    it("reports it when a column it names is one the plan refuses to add", () => {
+      // NOT NULL with no default on a populated table: the plan will not add it, so the CHECK cannot
+      // be created over it, and its decision falls through to the ordinary refusal.
+      const plan = planOver(COMMS, beforeBothColumns, ["recipient_count", "bounces_count"]);
+      expect(plan.steps.some((s) => s.kind === "add_table_constraint")).toBe(false);
+      expect(plan.unreconciled.map((u) => u.reason).sort()).toEqual([
+        "column_needs_backfill",
+        "column_needs_backfill",
+        "constraint_needs_validation",
+      ]);
+    });
+
+    it.each([
+      ["the columns could not be asked", null],
+      ["nothing asked", "absent"],
+      ["Postgres reports no column (a whole-row or constant expression)", []],
+    ] as const)("plans nothing when %s", (_label, referenced) => {
+      const plan = planOver(withDefaults, beforeBothColumns, referenced);
+      expect(plan.steps.some((s) => s.kind === "add_table_constraint")).toBe(false);
+      expect(plan.unreconciled.map((u) => u.target)).toEqual(["comms_bounces_check"]);
+    });
+
+    it("plans nothing on a session the table's policies confine", () => {
+      const plan = planOver(withDefaults, beforeBothColumns, ["recipient_count", "bounces_count"], {
+        confined: true,
+      });
+      expect(plan.steps.some((s) => s.kind === "add_table_constraint")).toBe(false);
+      expect(plan.unreconciled.map((u) => u.target)).toEqual(["comms_bounces_check"]);
+    });
+
+    it("does not reach a CHANGED CHECK, which replaces a live rule", () => {
+      const changed: LiveTable = {
+        ...beforeBothColumns,
+        checkConstraints: [
+          { name: "comms_bounces_check", expression: "(tenant_id IS NOT NULL)", columns: ["tenant_id"] },
+        ],
+      };
+      const plan = planOver(withDefaults, changed, ["recipient_count", "bounces_count"]);
+      expect(plan.steps.some((s) => s.kind === "replace_table_constraint")).toBe(false);
+    });
   });
 
   it("names the constraint in the guard's error message", () => {

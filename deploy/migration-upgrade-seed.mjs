@@ -45,13 +45,21 @@ const here = dirname(fileURLToPath(import.meta.url));
 // `pg` is a dependency of kernel-pg, not of the workspace root; resolve it from there.
 const { Client } = createRequire(join(here, "../packages/kernel-pg/package.json"))("pg");
 
-const SCHEMA = "meta";
+const META = "meta";
+// Where `--store pg-columns` keeps the boot manifest's entity tables, and the shape of a company's
+// own schema (operate-runtime-pg's `tenantSchemaName`: `t_` and the tenant id's 32 hex digits). The
+// seed and the comparison cover all three (ADR-0609); on `--store pg` the last two hold nothing.
+const ENTITY_SCHEMA = "public";
+const COMPANY_SCHEMA_RE = /^t_[0-9a-f]{32}$/;
+const companySchemaOf = (tenantId) => `t_${tenantId.replace(/-/g, "").toLowerCase()}`;
 // Bookkeeping the applier creates for itself, not a catalogued table (it already holds rows).
-const NOT_CATALOGUED = new Set(["_meta_migrations"]);
+const NOT_CATALOGUED = new Set(["meta._meta_migrations"]);
 const MAX_ATTEMPTS = 40;
 const MAX_COMBINATIONS = 2000;
 
 const q = (ident) => `"${String(ident).replace(/"/g, '""')}"`;
+/** A table's qualified, quoted name. */
+const qt = (t) => `${q(t.schema)}.${q(t.relname)}`;
 
 async function connect() {
   const client = new Client();
@@ -61,16 +69,16 @@ async function connect() {
 
 // ----------------------------------------------------------------------------------- introspect
 
-async function introspect(db) {
+async function introspect(db, schemas) {
   const tables = (
     await db.query(
-      `SELECT c.oid, c.relname, c.relrowsecurity
+      `SELECT c.oid, c.relname, c.relrowsecurity, n.nspname AS schema, n.nspname || '.' || c.relname AS qname
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = $1 AND c.relkind = 'r'
-        ORDER BY c.relname`,
-      [SCHEMA],
+        WHERE n.nspname = ANY($1::text[]) AND c.relkind = 'r'
+        ORDER BY n.nspname, c.relname`,
+      [schemas],
     )
-  ).rows.filter((t) => !NOT_CATALOGUED.has(t.relname));
+  ).rows.filter((t) => !NOT_CATALOGUED.has(t.qname));
   const byOid = new Map(tables.map((t) => [t.oid, { ...t, columns: [], fks: [], checks: [], uniques: [] }]));
   const cols = await db.query(
     `SELECT a.attrelid, a.attnum, a.attname, a.attnotnull, a.attgenerated, a.attidentity,
@@ -101,7 +109,7 @@ async function introspect(db) {
       t.fks.push({
         name: c.conname,
         columns: names(c.conkey),
-        target: target.relname,
+        target: target.qname,
         targetColumns: (c.confkey ?? []).map((k) => target.columns.find((col) => col.attnum === k)?.attname),
       });
     } else if (c.contype === "c") {
@@ -128,15 +136,15 @@ async function introspect(db) {
 // Parents before children; a self-reference is ignored (its column is left NULL), and a cycle the
 // graph cannot order falls back to name order for its members.
 function fkOrder(tables) {
-  const byName = new Map(tables.map((t) => [t.relname, t]));
-  const deps = new Map(tables.map((t) => [t.relname, new Set(t.fks.map((f) => f.target).filter((n) => n !== t.relname && byName.has(n)))]));
+  const byName = new Map(tables.map((t) => [t.qname, t]));
+  const deps = new Map(tables.map((t) => [t.qname, new Set(t.fks.map((f) => f.target).filter((n) => n !== t.qname && byName.has(n)))]));
   const out = [];
   const done = new Set();
   while (out.length < tables.length) {
     const ready = [...deps.entries()].filter(([n, d]) => !done.has(n) && [...d].every((x) => done.has(x))).map(([n]) => n).sort();
     // `tenants` as soon as it can go, so every tenant_id after it is the seed tenant — several
     // tables carry a tenant_id with no foreign key (ADR-0335) and would otherwise sort before it.
-    if (ready.includes("tenants")) ready.splice(0, ready.length, "tenants");
+    if (ready.includes("meta.tenants")) ready.splice(0, ready.length, "meta.tenants");
     const next = ready.length > 0 ? ready : [[...deps.keys()].filter((n) => !done.has(n)).sort()[0]];
     for (const n of next) {
       done.add(n);
@@ -375,13 +383,13 @@ async function validCandidates(db, column, values) {
 
 async function firstRow(db, table, columns, tenantId, hasTenant) {
   const where = hasTenant ? `ORDER BY ("tenant_id" = $1) DESC NULLS LAST LIMIT 1` : "LIMIT 1";
-  const sql = `SELECT ${columns.map((c) => `${q(c)}::text AS ${q(c)}`).join(", ")} FROM ${q(SCHEMA)}.${q(table)} ${where}`;
+  const sql = `SELECT ${columns.map((c) => `${q(c)}::text AS ${q(c)}`).join(", ")} FROM ${qt(table)} ${where}`;
   const r = await db.query(sql, hasTenant ? [tenantId] : []);
   return r.rows[0] ?? null;
 }
 
 async function seedTable(db, table, tables, tenantId) {
-  const byName = new Map(tables.map((t) => [t.relname, t]));
+  const byName = new Map(tables.map((t) => [t.qname, t]));
   const insertable = table.columns.filter((c) => c.attgenerated === "" && c.attidentity !== "a");
   const suffix = `${table.relname.slice(0, 20)}-${randomUUID().slice(0, 8)}`;
   const row = new Map();
@@ -390,13 +398,28 @@ async function seedTable(db, table, tables, tenantId) {
   const isTenantColumn = (c) => c.attname === "tenant_id" && c.typname === "uuid";
 
   for (const fk of table.fks) {
-    if (fk.target === table.relname) continue; // a self-reference stays NULL
+    if (fk.target === table.qname) continue; // a self-reference stays NULL
     const target = byName.get(fk.target);
-    const parent = await firstRow(db, fk.target, fk.targetColumns, tenantId, target?.columns.some((c) => c.attname === "tenant_id") ?? false);
-    const nullable = fk.columns.every((name) => !table.columns.find((c) => c.attname === name)?.attnotnull);
+    if (!target) continue;
+    let parent = await firstRow(db, target, fk.targetColumns, tenantId, target.columns.some((c) => c.attname === "tenant_id"));
+    // A composite key that carries tenant_id names a parent of THIS tenant: another tenant's row (the
+    // only one there, as on the second pass through a reference cycle) is no parent at all. A key of
+    // tenant_id alone points at meta.tenants, where the tenant's own row is what gets written below.
+    const tenantAt = fk.columns.indexOf("tenant_id");
+    if (parent !== null && tenantAt >= 0 && fk.columns.length > 1 && tenantId !== null && parent[fk.targetColumns[tenantAt]] !== tenantId) {
+      parent = null;
+    }
+    // A composite key is not checked while any of its columns is NULL (MATCH SIMPLE), so it can be
+    // left unset when a column other than tenant_id may be — which is every `--store pg-columns`
+    // reference, `(tenant_id, x_id)` with `x_id` nullable, and what breaks a reference cycle such
+    // as employee ⟷ department.
+    const own = fk.columns.filter((name) => name !== "tenant_id");
+    const nullable = (own.length > 0 ? own : fk.columns).some(
+      (name) => !table.columns.find((c) => c.attname === name)?.attnotnull,
+    );
     if (parent === null) {
       if (nullable) continue;
-      return { skipped: `its parent ${SCHEMA}.${fk.target} holds no row (foreign key ${fk.name})` };
+      return { skipped: `its parent ${fk.target} holds no row (foreign key ${fk.name})` };
     }
     fk.columns.forEach((name, i) => {
       // tenant_id is the seed tenant everywhere; a parent row of another tenant would break that.
@@ -436,7 +459,7 @@ async function seedTable(db, table, tables, tenantId) {
 
   const columns = insertable.map((c) => c.attname);
   const typeOf = new Map(insertable.map((c) => [c.attname, c.type]));
-  const insertSql = `INSERT INTO ${q(SCHEMA)}.${q(table.relname)} (${columns.map(q).join(", ")}) VALUES (${columns.map((c, i) => `$${i + 1}::${typeOf.get(c)}`).join(", ")})`;
+  const insertSql = `INSERT INTO ${qt(table)} (${columns.map(q).join(", ")}) VALUES (${columns.map((c, i) => `$${i + 1}::${typeOf.get(c)}`).join(", ")})`;
   let lastError = "";
   await db.query("BEGIN");
   try {
@@ -570,36 +593,123 @@ async function failingCheck(db, checks, row, cand, typeOf) {
   return null;
 }
 
+const isTenantColumnOf = (t) => t.columns.some((c) => c.attname === "tenant_id" && c.typname === "uuid");
+
+async function countRows(db, table, tenantId) {
+  const sql =
+    tenantId === null
+      ? `SELECT count(*)::int AS n FROM ${qt(table)}`
+      : `SELECT count(*)::int AS n FROM ${qt(table)} WHERE "tenant_id" = $1::uuid`;
+  return Number((await db.query(sql, tenantId === null ? [] : [tenantId])).rows[0].n);
+}
+
+async function tenantIds(db) {
+  return (await db.query(`SELECT id::text AS id FROM ${q(META)}."tenants" ORDER BY id LIMIT 2`)).rows.map((r) => r.id);
+}
+
+/**
+ * Two passes (ADR-0609). The first puts a row for the first tenant in every catalogued table and, on
+ * `--store pg-columns`, every boot-schema entity table. The second puts a row for a SECOND tenant in
+ * every one of those that carries a `tenant_id`, and fills the second tenant's own company schema
+ * (`t_<hex>`, when the test created one) — a schema that holds that company's rows and nobody
+ * else's. With two tenants' rows side by side, an upgrade that moves a row from one tenant to the
+ * other, or rewrites one company's schema, changes a per-tenant count or digest `compare` reads.
+ */
 async function seed(summaryPath) {
   const db = await connect();
   try {
-    const tables = await introspect(db);
-    const ordered = fkOrder(tables);
+    const tables = await introspect(db, [META, ENTITY_SCHEMA]);
     const results = [];
     let tenantId = null;
-    for (const table of ordered) {
-      const held = Number((await db.query(`SELECT count(*)::int AS n FROM ${q(SCHEMA)}.${q(table.relname)}`)).rows[0].n);
+    for (const table of fkOrder(tables)) {
+      const held = await countRows(db, table, null);
       let result;
       if (held > 0) {
-        result = { table: table.relname, outcome: "held", rows: held };
+        result = { table: table.qname, outcome: "held", rows: held };
       } else {
         const r = await seedTable(db, table, tables, tenantId);
-        result = r.seeded ? { table: table.relname, outcome: "seeded", attempts: r.attempts } : { table: table.relname, outcome: "skipped", reason: r.skipped };
+        result = r.seeded ? { table: table.qname, outcome: "seeded", attempts: r.attempts } : { table: table.qname, outcome: "skipped", reason: r.skipped };
       }
-      if (table.relname === "tenants" && result.outcome !== "skipped") {
-        tenantId = (await db.query(`SELECT id::text AS id FROM ${q(SCHEMA)}."tenants" ORDER BY id LIMIT 1`)).rows[0]?.id ?? null;
-      }
+      if (table.qname === "meta.tenants" && result.outcome !== "skipped") tenantId = (await tenantIds(db))[0] ?? null;
       results.push(result);
     }
-    const seeded = results.filter((r) => r.outcome === "seeded").length;
-    const held = results.filter((r) => r.outcome === "held").length;
-    const skipped = results.filter((r) => r.outcome === "skipped");
-    for (const s of skipped) console.log(`seed: skipped ${SCHEMA}.${s.table}: ${s.reason}`);
+
+    // ------------------------------------------------------------------ the second tenant
+    let ids = await tenantIds(db);
+    const tenantsTable = tables.find((t) => t.qname === "meta.tenants");
+    if (ids.length < 2 && tenantsTable) {
+      await seedTable(db, tenantsTable, tables, null);
+      ids = await tenantIds(db);
+    }
+    const second = ids[1] ?? null;
+    const secondResults = [];
+    let companySchema = null;
+    if (second !== null) {
+      companySchema = companySchemaOf(second);
+      const all = await introspect(db, [META, ENTITY_SCHEMA, companySchema]);
+      if (!all.some((t) => t.schema === companySchema)) companySchema = null;
+      for (const table of fkOrder(all)) {
+        const company = table.schema === companySchema;
+        if (!company && !isTenantColumnOf(table)) continue;
+        // A company schema's tables belong to that company alone, so every row there counts; in a
+        // shared table only the second tenant's.
+        const held = await countRows(db, table, company && !isTenantColumnOf(table) ? null : second);
+        let result;
+        if (held > 0) {
+          result = { table: table.qname, outcome: "held", rows: held };
+        } else {
+          const r = await seedTable(db, table, all, second);
+          result = r.seeded ? { table: table.qname, outcome: "seeded", attempts: r.attempts } : { table: table.qname, outcome: "skipped", reason: r.skipped };
+        }
+        secondResults.push(result);
+      }
+    }
+
+    const tally = (rs) => ({
+      total: rs.length,
+      seeded: rs.filter((r) => r.outcome === "seeded").length,
+      held: rs.filter((r) => r.outcome === "held").length,
+      skipped: rs.filter((r) => r.outcome === "skipped").length,
+    });
+    const first = tally(results);
+    const secondTally = tally(secondResults);
+    for (const r of results.filter((x) => x.outcome === "skipped")) console.log(`seed: skipped ${r.table}: ${r.reason}`);
+    for (const r of secondResults.filter((x) => x.outcome === "skipped")) {
+      console.log(`seed: skipped ${r.table} for the second tenant: ${r.reason}`);
+    }
+    const bySchema = (rs) =>
+      Object.entries(
+        rs.reduce((acc, r) => {
+          const schema = r.table.slice(0, r.table.indexOf("."));
+          acc[schema] = (acc[schema] ?? 0) + (r.outcome === "skipped" ? 0 : 1);
+          return acc;
+        }, {}),
+      )
+        .map(([k, v]) => `${k} ${v}`)
+        .join(", ");
     console.log(
-      `seed: ${seeded + held} of ${results.length} catalogued tables hold rows before the upgrade ` +
-        `(${seeded} seeded here, ${held} already held rows), ${skipped.length} skipped`,
+      `seed: first tenant — ${first.seeded + first.held} of ${first.total} tables hold rows (${bySchema(results)}; ` +
+        `${first.seeded} seeded here, ${first.held} already held rows), ${first.skipped} skipped`,
     );
-    writeFileSync(summaryPath, JSON.stringify({ total: results.length, seeded, held, skipped: skipped.length, results }, null, 2));
+    console.log(
+      second === null
+        ? "seed: no second tenant could be made, so no table holds two tenants' rows"
+        : `seed: second tenant ${second} — ${secondTally.seeded + secondTally.held} of ${secondTally.total} tables hold its rows ` +
+            `(${bySchema(secondResults)}${companySchema === null ? "; no company schema" : `; company schema ${companySchema}`}), ` +
+            `${secondTally.skipped} skipped`,
+    );
+    writeFileSync(
+      summaryPath,
+      JSON.stringify(
+        {
+          ...first,
+          results,
+          second: { tenantId: second, companySchema, ...secondTally, results: secondResults },
+        },
+        null,
+        2,
+      ),
+    );
   } finally {
     await db.end();
   }
@@ -609,26 +719,29 @@ async function seed(summaryPath) {
 
 async function tableState(db) {
   const cols = await db.query(
-    `SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod) AS type
+    `SELECT n.nspname || '.' || c.relname AS qname, n.nspname AS schema, c.relname, a.attname,
+            format_type(a.atttypid, a.atttypmod) AS type
        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
        JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-      WHERE n.nspname = $1 AND c.relkind = 'r'
-      ORDER BY c.relname, a.attnum`,
-    [SCHEMA],
+      WHERE (n.nspname = ANY($1::text[]) OR n.nspname ~ $2) AND c.relkind = 'r'
+      ORDER BY n.nspname, c.relname, a.attnum`,
+    [[META, ENTITY_SCHEMA], COMPANY_SCHEMA_RE.source],
   );
   const out = {};
   for (const r of cols.rows) {
     // The applier's own bookkeeping gains a row per statement the upgrade runs, by design.
-    if (NOT_CATALOGUED.has(r.relname)) continue;
-    (out[r.relname] ??= { columns: {} }).columns[r.attname] = r.type;
+    if (NOT_CATALOGUED.has(r.qname)) continue;
+    (out[r.qname] ??= { schema: r.schema, relname: r.relname, columns: {} }).columns[r.attname] = r.type;
   }
   return out;
 }
 
 /**
- * A table's row count, a digest of its rows (each rendered over the given columns, sorted), and one
- * digest per column of that column's values (sorted, NULL marked). The per-column digests are what
- * still compare when a column is renamed or retyped and the row digest no longer can.
+ * A table's row count, a digest of its rows (each rendered over the given columns, sorted), one
+ * digest per column of that column's values (sorted, NULL marked) — what still compares when a
+ * column is renamed or retyped and the row digest no longer can — and, where the table carries a
+ * `tenant_id`, the count and digest per tenant (ADR-0609), so a row that moved from one tenant to
+ * another is named as that rather than as "the rows changed".
  */
 async function digest(db, table, columns) {
   const list = columns.map((c) => `${q(c)}::text`).join(", ");
@@ -638,25 +751,53 @@ async function digest(db, table, columns) {
   const r = await db.query(
     `SELECT count(*)::int AS n, md5(coalesce(string_agg(ROW(${list})::text, E'\\n' ORDER BY ROW(${list})::text), '')) AS d
             ${perColumn ? `, ${perColumn}` : ""}
-       FROM ${q(SCHEMA)}.${q(table)}`,
+       FROM ${qt(table)}`,
   );
   const row = r.rows[0];
-  return { rows: row.n, digest: row.d, columnDigests: Object.fromEntries(columns.map((c, i) => [c, row[`c${i}`]])) };
+  let byTenant = null;
+  if (columns.includes("tenant_id")) {
+    const t = await db.query(
+      `SELECT coalesce("tenant_id"::text, '-') AS t, count(*)::int AS n,
+              md5(string_agg(ROW(${list})::text, E'\\n' ORDER BY ROW(${list})::text)) AS d
+         FROM ${qt(table)} GROUP BY 1 ORDER BY 1`,
+    );
+    byTenant = Object.fromEntries(t.rows.map((x) => [x.t, { rows: x.n, digest: x.d }]));
+  }
+  return { rows: row.n, digest: row.d, byTenant, columnDigests: Object.fromEntries(columns.map((c, i) => [c, row[`c${i}`]])) };
 }
 
 async function snapshot(path) {
   const db = await connect();
   try {
     const state = await tableState(db);
-    for (const [table, t] of Object.entries(state)) {
-      Object.assign(t, await digest(db, table, Object.keys(t.columns)));
-    }
+    for (const t of Object.values(state)) Object.assign(t, await digest(db, t, Object.keys(t.columns)));
     writeFileSync(path, JSON.stringify(state));
-    const populated = Object.values(state).filter((t) => t.rows > 0).length;
-    console.log(`snapshot: ${populated} of ${Object.keys(state).length} catalogued tables hold rows; their counts and digests recorded`);
+    const populated = Object.values(state).filter((t) => t.rows > 0);
+    const twoTenants = populated.filter((t) => t.byTenant !== null && Object.keys(t.byTenant).length >= 2).length;
+    const schemas = [...new Set(populated.map((t) => t.schema))].sort().join(", ");
+    console.log(
+      `snapshot: ${populated.length} of ${Object.keys(state).length} tables hold rows (schemas ${schemas || "none"}), ` +
+        `${twoTenants} of them two tenants' rows; their counts and digests recorded`,
+    );
   } finally {
     await db.end();
   }
+}
+
+/** Per-tenant differences between two snapshots of one table, as findings. */
+function tenantFindings(qname, before, now, compareDigests) {
+  if (before === null || now === null) return [];
+  const out = [];
+  for (const tenant of [...new Set([...Object.keys(before), ...Object.keys(now)])].sort()) {
+    const b = before[tenant] ?? { rows: 0, digest: null };
+    const a = now[tenant] ?? { rows: 0, digest: null };
+    if (b.rows !== a.rows) {
+      out.push(`${qname}: tenant ${tenant} held ${b.rows} row(s) before the upgrade and ${a.rows} after`);
+    } else if (compareDigests && b.digest !== a.digest) {
+      out.push(`${qname}: tenant ${tenant}'s rows changed across the upgrade`);
+    }
+  }
+  return out;
 }
 
 async function compare(path) {
@@ -664,37 +805,47 @@ async function compare(path) {
   const db = await connect();
   const problems = [];
   let checked = 0;
+  let twoTenants = 0;
   try {
     const after = await tableState(db);
-    for (const [table, b] of Object.entries(before)) {
-      const a = after[table];
+    for (const [qname, b] of Object.entries(before)) {
+      const a = after[qname];
       if (!a) {
-        problems.push(`${SCHEMA}.${table} no longer exists`);
+        problems.push(`${qname} no longer exists`);
         continue;
       }
       const shared = Object.keys(b.columns).filter((c) => a.columns[c] === b.columns[c]);
-      const now = await digest(db, table, shared);
+      const now = await digest(db, a, shared);
+      const wholeShape = shared.length === Object.keys(b.columns).length;
+      // Per tenant first: a row moved between tenants leaves the table's count unchanged, and this
+      // is the finding that names it.
+      const perTenant = tenantFindings(qname, b.byTenant ?? null, now.byTenant, wholeShape);
+      problems.push(...perTenant);
       if (now.rows !== b.rows) {
-        problems.push(`${SCHEMA}.${table} held ${b.rows} row(s) before the upgrade and ${now.rows} after`);
-      } else if (shared.length === Object.keys(b.columns).length) {
+        problems.push(`${qname} held ${b.rows} row(s) before the upgrade and ${now.rows} after`);
+      } else if (wholeShape) {
         // Every column is still there with its type (a column the upgrade ADDED is not in the
         // list): the rows themselves must be the same.
-        if (now.digest !== b.digest) problems.push(`${SCHEMA}.${table}'s rows changed across the upgrade`);
+        if (now.digest !== b.digest && perTenant.length === 0) problems.push(`${qname}'s rows changed across the upgrade`);
       } else {
         // A column was renamed or retyped, so whole rows no longer compare; each column that
         // survived must still hold the same values.
         const changed = shared.filter((c) => now.columnDigests[c] !== b.columnDigests[c]);
-        console.log(`compare: ${SCHEMA}.${table} changed shape (${Object.keys(b.columns).length - shared.length} column(s) renamed or retyped); its other ${shared.length} column(s) compared one by one`);
-        if (changed.length > 0) problems.push(`${SCHEMA}.${table}'s values changed across the upgrade in ${changed.join(", ")}`);
+        console.log(`compare: ${qname} changed shape (${Object.keys(b.columns).length - shared.length} column(s) renamed or retyped); its other ${shared.length} column(s) compared one by one`);
+        if (changed.length > 0) problems.push(`${qname}'s values changed across the upgrade in ${changed.join(", ")}`);
       }
       if (b.rows > 0) checked++;
+      if (b.byTenant && Object.keys(b.byTenant).length >= 2) twoTenants++;
     }
   } finally {
     await db.end();
   }
   for (const p of problems) console.log(`compare: ${p}`);
   if (problems.length > 0) process.exit(1);
-  console.log(`compare: every row survived — ${checked} populated table(s) hold the same rows, column for column`);
+  console.log(
+    `compare: every row survived — ${checked} populated table(s) hold the same rows, column for column, ` +
+      `and ${twoTenants} of them the same rows per tenant`,
+  );
 }
 
 const [cmd, file] = process.argv.slice(2);

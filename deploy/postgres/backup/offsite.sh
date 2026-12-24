@@ -26,6 +26,8 @@
 #   upload <dump>             encrypt (optional), upload, verify, prune the bucket
 #   list                      the backups in the bucket, oldest first
 #   fetch <key|latest> <dest> download one, verify its size and digest, write it to <dest>
+#   remove <key>              delete one copy of this script's naming under the prefix (ADR-0609;
+#                             the remote verification uses it to clean up after itself)
 set -euo pipefail
 # Everything this script creates — the scratch directory, the part buffer, the request headers that
 # carry a signature — is readable by this user alone.
@@ -44,6 +46,9 @@ keep="${BACKUP_S3_KEEP:-30}"
 part_mb="${BACKUP_S3_PART_SIZE_MB:-64}"
 checksum_mode="${BACKUP_S3_CHECKSUM:-md5}"
 addressing="${BACKUP_S3_ADDRESSING:-path}"
+# The storage class each copy is written in (ADR-0609): empty sends no header, so the bucket's
+# default applies. Passed through as x-amz-storage-class on the PUT or CreateMultipartUpload.
+storage_class="${BACKUP_S3_STORAGE_CLASS:-}"
 recipient="${BACKUP_ENCRYPTION_RECIPIENT:-}"
 # Where the one part in flight is held: a memory filesystem, never the disk (ADR-0596). `check`
 # refuses a directory that is not tmpfs or ramfs, or that has no room for a part.
@@ -100,6 +105,24 @@ check_config() {
   fi
   case "$checksum_mode" in md5|sha256) ;; *) echo "[backup] BACKUP_S3_CHECKSUM must be md5 or sha256" >&2; return 2 ;; esac
   case "$addressing" in path|virtual) ;; *) echo "[backup] BACKUP_S3_ADDRESSING must be path or virtual" >&2; return 2 ;; esac
+  if [ -n "$storage_class" ]; then
+    # The shape every provider's class names share (STANDARD_IA, GLACIER_IR, …); a value outside it
+    # would also be a header this script refuses to sign.
+    if ! printf '%s' "$storage_class" | grep -Eq '^[A-Z][A-Z0-9_]{0,63}$'; then
+      echo "[backup] BACKUP_S3_STORAGE_CLASS must be a storage class name in capitals, such as STANDARD_IA (got '$storage_class')" >&2
+      return 2
+    fi
+    case "$storage_class" in
+      # Archive classes an object is not readable from until a separate RestoreObject request has
+      # run and finished (hours). `fetch`, the restore procedure, reads the object directly, so a
+      # copy written there could be listed and never fetched when it is needed. GLACIER_IR (instant
+      # retrieval) is readable directly and is the archive tier this script admits.
+      GLACIER|DEEP_ARCHIVE)
+        echo "[backup] BACKUP_S3_STORAGE_CLASS=$storage_class needs a RestoreObject request before a copy can be read, which 'fetch' does not make; use GLACIER_IR or STANDARD_IA for a cold tier that restores directly" >&2
+        return 2
+        ;;
+    esac
+  fi
   if [ -n "$recipient" ] && ! printf '%s' "$recipient" | grep -Eq '^age1[0-9a-z]{58}$'; then
     echo "[backup] BACKUP_ENCRYPTION_RECIPIENT is not an age public key (age1…)" >&2; return 2
   fi
@@ -355,6 +378,9 @@ upload() {
     exec 3< "$dump"
     meta=("x-amz-meta-crossengin-sha256:$dump_sha")
   fi
+  # On the request that creates the object (the PUT, or CreateMultipartUpload — S3 refuses it on
+  # UploadPart), so it travels in the same list as the metadata.
+  [ -n "$storage_class" ] && meta+=("x-amz-storage-class:$storage_class")
   local key="$prefix$name" part="$scratch/part" first
   first="$(read_part "$part")" || { echo "[backup] off-host: reading the dump failed" >&2; return 1; }
   [ "$first" -gt 0 ] || { source_succeeded || true; echo "[backup] off-host: the stream for $key was empty" >&2; return 1; }
@@ -514,6 +540,16 @@ verify_stored() {
       echo "[backup] off-host: $key has ETag $got_etag in the bucket, expected $etag" >&2; return 1
     fi
   fi
+  # A store reports the class only for a non-default one (AWS omits it for STANDARD), so absence is
+  # not a mismatch. A different class is said rather than refused: the copy is intact, and what is
+  # wrong is the bill, which the operator should hear about.
+  if [ -n "$storage_class" ]; then
+    local got_class
+    got_class="$(header_value x-amz-storage-class)"
+    if [ -n "$got_class" ] && [ "$got_class" != "$storage_class" ]; then
+      echo "[backup] off-host: $key was stored in storage class $got_class, not the $storage_class asked for" >&2
+    fi
+  fi
   if [ "$checksum_mode" = sha256 ]; then
     local got_sum
     got_sum="$(header_value x-amz-checksum-sha256)"
@@ -569,6 +605,23 @@ prune() {
 list() {
   new_scratch
   list_keys
+}
+
+# Deletes one copy, refusing any key that is not of this script's own naming under the prefix — the
+# same rule retention follows, so `remove` can never reach an object somebody else put there.
+remove() {
+  local want="$1"
+  new_scratch
+  local key="$want"
+  printf '%s\n' "$want" | grep -Eq "$(key_pattern)" || key="$prefix$want"
+  printf '%s\n' "$key" | grep -Eq "$(key_pattern)" \
+    || die "'$want' is not a backup key of this script's naming under '$prefix'; refusing to delete it"
+  s3_request DELETE "$key" "" ""
+  if [ "$resp_status" != 204 ] && [ "$resp_status" != 200 ]; then
+    fail_request "DELETE $key"
+    exit 1
+  fi
+  say "removed $key"
 }
 
 # The ETag S3 would compute for a file cut into parts of PART_BYTES: the plain MD5 for a single PUT,
@@ -661,7 +714,7 @@ case "$cmd" in
     if ! check_config; then exit 2; fi
     if configured && ! check_buffer; then exit 2; fi
     if configured; then
-      say "every verified dump is copied to $(scheme_of)://$(host_of) bucket '$bucket' under '$prefix', keeping $keep, checksum $checksum_mode${recipient:+, encrypted with age}, streamed through $part_mb MiB parts held in $buffer_dir"
+      say "every verified dump is copied to $(scheme_of)://$(host_of) bucket '$bucket' under '$prefix', keeping $keep, checksum $checksum_mode${storage_class:+, storage class $storage_class}${recipient:+, encrypted with age}, streamed through $part_mb MiB parts held in $buffer_dir"
     else
       echo "[backup] off-host copy: not configured (BACKUP_S3_* unset) — the dumps stay on this host's disk only"
     fi
@@ -683,8 +736,14 @@ case "$cmd" in
     configured || die "BACKUP_S3_* is not set"
     fetch "$2" "$3"
     ;;
+  remove)
+    [ $# -eq 2 ] || die "usage: remove <key>"
+    check_config || exit 2
+    configured || die "BACKUP_S3_* is not set"
+    remove "$2"
+    ;;
   *)
-    echo "usage: crossengin-offsite check | upload <dump> | list | fetch <key|latest> <dest>" >&2
+    echo "usage: crossengin-offsite check | upload <dump> | list | fetch <key|latest> <dest> | remove <key>" >&2
     exit 2
     ;;
 esac
