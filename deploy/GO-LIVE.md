@@ -492,7 +492,7 @@ So you can answer customers honestly:
   offboarding a customer means **suspending or archiving** the tenant, which cuts access and erases
   nothing.
 - **Subject-access requests** (GDPR Art. 15/20) — an export exists behind `--subject-access-role`
-  (ADR-0488), off on this stack; there is no request handle with a deadline.
+  (ADR-0488), with a request handle and its Article 12(3) deadline (ADR-0595), both off on this stack.
 - **Most background jobs** — five run (overdue marking, inventory reorder, depreciation, sales order
   → invoice, work order completion); the nine that need an outside service do not (bank statements,
   payment gateway, exchange rates, carrier tracking, tax engine, e-invoicing, lead enrichment,

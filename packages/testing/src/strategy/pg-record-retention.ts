@@ -430,6 +430,12 @@ export const TENANT_UNDELETABLE_TABLES: readonly { readonly table: string; reado
       table: "slo_enforcement_actions",
       reason: "the SLO loop's record of the incidents, pages and kill switches it enacted",
     },
+    {
+      table: "subject_access_requests",
+      reason:
+        "a data subject's access or portability request and its Article 12(3) deadline (ADR-0595); a " +
+        "tenant deleting a pending one removes the request the deadline sweep would report as breached",
+    },
   ]);
 
 /** The tables the catalog fences with `tenantUndeletableRecord`, read as text. */

@@ -372,6 +372,11 @@ import { PostgresAuditEmitter, auditActor, auditEntry } from "./audit-log-store.
 import { AmbientTransactions } from "./ambient-transaction.js";
 import { buildEntityAuditRecorder, type EntityAuditRecorder } from "./entity-audit-recorder.js";
 import { buildSubjectAccessOptions } from "./subject-access-recorder.js";
+import { PostgresSubjectAccessRequestStore } from "./subject-access-request-store.js";
+import {
+  SUBJECT_ACCESS_SWEEP_EVERY_MS,
+  formatSubjectAccessDeadlineFinding,
+} from "./subject-access-deadline-sweep.js";
 import { buildSubjectAccessSupplements, PostgresSubjectAccessSupplementReads } from "./subject-access-supplements.js";
 import { formatTenantSchemaRefusal } from "./tenant-schema-refusal-log.js";
 import { buildLoginAuditRecorder, buildOidcLoginAuditRecorder, buildSamlLoginAuditRecorder } from "./login-audit.js";
@@ -599,6 +604,7 @@ import {
   type TenantSchemaOwnerSource,
 } from "./tenant-schema-owner.js";
 import {
+  DEFAULT_DEADLINE_WARNING_DAYS,
   DeletionCapabilitiesSchema,
   TENANT_LIFECYCLE_STATES,
   absentSubsystemsFor,
@@ -3327,13 +3333,20 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // Reading a supplier bill into a proposed Bill (ADR-0498). Assigned inside the `--ai-design` block,
   // where the one guarded model call is built, and passed at both gateway sites below.
   let billExtraction: BillExtractionOptions | undefined;
+  // The request store (ADR-0595), built with the export so both read one grant and one pepper; the
+  // deadline sweep below reads it too.
+  let subjectAccessRequests: PostgresSubjectAccessRequestStore | null = null;
   if (options.subjectAccessRoles.length > 0 && auditEmitter !== null && credentialAuth?.ok === true) {
     const emitter = auditEmitter;
+    subjectAccessRequests = conn !== undefined ? new PostgresSubjectAccessRequestStore(conn, schemaOpt) : null;
     subjectAccess = buildSubjectAccessOptions({
       roles: options.subjectAccessRoles,
       ceiling: options.subjectAccessCeiling,
       pepper: credentialAuth.material.pepper,
       emit: (entry) => emitter.emit(entry),
+      ...(subjectAccessRequests !== null
+        ? { requests: { store: subjectAccessRequests, warningDays: DEFAULT_DEADLINE_WARNING_DAYS } }
+        : {}),
       // An applicant's emails and the discussions of the subject's own records (ADR-0573).
       ...(conn !== undefined
         ? {
@@ -3360,6 +3373,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ` ${dataSubjectIdentifiers(manifest).length.toString()} dataSubject identifier(s) in this manifest;` +
         ` reads at most ${subjectAccess.ceiling.toString()} rows and says so past it; each export is recorded` +
         ` in meta.audit_log first, the identifier as a keyed digest`,
+    );
+    console.info(
+      subjectAccessRequests !== null
+        ? "[subject-access] requests: /v1/meta/subject-access/requests — submit, verify (by another person)," +
+            " fulfil with the export, reject with a reason, extend once; the deadline is one calendar month" +
+            ` from receipt (Art. 12(3)), and requests within ${DEFAULT_DEADLINE_WARNING_DAYS.toString()} days of it or past it` +
+            " are logged hourly by the automation scheduler"
+        : "[subject-access] requests NOT mounted: the request lifecycle needs a Postgres connection",
     );
   } else if (options.subjectAccessRoles.length > 0) {
     console.warn(
@@ -8138,7 +8159,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           " on this deployment's gateway; no scan runs",
       );
     }
-    if ((wantsFailures || wantsScan) && conn !== undefined) {
+    const sarStore = subjectAccessRequests;
+    if ((wantsFailures || wantsScan || sarStore !== null) && conn !== undefined) {
       const notices = automationNoticeStore()!; // conn is defined here, so this is never null (ADR-0530)
       const resolver =
         recipientResolver ??
@@ -8194,6 +8216,37 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             )
           : null,
         scan: scanPlan,
+        // The access-request deadline sweep (ADR-0595), over every company that still owes an
+        // answer: a suspended, archived or pending-deletion company received its requests too.
+        subjectAccessDeadlines:
+          sarStore !== null
+            ? {
+                tenants: new PostgresTenantSource(conn, {
+                  ...schemaOpt,
+                  statuses: ["active", "suspended", "archived", "pending_deletion"],
+                }),
+                source: sarStore,
+                warningDays: DEFAULT_DEADLINE_WARNING_DAYS,
+                everyMs: SUBJECT_ACCESS_SWEEP_EVERY_MS,
+                onReport: (report) => {
+                  for (const f of report.findings) {
+                    const line = formatSubjectAccessDeadlineFinding(report.tenantId, f);
+                    if (f.standing === "approaching") console.warn(line);
+                    else console.error(line);
+                  }
+                  if (report.unreadable.length > 0 || !report.complete) {
+                    console.error(
+                      `[subject-access] tenant ${report.tenantId}: deadline sweep examined ${report.examined.toString()}` +
+                        ` request(s); ${report.unreadable.length.toString()} could not be read` +
+                        (report.unreadable.length > 0
+                          ? ` (${report.unreadable.map((u) => `${u.identity ?? "(unidentified)"}: ${u.detail}`).join("; ")})`
+                          : "") +
+                        (report.complete ? "" : "; a read reached its limit, so more requests were not examined"),
+                    );
+                  }
+                },
+              }
+            : null,
         onNotice: (e) =>
           console.log(
             `[automation] tenant ${e.tenantId}: ${e.kind === "job_failed" ? `job run ${e.subject} failed` : `unusual entries ${e.subject}`}` +
@@ -8211,6 +8264,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ),
       });
       const parts: string[] = [];
+      if (sarStore !== null) {
+        parts.push(
+          "every company's open data subject access requests are swept hourly for an approaching or passed" +
+            " Art. 12(3) deadline and each finding is logged",
+        );
+      }
       if (wantsFailures) parts.push("a failed or dead-lettered job run notifies the tenant's administrators");
       if (scanPlan !== null) {
         parts.push(
@@ -8218,7 +8277,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             ` and notifies holders of ${options.unusualEntriesRoles.join(", ")} once per set of findings`,
         );
       }
-      const drained = options.notificationDrainMs !== null;
+      // The access-request sweep writes no notice, so only the two notice producers need the drain.
+      const drained = options.notificationDrainMs !== null || (!wantsFailures && scanPlan === null);
       const line =
         `[automation] ${parts.join("; ")}` +
         (drained

@@ -1,4 +1,4 @@
-import { principalUserId } from "@crossengin/api-gateway";
+import { principalUserId, type ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput } from "@crossengin/api-gateway-runtime";
 import {
   computeClassifiedFieldRedactionForRecords,
@@ -18,6 +18,7 @@ import {
 import type { HandlerContext } from "./handlers.js";
 import { authPrincipal } from "./handlers.js";
 import { drainList } from "./list-drain.js";
+import type { SubjectAccessRequestWiring } from "./subject-access-requests.js";
 import { ListSurfaceUnserveable, type EntityRecord, type ListFilter } from "./store.js";
 
 /*
@@ -189,6 +190,11 @@ export interface SubjectAccessOptions {
    * carries the failure as an unavailable supplement and answers `complete: false`.
    */
   readonly supplements?: SubjectAccessSupplementSource;
+  /**
+   * The request lifecycle (ADR-0595): a handle with an Article 12(3) deadline, submitted, verified by
+   * another person, fulfilled with this export and recorded. Absent, only the export is mounted.
+   */
+  readonly requests?: SubjectAccessRequestWiring;
 }
 
 export type SubjectAccessContext = Pick<
@@ -466,7 +472,7 @@ function grantRefusals(
   return refusals;
 }
 
-interface ParsedRequest {
+export interface ParsedRequest {
   readonly entity: string;
   readonly field: string;
   readonly value: string;
@@ -495,20 +501,9 @@ function parseRequest(body: Record<string, unknown> | null): ParsedRequest | str
  * that proxies and access logs keep.
  */
 export function buildSubjectAccessHandler(ctx: SubjectAccessContext): Handler {
-  const identifiers = dataSubjectIdentifiers(ctx.manifest);
-  const subjectEntities = new Set(identifiers.map((i) => i.entity));
-  const meta = ctx.manifest.meta;
-  const hash = manifestHash(ctx.manifest);
-  const fieldsByEntity = new Map<string, ReadonlySet<string>>(
-    (ctx.manifest.entities ?? []).map((e) => [
-      e.name,
-      new Set(resolvedFields(e, ctx.manifest.traits ?? []).map((f) => f.name)),
-    ]),
-  );
-
   return async ({ principal, parsedBody }) => {
     const tenantId = principal?.tenantId ?? null;
-    if (tenantId === null) return json(401, { error: "tenant_required" });
+    if (principal === null || tenantId === null) return json(401, { error: "tenant_required" });
     const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
     const held = [primaryRole, ...(secondaryRoles ?? [])];
     if (!held.some((r) => ctx.options.roles.has(r))) {
@@ -531,85 +526,135 @@ export function buildSubjectAccessHandler(ctx: SubjectAccessContext): Handler {
     if (typeof request === "string") {
       return json(400, { error: "subject_access_request_invalid", detail: request });
     }
-    const known = fieldsByEntity.get(request.entity);
-    if (known === undefined || !known.has(request.field)) {
-      return json(400, {
+    const exported = await exportSubjectAccess(ctx, principal, tenantId, actorUserId, request);
+    if (exported.kind === "refused") return exported.output;
+    return { kind: "json", status: 200, headers: { "cache-control": "no-store" }, body: exported.body };
+  };
+}
+
+/**
+ * The value a digest of an identifier is computed over: case-folded for an email, which is compared
+ * case-insensitively, and as given otherwise — so two exports, or a request and its fulfilment, that
+ * matched the same person digest equally.
+ */
+export function identifierComparisonForm(identifier: DataSubjectIdentifier, value: string): string {
+  return identifier.kind === "email" ? value.toLowerCase() : value;
+}
+
+export type SubjectAccessExportOutcome =
+  | { readonly kind: "refused"; readonly output: HandlerOutput }
+  | { readonly kind: "exported"; readonly body: SubjectAccessExport };
+
+/**
+ * One export, for a caller already admitted (a held grant and a person): the identifier's check, the
+ * walk, the grant check over what was found, the record **before** anything is served, and the body.
+ * Shared by the export route and by a request's fulfilment (ADR-0595), so a fulfilled request answers
+ * exactly what the export would and is recorded the same way.
+ */
+export async function exportSubjectAccess(
+  ctx: SubjectAccessContext,
+  principal: ResolvedPrincipal,
+  tenantId: string,
+  actorUserId: string,
+  request: ParsedRequest,
+): Promise<SubjectAccessExportOutcome> {
+  const identifiers = dataSubjectIdentifiers(ctx.manifest);
+  const subjectEntities = new Set(identifiers.map((i) => i.entity));
+  const meta = ctx.manifest.meta;
+  const refused = (output: HandlerOutput): SubjectAccessExportOutcome => ({ kind: "refused", output });
+  const declaringEntity = (ctx.manifest.entities ?? []).find((e) => e.name === request.entity);
+  const known =
+    declaringEntity === undefined
+      ? undefined
+      : new Set(resolvedFields(declaringEntity, ctx.manifest.traits ?? []).map((f) => f.name));
+  if (known === undefined || !known.has(request.field)) {
+    return refused(
+      json(400, {
         error: "subject_identifier_unknown",
         detail: `${request.entity}.${request.field} is not a field this tenant's manifest declares`,
-      });
-    }
-    const identifier = identifiers.find((i) => i.entity === request.entity && i.field === request.field);
-    if (identifier === undefined) {
-      return json(422, {
+      }),
+    );
+  }
+  const identifier = identifiers.find((i) => i.entity === request.entity && i.field === request.field);
+  if (identifier === undefined) {
+    return refused(
+      json(422, {
         error: "field_not_a_subject_identifier",
         detail:
           `${request.entity}.${request.field} is not marked dataSubject, so this manifest does not ` +
           `say its value identifies the person a record is about`,
         identifiers: identifiers.map((i) => `${i.entity}.${i.field}`),
-      });
-    }
+      }),
+    );
+  }
 
-    const matching: SubjectMatching = identifier.kind === "email" ? "case_insensitive" : "exact";
-    const budget: ReadBudget = { remaining: ctx.options.ceiling, rowsRead: 0 };
-    const own = await readSubjectRecords(ctx, tenantId, identifier, request.value, matching, budget);
-    const subjectSection: SubjectAccessSection = {
-      entity: identifier.entity,
-      relation: "subject",
-      via: { field: identifier.field, target: null },
-      complete: own.complete,
-      containsOtherDataSubjects: false,
-      records: own.records,
-    };
-    const { sections, unreached } = await walk(ctx, tenantId, subjectSection, budget, subjectEntities);
+  const matching: SubjectMatching = identifier.kind === "email" ? "case_insensitive" : "exact";
+  const budget: ReadBudget = { remaining: ctx.options.ceiling, rowsRead: 0 };
+  const own = await readSubjectRecords(ctx, tenantId, identifier, request.value, matching, budget);
+  const subjectSection: SubjectAccessSection = {
+    entity: identifier.entity,
+    relation: "subject",
+    via: { field: identifier.field, target: null },
+    complete: own.complete,
+    containsOtherDataSubjects: false,
+    records: own.records,
+  };
+  const { sections, unreached } = await walk(ctx, tenantId, subjectSection, budget, subjectEntities);
 
-    const refusals = grantRefusals(ctx, authPrincipal(principal, ctx.principalRoles), sections);
-    if (refusals.length > 0) {
-      return json(403, {
+  const refusals = grantRefusals(ctx, authPrincipal(principal, ctx.principalRoles), sections);
+  if (refusals.length > 0) {
+    return refused(
+      json(403, {
         error: "subject_access_grant_insufficient",
         detail:
           "this export would disclose records or fields your roles cannot read; a subject-access " +
           "export never withholds, so grant the roles named by these refusals and ask again",
         refusals,
-      });
-    }
+      }),
+    );
+  }
 
-    const supplements = await readSupplements(ctx.options.supplements, tenantId, sections);
-    const at = (ctx.clock?.now() ?? new Date()).toISOString();
-    const complete = sections.every((s) => s.complete) && unreached.length === 0 && supplements.every((s) => s.complete);
-    const recordCount = sections.reduce((n, s) => n + s.records.length, 0);
-    try {
-      await ctx.options.record({
+  const supplements = await readSupplements(ctx.options.supplements, tenantId, sections);
+  const at = (ctx.clock?.now() ?? new Date()).toISOString();
+  const complete = sections.every((s) => s.complete) && unreached.length === 0 && supplements.every((s) => s.complete);
+  const recordCount = sections.reduce((n, s) => n + s.records.length, 0);
+  try {
+    await ctx.options.record({
+      tenantId,
+      at,
+      actorUserId,
+      entity: identifier.entity,
+      field: identifier.field,
+      // The comparison form, so two exports that matched the same person digest equally.
+      identifierDigest: ctx.options.digestIdentifier(
         tenantId,
-        at,
-        actorUserId,
-        entity: identifier.entity,
-        field: identifier.field,
-        // The comparison form, so two exports that matched the same person digest equally.
-        identifierDigest: ctx.options.digestIdentifier(
-          tenantId,
-          identifier.entity,
-          identifier.field,
-          matching === "case_insensitive" ? request.value.toLowerCase() : request.value,
-        ),
-        recordCount,
-        complete,
-        sections: sections.map((s) => ({ entity: s.entity, relation: s.relation, records: s.records.length })),
-        ...(supplements.length > 0
-          ? { supplements: supplements.map((s) => ({ kind: s.kind, items: s.items.length, complete: s.complete })) }
-          : {}),
-      });
-    } catch {
-      return json(503, {
+        identifier.entity,
+        identifier.field,
+        identifierComparisonForm(identifier, request.value),
+      ),
+      recordCount,
+      complete,
+      sections: sections.map((s) => ({ entity: s.entity, relation: s.relation, records: s.records.length })),
+      ...(supplements.length > 0
+        ? { supplements: supplements.map((s) => ({ kind: s.kind, items: s.items.length, complete: s.complete })) }
+        : {}),
+    });
+  } catch {
+    return refused(
+      json(503, {
         error: "subject_access_unrecordable",
         detail: "the export could not be recorded, so it was not served",
-      });
-    }
+      }),
+    );
+  }
 
-    const body: SubjectAccessExport = {
+  return {
+    kind: "exported",
+    body: {
       format: SUBJECT_ACCESS_EXPORT_FORMAT,
       generatedAt: at,
       tenantId,
-      manifest: { name: meta.name, slug: meta.slug, version: meta.version, hash },
+      manifest: { name: meta.name, slug: meta.slug, version: meta.version, hash: manifestHash(ctx.manifest) },
       subject: { entity: identifier.entity, field: identifier.field, value: request.value, matching },
       ceiling: ctx.options.ceiling,
       rowsRead: budget.rowsRead,
@@ -622,8 +667,7 @@ export function buildSubjectAccessHandler(ctx: SubjectAccessContext): Handler {
         .filter((i) => !(i.entity === identifier.entity && i.field === identifier.field))
         .map((i) => ({ entity: i.entity, field: i.field })),
       notFollowed: NOT_FOLLOWED,
-    };
-    return { kind: "json", status: 200, headers: { "cache-control": "no-store" }, body };
+    },
   };
 }
 

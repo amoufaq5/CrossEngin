@@ -298,7 +298,7 @@ SELECT format('GRANT SELECT, DELETE ON %I.%I TO %I', n.nspname, c.relname, :'era
 SELECT format('GRANT SELECT, DELETE ON %s TO %I', t, :'eraser_user')
   FROM unnest(ARRAY['meta.crypto_audit', 'meta.dr_drill_executions', 'meta.dr_failover_executions',
                     'meta.dr_readiness_snapshots', 'meta.notification_suppressions',
-                    'meta.slo_enforcement_actions']) AS t
+                    'meta.slo_enforcement_actions', 'meta.subject_access_requests']) AS t
  WHERE to_regclass(t) IS NOT NULL
 \gexec
 
@@ -360,7 +360,8 @@ SELECT format(
       AND EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid AND p.polcmd = 'd' AND NOT p.polpermissive
                    AND pg_get_expr(p.polqual, p.polrelid) = 'false')
       AND c.relname <> ALL (ARRAY['crypto_audit', 'dr_drill_executions', 'dr_failover_executions',
-                                  'dr_readiness_snapshots', 'notification_suppressions', 'slo_enforcement_actions'])),
+                                  'dr_readiness_snapshots', 'notification_suppressions', 'slo_enforcement_actions',
+                                  'subject_access_requests'])),
   (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'meta' AND c.relkind IN ('r', 'p') AND has_table_privilege(r.oid, c.oid, 'UPDATE')),
   (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

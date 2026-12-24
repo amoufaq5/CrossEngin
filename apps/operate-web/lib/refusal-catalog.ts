@@ -870,6 +870,31 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     ASK_ROLE,
   ),
   "subject_access_unrecordable": unrecorded("The export"),
+  "subject_access_request_needs_person": e(
+    "Each step of a data subject's request is recorded against a person, and this sign-in names none.",
+    "Sign in with your own account, not a shared key or an agent, and try again.",
+  ),
+  "subject_access_request_not_found": notFound("data subject's request"),
+  "subject_access_request_unreadable": unreadable("data subject's request"),
+  "subject_access_request_transition_refused": e(
+    "That step is not allowed for the request's current status.",
+    "Reload the request to see its status and the steps it allows.",
+  ),
+  "subject_access_request_concurrently_changed": conflict("Someone else changed this request at the same moment; your step was not applied."),
+  "subject_access_verifier_is_submitter": fourEyes(
+    "The person who confirms the requester's identity cannot be the person who took the request down.",
+  ),
+  "subject_identifier_mismatch": badInput(
+    "The value you entered is not the one this request was made for, so nothing was looked up.",
+  ),
+  "subject_identifier_unverifiable": operatorOnly(
+    "The key that protects this request's identifier is no longer configured, so the identifier cannot be checked.",
+    `Tell ${OPERATOR}: the credential pepper the request was made under has been removed.`,
+  ),
+  "subject_access_extension_refused": e(
+    "The deadline cannot be extended: it was already extended once, the deadline has passed, the request is already answered, or the length is outside one to two months.",
+    "Read the message below for which one, and answer the request within the deadline you have.",
+  ),
   "cancellation_unavailable": unavailable("The workflow"),
   "cancellation_incomplete": operatorOnly(
     "The cancellation may be only partly applied.",

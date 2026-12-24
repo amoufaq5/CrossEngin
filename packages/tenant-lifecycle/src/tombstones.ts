@@ -58,8 +58,8 @@ export function tenantWideErasureHonours(kind: TombstoneKind): boolean {
  *
  * Keyed only on the kinds that answer `false`, because the honoured ones have nothing to explain,
  * and each one names **what the claim is about** rather than a field to supply: the remedy for
- * `data_subject_erasure` is a per-subject erasure this platform does not have (`@crossengin/
- * data-lineage` has zero importers and no SAR route, store or scheduler exists), and telling an
+ * `data_subject_erasure` is a per-subject erasure this platform does not have (ADR-0595 tracks a
+ * subject's access request, not their erasure), and telling an
  * operator to pass a subject identifier would have them manufacture the falsely-true proof instead
  * of the tenant-wide one — a worse record, because a reader could no longer see that the scope and
  * the claim disagree.

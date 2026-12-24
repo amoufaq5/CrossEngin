@@ -3340,6 +3340,7 @@ describe("the platform's record of a tenant outlives the tenant", () => {
  * sides together, which is correct because the helper *is* the definition.
  */
 const INSTANT_RANGE_CHECKED_COLUMNS: readonly string[] = [
+  "subject_access_requests.deadline_extended_at",
   "user_phone_verifications.code_expires_at",
   "user_phone_verifications.last_sent_at",
   "user_phone_verifications.send_window_started_at",
@@ -3422,6 +3423,11 @@ const UUID_SHAPE_CHECKED_COLUMNS: readonly string[] = [
   "gateway_pipeline_executions.principal_id",
   "access_requests.decided_by",
   "files.uploaded_by",
+  "subject_access_requests.submitted_by",
+  "subject_access_requests.verified_by",
+  "subject_access_requests.completed_by",
+  "subject_access_requests.rejected_by",
+  "subject_access_requests.deadline_extended_by",
 ];
 
 function columnsCarrying(expected: (column: string) => string): readonly string[] {

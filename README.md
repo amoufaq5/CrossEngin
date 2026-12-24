@@ -96,8 +96,9 @@ not the same as served:
 - **Privacy.** `tenant-lifecycle` (GDPR Art. 17 deletion, served as
   whole-tenant erasure) + an Art. 15/20 subject export served by
   `operate-runtime` behind `--subject-access-role` (ADR-0488) +
-  `data-lineage` (the Art. 15 request lifecycle — contracts only:
-  nothing imports the package) + `forensics` (legal hold).
+  `data-lineage` (the Art. 15/20 request lifecycle with its Art. 12(3)
+  deadline, served behind the same flag since ADR-0595; its provenance
+  graph is contracts only) + `forensics` (legal hold).
 - **Access control.** `auth` (RBAC/ABAC) + `sso` (federation —
   OIDC sign-in is served, off by default, through the ID-token
   verifier `operate-server` imports, and so is SAML 2.0 behind

@@ -988,10 +988,10 @@ means. If you do not run the unattended runner, you do not need this flag.
 `--subject-access-role <role>` mounts the Article 15 (access) and Article 20 (portability) export a
 tenant's administrator runs for one person, found by a field the manifest marks `dataSubject` — see
 `README.md`'s *Answering a subject access request*. Nothing passes it by default, so on a stack you
-have not changed, answering "what do you hold about me" is still work you would do by hand. What it
-is not: a request handle with an Article 12(3) clock (the `data-lineage` package models one and
-nothing in the binary imports it), a per-subject *erasure* (Article 17 here is still whole-tenant),
-or a search across identifiers it was not given.
+have not changed, answering "what do you hold about me" is still work you would do by hand. The same
+flag mounts the request handle with its Article 12(3) clock (ADR-0595): submit, verify by a second
+person, fulfil with the export, reject with a reason, extend once. What it is not: a per-subject
+*erasure* (Article 17 here is still whole-tenant), or a search across identifiers it was not given.
 
 **`--workflow-workers` and `--schedule-ms` run five of `erp-core`'s fourteen jobs, and both are on.**
 The job worker has real handlers for overdue invoices (daily 06:00 UTC), reorder points (daily

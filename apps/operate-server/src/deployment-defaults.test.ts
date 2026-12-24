@@ -1703,14 +1703,15 @@ describe("GDPR rights other than erasure: what has a route and what does not (re
     expect(readme).toContain(`POST /${SUBJECT_ACCESS_PATH_SEGMENTS.join("/")}`);
   });
 
-  it("the root README names the served export, and data-lineage really is unimported", () => {
+  it("the root README names the served export and the served request lifecycle (ADR-0595)", () => {
     const readme = flat(readFileSync(REPO_README, "utf8"));
     expect(readme).not.toContain("Three compliance triangles closed");
     expect(readme).toContain("`--subject-access-role` (ADR-0488)");
-    expect(readme).toContain("`data-lineage` (the Art. 15 request lifecycle — contracts only");
-    // The sentence is true only while nothing depends on the package; a dependency added later
-    // reds here rather than leaving the README asserting an absence that ended.
-    expect(workspaceDependents("@crossengin/data-lineage")).toEqual([]);
+    expect(readme).toContain("served behind the same flag since ADR-0595");
+    expect(readme).not.toContain("nothing imports the package");
+    // The sentence says the lifecycle is served, which is true only while the runtime imports the
+    // package; the dependency going away reds here rather than leaving the README claiming it.
+    expect(workspaceDependents("@crossengin/data-lineage")).toContain("packages/operate-runtime");
   });
 });
 

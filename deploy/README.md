@@ -1614,8 +1614,42 @@ What it finds, and what it does not:
   past that `complete` is `false` and `unreached` names the edges it never read.
 - **Each export is recorded in `meta.audit_log` before it is served**, as operation
   `subject_access.exported` with the identifier as a keyed digest and never the value — that log
-  outlives an erasure. An export that cannot be recorded is 503 and serves nothing. Nothing tracks the
-  one-month Article 12(3) deadline for you: record when the request arrived.
+  outlives an erasure. An export that cannot be recorded is 503 and serves nothing.
+
+### Tracking the request and its deadline (ADR-0595)
+
+The same flag mounts `/v1/meta/subject-access/requests`, which records the request and its Article
+12(3) deadline, and the console's **Subject access** page under Settings drives it. With a Postgres
+store and `--credential-login`:
+
+- **Submit** with the right (`access` for Article 15, `portability` for Article 20), the identifying
+  field and its value. The deadline is computed by the server: one calendar month from receipt,
+  ending at the end of that day (UTC), clamped to the month's last day (31 January → 28 February).
+  The value is stored only as a keyed digest, like the export's record.
+- **Verify** the requester's identity. Another person must do it: the submitter is refused
+  `subject_access_verifier_is_submitter`.
+- **Fulfil** with the identifier value again (it is not stored). The value must match the digest
+  (`subject_identifier_mismatch` otherwise); the export runs as above and its sha256 is recorded on
+  the request. An incomplete export leaves the request `partial_complete`, fulfillable again.
+- **Reject** with a reason (Article 12(4)). A refusal after the deadline is still a late answer, and
+  is reported as one.
+- **Extend** once, by one or two months, with a reason, before the deadline passes (Article 12(3)).
+  You must tell the subject within the first month, with the reasons; the platform records that you
+  extended and why, and does not send the message.
+
+Each act is recorded in `meta.audit_log` before it is written (503 if it cannot be), naming the
+request and never the identifier or the free-text reason. A shared api-key or an agent is refused:
+each act names a person.
+
+Once an hour the automation scheduler reads every company's open requests (including a suspended,
+archived or pending-deletion one) and logs `[subject-access] … approaching` within seven days of the
+deadline and `… breached` past it, plus answers recorded late. It writes nothing and pages nobody;
+read your logs. The request table is fenced against a tenant `DELETE` but is erased with the tenant
+by Article 17; the audit rows recording each act are retained.
+
+**Upgrading**: `crossengin apply` adds the new nullable columns and widens `legal_basis` on a populated
+table with no manual step, and `eraser-role` must run again so the deletion role holds `DELETE` on the
+table (the compose runs it on every `up`).
 
 ## Rate limiting
 

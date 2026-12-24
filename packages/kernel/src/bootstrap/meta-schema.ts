@@ -9179,10 +9179,12 @@ export const META_SUBJECT_ACCESS_REQUESTS: TableDefinition = {
       check: "request_id ~ '^sar_[a-z0-9]{8,40}$'",
     },
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    // Nullable since ADR-0595: the deployment names a subject by a keyed digest of a `dataSubject`
+    // identifier (the four `subject_*` / `digest_key_version` columns at the end), never by a
+    // `meta.data_subjects` registry row, which nothing writes.
     {
       name: "subject_id",
       type: "UUID",
-      notNull: true,
       references: {
         schema: "meta",
         table: "data_subjects",
@@ -9195,7 +9197,7 @@ export const META_SUBJECT_ACCESS_REQUESTS: TableDefinition = {
       type: "TEXT",
       notNull: true,
       check:
-        "legal_basis IN ('gdpr_article_15', 'ccpa_right_to_know', 'lgpd_article_18', 'pipeda_principle_9', 'uae_data_protection_law', 'custom_contract_obligation')",
+        "legal_basis IN ('gdpr_article_15', 'gdpr_article_20', 'ccpa_right_to_know', 'lgpd_article_18', 'pipeda_principle_9', 'uae_data_protection_law', 'custom_contract_obligation')",
     },
     {
       name: "status",
@@ -9205,7 +9207,8 @@ export const META_SUBJECT_ACCESS_REQUESTS: TableDefinition = {
         "status IN ('submitted', 'verified', 'in_progress', 'partial_complete', 'complete', 'rejected', 'deferred')",
     },
     { name: "submitted_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
-    { name: "submitted_by_contact", type: "TEXT", notNull: true },
+    // Nullable since ADR-0595: a plaintext contact is personal data the request route does not take.
+    { name: "submitted_by_contact", type: "TEXT" },
     { name: "deadline_at", type: "TIMESTAMPTZ", notNull: true },
     { name: "verified_at", type: "TIMESTAMPTZ" },
     { name: "in_progress_at", type: "TIMESTAMPTZ" },
@@ -9269,6 +9272,52 @@ export const META_SUBJECT_ACCESS_REQUESTS: TableDefinition = {
       check: "max_downloads BETWEEN 1 AND 10",
     },
     { name: "notes", type: "TEXT" },
+    // ADR-0595. Every column below is nullable and every CHECK rides on its own ADD COLUMN, so an
+    // already-applied database gains them in one planned pass with no manual SQL.
+    //
+    // The subject, as a `dataSubject` identifier field and a keyed digest of its value under the
+    // credential pepper's version `digest_key_version` — never the value, which fulfilment supplies
+    // again and proves against the digest.
+    {
+      name: "subject_entity",
+      type: "TEXT",
+      check: "subject_entity ~ '^[A-Z][A-Za-z0-9]{0,119}$'",
+    },
+    {
+      name: "subject_field",
+      type: "TEXT",
+      check: "subject_field ~ '^[a-z][a-z0-9_]{0,119}$'",
+    },
+    {
+      name: "subject_identifier_digest",
+      type: "CHAR(64)",
+      check: "subject_identifier_digest ~ '^[0-9a-f]{64}$'",
+    },
+    {
+      name: "digest_key_version",
+      type: "INTEGER",
+      check: "digest_key_version >= 1",
+    },
+    // Who performed each act: `meta.users` ids carried with no foreign key (ADR-0335 — an act's actor
+    // is a record of the past and must not make the actor undeletable).
+    { name: "submitted_by", type: "TEXT", check: uuidShapeCheck("submitted_by") },
+    { name: "verified_by", type: "TEXT", check: uuidShapeCheck("verified_by") },
+    { name: "completed_by", type: "TEXT", check: uuidShapeCheck("completed_by") },
+    { name: "rejected_by", type: "TEXT", check: uuidShapeCheck("rejected_by") },
+    // Article 12(3)'s extension, applied to `deadline_at` in place with these three as its trace
+    // (ADR-0387's decision for `meta.gdpr_deletion_requests`, for its reason: every reader of the
+    // deadline then reads the commitment in force).
+    {
+      name: "deadline_extended_at",
+      type: "TIMESTAMPTZ",
+      check: instantRangeCheck("deadline_extended_at"),
+    },
+    { name: "deadline_extended_by", type: "TEXT", check: uuidShapeCheck("deadline_extended_by") },
+    {
+      name: "deadline_extension_reason",
+      type: "TEXT",
+      check: "char_length(deadline_extension_reason) BETWEEN 1 AND 500",
+    },
   ],
   primaryKey: ["id"],
   indexes: [
@@ -9296,6 +9345,9 @@ export const META_SUBJECT_ACCESS_REQUESTS: TableDefinition = {
         name: "subject_access_requests_tenant_isolation",
         using: TENANT_ISOLATION_USING,
       },
+      // A tenant cannot destroy the record of a request it owed an answer to (ADR-0595): a deleted
+      // pending request is one the deadline sweep would never report.
+      tenantUndeletableRecord("subject_access_requests"),
     ],
   },
 };

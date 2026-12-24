@@ -49,6 +49,7 @@
     "@crossengin/certification-runtime-pg": "workspace:*",
     "@crossengin/crypto": "workspace:*",
     "@crossengin/crypto-pg": "workspace:*",
+    "@crossengin/data-lineage": "workspace:*",
     "@crossengin/dr": "workspace:*",
     "@crossengin/einvoicing": "workspace:*",
     "@crossengin/dr-runtime": "workspace:*",

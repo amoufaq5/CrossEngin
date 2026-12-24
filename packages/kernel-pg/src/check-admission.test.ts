@@ -263,8 +263,8 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     // ADR-0524's `billing_subscriptions.lapsed_at`/`stripe_event_at` and ADR-0525's three on
     // `meta.billing_trial_starts` (`next_attempt_at`, `created_at`, `updated_at`), plus ADR-0572's four
     // on `meta.user_phone_verifications` (`code_expires_at`, `last_sent_at`, `send_window_started_at`,
-    // `confirmed_at`).
-    expect(instantRanges.length).toBe(65);
+    // `confirmed_at`), plus ADR-0595's `subject_access_requests.deadline_extended_at`.
+    expect(instantRanges.length).toBe(66);
     // ADR-0464's six text-length bounds use the catalog's `char_length(x) BETWEEN …` idiom, which
     // this taxonomy leaves unclassified like the nine siblings already in the tail. Named rather
     // than absorbed into the ceiling, so the fence still holds at 25 for everything else.
@@ -493,8 +493,14 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "sms_subaccount_token_sealed",
       "updated_by",
     ]);
+    // ADR-0595's subject-access request: the extension reason's text bound, named for the same reason.
+    const subjectAccessRequestChecks = unclassified.filter(
+      (d) => d.table === "meta.subject_access_requests" && d.expression !== instantRangeCheck(d.column),
+    );
+    expect(subjectAccessRequestChecks.map((d) => d.column).sort()).toEqual(["deadline_extension_reason"]);
     expect(
       unclassified.length -
+        subjectAccessRequestChecks.length -
         messageSenderChecks.length -
         savedReportChecks.length -
         reportScheduleChecks.length -
