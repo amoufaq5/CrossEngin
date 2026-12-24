@@ -231,11 +231,6 @@ function sameIdentifier(stored: unknown, value: string, matching: SubjectMatchin
   return matching === "case_insensitive" ? text.toLowerCase() === value.toLowerCase() : text === value;
 }
 
-interface ReadBudget {
-  remaining: number;
-  rowsRead: number;
-}
-
 /**
  * Reads `entity` under `filters`, keeping the records `keep` accepts, within the shared budget.
  * Answers whether the read was complete.
@@ -421,7 +416,7 @@ async function readEdge(
  * it. The cost is stated: a refusal tells the administrator that such records exist, which the
  * subject-access grant, a deliberate high privilege, is entitled to know.
  */
-function grantRefusals(
+export function subjectAccessGrantRefusals(
   ctx: SubjectAccessContext,
   principal: Principal,
   sections: readonly SubjectAccessSection[],
@@ -470,6 +465,71 @@ function grantRefusals(
     }
   }
   return refusals;
+}
+
+export interface ReadBudget {
+  remaining: number;
+  rowsRead: number;
+}
+
+/**
+ * Every section one value reaches through the given identifiers: each identifier's own records, their
+ * owned closure and one plain hop — the export's walk (ADR-0488), run once per identifier and merged so
+ * a record found twice is listed once. Shared by the export and by a person's erasure (ADR-0615), so
+ * the two cannot disagree about which records concern a person.
+ */
+export async function collectSubjectSections(
+  ctx: SubjectAccessContext,
+  tenantId: string,
+  identifiers: readonly DataSubjectIdentifier[],
+  value: string,
+  budget: ReadBudget,
+): Promise<{ readonly sections: readonly SubjectAccessSection[]; readonly unreached: readonly string[] }> {
+  const subjectEntities = new Set(dataSubjectIdentifiers(ctx.manifest).map((i) => i.entity));
+  const walkedAll: SubjectAccessSection[] = [];
+  const unreached: string[] = [];
+  for (const identifier of identifiers) {
+    const matching: SubjectMatching = identifier.kind === "email" ? "case_insensitive" : "exact";
+    const own = await readSubjectRecords(ctx, tenantId, identifier, value, matching, budget);
+    const subjectSection: SubjectAccessSection = {
+      entity: identifier.entity,
+      relation: "subject",
+      via: { field: identifier.field, target: null },
+      complete: own.complete,
+      containsOtherDataSubjects: false,
+      records: own.records,
+    };
+    const walked = await walk(ctx, tenantId, subjectSection, budget, subjectEntities);
+    walkedAll.push(...walked.sections);
+    unreached.push(...walked.unreached.filter((u) => !unreached.includes(u)));
+  }
+  // A record reached under several identifiers appears once. The person's own sections claim it
+  // first, whatever identifier order found it, so a record one walk reaches as a referrer and another
+  // as the person's own is placed as their own — which is what an erasure acts on (ADR-0615).
+  const claimed = new Set<string>();
+  const kept = new Map<SubjectAccessSection, EntityRecord[]>();
+  for (const referencesPass of [false, true]) {
+    for (const section of walkedAll) {
+      if ((section.relation === "references") !== referencesPass) continue;
+      kept.set(
+        section,
+        section.records.filter((r) => {
+          const key = `${section.entity}:${String(r.id)}`;
+          if (claimed.has(key)) return false;
+          claimed.add(key);
+          return true;
+        }),
+      );
+    }
+  }
+  const sections: SubjectAccessSection[] = [];
+  for (const section of walkedAll) {
+    const fresh = kept.get(section) ?? [];
+    if (section.relation === "subject" || fresh.length > 0 || !section.complete) {
+      sections.push({ ...section, records: fresh });
+    }
+  }
+  return { sections, unreached };
 }
 
 export interface ParsedRequest {
@@ -559,7 +619,6 @@ export async function exportSubjectAccess(
   request: ParsedRequest,
 ): Promise<SubjectAccessExportOutcome> {
   const identifiers = dataSubjectIdentifiers(ctx.manifest);
-  const subjectEntities = new Set(identifiers.map((i) => i.entity));
   const meta = ctx.manifest.meta;
   const refused = (output: HandlerOutput): SubjectAccessExportOutcome => ({ kind: "refused", output });
   const declaringEntity = (ctx.manifest.entities ?? []).find((e) => e.name === request.entity);
@@ -590,18 +649,9 @@ export async function exportSubjectAccess(
 
   const matching: SubjectMatching = identifier.kind === "email" ? "case_insensitive" : "exact";
   const budget: ReadBudget = { remaining: ctx.options.ceiling, rowsRead: 0 };
-  const own = await readSubjectRecords(ctx, tenantId, identifier, request.value, matching, budget);
-  const subjectSection: SubjectAccessSection = {
-    entity: identifier.entity,
-    relation: "subject",
-    via: { field: identifier.field, target: null },
-    complete: own.complete,
-    containsOtherDataSubjects: false,
-    records: own.records,
-  };
-  const { sections, unreached } = await walk(ctx, tenantId, subjectSection, budget, subjectEntities);
+  const { sections, unreached } = await collectSubjectSections(ctx, tenantId, [identifier], request.value, budget);
 
-  const refusals = grantRefusals(ctx, authPrincipal(principal, ctx.principalRoles), sections);
+  const refusals = subjectAccessGrantRefusals(ctx, authPrincipal(principal, ctx.principalRoles), sections);
   if (refusals.length > 0) {
     return refused(
       json(403, {

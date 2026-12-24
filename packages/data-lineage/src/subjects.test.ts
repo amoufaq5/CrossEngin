@@ -88,9 +88,11 @@ describe("constants", () => {
   it("has 7 access request statuses", () => {
     expect(SUBJECT_ACCESS_STATUSES).toHaveLength(7);
   });
-  it("has 7 legal bases, Article 20 among them", () => {
-    expect(SUBJECT_ACCESS_LEGAL_BASES).toHaveLength(7);
+  it("has 8 legal bases, Articles 17 and 20 among them", () => {
+    expect(SUBJECT_ACCESS_LEGAL_BASES).toHaveLength(8);
     expect(SUBJECT_ACCESS_LEGAL_BASES).toContain("gdpr_article_20");
+    // ADR-0615: an erasure request is tracked on the same handle as an access request.
+    expect(SUBJECT_ACCESS_LEGAL_BASES).toContain("gdpr_article_17");
   });
   it("has 5 delivery formats", () => {
     expect(DELIVERY_FORMATS).toHaveLength(5);

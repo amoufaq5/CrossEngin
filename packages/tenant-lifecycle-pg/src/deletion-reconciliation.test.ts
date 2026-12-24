@@ -1735,6 +1735,42 @@ describe("auditTombstones", () => {
     expect(page.findings[0]?.detail).toContain("does not exist");
   });
 
+  describe("a per-person erasure's proof names a subject access request (ADR-0615)", () => {
+    const SAR = "sar_abcdefgh12";
+    const sarTombstone = (): StoredTombstone => {
+      const t = tombstoneOf();
+      return { ...t, record: { ...t.record, relatedDeletionRequestId: SAR } };
+    };
+
+    it("asks the subject access request store, never the deletion request table", async () => {
+      const asked: string[] = [];
+      const h = harness(
+        { scan: [sarTombstone()], knownRequestIds: [] },
+        {
+          subjectAccessRequestExists: async (tenantId, requestId) => {
+            asked.push(`${tenantId}/${requestId}`);
+            return true;
+          },
+        },
+      );
+      const page = await h.reconciler.auditTombstones();
+      expect(asked).toEqual([`${TENANT}/${SAR}`]);
+      expect(page.findings).toEqual([]);
+    });
+
+    it("calls the proof dangling when its subject access request is gone", async () => {
+      const h = harness({ scan: [sarTombstone()] }, { subjectAccessRequestExists: async () => false });
+      const page = await h.reconciler.auditTombstones();
+      expect(page.findings[0]?.reference).toBe("dangling");
+    });
+
+    it("without the reader, reports it unreferenced rather than inventing a dangling finding", async () => {
+      const h = harness({ scan: [sarTombstone()], knownRequestIds: [] });
+      const page = await h.reconciler.auditTombstones();
+      expect(page.findings).toEqual([]);
+    });
+  });
+
   it("reports both defects when a dangling reference also fails verification", async () => {
     const h = harness({ scan: [tamperedTombstone()], knownRequestIds: [] });
     const finding = (await h.reconciler.auditTombstones()).findings[0];

@@ -895,6 +895,39 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The deadline cannot be extended: it was already extended once, the deadline has passed, the request is already answered, or the length is outside one to two months.",
     "Read the message below for which one, and answer the request within the deadline you have.",
   ),
+  "subject_erasure_not_served": operatorOnly(
+    "This deployment does not erase a person's records on request.",
+    `Ask ${OPERATOR} to turn on erasure (it needs --subject-erasure and an audit chain key).`,
+  ),
+  "subject_access_request_right_mismatch": e(
+    "That step answers a different kind of request: an access request is answered with an export, an erasure request by planning and erasing.",
+    "Use the step the request's right shows.",
+  ),
+  "subject_erasure_executor_not_verifier": e(
+    "Only the person who verified this request can plan and carry out the erasure.",
+    "Ask the colleague who verified it to erase.",
+  ),
+  "subject_erasure_incomplete": operatorOnly(
+    "The person has more records than one erasure may read, and erasing only some of them would not be a complete erasure.",
+    `Ask ${OPERATOR} to raise --subject-access-ceiling, then plan again.`,
+  ),
+  "subject_erasure_grant_insufficient": e(
+    "The erasure would read or change records your roles cannot, and an erasure never skips records.",
+    ASK_ROLE,
+  ),
+  "subject_erasure_undeclared": e(
+    "Some of the person's records are of a type whose design does not say what erasing a person does to it.",
+    "Ask whoever maintains this workspace's design to declare erasure for the record types named below, then plan again.",
+  ),
+  "subject_erasure_delete_restricted": e(
+    "Other records point at records this erasure would delete, and they must not be left pointing at nothing.",
+    "Deal with the records named below first, or have the record type anonymised instead of deleted, then plan again.",
+  ),
+  "subject_erasure_plan_changed": conflict("The person's records changed after you planned, so nothing was erased."),
+  "subject_erasure_write_refused": e(
+    "One of the erasure's changes was refused, so the whole erasure was undone and nothing was erased.",
+    "Read the reason below, fix it, then plan again.",
+  ),
   "cancellation_unavailable": unavailable("The workflow"),
   "cancellation_incomplete": operatorOnly(
     "The cancellation may be only partly applied.",

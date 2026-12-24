@@ -376,6 +376,15 @@ export interface ReconcilerOptions {
   readonly requests: PostgresDeletionRequestStore;
   readonly tombstones: PostgresTombstoneStore;
   /**
+   * Whether a subject access request exists (ADR-0615). A per-person erasure's tombstone names the
+   * request it answered, and that request is a `sar_` row in `meta.subject_access_requests`, not a
+   * deletion request — so reading the deletion request table for it would call every such proof
+   * `dangling`, a finding the sweep escalates. Optional: without it a `sar_` reference is reported
+   * `unreferenced`, which loses the dangling check for those proofs and never invents a finding; the
+   * proof's own evidence is verified either way.
+   */
+  readonly subjectAccessRequestExists?: (tenantId: string, requestId: string) => Promise<boolean>;
+  /**
    * Retires the tenant row. Optional: a run that died after the commit may also have died before
    * retiring the row, and reconciliation is the only thing that will ever notice.
    */
@@ -961,7 +970,7 @@ export class DeletionReconciler {
     const findings: TombstoneAudit[] = [];
     for (const stored of page.records) {
       const named = stored.record.relatedDeletionRequestId ?? null;
-      const reference = await this.referenceStateOf(named);
+      const reference = await this.referenceStateOf(named, stored.record.tenantId);
       const check = verifyStoredEvidence(stored);
       // Every defect is reported, **including** on a tombstone a request names, rather than leaving
       // the referenced ones to `auditCompleted`. Suppressing them would be wrong twice over: that
@@ -1008,8 +1017,14 @@ export class DeletionReconciler {
    */
   private async referenceStateOf(
     relatedDeletionRequestId: string | null,
+    tenantId: string,
   ): Promise<TombstoneReferenceState> {
     if (relatedDeletionRequestId === null) return "unreferenced";
+    if (SUBJECT_ACCESS_REQUEST_ID.test(relatedDeletionRequestId)) {
+      const exists = this.opts.subjectAccessRequestExists;
+      if (exists === undefined) return "unreferenced";
+      return (await exists(tenantId, relatedDeletionRequestId)) ? "referenced" : "dangling";
+    }
     return (await this.opts.requests.read(relatedDeletionRequestId)) === null
       ? "dangling"
       : "referenced";
@@ -1052,7 +1067,7 @@ export class DeletionReconciler {
       };
     }
     const named = stored.record.relatedDeletionRequestId ?? null;
-    const reference = await this.referenceStateOf(named);
+    const reference = await this.referenceStateOf(named, stored.record.tenantId);
     const check = verifyStoredEvidence(stored);
     const standing = tombstoneStanding(reference, named, check);
     return {
@@ -1091,6 +1106,9 @@ export interface EvidenceAudit {
  * was built for: `unreferenced` is a tombstone **no other audit can see**, and `dangling` is a
  * request row deleted out from under a proof — not the same thing as never having had one.
  */
+/** A subject access request's id (ADR-0595): what a per-person erasure's tombstone names (ADR-0615). */
+const SUBJECT_ACCESS_REQUEST_ID = /^sar_[a-z0-9]{8,40}$/;
+
 export const TOMBSTONE_REFERENCE_STATES = [
   /** No `relatedDeletionRequestId`: every tombstone the synchronous deletion route writes. */
   "unreferenced",

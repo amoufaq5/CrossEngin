@@ -26,6 +26,17 @@ import {
   type SubjectAccessContext,
   type SubjectAccessExport,
 } from "./subject-access.js";
+import { runAsSubjectErasure } from "./entity-audit.js";
+import {
+  applySubjectErasure,
+  erasureAuditKeep,
+  planSubjectErasure,
+  SubjectErasureWriteRefused,
+  type SubjectErasureEntityOps,
+  type SubjectErasurePlan,
+  type SubjectErasureProofInput,
+  type SubjectErasureWiring,
+} from "./subject-erasure.js";
 
 /*
  * A data subject's access (GDPR Article 15) or portability (Article 20) request, as a handle with a
@@ -42,6 +53,12 @@ import {
  *   POST /v1/meta/subject-access/requests/{id}/fulfil  fulfil   → `complete` or `partial_complete`
  *   POST /v1/meta/subject-access/requests/{id}/reject  reject   → `rejected`, with a reason
  *   POST /v1/meta/subject-access/requests/{id}/extend  extend   the deadline once, with a reason
+ *   POST /v1/meta/subject-access/requests/{id}/erasure-plan   what an erasure would do (ADR-0615)
+ *   POST /v1/meta/subject-access/requests/{id}/erase          erase, by the verifier → `complete`
+ *
+ * An erasure request (`right: "erasure"`, Article 17) runs the same life — submitted, verified by
+ * another person, one month with one extension — and is answered by an erasure and a signed proof
+ * instead of an export; `subject-erasure.ts` holds the plan and the act.
  *
  * Four properties these routes own because nothing below them can:
  *
@@ -76,14 +93,26 @@ export const SUBJECT_ACCESS_REQUEST_OPERATION_IDS = {
   fulfil: "meta.subjectAccess.requests.fulfil",
   reject: "meta.subjectAccess.requests.reject",
   extend: "meta.subjectAccess.requests.extend",
+  erasurePlan: "meta.subjectAccess.requests.erasurePlan",
+  erase: "meta.subjectAccess.requests.erase",
 } as const;
 export type SubjectAccessRequestRoute = keyof typeof SUBJECT_ACCESS_REQUEST_OPERATION_IDS;
 
 /** The rights a submitted request may name, and the GDPR article each is made under. */
-export const SUBJECT_ACCESS_RIGHTS = ["access", "portability"] as const;
+export const SUBJECT_ACCESS_RIGHTS = ["access", "portability", "erasure"] as const;
 export type SubjectAccessRight = (typeof SUBJECT_ACCESS_RIGHTS)[number];
 export const SUBJECT_ACCESS_RIGHT_BASIS: Readonly<Record<SubjectAccessRight, SubjectAccessLegalBasis>> =
-  Object.freeze({ access: "gdpr_article_15", portability: "gdpr_article_20" });
+  Object.freeze({ access: "gdpr_article_15", portability: "gdpr_article_20", erasure: "gdpr_article_17" });
+
+/** Which answer a right is given: an export (`fulfil`) or an erasure (`erase`). */
+const RIGHT_ANSWERED_BY: Readonly<Record<SubjectAccessRight, "export" | "erasure">> = Object.freeze({
+  access: "export",
+  portability: "export",
+  erasure: "erasure",
+});
+
+/** At most this many further identifiers an erasure may search beside the one it was submitted for. */
+const MAX_ALSO_IDENTIFIED_BY = 10;
 
 /** A request id: the column's own CHECK (`^sar_[a-z0-9]{8,40}$`), unanchored for the route matcher. */
 const REQUEST_ID_PATTERN = "sar_[a-z0-9]{8,40}";
@@ -101,6 +130,8 @@ export const SUBJECT_ACCESS_REQUEST_ACTS = [
   "extended",
   "fulfilled",
   "rejected",
+  "erasure_planned",
+  "erased",
   "act_not_applied",
 ] as const;
 export type SubjectAccessRequestAct = (typeof SUBJECT_ACCESS_REQUEST_ACTS)[number];
@@ -210,10 +241,17 @@ export interface SubjectAccessRequestWiring {
   /** How many days before its deadline a request reads `approaching`. */
   readonly warningDays: number;
   readonly newRequestId?: () => string;
+  /**
+   * The proof writer a person's erasure needs (ADR-0615). Absent, an erasure request is refused at
+   * submission, because a request the deployment could never answer would only run its clock out.
+   */
+  readonly erasure?: SubjectErasureWiring;
 }
 
 export type SubjectAccessRequestContext = SubjectAccessContext & {
   readonly requests: SubjectAccessRequestWiring;
+  /** The compiled server's handler registry and unit of work, which an erasure writes through. */
+  readonly entityOps?: SubjectErasureEntityOps;
 };
 
 function json(status: number, body: unknown): HandlerOutput {
@@ -437,6 +475,17 @@ function transitionRefused(request: SubjectAccessRequest, act: string): HandlerO
   );
 }
 
+function rightMismatch(request: SubjectAccessRequest, answeredBy: "fulfil" | "erase"): HandlerOutput {
+  return refuse(
+    409,
+    "subject_access_request_right_mismatch",
+    answeredBy === "erase"
+      ? "this is an erasure request; it is answered by erasure-plan and erase, not by an export"
+      : "this request asks for an export; only an erasure request is answered by an erasure",
+    { right: rightOf(request.legalBasis) },
+  );
+}
+
 function concurrentlyChanged(): HandlerOutput {
   return refuse(
     409,
@@ -557,6 +606,13 @@ function buildSubmitHandler(ctx: SubjectAccessRequestContext): Handler {
         `${entity} is not an entity this tenant's manifest declares`,
       );
     }
+    if (right === "erasure" && (ctx.requests.erasure === undefined || ctx.entityOps?.atomically == null)) {
+      return refuse(
+        422,
+        "subject_erasure_not_served",
+        "this deployment does not run per-person erasures (it needs --subject-erasure, a Postgres store and an audit chain to anchor the proof), so it could not answer this request",
+      );
+    }
     const legalBasis = SUBJECT_ACCESS_RIGHT_BASIS[right as SubjectAccessRight];
     const version = ctx.requests.digestKeyVersion;
     const digest = ctx.requests.digestIdentifierAt(
@@ -670,6 +726,8 @@ function buildFulfilHandler(ctx: SubjectAccessRequestContext): Handler {
     const loaded = await load(ctx, admitted.tenantId, params["id"]);
     if (!loaded.ok) return loaded.output;
     const request = loaded.request;
+    const right = rightOf(request.legalBasis);
+    if (right !== null && RIGHT_ANSWERED_BY[right] === "erasure") return rightMismatch(request, "erase");
     if (!FULFILABLE_FROM.includes(request.status)) return transitionRefused(request, "fulfilled");
     const { subjectEntity: entity, subjectField: field, subjectIdentifierDigest: stored, digestKeyVersion } = request;
     if (entity === null || field === null || stored === null || digestKeyVersion === null) {
@@ -848,6 +906,323 @@ function buildExtendHandler(ctx: SubjectAccessRequestContext): Handler {
   };
 }
 
+// ── A person's erasure (ADR-0615) ────────────────────────────────────────────────────────────────
+
+const PLAN_SHA_RE = /^[0-9a-f]{64}$/;
+
+type ErasureAdmitted =
+  | {
+      readonly ok: true;
+      readonly tenantId: string;
+      readonly actorUserId: string;
+      readonly principal: ResolvedPrincipal;
+      readonly request: SubjectAccessRequest;
+      readonly identifiers: readonly DataSubjectIdentifier[];
+      readonly value: string;
+      readonly digest: string;
+      readonly digestKeyVersion: number;
+      readonly wiring: SubjectErasureWiring;
+      readonly ops: SubjectErasureEntityOps & {
+        readonly atomically: <T>(tenantId: string, fn: () => Promise<T>) => Promise<T>;
+      };
+    }
+  | { readonly ok: false; readonly output: HandlerOutput };
+
+function erasureNotServed(): HandlerOutput {
+  return refuse(
+    503,
+    "subject_erasure_not_served",
+    "this deployment does not run per-person erasures (it needs --subject-erasure, a Postgres store and an audit chain to anchor the proof)",
+  );
+}
+
+/**
+ * Everything both erasure routes check before reading a record: the grant and the person, the body,
+ * the request (an erasure request, verified), the executor being its verifier, and the value digesting
+ * to the identifier the request was submitted for.
+ */
+async function admitErasure(
+  ctx: SubjectAccessRequestContext,
+  principal: ResolvedPrincipal | null,
+  id: string | undefined,
+  parsedBody: Record<string, unknown> | null,
+  extraKeys: readonly string[],
+): Promise<ErasureAdmitted> {
+  const admitted = admit(ctx, principal);
+  if (!admitted.ok) return admitted;
+  if (parsedBody === null) {
+    return { ok: false, output: invalid("a JSON body {value} is required: the identifier is not stored") };
+  }
+  const extra = unknownKeys(parsedBody, ["value", "alsoIdentifiedBy", ...extraKeys]);
+  if (extra !== null) return { ok: false, output: invalid(`${extra}; the executor is the signed-in person`) };
+  const value = parsedBody["value"];
+  if (typeof value !== "string" || value.trim().length === 0 || value.length > MAX_IDENTIFIER_LENGTH) {
+    return {
+      ok: false,
+      output: invalid(`value must be a non-empty string of at most ${MAX_IDENTIFIER_LENGTH.toString()} characters`),
+    };
+  }
+  const loaded = await load(ctx, admitted.tenantId, id);
+  if (!loaded.ok) return loaded;
+  const request = loaded.request;
+  const right = rightOf(request.legalBasis);
+  if (right === null || RIGHT_ANSWERED_BY[right] !== "erasure") return { ok: false, output: rightMismatch(request, "fulfil") };
+  if (request.status !== "verified") return { ok: false, output: transitionRefused(request, "erased") };
+  const wiring = ctx.requests.erasure;
+  const ops = ctx.entityOps;
+  const atomically = ops?.atomically ?? null;
+  if (wiring === undefined || ops === undefined || atomically === null) return { ok: false, output: erasureNotServed() };
+  if (request.verifiedBy !== admitted.actorUserId) {
+    return {
+      ok: false,
+      output: refuse(
+        403,
+        "subject_erasure_executor_not_verifier",
+        "the erasure is planned and executed by the person who verified the request, so the submitter and the executor are two people",
+      ),
+    };
+  }
+  const identifiers = dataSubjectIdentifiers(ctx.manifest);
+  const { subjectEntity: entity, subjectField: field, subjectIdentifierDigest: stored, digestKeyVersion } = request;
+  if (entity === null || field === null || stored === null || digestKeyVersion === null || request.submittedBy === null) {
+    return {
+      ok: false,
+      output: refuse(
+        409,
+        "subject_access_request_transition_refused",
+        "this request names its subject by a registry id, not an identifier digest, so it cannot be erased here",
+        { status: request.status },
+      ),
+    };
+  }
+  const primary = identifierFor(identifiers, entity, field);
+  if (primary === undefined) return { ok: false, output: notAnIdentifier(entity, field, identifiers) };
+  const digest = ctx.requests.digestIdentifierAt(
+    digestKeyVersion,
+    admitted.tenantId,
+    entity,
+    field,
+    identifierComparisonForm(primary, value),
+  );
+  if (digest === null) {
+    return {
+      ok: false,
+      output: refuse(
+        409,
+        "subject_identifier_unverifiable",
+        `the key this request's identifier was digested under (version ${digestKeyVersion.toString()}) is no longer held, so the value cannot be checked against it`,
+      ),
+    };
+  }
+  if (!constantTimeEqualHex(digest, stored)) {
+    return {
+      ok: false,
+      output: refuse(422, "subject_identifier_mismatch", `this value is not the ${entity}.${field} the request was submitted for`),
+    };
+  }
+  // Further identifiers the same value names the person by (their email is also a candidate's and an
+  // employee's). The executor asserts it; the plan and the proof name every identifier searched.
+  const also = parsedBody["alsoIdentifiedBy"];
+  const chosen: DataSubjectIdentifier[] = [primary];
+  if (also !== undefined) {
+    if (!Array.isArray(also) || also.length > MAX_ALSO_IDENTIFIED_BY) {
+      return {
+        ok: false,
+        output: invalid(`alsoIdentifiedBy must be an array of at most ${MAX_ALSO_IDENTIFIED_BY.toString()} {entity, field} pairs`),
+      };
+    }
+    for (const item of also as unknown[]) {
+      const pair = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : {};
+      const e = pair["entity"];
+      const f = pair["field"];
+      if (typeof e !== "string" || typeof f !== "string" || Object.keys(pair).length !== 2) {
+        return { ok: false, output: invalid("each alsoIdentifiedBy entry is exactly {entity, field}") };
+      }
+      const found = identifierFor(identifiers, e, f);
+      if (found === undefined) return { ok: false, output: notAnIdentifier(e, f, identifiers) };
+      if (chosen.some((c) => c.entity === found.entity && c.field === found.field)) {
+        return { ok: false, output: invalid(`${e}.${f} is named twice`) };
+      }
+      chosen.push(found);
+    }
+  }
+  return {
+    ok: true,
+    tenantId: admitted.tenantId,
+    actorUserId: admitted.actorUserId,
+    principal: admitted.principal,
+    request,
+    identifiers: chosen,
+    value,
+    digest: stored,
+    digestKeyVersion,
+    wiring,
+    ops: { ...ops, atomically },
+  };
+}
+
+function erasureCounts(plan: SubjectErasurePlan): Record<string, number> {
+  return { ...plan.counts };
+}
+
+function buildErasurePlanHandler(ctx: SubjectAccessRequestContext): Handler {
+  return async ({ principal, params, parsedBody }) => {
+    const a = await admitErasure(ctx, principal, params["id"], parsedBody, []);
+    if (!a.ok) return a.output;
+    const planned = await planSubjectErasure(ctx, a.principal, a.tenantId, a.request.id, a.identifiers, a.value);
+    if (planned.kind === "refused") return planned.output;
+    // The plan names records by id and fields by name, never a value; recorded because it tells the
+    // planner which records exist, as the export's record does.
+    const refused = await recordOr503(ctx, {
+      tenantId: a.tenantId,
+      at: now(ctx).toISOString(),
+      actorUserId: a.actorUserId,
+      requestId: a.request.id,
+      act: "erasure_planned",
+      legalBasis: a.request.legalBasis,
+      status: a.request.status,
+      deadlineAt: a.request.deadlineAt,
+      facts: { planSha256: planned.plan.planSha256, ...erasureCounts(planned.plan) },
+    });
+    if (refused !== null) return refused;
+    return ok(ctx, 200, a.request, { plan: planned.plan });
+  };
+}
+
+class ErasurePlanChanged extends Error {
+  constructor(readonly planSha256: string) {
+    super("the plan changed inside the erasure's transaction");
+    this.name = "ErasurePlanChanged";
+  }
+}
+
+class ErasureRequestChanged extends Error {
+  constructor() {
+    super("the request changed inside the erasure's transaction");
+    this.name = "ErasureRequestChanged";
+  }
+}
+
+function planChanged(planSha256: string): HandlerOutput {
+  return refuse(
+    409,
+    "subject_erasure_plan_changed",
+    "the person's records changed since the plan was made; plan again, review it, and erase with the new plan's digest",
+    { planSha256 },
+  );
+}
+
+function writeRefusedOutput(err: SubjectErasureWriteRefused): HandlerOutput {
+  const body = err.output.kind === "json" && typeof err.output.body === "object" && err.output.body !== null
+    ? (err.output.body as Record<string, unknown>)
+    : {};
+  const code = typeof body["error"] === "string" ? body["error"] : null;
+  const detail = typeof body["detail"] === "string" ? body["detail"] : null;
+  const status = err.output.kind === "json" ? err.output.status : 500;
+  return refuse(
+    409,
+    "subject_erasure_write_refused",
+    `the ${err.operation} of ${err.entity} ${err.recordId} was refused${code !== null ? ` (${code})` : ""}; nothing in this erasure was written`,
+    // `code`, not `error`: the inner refusal is the handler's answer quoted, and the body's own `error`
+    // is this route's code.
+    { entity: err.entity, recordId: err.recordId, operation: err.operation, refusal: { status, code, detail } },
+  );
+}
+
+function buildEraseHandler(ctx: SubjectAccessRequestContext): Handler {
+  return async ({ principal, params, parsedBody, request: incoming }) => {
+    const a = await admitErasure(ctx, principal, params["id"], parsedBody, ["planSha256"]);
+    if (!a.ok) return a.output;
+    const expected = parsedBody?.["planSha256"];
+    if (typeof expected !== "string" || !PLAN_SHA_RE.test(expected)) {
+      return invalid("planSha256 must be the 64-hex digest of the plan you reviewed (from erasure-plan)");
+    }
+    const planned = await planSubjectErasure(ctx, a.principal, a.tenantId, a.request.id, a.identifiers, a.value);
+    if (planned.kind === "refused") return planned.output;
+    if (planned.plan.planSha256 !== expected) return planChanged(planned.plan.planSha256);
+    const plan = planned.plan;
+    const executedAt = now(ctx).toISOString();
+    const proof: SubjectErasureProofInput = {
+      tenantId: a.tenantId,
+      requestId: a.request.id,
+      executedAt,
+      executedBy: a.actorUserId,
+      approvedBy: a.request.submittedBy as string,
+      subject: {
+        identifiers: plan.identifiers,
+        identifierDigest: a.digest,
+        digestKeyVersion: a.digestKeyVersion,
+      },
+      entries: plan.entries.map((e) => ({
+        entity: e.entity,
+        recordId: e.recordId,
+        relation: e.relation,
+        outcome: e.outcome,
+        ...(e.fields !== undefined ? { fields: e.fields } : {}),
+        ...(e.obligation !== undefined ? { obligation: e.obligation } : {}),
+      })),
+      referencing: plan.referencing.map((r) => ({ entity: r.entity, recordId: r.recordId, via: r.via })),
+    };
+    const described = a.wiring.describe(proof);
+    const event: SubjectAccessRequestActEvent = {
+      tenantId: a.tenantId,
+      at: executedAt,
+      actorUserId: a.actorUserId,
+      requestId: a.request.id,
+      act: "erased",
+      legalBasis: a.request.legalBasis,
+      status: "complete",
+      deadlineAt: a.request.deadlineAt,
+      facts: {
+        planSha256: plan.planSha256,
+        manifestSha256: described.manifestSha256,
+        tombstoneId: described.tombstoneId,
+        ...erasureCounts(plan),
+        answeredLate: Date.parse(executedAt) > Date.parse(a.request.deadlineAt),
+        // The manifest's record list, by entity and id: what the proof's digest is over.
+        manifest: canonicalJson({ entries: proof.entries, referencing: proof.referencing, identifiers: proof.subject.identifiers }),
+      },
+    };
+    const refused = await recordOr503(ctx, event);
+    if (refused !== null) return refused;
+    let finished: { readonly request: SubjectAccessRequest; readonly chainSequenceNumber: number };
+    try {
+      finished = await a.ops.atomically(a.tenantId, () =>
+        runAsSubjectErasure(erasureAuditKeep(ctx.manifest), async () => {
+          // Read again inside the transaction: what is erased is what the plan said, or nothing is.
+          const again = await planSubjectErasure(ctx, a.principal, a.tenantId, a.request.id, a.identifiers, a.value);
+          if (again.kind === "refused" || again.plan.planSha256 !== plan.planSha256) {
+            throw new ErasurePlanChanged(again.kind === "planned" ? again.plan.planSha256 : plan.planSha256);
+          }
+          await applySubjectErasure(a.ops, ctx.manifest, a.principal, incoming, a.tenantId, plan, again.order);
+          const done = await a.wiring.finishWithin({
+            proof,
+            from: ["verified"],
+            completedAt: executedAt,
+            completedBy: a.actorUserId,
+          });
+          if (done.request === null) throw new ErasureRequestChanged();
+          return { request: done.request, chainSequenceNumber: done.chainSequenceNumber };
+        }),
+      );
+    } catch (err) {
+      await recordNotApplied(ctx, event);
+      if (err instanceof SubjectErasureWriteRefused) return writeRefusedOutput(err);
+      if (err instanceof ErasurePlanChanged) return planChanged(err.planSha256);
+      if (err instanceof ErasureRequestChanged) return concurrentlyChanged();
+      throw err;
+    }
+    return ok(ctx, 200, finished.request, {
+      erasure: {
+        tombstoneId: described.tombstoneId,
+        manifestSha256: described.manifestSha256,
+        chainSequenceNumber: finished.chainSequenceNumber,
+        plan,
+      },
+    });
+  };
+}
+
 function lit(value: string): PathSegment {
   return { kind: "literal", value };
 }
@@ -862,7 +1237,7 @@ export interface SubjectAccessRequestRouteDefinition {
   readonly handler: Handler;
 }
 
-/** The seven routes, in registration order. `compileOperateServer` registers them beside the export. */
+/** The nine routes, in registration order. `compileOperateServer` registers them beside the export. */
 export function buildSubjectAccessRequestRoutes(
   ctx: SubjectAccessRequestContext,
 ): readonly SubjectAccessRequestRouteDefinition[] {
@@ -875,6 +1250,13 @@ export function buildSubjectAccessRequestRoutes(
     { operationId: ids.fulfil, method: "POST", pathSegments: [...BASE, ID, lit("fulfil")], handler: buildFulfilHandler(ctx) },
     { operationId: ids.reject, method: "POST", pathSegments: [...BASE, ID, lit("reject")], handler: buildRejectHandler(ctx) },
     { operationId: ids.extend, method: "POST", pathSegments: [...BASE, ID, lit("extend")], handler: buildExtendHandler(ctx) },
+    {
+      operationId: ids.erasurePlan,
+      method: "POST",
+      pathSegments: [...BASE, ID, lit("erasure-plan")],
+      handler: buildErasurePlanHandler(ctx),
+    },
+    { operationId: ids.erase, method: "POST", pathSegments: [...BASE, ID, lit("erase")], handler: buildEraseHandler(ctx) },
   ];
 }
 
@@ -928,6 +1310,59 @@ const NOT_AN_IDENTIFIER: OpenApiRouteRefusal = {
   properties: { identifiers: { type: "array", items: { type: "string" } } },
 };
 
+const RIGHT_MISMATCH: OpenApiRouteRefusal = {
+  status: "409",
+  code: "subject_access_request_right_mismatch",
+  sentence: "The request's right is answered the other way: an export by fulfil, an erasure by erase. `right` names it.",
+  properties: { right: { type: ["string", "null"] } },
+};
+const ERASURE_NOT_SERVED: OpenApiRouteRefusal = {
+  status: "503",
+  code: "subject_erasure_not_served",
+  sentence: "This deployment does not run per-person erasures (--subject-erasure, a Postgres store and an audit chain).",
+};
+const IDENTIFIER_MISMATCH: OpenApiRouteRefusal = {
+  status: "422",
+  code: "subject_identifier_mismatch",
+  sentence: "The value does not digest to the identifier the request was submitted for. Nothing was read.",
+};
+const IDENTIFIER_UNVERIFIABLE_409: OpenApiRouteRefusal = {
+  status: "409",
+  code: "subject_identifier_unverifiable",
+  sentence: "The key the request's identifier was digested under is no longer held, so the value cannot be checked.",
+};
+const ERASURE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  {
+    status: "403",
+    code: "subject_erasure_executor_not_verifier",
+    sentence: "An erasure is planned and executed by the person who verified the request.",
+  },
+  {
+    status: "422",
+    code: "subject_erasure_incomplete",
+    sentence: "The person's records could not all be read within the read ceiling; nothing was erased.",
+    properties: { incompleteSections: { type: "array", items: { type: "string" } }, unreached: { type: "array", items: { type: "string" } } },
+  },
+  {
+    status: "422",
+    code: "subject_erasure_undeclared",
+    sentence: "Entities among the person's records declare no erasure; `entities` names them. Nothing was erased.",
+    properties: { entities: { type: "array", items: { type: "string" } } },
+  },
+  {
+    status: "403",
+    code: "subject_erasure_grant_insufficient",
+    sentence: "The erasure would read or change records the caller's roles cannot; `refusals` names the grants.",
+    properties: { refusals: { type: "array", items: { type: "object" } } },
+  },
+  {
+    status: "409",
+    code: "subject_erasure_delete_restricted",
+    sentence: "Records referencing the person's records would block their deletion (restrict); `references` names them.",
+    properties: { references: { type: "array", items: { type: "object" } } },
+  },
+];
+
 const COMMON: readonly OpenApiRouteRefusal[] = [ROLE_REQUIRED, NEEDS_PERSON];
 const LOADED: readonly OpenApiRouteRefusal[] = [...COMMON, REQUEST_INVALID, NOT_FOUND, UNREADABLE];
 
@@ -951,6 +1386,11 @@ export const SUBJECT_ACCESS_REQUEST_REFUSALS: Readonly<Record<SubjectAccessReque
         code: "subject_identifier_unverifiable",
         sentence: "The identifier digest key is not held, so the identifier cannot be digested or checked.",
       },
+      {
+        status: "422",
+        code: "subject_erasure_not_served",
+        sentence: "An erasure request was submitted to a deployment that does not run per-person erasures.",
+      },
     ],
     verify: [
       ...LOADED,
@@ -967,12 +1407,9 @@ export const SUBJECT_ACCESS_REQUEST_REFUSALS: Readonly<Record<SubjectAccessReque
       ...LOADED,
       TRANSITION_REFUSED,
       CONCURRENTLY_CHANGED,
+      RIGHT_MISMATCH,
       NOT_AN_IDENTIFIER,
-      {
-        status: "422",
-        code: "subject_identifier_mismatch",
-        sentence: "The value does not digest to the identifier the request was submitted for. Nothing was read.",
-      },
+      IDENTIFIER_MISMATCH,
       {
         status: "403",
         code: "subject_access_grant_insufficient",
@@ -982,6 +1419,41 @@ export const SUBJECT_ACCESS_REQUEST_REFUSALS: Readonly<Record<SubjectAccessReque
       UNRECORDABLE,
     ],
     reject: [...LOADED, TRANSITION_REFUSED, CONCURRENTLY_CHANGED, UNRECORDABLE],
+    erasurePlan: [
+      ...LOADED,
+      TRANSITION_REFUSED,
+      RIGHT_MISMATCH,
+      NOT_AN_IDENTIFIER,
+      IDENTIFIER_MISMATCH,
+      IDENTIFIER_UNVERIFIABLE_409,
+      ERASURE_NOT_SERVED,
+      ...ERASURE_REFUSALS,
+      UNRECORDABLE,
+    ],
+    erase: [
+      ...LOADED,
+      TRANSITION_REFUSED,
+      CONCURRENTLY_CHANGED,
+      RIGHT_MISMATCH,
+      NOT_AN_IDENTIFIER,
+      IDENTIFIER_MISMATCH,
+      IDENTIFIER_UNVERIFIABLE_409,
+      ERASURE_NOT_SERVED,
+      ...ERASURE_REFUSALS,
+      {
+        status: "409",
+        code: "subject_erasure_plan_changed",
+        sentence: "The person's records changed since the plan; `planSha256` is the current plan's digest. Nothing was erased.",
+        properties: { planSha256: { type: "string" } },
+      },
+      {
+        status: "409",
+        code: "subject_erasure_write_refused",
+        sentence: "A write inside the erasure was refused (`refusal` carries the handler's answer); the whole erasure rolled back.",
+        properties: { entity: { type: "string" }, recordId: { type: "string" }, refusal: { type: "object" } },
+      },
+      UNRECORDABLE,
+    ],
     extend: [
       ...LOADED,
       CONCURRENTLY_CHANGED,
@@ -1043,6 +1515,39 @@ const REQUEST_BODY_DESCRIPTIONS: Partial<Record<SubjectAccessRequestRoute, OpenA
       properties: { reason: { type: "string", minLength: 1 } },
     },
   },
+  erasurePlan: {
+    required: true,
+    mediaType: "application/json",
+    schema: {
+      type: "object",
+      required: ["value"],
+      additionalProperties: false,
+      properties: {
+        value: { type: "string" },
+        alsoIdentifiedBy: {
+          type: "array",
+          items: { type: "object", required: ["entity", "field"], properties: { entity: { type: "string" }, field: { type: "string" } } },
+        },
+      },
+    },
+  },
+  erase: {
+    required: true,
+    mediaType: "application/json",
+    schema: {
+      type: "object",
+      required: ["value", "planSha256"],
+      additionalProperties: false,
+      properties: {
+        value: { type: "string" },
+        planSha256: { type: "string", pattern: "^[0-9a-f]{64}$" },
+        alsoIdentifiedBy: {
+          type: "array",
+          items: { type: "object", required: ["entity", "field"], properties: { entity: { type: "string" }, field: { type: "string" } } },
+        },
+      },
+    },
+  },
   extend: {
     required: true,
     mediaType: "application/json",
@@ -1095,4 +1600,14 @@ export const SUBJECT_ACCESS_REQUEST_DESCRIPTIONS: Readonly<Record<SubjectAccessR
       properties: { request: VIEW_SCHEMA, answeredLate: { type: "boolean" } },
     }),
     extend: describe("extend", "200", "The request, with its deadline extended from receipt.", ONE),
+    erasurePlan: describe("erasurePlan", "200", "What erasing the person would do: each record deleted, anonymised or retained, and the records left alone. Writes nothing.", {
+      type: "object",
+      required: ["request", "plan"],
+      properties: { request: VIEW_SCHEMA, plan: { type: "object" } },
+    }),
+    erase: describe("erase", "200", "The request, complete, with the proof's tombstone id and manifest digest.", {
+      type: "object",
+      required: ["request", "erasure"],
+      properties: { request: VIEW_SCHEMA, erasure: { type: "object" } },
+    }),
   });

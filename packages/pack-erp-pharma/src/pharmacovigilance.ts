@@ -82,6 +82,7 @@ const PII = "pii" as const;
 
 export const SAFETY_CASE_ENTITY: Entity = {
   name: "SafetyCase",
+  erasure: { action: "anonymise", reason: "A safety case is a regulatory record kept for the medicine; the reporter's name and contact are cleared, which ICH E2B allows.", obligation: "pharmacovigilance_records", anonymiseFields: ["reporter_name", "reporter_contact"] },
   traits: [...AUDITABLE],
   fields: [
     {
@@ -178,6 +179,7 @@ export const SAFETY_CASE_ENTITY: Entity = {
 
 export const SAFETY_CASE_FOLLOW_UP_ENTITY: Entity = {
   name: "SafetyCaseFollowUp",
+  erasure: { action: "retain", reason: "Follow-up information is part of the safety case and is kept with it.", obligation: "pharmacovigilance_records" },
   traits: [...AUDITABLE],
   fields: [
     { name: "case_id", type: { kind: "reference", target: "SafetyCase" }, required: true, indexed: true },
@@ -191,6 +193,7 @@ export const SAFETY_CASE_FOLLOW_UP_ENTITY: Entity = {
 
 export const SAFETY_CASE_SUBMISSION_ENTITY: Entity = {
   name: "SafetyCaseSubmission",
+  erasure: { action: "retain", reason: "A submission to an authority is a regulatory record kept with its safety case.", obligation: "pharmacovigilance_records" },
   traits: [...AUDITABLE],
   fields: [
     { name: "case_id", type: { kind: "reference", target: "SafetyCase" }, required: true, indexed: true },

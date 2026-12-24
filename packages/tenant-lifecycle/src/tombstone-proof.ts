@@ -75,7 +75,12 @@ const CONTENT_MANIFEST_DOMAIN_TAG_V4 = "crossengin.tombstone.content.v4\n";
  */
 const PROOF_DOMAIN_TAG = "crossengin.tombstone.proof.v1\n";
 
-function canonicalStringify(value: unknown): string {
+/**
+ * Sorted-key JSON, the one spelling every digest in this package is computed over. Exported for the
+ * per-person erasure manifest (ADR-0615), which must canonicalise the same way the tombstone it is
+ * named by does.
+ */
+export function canonicalStringify(value: unknown): string {
   if (value === null) return "null";
   if (typeof value === "number") {
     if (!Number.isFinite(value)) {

@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import type { HandlerOutput } from "@crossengin/api-gateway-runtime";
 import type { ClassifiedField } from "@crossengin/auth";
 import { SENSITIVE_DATA_CLASSIFICATIONS, type DataClassification } from "@crossengin/types/meta-schema";
@@ -177,7 +179,7 @@ function withheldClasses(fields: readonly ClassifiedField[]): ReadonlyMap<string
 
 function redact(
   record: Readonly<Record<string, unknown>> | null,
-  withheld: ReadonlyMap<string, DataClassification>,
+  withheld: ReadonlyMap<string, string>,
 ): Record<string, unknown> | null {
   if (record === null) return null;
   const out: Record<string, unknown> = {};
@@ -213,6 +215,72 @@ export interface AuditPayloads {
 }
 
 /**
+ * The marker class for a field withheld because it identifies a person or is erased on their request
+ * (ADR-0615): a `dataSubject` identifier, or a field an entity's erasure declaration anonymises. Most
+ * such fields are classified and already withheld under their class; this covers the ones that are not
+ * (a free-text reason, a mailing address), so a value the law requires erasing does not survive in the
+ * trail that outlives the erasure.
+ */
+export const AUDIT_PERSONAL_MARKER = "personal";
+
+/**
+ * The marker class every value carries in a write made **by** a person's erasure (ADR-0615). A delete
+ * there would otherwise copy the whole record — every unclassified field included — into a fresh row
+ * of the one table nothing ever deletes, so the erasure would leave a copy of what it erased. The row
+ * still says which record was deleted or anonymised, by whom and when; references and the id stay,
+ * because they are ids and not anybody's data, and the segregation-of-duties read needs them.
+ */
+export const AUDIT_ERASURE_MARKER = "subject_erasure";
+
+interface ErasureAuditScope {
+  /** The fields kept in the clear for an entity: its references. `id` is always kept. */
+  readonly keep: (entity: string) => ReadonlySet<string>;
+}
+
+const ERASURE_AUDIT_SCOPE = new AsyncLocalStorage<ErasureAuditScope>();
+
+/** Runs `fn` so every entity write it makes is recorded with its values withheld. */
+export function runAsSubjectErasure<T>(keep: ErasureAuditScope["keep"], fn: () => Promise<T>): Promise<T> {
+  return ERASURE_AUDIT_SCOPE.run({ keep }, fn);
+}
+
+/** The erasure's audit scope, when the caller is running inside one. */
+export function subjectErasureAuditScope(): ErasureAuditScope | undefined {
+  return ERASURE_AUDIT_SCOPE.getStore();
+}
+
+function erasureRedact(
+  record: Readonly<Record<string, unknown>> | null,
+  keep: ReadonlySet<string>,
+): Record<string, unknown> | null {
+  if (record === null) return null;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    out[key] = key === "id" || keep.has(key) ? value : { [REDACTED_VALUE_KEY]: AUDIT_ERASURE_MARKER };
+  }
+  return out;
+}
+
+/** {@link entityAuditPayloads} for a write made inside a person's erasure: every value withheld. */
+export function erasureAuditPayloads(
+  before: Readonly<EntityRecord> | null,
+  after: Readonly<EntityRecord> | null,
+  keep: ReadonlySet<string>,
+): AuditPayloads {
+  let diff: Record<string, unknown> | null = null;
+  if (before !== null && after !== null) {
+    diff = {};
+    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      if (auditValuesEqual(before[key], after[key])) continue;
+      diff[key] = key === "id" || keep.has(key)
+        ? { from: before[key] ?? null, to: after[key] ?? null }
+        : { [REDACTED_VALUE_KEY]: AUDIT_ERASURE_MARKER };
+    }
+  }
+  return { before: erasureRedact(before, keep), after: erasureRedact(after, keep), diff };
+}
+
+/**
  * The three payloads an entity write's record carries, with every sensitive value withheld.
  *
  * `diff` is computed from the **unredacted** pair and then redacted, so a sensitive field that changed
@@ -224,8 +292,10 @@ export function entityAuditPayloads(
   before: Readonly<EntityRecord> | null,
   after: Readonly<EntityRecord> | null,
   classified: readonly ClassifiedField[],
+  personal: ReadonlySet<string> = new Set(),
 ): AuditPayloads {
-  const withheld = withheldClasses(classified);
+  const withheld = new Map<string, string>(withheldClasses(classified));
+  for (const name of personal) if (!withheld.has(name)) withheld.set(name, AUDIT_PERSONAL_MARKER);
   let diff: Record<string, unknown> | null = null;
   if (before !== null && after !== null) {
     diff = {};

@@ -4,6 +4,7 @@ const AUDITABLE = ["auditable"] as const;
 
 export const STUDENT_ENTITY: Entity = {
   name: "Student",
+  erasure: { action: "delete", reason: "No retention period is modelled for student records here, so the record goes with the person." },
   traits: [...AUDITABLE],
   fields: [
     {
@@ -79,6 +80,7 @@ export const COURSE_ENTITY: Entity = {
 
 export const ENROLLMENT_ENTITY: Entity = {
   name: "Enrollment",
+  erasure: { action: "delete", reason: "An enrolment belongs to the student and goes with them." },
   traits: [...AUDITABLE],
   fields: [
     {

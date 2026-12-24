@@ -53,6 +53,7 @@ import {
   DATA_SUBJECT_IDENTIFIER_KINDS,
   isDataSubjectIdentifierKind,
 } from "./data-subject.js";
+import { validateErasureDeclarations } from "./erasure.js";
 import { checkManifestLimits, MANIFEST_LIMITS } from "./limits.js";
 import type { Manifest } from "./types.js";
 
@@ -91,6 +92,7 @@ export function validateManifest(manifest: Manifest): void {
   validateSearch(manifest, entityNames, fieldsByEntity);
   validateClassifications(manifest);
   validateDataSubjects(manifest);
+  validateErasureDeclarations(manifest);
 }
 
 /** The resolved field names of each entity, keyed by entity name. */

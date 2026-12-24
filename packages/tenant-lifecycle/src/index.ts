@@ -6,3 +6,4 @@ export * from "./exports.js";
 export * from "./tombstones.js";
 export * from "./tombstone-proof.js";
 export * from "./tombstone-assembly.js";
+export * from "./subject-erasure-proof.js";

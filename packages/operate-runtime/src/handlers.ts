@@ -86,7 +86,9 @@ import type { CursorRefusal, CursorSealer } from "./cursor-seal.js";
 import {
   auditUnavailable,
   entityAuditPayloads,
+  erasureAuditPayloads,
   isEntityAuditUnrecorded,
+  subjectErasureAuditScope,
   type EntityAuditAction,
   type EntityWriteAuditor,
 } from "./entity-audit.js";
@@ -214,6 +216,11 @@ export interface HandlerContext {
    * report success unaccounted for.
    */
   readonly entityAudit?: EntityWriteAuditor;
+  /**
+   * Fields withheld from the trail beside the sensitive-classified ones (ADR-0615): each entity's
+   * `dataSubject` identifiers and the fields its erasure declaration anonymises.
+   */
+  readonly auditPersonalFields?: ReadonlyMap<string, ReadonlySet<string>>;
   /**
    * Where the cause of a fixed-body 500 goes — an unclassified write failure, and a list page the
    * store refused because a row could not be read back. **Required**: the body of both answers is
@@ -1745,11 +1752,16 @@ async function recordEntityWrite(
     input.after !== null && input.recordId !== null && hasEffects(ctx)
       ? ((await input.store.get(input.tenantId, input.entity, input.recordId)) ?? input.after)
       : input.after;
-  const payloads = entityAuditPayloads(
-    input.before,
-    after,
-    ctx.classifiedFields?.get(input.entity) ?? [],
-  );
+  const erasure = subjectErasureAuditScope();
+  const payloads =
+    erasure !== undefined
+      ? erasureAuditPayloads(input.before, after, erasure.keep(input.entity))
+      : entityAuditPayloads(
+          input.before,
+          after,
+          ctx.classifiedFields?.get(input.entity) ?? [],
+          ctx.auditPersonalFields?.get(input.entity),
+        );
   await ctx.entityAudit.record({
     requestId: input.requestId,
     operationId: input.operationId,

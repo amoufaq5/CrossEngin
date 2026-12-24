@@ -9197,7 +9197,7 @@ export const META_SUBJECT_ACCESS_REQUESTS: TableDefinition = {
       type: "TEXT",
       notNull: true,
       check:
-        "legal_basis IN ('gdpr_article_15', 'gdpr_article_20', 'ccpa_right_to_know', 'lgpd_article_18', 'pipeda_principle_9', 'uae_data_protection_law', 'custom_contract_obligation')",
+        "legal_basis IN ('gdpr_article_15', 'gdpr_article_20', 'gdpr_article_17', 'ccpa_right_to_know', 'lgpd_article_18', 'pipeda_principle_9', 'uae_data_protection_law', 'custom_contract_obligation')",
     },
     {
       name: "status",

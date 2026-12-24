@@ -35,6 +35,11 @@ export const RETENTION_OBLIGATIONS = [
   // books and documents, invoice copies included, for five years following the tax period the return
   // covers; Article 37 keeps a cancelled invoice and its copies too, so a cancelled ETA document stays.
   "egy_tax_records_5y",
+  // ADR-0615: an individual case safety report and its follow-ups are kept for as long as the
+  // marketing authorisation lasts and for a period after it (EU GVP Module VI; the SFDA's and EDA's
+  // pharmacovigilance rules), which no fixed number of years states; a per-person erasure names it
+  // when it keeps a case it has stripped of the reporter.
+  "pharmacovigilance_records",
   "none",
 ] as const;
 export type RetentionObligation = (typeof RETENTION_OBLIGATIONS)[number];

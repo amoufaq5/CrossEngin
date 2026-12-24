@@ -9,6 +9,7 @@ import {
   type SubjectAccessRequestActEvent,
   type SubjectAccessRequestStore,
   type SubjectAccessSupplementSource,
+  type SubjectErasureWiring,
 } from "@crossengin/operate-runtime";
 
 import { auditActor, auditEntry } from "./audit-log-store.js";
@@ -28,6 +29,8 @@ export interface SubjectAccessWiring {
   readonly requests?: {
     readonly store: SubjectAccessRequestStore;
     readonly warningDays: number;
+    /** A person's erasure (ADR-0615): the proof's writer. Absent, an erasure request is refused. */
+    readonly erasure?: SubjectErasureWiring;
   };
 }
 
@@ -65,6 +68,7 @@ export function buildSubjectAccessOptions(wiring: SubjectAccessWiring): SubjectA
           requests: {
             store: wiring.requests.store,
             warningDays: wiring.requests.warningDays,
+            ...(wiring.requests.erasure !== undefined ? { erasure: wiring.requests.erasure } : {}),
             digestKeyVersion: wiring.pepper.version,
             digestIdentifierAt: (version, tenantId, entity, field, value) => {
               const key = pepperAt(version);

@@ -67,6 +67,7 @@ export * from "./wht-reconciliation.js";
 export * from "./wht-reconciliation-handler.js";
 export * from "./subject-access.js";
 export * from "./subject-access-requests.js";
+export * from "./subject-erasure.js";
 export * from "./record-query.js";
 export * from "./unusual-entries.js";
 export * from "./files.js";

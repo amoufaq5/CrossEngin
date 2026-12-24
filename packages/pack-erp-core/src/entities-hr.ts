@@ -48,6 +48,7 @@ export const POSITION_ENTITY: Entity = {
 
 export const EMPLOYEE_ENTITY: Entity = {
   name: "Employee",
+  erasure: { action: "anonymise", reason: "Timesheets, expense claims and stock movements must keep the employee they name, so the record stays and every identifying field is replaced.", obligation: "financial_transactions_7y", anonymiseFields: ["given_name", "family_name", "work_email", "personal_email", "phone", "national_id", "date_of_birth"] },
   traits: [...AUDITABLE],
   fields: [
     { name: "employee_number", type: { kind: "text", maxLength: 32 }, required: true, unique: true },
@@ -93,6 +94,7 @@ export const EMPLOYEE_ENTITY: Entity = {
 
 export const LEAVE_REQUEST_ENTITY: Entity = {
   name: "LeaveRequest",
+  erasure: { action: "anonymise", reason: "Absence records stay with the anonymised employee; the free-text reason, which can hold health details, is cleared.", anonymiseFields: ["reason"] },
   traits: [...AUDITABLE],
   fields: [
     { name: "request_number", type: { kind: "text", maxLength: 50 }, required: true, unique: true },
