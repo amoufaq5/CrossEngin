@@ -6,8 +6,17 @@
 # (deploy/README.md's upgrade sections). Everything else the plan leaves behind fails the test:
 # a statement still to apply, an expression it could not compare, or an unreconciled item not here.
 #
-# Empty is the claim, not an omission: as of ADR-0588 an upgrade from the previous main converges
+# Empty was the claim as of ADR-0588: an upgrade from the previous main converged
 # with nothing left. A catalog change that is deliberately left to an operator (a narrowing CHECK on
 # a populated table, an undeclared foreign key that only --allow-loosening drops) adds its line
 # here in the same change, and the upgrade section of deploy/README.md that tells the operator what
 # to run.
+
+# ADR-0581 added two table CHECKs to meta.tenant_saml_providers beside the columns they constrain.
+# On a populated table the reconciler reports a new table constraint it cannot prove a widening
+# rather than planning it (ADR-0363), even though every existing row satisfies it. Found by the
+# generic seed (ADR-0596), which is the first run to put a row in that table; deploy/README.md's
+# "Upgrading to SAML encrypted assertions and Single Logout (ADR-0581)" gives the SQL. Reached only
+# from a base before ADR-0581; from any later base both constraints already exist.
+constraint_widening_unproven tenant_saml_providers tenant_saml_providers_sp_key_pairs_check
+constraint_widening_unproven tenant_saml_providers tenant_saml_providers_encryption_needs_key_check

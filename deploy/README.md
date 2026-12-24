@@ -2079,10 +2079,15 @@ its restore check, the service:
 2. uploads it under `BACKUP_S3_PREFIX` (`crossengin/`) as `crossengin-<UTC timestamp>.dump` (or
    `.dump.age`), in one request up to `BACKUP_S3_PART_SIZE_MB` (64) and as a multipart upload above
    it, every request carrying a `Content-MD5` the store checks the body against
-   (`BACKUP_S3_CHECKSUM=sha256` adds `x-amz-checksum-sha256`, for AWS S3 and R2);
-3. reads the stored object back with a `HEAD` and compares its size, its SHA-256 (stored as object
-   metadata) and, where the store's ETag is an MD5, its ETag — a copy that does not match is
-   deleted and the run fails;
+   (`BACKUP_S3_CHECKSUM=sha256` adds `x-amz-checksum-sha256`, for AWS S3 and R2). The dump is
+   **streamed**: read once from the disk, through age, and cut into parts as it goes, so no
+   encrypted copy is ever written. The one part in flight is held in a tmpfs the service mounts
+   (`BACKUP_S3_BUFFER_DIR`, sized by `BACKUP_OFFSITE_BUFFER_SIZE`, 96m), and the service refuses
+   to start if that directory is on disk or cannot hold a part;
+3. reads the stored object back with a `HEAD` and compares its size, the digest it records as
+   object metadata (the dump's SHA-256 — for an encrypted copy, the SHA-256 decrypting it must give
+   back) and, where the store's ETag is an MD5, its ETag — a copy that does not match is deleted
+   and the run fails;
 4. deletes the oldest copies beyond `BACKUP_S3_KEEP` (30). It deletes only keys of its own naming
    pattern under the prefix, so other objects there are left alone.
 
@@ -2101,7 +2106,9 @@ Give the key permission to write, read, list and delete **in that bucket only**,
 store's own protection where it has one (versioning or object lock on S3 and B2, R2's bucket lock):
 a key that can delete is a key that can delete every copy. With versioning on, the retention
 deletes leave noncurrent versions, so add a lifecycle rule that expires them after the window you
-want. Encryption needs the space of one more copy of the dump in the backup volume while it runs.
+want. An upload needs one part of memory (64 MiB by default) while it runs and no disk beyond the
+dump itself; raise `BACKUP_OFFSITE_BUFFER_SIZE` with `BACKUP_S3_PART_SIZE_MB`, and keep both under
+the service's `BACKUP_MEMORY_LIMIT`.
 
 Make the key pair once, on your own machine, and copy only the public key to the server:
 
@@ -2119,19 +2126,25 @@ values), then bring up the database alone and restore into it before anything el
 
 ```sh
 docker compose up -d db
-# Newest copy into the backup volume; size and SHA-256 are checked against the bucket's record.
+# Newest copy into the backup volume, checked against the bucket's record: a plain copy by its
+# SHA-256, an encrypted one by its size and ETag (age's authentication checks the rest on decryption).
 docker compose run --rm --no-deps --entrypoint crossengin-offsite backup \
   fetch latest /backups/from-bucket.dump.age      # `.dump` if the copies are not encrypted
-# Only if encrypted: the private key goes in on stdin and is never written inside the container.
+# Only if encrypted: the private key goes in on stdin and is never written inside the container,
+# and the decrypted dump must have the SHA-256 the copy recorded (fetch wrote it beside the file).
 docker compose run --rm --no-deps -T --entrypoint sh backup \
-  -c 'age -d -i - -o /backups/from-bucket.dump /backups/from-bucket.dump.age' < crossengin-backup.key
+  -c 'age -d -i - -o /backups/from-bucket.dump /backups/from-bucket.dump.age &&
+      echo "$(cat /backups/from-bucket.dump.age.plaintext-sha256)  /backups/from-bucket.dump" | sha256sum -c' \
+  < crossengin-backup.key
 docker compose run --rm --no-deps --entrypoint pg_restore backup \
   --clean --if-exists --no-owner --no-privileges --exit-on-error -d "$(grep '^POSTGRES_DB=' .env | cut -d= -f2-)" \
   /backups/from-bucket.dump
 docker compose up -d                              # migrate reconciles; the roles are re-granted
 ```
 
-`fetch` takes a key from `list` instead of `latest` to restore an older copy. The backup service
+`fetch` takes a key from `list` instead of `latest` to restore an older copy. An encrypted copy
+uploaded before copies were streamed records the digest of its ciphertext instead, which `fetch`
+checks itself; it writes no `.plaintext-sha256` file, so drop the `sha256sum -c` line for one. The backup service
 connects as the database owner, so `pg_restore` writes as that role, and the dump stays in the
 backup volume rather than in the Docker build context. `--no-privileges` because the app and
 deletion roles do not exist yet on a new cluster — their grants would stop an `--exit-on-error`
@@ -2536,6 +2549,29 @@ A script that writes settings sends one of two things:
 A malformed `If-Match` is **400 `invalid_if_match`**. `/v1/meta/openapi` declares the 400s, the 412
 and the 428 on `admin.settings.update`. The console sends its tag already and needs nothing.
 
+### Upgrading to SAML encrypted assertions and Single Logout (ADR-0581) with a provider configured
+
+`meta.tenant_saml_providers` gained eight nullable columns and two table CHECKs
+(`tenant_saml_providers_sp_key_pairs_check`, `tenant_saml_providers_encryption_needs_key_check`).
+`migrate` adds the columns. On a database where **some company had already configured a SAML
+provider**, it does not add the two CHECKs: a new table constraint on a populated table is a
+decision about what the deployment accepts, which `migrate` reports rather than takes (ADR-0363),
+even though every existing row satisfies them — the new columns are all empty and
+`require_encrypted_assertions` is `false`. The migration upgrade test found this by seeding that
+table (ADR-0596). Until they are added, `crossengin apply --plan` reports both as
+`constraint_widening_unproven` with this SQL; run it once as the owner:
+
+```sql
+BEGIN;
+ALTER TABLE "meta"."tenant_saml_providers" ADD CONSTRAINT "tenant_saml_providers_sp_key_pairs_check" CHECK ((sp_signing_certificate IS NULL) = (sp_signing_key_sealed IS NULL) AND (sp_encryption_certificate IS NULL) = (sp_encryption_key_sealed IS NULL) AND (sp_previous_encryption_certificate IS NULL) = (sp_previous_encryption_key_sealed IS NULL) AND (sp_signing_certificate IS NULL) = (sp_encryption_certificate IS NULL) AND (sp_keys_generated_at IS NULL) = (sp_signing_certificate IS NULL) AND (sp_previous_encryption_certificate IS NULL OR sp_encryption_certificate IS NOT NULL));
+ALTER TABLE "meta"."tenant_saml_providers" ADD CONSTRAINT "tenant_saml_providers_encryption_needs_key_check" CHECK (NOT require_encrypted_assertions OR sp_encryption_key_sealed IS NOT NULL);
+COMMIT;
+```
+
+Run it before anyone generates the new service-provider keys, while every row still holds none: the
+two CHECKs then cannot refuse it, and they are what stops a key being stored without its
+certificate. A deployment where no company had configured SAML gets both CHECKs from `migrate`.
+
 ### Before an upgrade that changes the schema
 
 - **Take a dump, because there is no down-migration.** That is a property of how `migrate` works
@@ -2557,9 +2593,11 @@ and the 428 on `admin.settings.update`. The console sends its tag already and ne
   PG 16, a plain `SELECT` on `meta.audit_log` waited 6 s behind a plan.)
 - **Every change to the catalog is upgrade-tested before it merges** (ADR-0588). CI's
   `migration-upgrade` job applies the previous main's catalog with its own CLI, writes rows into it
-  (`deploy/migration-upgrade-seed.sql`), runs this version's `apply`, and fails unless the re-plan is
-  empty — nothing left to apply, nothing it could not compare, and no unreconciled difference that
-  `deploy/migration-upgrade-allowed.txt` does not name and explain. To rehearse your own jump, from a
+  (`deploy/migration-upgrade-seed.sql` by hand, then `deploy/migration-upgrade-seed.mjs` one row in
+  every other catalogued table it can fill, naming each one it skips and why — ADR-0596), runs this
+  version's `apply`, and fails unless the re-plan is empty — nothing left to apply, nothing it could
+  not compare, and no unreconciled difference that `deploy/migration-upgrade-allowed.txt` does not
+  name and explain — and every seeded row is still there, column for column. To rehearse your own jump, from a
   checkout of the new version: `bash deploy/ci-migration-upgrade.sh <the commit you run today>`
   (as an ordinary user, with Postgres server binaries installed; it starts a throwaway cluster on a
   private socket). It proves the path on seeded rows, not on yours — the dump above is still the

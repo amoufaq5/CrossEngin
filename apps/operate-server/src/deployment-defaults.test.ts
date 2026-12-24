@@ -2482,6 +2482,26 @@ describe("the off-host backup copy (ADR-0588)", () => {
     expect(offsite).toContain("grep -q '<Error>'");
   });
 
+  it("streams the copy: no encrypted file is written, and a part is held only in memory (ADR-0596)", () => {
+    // age's output is read straight into the parts through a process substitution; nothing names an
+    // output file for it, which is how the encrypted copy used to land in the backup volume.
+    expect(offsite).toContain('exec 3< <(age -r "$recipient" "$dump")');
+    expect(offsite).not.toMatch(/\bage\b[^\n]*\s-o\s/);
+    // Each part is read from the stream, not cut out of a file on disk.
+    expect(offsite).toContain("iflag=fullblock");
+    expect(offsite).toMatch(/dd of="\$part"[^\n]*<&3/);
+    // The buffer must be a memory filesystem with room for a part, and the upload refuses otherwise.
+    expect(offsite).toContain("tmpfs|ramfs) ;;");
+    const upload = offsite.slice(offsite.indexOf("upload() {"));
+    expect(upload.indexOf("check_buffer || exit 2")).toBeGreaterThan(0);
+    expect(upload).toContain("new_scratch memory");
+    // An encryption that failed is never completed into a visible object.
+    expect(offsite).toMatch(/if ! source_succeeded; then\n\s*abort_upload/);
+    // And the compose service gives it that memory.
+    expect(backup).toContain("tmpfs:");
+    expect(backup).toContain("- ${BACKUP_S3_BUFFER_DIR:-/run/crossengin-offsite}:size=${BACKUP_OFFSITE_BUFFER_SIZE:-96m}");
+  });
+
   it("prunes the bucket only after a verified upload, and only keys of its own naming", () => {
     const upload = offsite.slice(offsite.indexOf("upload() {"));
     expect(upload.indexOf("verify_stored")).toBeGreaterThan(0);
@@ -2547,10 +2567,26 @@ describe("the migration upgrade test is documented where an operator plans an up
     const readme = deployDoc(README);
     const section = readme.slice(readme.indexOf("### Before an upgrade that changes the schema"));
     expect(section).toContain("bash deploy/ci-migration-upgrade.sh <the commit you run today>");
-    for (const file of ["ci-migration-upgrade.sh", "migration-upgrade-seed.sql", "migration-upgrade-allowed.txt"]) {
+    for (const file of ["ci-migration-upgrade.sh", "migration-upgrade-seed.sql", "migration-upgrade-seed.mjs", "migration-upgrade-allowed.txt"]) {
       expect(existsSync(resolve(here, "../../../deploy", file)), `deploy/${file} is missing`).toBe(true);
     }
     expect(section).toContain("deploy/migration-upgrade-allowed.txt");
+    expect(section).toContain("deploy/migration-upgrade-seed.mjs");
+  });
+
+  it("seeds every table it can, snapshots them, and requires every row to survive (ADR-0596)", () => {
+    const script = readFileSync(resolve(here, "../../../deploy/ci-migration-upgrade.sh"), "utf8");
+    // In this order: the generic seed and the snapshot after the base apply, the compare after the
+    // current one — a snapshot taken after the upgrade would compare the upgrade with itself.
+    const order = [
+      'node "$base_cli" apply',
+      'node "$seeder" seed',
+      'node "$seeder" snapshot',
+      'apply_json "$head_cli" "$db_upgrade"',
+      'node "$seeder" compare',
+    ].map((needle) => script.indexOf(needle));
+    for (const at of order) expect(at).toBeGreaterThan(0);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 });
 
