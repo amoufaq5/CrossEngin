@@ -923,6 +923,32 @@ describe("the extension", () => {
     }
   });
 
+  it("refuses an extension granted after the deadline in force, the access request's rule (ADR-0600)", () => {
+    const plan = planDeadlineExtension(requestIn("verified"), {
+      deadlineAt: "2026-07-20T00:00:00.000Z",
+      // One millisecond past the 2026-05-31 deadline the fixture carries.
+      deadlineExtendedAt: "2026-05-31T00:00:00.001Z",
+      deadlineExtensionReason: reason,
+    });
+    expect(plan).toMatchObject({ ok: false, refusal: "deadline_already_passed" });
+    // At the deadline itself is still inside the period.
+    expect(
+      planDeadlineExtension(requestIn("verified"), {
+        deadlineAt: "2026-07-20T00:00:00.000Z",
+        deadlineExtendedAt: "2026-05-31T00:00:00.000Z",
+        deadlineExtensionReason: reason,
+      }),
+    ).toEqual({ ok: true });
+    // An unreadable grant instant is not "in time".
+    expect(
+      planDeadlineExtension(requestIn("verified"), {
+        deadlineAt: "2026-07-20T00:00:00.000Z",
+        deadlineExtendedAt: "not an instant",
+        deadlineExtensionReason: reason,
+      }),
+    ).toMatchObject({ refusal: "deadline_already_passed" });
+  });
+
   it("refuses an extension recorded before the request arrived", () => {
     expect(
       planDeadlineExtension(requestIn("verified"), {
@@ -970,6 +996,7 @@ describe("the extension", () => {
       { request: requestIn("verified"), to: "2026-05-20T00:00:00.000Z", at },
       { request: requestIn("verified"), to: "2027-01-01T00:00:00.000Z", at },
       { request: requestIn("verified"), to: "2026-07-20T00:00:00.000Z", at: "2026-04-01T00:00:00.000Z" },
+      { request: requestIn("verified"), to: "2026-07-20T00:00:00.000Z", at: "2026-06-01T00:00:00.000Z" },
     ];
     for (const c of cases) {
       const plan = planDeadlineExtension(c.request, {

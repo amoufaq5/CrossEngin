@@ -1,4 +1,5 @@
 import { sha256 } from "@crossengin/crypto";
+import { formatCalendarDay, localDayOf } from "@crossengin/tenant-lifecycle";
 import { readRows, textIdentity, type PgConnection, type UnreadableRowReporter } from "@crossengin/kernel-pg";
 import type { UnusualEntriesReport, UnusualEntriesScan, UnusualFinding } from "@crossengin/operate-runtime";
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
@@ -39,6 +40,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   activityDue: "automation.activity_due",
   reportDelivered: "automation.report_delivered",
   reportRunRefused: "automation.report_run_refused",
+  subjectAccessDeadline: "automation.subject_access_deadline",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -452,6 +454,48 @@ export function buildReportRunRefusedDispatch(
   });
 }
 
+/**
+ * A data subject's access request whose Article 12(3) deadline is close or has passed (ADR-0600), told
+ * to each person holding a role granted by `--subject-access-role`. Once per person per request per
+ * standing per deadline: the deadline is in the key, so an extension that moves it makes the next
+ * `approaching` a new notice, while the hourly sweep finding the same standing again records nothing.
+ * The correlation id carries the standing, the request id and the deadline's day on the controller's
+ * calendar — never the subject, whose identifier the platform does not hold.
+ */
+export const SUBJECT_ACCESS_DEADLINE_STAGES = ["approaching", "breached"] as const;
+export type SubjectAccessDeadlineStage = (typeof SUBJECT_ACCESS_DEADLINE_STAGES)[number];
+const SUBJECT_ACCESS_REQUEST_ID = /^sar_[a-z0-9]{8,40}$/;
+
+export interface SubjectAccessDeadlineNotice {
+  readonly stage: SubjectAccessDeadlineStage;
+  readonly requestId: string;
+  /** The deadline in force, as stored. */
+  readonly deadlineAt: string;
+  /** The zone the deadline was counted in, or null for UTC. */
+  readonly deadlineTimeZone: string | null;
+  readonly userId: string;
+}
+
+export function buildSubjectAccessDeadlineDispatch(
+  tenantId: string,
+  notice: SubjectAccessDeadlineNotice,
+  now: string,
+): DispatchInput {
+  if (!SUBJECT_ACCESS_REQUEST_ID.test(notice.requestId) || !RUN_ID.test(notice.userId) || !ISO_INSTANT.test(notice.deadlineAt)) {
+    throw new Error("a subject-access deadline notice needs a sar_ request id, a user id and an ISO deadline");
+  }
+  const dueOn = formatCalendarDay(localDayOf(notice.deadlineAt, notice.deadlineTimeZone ?? "UTC"));
+  return baseDispatch({
+    tenantId,
+    templateId: AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline,
+    idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline}:${notice.userId}:${notice.requestId}:${notice.stage}:${notice.deadlineAt}`,
+    correlationId: `${notice.stage}:${notice.requestId}:${dueOn}`,
+    audience: { kind: "specific_user", userId: notice.userId },
+    priority: notice.stage === "breached" ? "high" : "normal",
+    queuedAt: now,
+  });
+}
+
 /** What the owner is told about each way a scheduled run can stop; any other code is a plan refusal. */
 export const REPORT_RUN_REFUSAL_SENTENCES: Readonly<Record<string, string>> = Object.freeze({
   report_owner_not_active:
@@ -668,6 +712,29 @@ export function automationNoticeContent(
       href: `/reports/builder/${reportId}`,
     };
   }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline) {
+    if (parts.length !== 3) return null;
+    const [stage, requestId, dueOn] = parts as [string, string, string];
+    if (
+      !(SUBJECT_ACCESS_DEADLINE_STAGES as readonly string[]).includes(stage) ||
+      !SUBJECT_ACCESS_REQUEST_ID.test(requestId) ||
+      !DAY.test(dueOn)
+    ) {
+      return null;
+    }
+    const href = "/admin/subject-access";
+    return stage === "breached"
+      ? {
+          title: "A data subject's access request is past its deadline",
+          detail: `An access request (${requestId}) was due to be answered by ${dueOn} and has not been. Answer it now — fulfil it or refuse it with a reason. A late answer is still recorded as late; nothing undoes the breach.`,
+          href,
+        }
+      : {
+          title: "A data subject's access request is due soon",
+          detail: `An access request (${requestId}) must be answered by ${dueOn}. Fulfil it, refuse it with a reason, or — once, before the deadline, with a reason — extend it by up to two months.`,
+          href,
+        };
+  }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift) {
     if (parts.length !== 2) return null;
     const [count, fingerprint] = parts as [string, string];
@@ -845,7 +912,7 @@ export interface UnusualEntriesScanPlan {
 
 export interface AutomationNoticeEvent {
   readonly tenantId: string;
-  readonly kind: "job_failed" | "unusual_entries";
+  readonly kind: "job_failed" | "unusual_entries" | "subject_access_deadline";
   /** The run id, or the findings fingerprint. */
   readonly subject: string;
   readonly recipients: number;
@@ -862,8 +929,14 @@ export interface SubjectAccessDeadlinePlan {
   readonly source: SubjectAccessDeadlineSource;
   readonly warningDays: number;
   readonly everyMs: number;
-  /** Required: the report is the sweep's whole output — it writes nothing. */
+  /** Required: the report is what the sweep says in the log, beside the notices below. */
   readonly onReport: (report: SubjectAccessDeadlineReport) => void;
+  /**
+   * Who is told of an approaching or breached request (ADR-0600): the people holding any of these
+   * roles — the ones granted by `--subject-access-role`. Empty tells nobody and leaves the log.
+   */
+  readonly notifyRoles: readonly string[];
+  readonly recipients: ReviewerSource;
 }
 
 export interface AutomationNoticeSchedulerOptions {
@@ -1014,10 +1087,40 @@ export class AutomationNoticeScheduler {
       if (last !== undefined && now.getTime() - last < plan.everyMs) continue;
       // Marked first, as the scan is: a failing read waits an interval rather than retrying every minute.
       this.lastDeadlineSweep.set(tenantId, now.getTime());
+      let report: SubjectAccessDeadlineReport;
       try {
-        plan.onReport(await sweepSubjectAccessDeadlines(tenantId, plan.source, { now, warningDays: plan.warningDays }));
+        report = await sweepSubjectAccessDeadlines(tenantId, plan.source, { now, warningDays: plan.warningDays });
+        plan.onReport(report);
       } catch (err) {
         this.opts.onError(err, { tenantId, pass: "subject_access_deadlines" });
+        continue;
+      }
+      // A separate pass from the report, so a notice store that cannot be written costs the notices
+      // and never the log line (ADR-0600). The ledger's idempotency key makes the hourly repeat of one
+      // standing a no-op, so a request is told once per standing per deadline, not once per sweep.
+      const notifiable = report.findings.filter(
+        (f): f is typeof f & { readonly standing: SubjectAccessDeadlineStage } =>
+          (SUBJECT_ACCESS_DEADLINE_STAGES as readonly string[]).includes(f.standing),
+      );
+      if (notifiable.length === 0 || plan.notifyRoles.length === 0) continue;
+      try {
+        const users = await plan.recipients.usersHolding(tenantId, plan.notifyRoles);
+        for (const f of notifiable) {
+          let recorded = 0;
+          for (const userId of users) {
+            const dispatch = buildSubjectAccessDeadlineDispatch(
+              tenantId,
+              { stage: f.standing, requestId: f.requestId, deadlineAt: f.deadlineAt, deadlineTimeZone: f.deadlineTimeZone, userId },
+              now.toISOString(),
+            );
+            if (await this.opts.notices.record(dispatch)) recorded += 1;
+          }
+          if (recorded > 0) {
+            this.opts.onNotice?.({ tenantId, kind: "subject_access_deadline", subject: f.requestId, recipients: recorded });
+          }
+        }
+      } catch (err) {
+        this.opts.onError(err, { tenantId, pass: "subject_access_deadline_notices" });
       }
     }
   }

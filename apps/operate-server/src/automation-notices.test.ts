@@ -437,6 +437,8 @@ describe("the access-request deadline sweep on the scheduler (ADR-0595)", () => 
         },
         warningDays: 7,
         everyMs: 60 * 60 * 1000,
+        notifyRoles: [],
+        recipients: { usersHolding: async () => [] },
         onReport: (r) => reports.push(`${r.tenantId}:${r.examined.toString()}:${String(r.complete)}`),
       },
       onError: () => undefined,
@@ -467,12 +469,114 @@ describe("the access-request deadline sweep on the scheduler (ADR-0595)", () => 
         },
         warningDays: 7,
         everyMs: 1,
+        notifyRoles: ["dpo"],
+        recipients: { usersHolding: async () => [] },
         onReport: () => undefined,
       },
       onError: (_err, where) => errors.push(where.pass),
     });
     await s.tick();
     expect(errors).toEqual(["subject_access_deadlines"]);
+  });
+
+  it("tells each role holder once per standing, not once per sweep (ADR-0600)", async () => {
+    const keys = new Set<string>();
+    const rows: DispatchInput[] = [];
+    const events: string[] = [];
+    let now = new Date("2026-02-25T00:00:00.000Z");
+    const request = (deadlineAt: string) =>
+      ({
+        id: "sar_test00000001",
+        tenantId: TENANT,
+        subjectId: null,
+        subjectEntity: "Person",
+        subjectField: "email",
+        subjectIdentifierDigest: "a".repeat(64),
+        digestKeyVersion: 1,
+        legalBasis: "gdpr_article_15",
+        status: "verified",
+        submittedAt: "2026-01-31T10:00:00.000Z",
+        submittedBy: "u1",
+        submittedByContact: null,
+        deadlineAt,
+        deadlineTimeZone: "Asia/Dubai",
+        extensionNoticeQueuedAt: null,
+        deadlineExtendedAt: null,
+        deadlineExtendedBy: null,
+        deadlineExtensionReason: null,
+        verifiedAt: "2026-02-01T00:00:00.000Z",
+        verifiedBy: "u2",
+        inProgressAt: null,
+        completedAt: null,
+        completedBy: null,
+        rejectedAt: null,
+        rejectedBy: null,
+        rejectedReason: null,
+        deferredUntil: null,
+        deferralReason: null,
+        requestedFormat: "json",
+        includeDerivedData: false,
+        nodeCount: 0,
+        edgeCount: 0,
+        bytesProduced: null,
+        bundleSha256: null,
+        bundleStorageUri: null,
+        bundleEncryptionKeyFingerprint: null,
+        deliveredAt: null,
+      }) as never;
+    const holders = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+    const asked: string[][] = [];
+    const s = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [] },
+      notices: {
+        record: async (d) => {
+          if (keys.has(d.idempotencyKey)) return false;
+          keys.add(d.idempotencyKey);
+          rows.push(d);
+          return true;
+        },
+      },
+      failures: null,
+      scan: null,
+      now: () => now,
+      onNotice: (e) => events.push(`${e.kind}:${e.subject}:${e.recipients.toString()}`),
+      subjectAccessDeadlines: {
+        tenants: { activeTenantIds: () => [TENANT] },
+        source: {
+          unanswered: async () => ({ records: [request("2026-02-28T19:59:59.999Z")], unreadable: [] }),
+          answeredLate: async () => ({ records: [], unreadable: [] }),
+        },
+        warningDays: 7,
+        everyMs: 1,
+        notifyRoles: ["dpo"],
+        recipients: {
+          usersHolding: async (_t, roles) => {
+            asked.push([...roles]);
+            return holders;
+          },
+        },
+        onReport: () => undefined,
+      },
+      onError: () => undefined,
+    });
+    await s.tick(); // approaching
+    now = new Date("2026-02-26T00:00:00.000Z");
+    await s.tick(); // still approaching: nothing new
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.templateId === "automation.subject_access_deadline")).toBe(true);
+    expect(rows.map((r) => r.correlationId)).toEqual([
+      "approaching:sar_test00000001:2026-02-28",
+      "approaching:sar_test00000001:2026-02-28",
+    ]);
+    now = new Date("2026-03-01T00:00:00.000Z");
+    await s.tick(); // breached
+    expect(rows).toHaveLength(4);
+    expect(rows.slice(2).map((r) => r.priority)).toEqual(["high", "high"]);
+    expect(events).toEqual([
+      "subject_access_deadline:sar_test00000001:2",
+      "subject_access_deadline:sar_test00000001:2",
+    ]);
+    expect(asked[0]).toEqual(["dpo"]);
   });
 });
 

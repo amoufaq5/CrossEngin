@@ -11,7 +11,9 @@ import {
   UNANSWERED_SUBJECT_ACCESS_STATUSES,
   assessSubjectAccessDeadline,
   computeDeadline,
+  deadlineZoneOf,
   planSubjectAccessExtension,
+  type DeadlineZone,
   type SubjectAccessLegalBasis,
   type SubjectAccessRequest,
   type SubjectAccessStatus,
@@ -49,7 +51,9 @@ import {
  * digest, and keeps the digest and the key's version; fulfil takes the value again, proves it digests
  * to the stored one, and only then runs the export. So the record of a request names its subject in a
  * form only this deployment's pepper can confirm, and an operator holding the table and a candidate
- * address learns nothing.
+ * address learns nothing. The requester's own contact email, which a submitter may give so the
+ * Article 12(3) notice of an extension can be sent (ADR-0600), is a different fact and is stored as
+ * given: it is where the platform writes to, and no route returns it.
  *
  * **The deadline is computed here, from receipt, and never accepted from a body** — one calendar month
  * under Article 12(3) (`computeDeadline`), and an extension is a number of months the server adds
@@ -91,6 +95,13 @@ const REQUEST_ID_RE = new RegExp(`^${REQUEST_ID_PATTERN}$`);
 const MAX_IDENTIFIER_LENGTH = 1024;
 const MAX_REASON_LENGTH = 500;
 const MAX_NOTES_LENGTH = 2000;
+const MAX_CONTACT_LENGTH = 200;
+/**
+ * An address an extension notice can be sent to: one `@`, no spaces, a dot in the domain. Deliberately
+ * not RFC 5322 — the platform sends to it, so what it must refuse is a value that is plainly not an
+ * address, and the provider refuses the rest. The store's notice statement holds the same shape.
+ */
+const CONTACT_EMAIL_RE = /^[^@\s]{1,64}@[^@\s]+\.[^@\s]+$/;
 const DEFAULT_LIST_LIMIT = 100;
 const MAX_LIST_LIMIT = 500;
 
@@ -130,6 +141,10 @@ export interface SubjectAccessRequestSubmission {
   readonly submittedAt: string;
   readonly submittedBy: string;
   readonly deadlineAt: string;
+  /** The zone the deadline was counted in (ADR-0600). */
+  readonly deadlineTimeZone: string;
+  /** The requester's email, for the Article 12(3) extension notice; absent when none was given. */
+  readonly submittedByContact?: string;
   readonly notes?: string;
 }
 
@@ -209,6 +224,17 @@ export interface SubjectAccessRequestWiring {
   ) => string | null;
   /** How many days before its deadline a request reads `approaching`. */
   readonly warningDays: number;
+  /**
+   * The tenant's configured IANA zone (`defaults.timezone`), which a deadline is counted in
+   * (ADR-0600). Absent, or answering nothing usable, the deadline is counted in UTC and the answer
+   * says so; a throw is counted in UTC as `utc_unreadable` rather than refusing a request owed an answer.
+   */
+  readonly timeZoneFor?: (tenantId: string) => Promise<string | null | undefined>;
+  /**
+   * Whether the store queues the Article 12(3) extension notice to the requester (ADR-0600). Only
+   * read to say, on an extension that queued nothing, which of the two reasons applies.
+   */
+  readonly queuesExtensionNotices?: boolean;
   readonly newRequestId?: () => string;
 }
 
@@ -249,8 +275,12 @@ export interface SubjectAccessRequestView {
   /** The digest of the export the last fulfilment produced (sha256 over its canonical JSON). */
   readonly exportSha256: string | null;
   readonly notes: string | null;
+  /** Whether a contact address is on file for the extension notice. The address itself is not returned. */
+  readonly contactAddressOnFile: boolean;
   readonly deadline: {
     readonly at: string;
+    /** The zone the deadline was counted in; `null` for a request counted in UTC before it was recorded. */
+    readonly timeZone: string | null;
     readonly standing: string;
     readonly breached: boolean;
     readonly canStillBeMet: boolean;
@@ -258,6 +288,8 @@ export interface SubjectAccessRequestView {
     readonly extendedAt: string | null;
     readonly extendedBy: string | null;
     readonly extensionReason: string | null;
+    /** When the extension notice was queued for the requester's email, or null. */
+    readonly extensionNoticeQueuedAt: string | null;
     /** Whether an extension is still available: unanswered, not extended, and the deadline not passed. */
     readonly extendable: boolean;
   };
@@ -289,8 +321,10 @@ export function subjectAccessRequestView(
     rejectedReason: r.rejectedReason,
     exportSha256: r.bundleSha256,
     notes: r.notes ?? null,
+    contactAddressOnFile: r.submittedByContact !== null,
     deadline: {
       at: r.deadlineAt,
+      timeZone: r.deadlineTimeZone,
       standing: assessed.standing,
       breached: facts.breached,
       canStillBeMet: facts.deadlineCanStillBeMet,
@@ -298,6 +332,7 @@ export function subjectAccessRequestView(
       extendedAt: r.deadlineExtendedAt,
       extendedBy: r.deadlineExtendedBy,
       extensionReason: r.deadlineExtensionReason,
+      extensionNoticeQueuedAt: r.extensionNoticeQueuedAt,
       extendable:
         rule.extension !== null &&
         r.deadlineExtendedAt === null &&
@@ -352,6 +387,17 @@ function invalid(detail: string): HandlerOutput {
 
 function now(ctx: SubjectAccessRequestContext): Date {
   return ctx.clock?.now() ?? new Date();
+}
+
+/** The zone a tenant's deadlines are counted in now, never throwing: a failed read is counted in UTC and said. */
+async function zoneFor(ctx: SubjectAccessRequestContext, tenantId: string): Promise<DeadlineZone> {
+  const read = ctx.requests.timeZoneFor;
+  if (read === undefined) return deadlineZoneOf(null);
+  try {
+    return deadlineZoneOf(await read(tenantId));
+  } catch {
+    return { timeZone: "UTC", source: "utc_unreadable" };
+  }
 }
 
 function newRequestId(ctx: SubjectAccessRequestContext): string {
@@ -533,9 +579,9 @@ function buildSubmitHandler(ctx: SubjectAccessRequestContext): Handler {
     const admitted = admit(ctx, principal);
     if (!admitted.ok) return admitted.output;
     if (parsedBody === null) return invalid("a JSON body {right, entity, field, value} is required");
-    const extra = unknownKeys(parsedBody, ["right", "entity", "field", "value", "notes"]);
+    const extra = unknownKeys(parsedBody, ["right", "entity", "field", "value", "notes", "contactEmail"]);
     if (extra !== null) return invalid(`${extra}; the submitter is the signed-in person and the deadline is computed`);
-    const { right, entity, field, value, notes } = parsedBody;
+    const { right, entity, field, value, notes, contactEmail } = parsedBody;
     if (typeof right !== "string" || !(SUBJECT_ACCESS_RIGHTS as readonly string[]).includes(right)) {
       return invalid(`right must be one of ${SUBJECT_ACCESS_RIGHTS.join(", ")}`);
     }
@@ -547,6 +593,18 @@ function buildSubmitHandler(ctx: SubjectAccessRequestContext): Handler {
     }
     if (notes !== undefined && (typeof notes !== "string" || notes.length > MAX_NOTES_LENGTH)) {
       return invalid(`notes must be a string of at most ${MAX_NOTES_LENGTH.toString()} characters`);
+    }
+    // Optional: where the Article 12(3) notice of an extension is sent. An empty string is "none given".
+    let contact: string | null = null;
+    if (contactEmail !== undefined && contactEmail !== null && contactEmail !== "") {
+      if (
+        typeof contactEmail !== "string" ||
+        contactEmail.length > MAX_CONTACT_LENGTH ||
+        !CONTACT_EMAIL_RE.test(contactEmail.trim())
+      ) {
+        return invalid(`contactEmail must be an email address of at most ${MAX_CONTACT_LENGTH.toString()} characters`);
+      }
+      contact = contactEmail.trim();
     }
     const identifier = identifierFor(identifiers, entity, field);
     if (identifier === undefined) {
@@ -571,7 +629,9 @@ function buildSubmitHandler(ctx: SubjectAccessRequestContext): Handler {
     }
     const receivedAt = now(ctx);
     const at = receivedAt.toISOString();
-    const deadlineAt = computeDeadline(receivedAt, legalBasis);
+    // Counted from the receipt day on the controller's calendar (ADR-0600).
+    const zone = await zoneFor(ctx, admitted.tenantId);
+    const deadlineAt = computeDeadline(receivedAt, legalBasis, zone.timeZone);
     const requestId = newRequestId(ctx);
     const event: SubjectAccessRequestActEvent = {
       tenantId: admitted.tenantId,
@@ -582,7 +642,15 @@ function buildSubmitHandler(ctx: SubjectAccessRequestContext): Handler {
       legalBasis,
       status: "submitted",
       deadlineAt,
-      facts: { entity, field, identifierDigest: digest, digestKeyVersion: version },
+      facts: {
+        entity,
+        field,
+        identifierDigest: digest,
+        digestKeyVersion: version,
+        deadlineTimeZone: zone.timeZone,
+        deadlineZoneSource: zone.source,
+        contactAddressOnFile: contact !== null,
+      },
     };
     const refused = await recordOr503(ctx, event);
     if (refused !== null) return refused;
@@ -597,9 +665,13 @@ function buildSubmitHandler(ctx: SubjectAccessRequestContext): Handler {
       submittedAt: at,
       submittedBy: admitted.actorUserId,
       deadlineAt,
+      deadlineTimeZone: zone.timeZone,
+      ...(contact !== null ? { submittedByContact: contact } : {}),
       ...(typeof notes === "string" && notes.length > 0 ? { notes } : {}),
     }));
-    return ok(ctx, 201, request);
+    // Said on the answer, so a tenant counted in UTC because no zone is set sees why its deadline
+    // falls where it does.
+    return ok(ctx, 201, request, { deadlineZone: zone });
   };
 }
 
@@ -844,7 +916,27 @@ function buildExtendHandler(ctx: SubjectAccessRequestContext): Handler {
       await recordNotApplied(ctx, event);
       return concurrentlyChanged();
     }
-    return ok(ctx, 200, moved);
+    // Article 12(3): the subject is told of the extension, with its reasons. Queued in the
+    // extension's own transaction when an address is on file; said either way.
+    const subjectNotice =
+      moved.extensionNoticeQueuedAt !== null
+        ? { queued: true as const, queuedAt: moved.extensionNoticeQueuedAt, channel: "email" as const }
+        : {
+            queued: false as const,
+            reason:
+              moved.submittedByContact === null
+                ? ("no_contact_address" as const)
+                : ctx.requests.queuesExtensionNotices === true
+                  ? ("contact_address_not_sendable" as const)
+                  : ("notices_not_recorded" as const),
+            detail:
+              moved.submittedByContact === null
+                ? "no contact address is on file for this request, so no notice was sent; tell the requester of the extension and its reasons yourself within the original period"
+                : ctx.requests.queuesExtensionNotices === true
+                  ? "the contact address on file is not one a notice can be sent to, so no notice was sent; tell the requester yourself"
+                  : "this deployment records no notices to a requester, so no notice was sent; tell the requester yourself",
+          };
+    return ok(ctx, 200, moved, { subjectNotice });
   };
 }
 
@@ -1020,6 +1112,10 @@ const REQUEST_BODY_DESCRIPTIONS: Partial<Record<SubjectAccessRequestRoute, OpenA
         field: { type: "string" },
         value: { type: "string" },
         notes: { type: "string" },
+        contactEmail: {
+          type: "string",
+          description: `The requester's email address for the Article 12(3) notice of an extension; at most ${MAX_CONTACT_LENGTH.toString()} characters. Optional.`,
+        },
       },
     },
   },
@@ -1081,7 +1177,16 @@ export const SUBJECT_ACCESS_REQUEST_DESCRIPTIONS: Readonly<Record<SubjectAccessR
       required: ["data", "unreadable"],
       properties: { data: { type: "array", items: VIEW_SCHEMA }, unreadable: { type: "integer" } },
     }),
-    submit: describe("submit", "201", "The request, received now, with its deadline computed from receipt.", ONE),
+    submit: describe(
+      "submit",
+      "201",
+      "The request, received now, with its deadline computed from the receipt day in the tenant's time zone; `deadlineZone` says which zone and why.",
+      {
+        type: "object",
+        required: ["request", "deadlineZone"],
+        properties: { request: VIEW_SCHEMA, deadlineZone: { type: "object" } },
+      },
+    ),
     read: describe("read", "200", "The request.", ONE),
     verify: describe("verify", "200", "The request, verified.", ONE),
     fulfil: describe("fulfil", "200", "The request, with the export and its digest.", {
@@ -1094,5 +1199,14 @@ export const SUBJECT_ACCESS_REQUEST_DESCRIPTIONS: Readonly<Record<SubjectAccessR
       required: ["request", "answeredLate"],
       properties: { request: VIEW_SCHEMA, answeredLate: { type: "boolean" } },
     }),
-    extend: describe("extend", "200", "The request, with its deadline extended from receipt.", ONE),
+    extend: describe(
+      "extend",
+      "200",
+      "The request, with its deadline extended from receipt; `subjectNotice` says whether the Article 12(3) notice to the requester was queued.",
+      {
+        type: "object",
+        required: ["request", "subjectNotice"],
+        properties: { request: VIEW_SCHEMA, subjectNotice: { type: "object" } },
+      },
+    ),
   });

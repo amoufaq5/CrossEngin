@@ -50,7 +50,18 @@ export const subjectAccess: TranslationOf<typeof en> = {
   "subjectAccess.extendHelp":
     "تسمح المادة 12(3) بتمديد واحد، حتى شهرين إضافيين، إذا كان الطلب معقدًا أو كانت الطلبات كثيرة. يجب إبلاغ الشخص خلال الشهر الأول مع ذكر الأسباب.",
   "subjectAccess.extend": "مدّد المهلة",
-  "subjectAccess.extendedNotice": "أصبحت مهلة الطلب {id} الآن {at}.",
+  "subjectAccess.extendedNoticeSent": "أصبحت مهلة الطلب {id} الآن {at}. سيُرسَل إلى مقدّم الطلب بريد بالتمديد وسببه.",
+  "subjectAccess.extendedNoticeNotSent":
+    "أصبحت مهلة الطلب {id} الآن {at}. لم يُرسَل إشعار: أبلغ مقدّم الطلب بالتمديد وسببه بنفسك خلال المهلة الأصلية.",
+  "subjectAccess.extensionNoticeQueued": "أُرسل الإشعار إلى مقدّم الطلب في {at}.",
+  "subjectAccess.extensionNoticeNotQueued": "لم يُرسَل إشعار إلى مقدّم الطلب.",
+  "subjectAccess.deadlineZone": "تُحسب من يوم الاستلام بتوقيت {zone}.",
+  "subjectAccess.contact": "عنوان التواصل",
+  "subjectAccess.contactOnFile": "مسجّل",
+  "subjectAccess.contactNone": "لا يوجد",
+  "subjectAccess.contactEmail": "البريد الإلكتروني لمقدّم الطلب (اختياري)",
+  "subjectAccess.contactEmailHelp":
+    "يُستخدم فقط لإبلاغ مقدّم الطلب إذا مُدّدت المهلة، كما تشترط المادة 12(3). ولا يُعرض مرة أخرى.",
   "subjectAccess.notExtendable": "لا يمكن تمديد هذه المهلة: فقد مُدّدت من قبل أو انقضت.",
   "subjectAccess.status.submitted": "مُسجّل",
   "subjectAccess.status.verified": "تم التحقق من الهوية",

@@ -47,7 +47,19 @@ export const subjectAccess = {
   "subjectAccess.extendHelp":
     "Article 12(3) allows one extension, of up to two further months, when a request is complex or there are many. You must tell the person within the first month, with the reasons.",
   "subjectAccess.extend": "Extend the deadline",
-  "subjectAccess.extendedNotice": "The deadline of request {id} is now {at}.",
+  "subjectAccess.extendedNoticeSent":
+    "The deadline of request {id} is now {at}. The requester will be emailed the extension and its reason.",
+  "subjectAccess.extendedNoticeNotSent":
+    "The deadline of request {id} is now {at}. No notice was sent: tell the requester of the extension and its reason yourself, within the original period.",
+  "subjectAccess.extensionNoticeQueued": "The requester was sent the notice on {at}.",
+  "subjectAccess.extensionNoticeNotQueued": "No notice was sent to the requester.",
+  "subjectAccess.deadlineZone": "Counted from the day of receipt in {zone}.",
+  "subjectAccess.contact": "Contact address",
+  "subjectAccess.contactOnFile": "On file",
+  "subjectAccess.contactNone": "None",
+  "subjectAccess.contactEmail": "Requester's email address (optional)",
+  "subjectAccess.contactEmailHelp":
+    "Used only to tell the requester if the deadline is extended, as Article 12(3) requires. It is not shown again.",
   "subjectAccess.notExtendable": "This deadline cannot be extended: it was extended already, or it has passed.",
   "subjectAccess.status.submitted": "Recorded",
   "subjectAccess.status.verified": "Identity verified",

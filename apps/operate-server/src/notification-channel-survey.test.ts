@@ -288,6 +288,8 @@ describe("the producer map against the workspace", () => {
     "apps/operate-server/src/recruiting-notices.ts": "originates",
     // ADR-0571: an applicant's own email, straight to the candidate the audience names.
     "apps/operate-server/src/applicant-notices.ts": "originates",
+    // ADR-0600: the Article 12(3) notice of an extension, to the data subject's contact address.
+    "apps/operate-server/src/subject-access-notices.ts": "originates",
     "apps/operate-server/src/digest-assembly.ts": "inherits",
   };
   const audienceFiles = sources.filter((f) =>

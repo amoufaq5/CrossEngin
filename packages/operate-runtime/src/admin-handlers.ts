@@ -1,4 +1,5 @@
 import type { RoleName } from "@crossengin/auth";
+import { isResolvableTimeZone } from "@crossengin/data-lineage";
 import { getHeader, type ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 
@@ -106,6 +107,20 @@ export function buildAdminSettingsUpdateHandler(ctx: AdminContext): Handler {
     const parsed = TenantSettingsSchema.safeParse(parsedBody ?? {});
     if (!parsed.success) {
       return json(400, { error: "invalid_settings", detail: parsed.error.issues });
+    }
+    // A zone the deadline clock cannot read is refused here rather than at the first data subject's
+    // request (ADR-0600): an Article 12(3) deadline is counted on this zone's calendar, and one that
+    // cannot be resolved would be counted in UTC instead. Checked on the write only — a stored value
+    // from before this rule is read back as it is and counted in UTC, said where it is used, because a
+    // refinement on the read would turn the whole settings document unreadable over one field.
+    const zone = parsed.data.defaults?.timezone;
+    if (zone !== undefined && zone.trim().length > 0 && !isResolvableTimeZone(zone)) {
+      return json(422, {
+        error: "timezone_unresolvable",
+        detail:
+          `defaults.timezone ${JSON.stringify(zone)} is not an IANA time zone this server can resolve ` +
+          "(for example Asia/Dubai or Europe/Berlin); nothing was saved",
+      });
     }
     // The code is resolved by the function the posting resolves it with, so a value saved here is
     // one the first `send` can use. Before this a typo saved with a 200 and surfaced only at the
@@ -252,6 +267,12 @@ export function adminSettingsUpdateRefusals(input: {
         "The settings changed after the revision `If-Match` names was read; nothing was saved. Reload, " +
         "re-apply the change and save with the new `ETag`.",
       properties: { currentRevision: { type: "string" } },
+    },
+    {
+      status: "422",
+      code: "timezone_unresolvable",
+      sentence:
+        "`defaults.timezone` is not an IANA time zone this server can resolve; deadlines are counted on that zone's calendar, so nothing was saved.",
     },
     ...(input.jurisdictionsChecked
       ? [

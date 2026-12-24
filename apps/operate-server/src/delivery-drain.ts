@@ -43,6 +43,7 @@ import type { DigestBatch } from "@crossengin/notifications";
 import { isDigestSummary } from "./digest-assembly.js";
 import type { ResolvedRecipient } from "./recipient-resolver.js";
 import { APPLICANT_WITHHELD_CODES, applicantAudienceOf } from "./applicant-notices.js";
+import { REQUESTER_WITHHELD_CODES, requesterAudienceOf } from "./subject-access-notices.js";
 
 /**
  * Whether a dispatch is written to an applicant rather than to a member (ADR-0571). Such a dispatch
@@ -51,7 +52,19 @@ import { APPLICANT_WITHHELD_CODES, applicantAudienceOf } from "./applicant-notic
  * provider's identifier-only notice: one that cannot be rendered is recorded dropped.
  */
 function isApplicantDispatch(dispatch: NotificationDispatch): boolean {
-  return applicantAudienceOf(dispatch.audienceJson) !== null;
+  return externalRecipientOf(dispatch) !== null;
+}
+
+/**
+ * Who outside the company a dispatch is written to, or null for a member: an applicant (ADR-0571) or
+ * a data subject who made an access request (ADR-0600). Both are written straight to one address held
+ * on a record, so both take the applicant's path through the drain — no quiet hours, no digest, and a
+ * message that cannot be rendered recorded dropped rather than sent as an identifier-only notice.
+ */
+function externalRecipientOf(dispatch: NotificationDispatch): "applicant" | "requester" | null {
+  if (applicantAudienceOf(dispatch.audienceJson) !== null) return "applicant";
+  if (requesterAudienceOf(dispatch.audienceJson) !== null) return "requester";
+  return null;
 }
 
 export interface DeliveryStoreLike {
@@ -458,8 +471,15 @@ function unrenderedApplicantAttempt(
     provider,
     sentAt: null,
     finalizedAt: at,
-    errorCode: APPLICANT_WITHHELD_CODES.unrendered,
-    errorMessage: "the applicant's message could not be rendered, so nothing was sent",
+    ...(externalRecipientOf(dispatch) === "requester"
+      ? {
+          errorCode: REQUESTER_WITHHELD_CODES.unrendered,
+          errorMessage: "the requester's notice could not be rendered, so nothing was sent",
+        }
+      : {
+          errorCode: APPLICANT_WITHHELD_CODES.unrendered,
+          errorMessage: "the applicant's message could not be rendered, so nothing was sent",
+        }),
   });
 }
 

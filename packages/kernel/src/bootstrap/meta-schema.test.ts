@@ -3233,13 +3233,15 @@ describe("a cross-column CHECK compares two columns of one type", () => {
     // The guard that matters. If the extractor stopped matching anything — a renamed operator, a
     // reformatted expression — the rule above would pass having looked at nothing, which is the
     // failure mode of every fence in this repo that turned out to be wrong.
-    // Five today: two four-eyes inequalities (`tenant_tombstones`, `workflow_definitions`) and three
+    // Six today: three four-eyes inequalities (`subject_access_requests` since ADR-0600,
+    // `tenant_tombstones`, `workflow_definitions`) and three
     // orderings (a bounce count against a recipient count, a publication against a breach deadline,
     // a read watermark against its own `updated_at`).
     const comparisons = crossColumnComparisons();
     expect(comparisons.length).toBeGreaterThanOrEqual(5);
     const fourEyes = comparisons.filter((c) => c.constraint.includes("four_eyes"));
     expect(fourEyes.map((c) => c.table).sort()).toEqual([
+      "subject_access_requests",
       "tenant_tombstones",
       "workflow_definitions",
     ]);
@@ -3341,6 +3343,7 @@ describe("the platform's record of a tenant outlives the tenant", () => {
  */
 const INSTANT_RANGE_CHECKED_COLUMNS: readonly string[] = [
   "subject_access_requests.deadline_extended_at",
+  "subject_access_requests.extension_notice_queued_at",
   "user_phone_verifications.code_expires_at",
   "user_phone_verifications.last_sent_at",
   "user_phone_verifications.send_window_started_at",

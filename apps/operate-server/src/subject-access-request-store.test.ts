@@ -25,6 +25,8 @@ function row(over: Record<string, unknown> = {}): Record<string, unknown> {
     submitted_by: ALICE,
     submitted_by_contact: null,
     deadline_at: new Date("2026-02-28T23:59:59.999Z"),
+    deadline_time_zone: null,
+    extension_notice_queued_at: null,
     deadline_extended_at: null,
     deadline_extended_by: null,
     deadline_extension_reason: null,
@@ -109,6 +111,7 @@ describe("PostgresSubjectAccessRequestStore", () => {
       submittedAt: "2026-01-31T10:00:00.000Z",
       submittedBy: ALICE,
       deadlineAt: "2026-02-28T23:59:59.999Z",
+      deadlineTimeZone: "UTC",
     });
     expect(r.status).toBe("submitted");
     const insert = data(calls)[0]!;
@@ -172,6 +175,118 @@ describe("PostgresSubjectAccessRequestStore", () => {
     const page = await store.unanswered(TENANT, ["submitted", "verified"], 10);
     expect(page.records.map((r) => r.id)).toEqual(["sar_test00000001"]);
     expect(page.unreadable.map((u) => u.identity)).toEqual(["sar_test00000002"]);
+  });
+});
+
+describe("the follow-ups of ADR-0600", () => {
+  it("reads subject_id as the data subject's own ds_ id, translated in the tenant, so a row is always readable", async () => {
+    const { conn, calls } = fakeConn(() => [row({ subject_id: "ds_ann000000001" })]);
+    const store = new PostgresSubjectAccessRequestStore(conn);
+    const r = await store.read(TENANT, "sar_test00000001");
+    expect(r?.subjectId).toBe("ds_ann000000001");
+    const select = data(calls)[0]!.sql;
+    expect(select).toMatch(/SELECT ds\.subject_id FROM "meta"\."data_subjects" ds/);
+    expect(select).toMatch(/ds\.tenant_id = subject_access_requests\.tenant_id/);
+  });
+
+  it("stores the zone the deadline was counted in and the contact address", async () => {
+    const { conn, calls } = fakeConn(() => [
+      row({ deadline_at: new Date("2026-02-28T19:59:59.999Z"), deadline_time_zone: "Asia/Dubai", submitted_by_contact: "ann@example.test" }),
+    ]);
+    const store = new PostgresSubjectAccessRequestStore(conn);
+    const r = await store.submit({
+      requestId: "sar_test00000001",
+      tenantId: TENANT,
+      legalBasis: "gdpr_article_15",
+      subjectEntity: "Employee",
+      subjectField: "work_email",
+      subjectIdentifierDigest: DIGEST,
+      digestKeyVersion: 1,
+      submittedAt: "2026-01-31T10:00:00.000Z",
+      submittedBy: ALICE,
+      deadlineAt: "2026-02-28T19:59:59.999Z",
+      deadlineTimeZone: "Asia/Dubai",
+      submittedByContact: "ann@example.test",
+    });
+    expect(r.deadlineTimeZone).toBe("Asia/Dubai");
+    const insert = data(calls)[0]!;
+    expect(insert.params).toContain("Asia/Dubai");
+    expect(insert.params).toContain("ann@example.test");
+  });
+
+  const extended = row({
+    submitted_by_contact: "ann@example.test",
+    deadline_at: new Date("2026-04-30T23:59:59.999Z"),
+    deadline_extended_at: new Date("2026-02-01T00:00:00Z"),
+    deadline_extended_by: BOB,
+    deadline_extension_reason: "complex",
+    extension_notice_queued_at: new Date("2026-02-01T00:00:00Z"),
+  });
+  const EXTENSION = {
+    deadlineAt: "2026-04-30T23:59:59.999Z",
+    deadlineExtendedAt: "2026-02-01T00:00:00.000Z",
+    deadlineExtendedBy: BOB,
+    deadlineExtensionReason: "complex",
+    expectedDeadlineAt: "2026-02-28T23:59:59.999Z",
+  };
+
+  it("records the subject's notice on the extension's own transaction, and stamps when", async () => {
+    const { conn, calls } = fakeConn(() => [extended]);
+    const told: { tenantId: string; requestId: string; queuedAt: string; sawTx: boolean }[] = [];
+    const store = new PostgresSubjectAccessRequestStore(conn, {
+      extensionNotice: async (tx, n) => {
+        told.push({ ...n, sawTx: tx === conn });
+        return true;
+      },
+    });
+    const r = await store.extend(TENANT, "sar_test00000001", EXTENSION);
+    expect(r?.extensionNoticeQueuedAt).toBe("2026-02-01T00:00:00.000Z");
+    expect(told).toEqual([{ tenantId: TENANT, requestId: "sar_test00000001", queuedAt: "2026-02-01T00:00:00.000Z", sawTx: true }]);
+    const u = data(calls)[0]!;
+    expect(u.sql).toMatch(/extension_notice_queued_at = CASE WHEN submitted_by_contact ~ \$10 THEN \$9::timestamptz ELSE NULL END/);
+    expect(u.params[8]).toBe("2026-02-01T00:00:00.000Z");
+  });
+
+  it("records no notice where none was stamped, and stamps none where nothing records them", async () => {
+    const noContact = fakeConn(() => [{ ...extended, submitted_by_contact: null, extension_notice_queued_at: null }]);
+    let calls = 0;
+    await new PostgresSubjectAccessRequestStore(noContact.conn, {
+      extensionNotice: async () => {
+        calls += 1;
+        return true;
+      },
+    }).extend(TENANT, "sar_test00000001", EXTENSION);
+    expect(calls).toBe(0);
+    const unwired = fakeConn(() => [{ ...extended, extension_notice_queued_at: null }]);
+    const store = new PostgresSubjectAccessRequestStore(unwired.conn);
+    expect(store.queuesExtensionNotices).toBe(false);
+    await store.extend(TENANT, "sar_test00000001", EXTENSION);
+    expect(data(unwired.calls)[0]!.params[8]).toBeNull();
+  });
+
+  it("rolls the extension back when its notice cannot be recorded", async () => {
+    const { conn } = fakeConn(() => [extended]);
+    const store = new PostgresSubjectAccessRequestStore(conn, {
+      extensionNotice: async () => {
+        throw new Error("ledger refused");
+      },
+    });
+    await expect(store.extend(TENANT, "sar_test00000001", EXTENSION)).rejects.toThrow("ledger refused");
+  });
+
+  it("reads the contact and the notice's facts in the tenant, at send time", async () => {
+    const { conn, calls } = fakeConn(() => [extended]);
+    const store = new PostgresSubjectAccessRequestStore(conn);
+    expect(await store.contactFor(TENANT, "sar_test00000001")).toBe("ann@example.test");
+    expect(await store.extensionNoticeFacts(TENANT, "sar_test00000001")).toEqual({
+      deadlineExtensionReason: "complex",
+      deadlineAt: "2026-04-30T23:59:59.999Z",
+      deadlineTimeZone: null,
+      submittedAt: "2026-01-31T10:00:00.000Z",
+    });
+    expect(calls.filter((c) => /set_config/.test(c.sql))).toHaveLength(2);
+    const empty = fakeConn(() => []);
+    expect(await new PostgresSubjectAccessRequestStore(empty.conn).contactFor(TENANT, "sar_gone00000001")).toBeUndefined();
   });
 });
 

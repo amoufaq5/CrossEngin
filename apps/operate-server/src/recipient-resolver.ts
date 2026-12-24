@@ -22,6 +22,12 @@ import {
   type ApplicantAddressSource,
 } from "./applicant-notices.js";
 import { addressFor } from "./delivery-drain.js";
+import {
+  REQUESTER_WITHHELD_CODES,
+  isSendableRequesterAddress,
+  requesterAudienceOf,
+  requesterRecipientKey,
+} from "./subject-access-notices.js";
 
 export interface ResolvedRecipient {
   readonly userId: string;
@@ -73,6 +79,12 @@ export interface RecipientResolverOptions {
    * nobody, which would complete the dispatch with nothing on record about why nothing was sent.
    */
   readonly applicants?: ApplicantAddressSource;
+  /**
+   * Reads a data subject's contact address for the `subject_access_requester` audience (ADR-0600):
+   * `undefined` when the request is gone, `null` when it names none. Absent, such an audience resolves
+   * to one recipient recorded dropped, as an applicant's does.
+   */
+  readonly requesters?: (tenantId: string, requestId: string) => Promise<string | null | undefined>;
   /**
    * Whether to read who has a Web Push subscription (ADR-0579). On only where the Web Push sender is
    * registered, so a deployment that never configured push never reads a table it may not have
@@ -288,6 +300,7 @@ export class PostgresRecipientResolver {
   private readonly adminRoles: readonly string[];
   private readonly applicants: ApplicantAddressSource | undefined;
   private readonly pushSubscriptions: boolean;
+  private readonly requesters: RecipientResolverOptions["requesters"];
 
   constructor(conn: PgConnection, opts: RecipientResolverOptions = {}) {
     const schema = opts.schema ?? "meta";
@@ -298,6 +311,7 @@ export class PostgresRecipientResolver {
     this.schema = schema;
     this.adminRoles = opts.adminRoles ?? DEFAULT_ADMIN_ROLES;
     this.applicants = opts.applicants;
+    this.requesters = opts.requesters;
     this.pushSubscriptions = opts.pushSubscriptions === true;
   }
 
@@ -392,6 +406,8 @@ export class PostgresRecipientResolver {
   ): Promise<readonly ResolvedRecipient[]> {
     const applicant = applicantAudienceOf(audience);
     if (applicant !== null) return this.resolveApplicant(tenantId, applicant.tenantId, applicant.candidateId);
+    const requester = requesterAudienceOf(audience);
+    if (requester !== null) return this.resolveRequester(tenantId, requester.tenantId, requester.requestId);
     const plan = this.planFor(tenantId, audience);
     if (plan === null) return [];
     if (plan.kind === "roles" && plan.roles.length === 0) return [];
@@ -446,6 +462,41 @@ export class PostgresRecipientResolver {
       return [{ ...base, email: "", withheld: { code: address.code, reason: address.reason } }];
     }
     return [{ ...base, email: address.email }];
+  }
+
+  /**
+   * One data subject who made an access request, as one recipient (ADR-0600): the contact address on
+   * the request, read now, or a withheld recipient the drain records dropped. A request of another
+   * tenant is nobody; a lookup that throws propagates, so the tick fails and the dispatch is retried
+   * rather than recorded dropped over a database that was briefly unreachable.
+   */
+  private async resolveRequester(
+    tenantId: string,
+    audienceTenantId: string,
+    requestId: string,
+  ): Promise<readonly ResolvedRecipient[]> {
+    if (!sameTenant(tenantId, audienceTenantId)) return [];
+    const base = {
+      userId: requesterRecipientKey(requestId),
+      phoneE164: null,
+      displayName: null,
+      primaryRole: "",
+      secondaryRoles: [],
+    } as const;
+    const withheld = (code: string, reason: string): readonly ResolvedRecipient[] => [
+      { ...base, email: "", withheld: { code, reason } },
+    ];
+    if (this.requesters === undefined) {
+      return withheld(REQUESTER_WITHHELD_CODES.noAddress, "this deployment reads no requester address");
+    }
+    const address = await this.requesters(tenantId, requestId);
+    if (address === undefined) {
+      return withheld(REQUESTER_WITHHELD_CODES.requestGone, "the request this notice is about is no longer held");
+    }
+    if (!isSendableRequesterAddress(address)) {
+      return withheld(REQUESTER_WITHHELD_CODES.noAddress, "the request names no address a notice can be sent to");
+    }
+    return [{ ...base, email: address }];
   }
 
   private get identityQuery(): string {

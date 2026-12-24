@@ -20,8 +20,10 @@ import type { UnreadableRow } from "@crossengin/kernel-pg";
  * (the one an act can still change), `breached`, `answered_late`, and the two that say a record
  * cannot answer the question (`deadline_unstated`, `answer_time_unstated`).
  *
- * It writes nothing. Curing an approaching deadline is a person's act — fulfil, reject or extend —
- * and nothing cures a breach.
+ * It writes nothing itself. Curing an approaching deadline is a person's act — fulfil, reject or
+ * extend — and nothing cures a breach. Since ADR-0600 the scheduler that runs it tells the people
+ * holding the subject-access roles of each approaching and breached request, once per standing
+ * (`buildSubjectAccessDeadlineDispatch`), beside the log line this report becomes.
  */
 
 export interface SubjectAccessDeadlineSource {
@@ -41,6 +43,8 @@ export interface SubjectAccessDeadlineFinding {
   readonly status: SubjectAccessStatus;
   readonly standing: DeadlineStanding;
   readonly deadlineAt: string;
+  /** The zone the deadline was counted in, or null for UTC (ADR-0600). */
+  readonly deadlineTimeZone: string | null;
   readonly msPastDeadline: number | null;
   readonly extended: boolean;
 }
@@ -82,6 +86,7 @@ export async function sweepSubjectAccessDeadlines(
       status: r.status,
       standing: assessed.standing,
       deadlineAt: r.deadlineAt,
+      deadlineTimeZone: r.deadlineTimeZone,
       msPastDeadline: assessed.msPastDeadline,
       extended: r.deadlineExtendedAt !== null,
     });

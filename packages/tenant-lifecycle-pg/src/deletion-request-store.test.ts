@@ -1195,6 +1195,8 @@ describe("extendDeadline", () => {
       { row: rowOf(), input: { ...EXTENSION, deadlineAt: "2026-10-01T00:00:00.000Z" }, refusal: "not_an_extension" },
       { row: rowOf(), input: { ...EXTENSION, deadlineAt: "2027-06-01T00:00:00.000Z" }, refusal: "exceeds_article_12_cap" },
       { row: rowOf(), input: { ...EXTENSION, deadlineExtendedAt: "2026-09-01T00:00:00.000Z" }, refusal: "recorded_before_submission" },
+      // ADR-0600: granted a day after the deadline in force (2026-10-28) — too late to inform the subject.
+      { row: rowOf(), input: { ...EXTENSION, deadlineExtendedAt: "2026-10-29T00:00:00.000Z" }, refusal: "deadline_already_passed" },
     ];
     const seen: string[] = [];
     for (const c of cases) {

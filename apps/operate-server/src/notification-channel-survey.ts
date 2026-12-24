@@ -50,6 +50,10 @@ const PRODUCER_DESCRIPTION: Readonly<Record<DispatchProducer, string>> = {
   scheduled_job_notice:
     "a job that raises a notice (a pharmacovigilance deadline, a batch-balance drift, an activity due), mounted by --workflow-workers",
   scheduled_report: "a scheduled saved report's result or refusal, mounted by --report-schedules (ADR-0582)",
+  subject_access_deadline:
+    "a data subject's access request close to or past its Article 12(3) deadline, mounted by --subject-access-role (ADR-0600)",
+  subject_access_extension:
+    "the Article 12(3) notice of an extension, emailed to the requester's contact address, mounted by --subject-access-role (ADR-0600)",
 };
 
 /** The channels a notice is copied to, rather than originally written on (ADR-0568). */
@@ -74,7 +78,7 @@ const CHANNEL_DISPATCH_PRODUCERS: Readonly<
   Record<NotificationChannel, readonly DispatchProducer[]>
 > = {
   in_app: producersOf((k) => k.reader.kind === "member"),
-  email: producersOf((k) => k.copies.email || k.reader.kind === "applicant"),
+  email: producersOf((k) => k.copies.email || k.reader.kind === "applicant" || k.reader.kind === "requester"),
   sms: producersOf((k) => k.copies.sms),
   push_mobile: producersOf((k) => k.copies.push_mobile),
   webhook: [],

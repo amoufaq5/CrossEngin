@@ -1693,9 +1693,16 @@ The same flag mounts `/v1/meta/subject-access/requests`, which records the reque
 store and `--credential-login`:
 
 - **Submit** with the right (`access` for Article 15, `portability` for Article 20), the identifying
-  field and its value. The deadline is computed by the server: one calendar month from receipt,
-  ending at the end of that day (UTC), clamped to the month's last day (31 January → 28 February).
-  The value is stored only as a keyed digest, like the export's record.
+  field and its value, and optionally the requester's email address. The deadline is computed by the
+  server: one calendar month from the day of receipt, ending at the end of that day, clamped to the
+  month's last day (31 January → 28 February). Since ADR-0600 the day is the company's: set the
+  tenant setting `defaults.timezone` to an IANA zone (`Asia/Dubai`, `Europe/Berlin`). With none set, or
+  one the runtime cannot resolve, the day is UTC, and the 201 says which (`deadlineZone.source`:
+  `tenant_settings`, `utc_unset`, `utc_unresolvable`, `utc_unreadable`). A request received at
+  21:00 UTC in Dubai is received the next day, and its deadline ends at 23:59:59 Dubai time. The
+  settings page refuses a zone the runtime cannot resolve (`422 timezone_unresolvable`). The
+  identifier value is stored only as a keyed digest; the email address is stored as written and used
+  only for the extension notice below, and is not returned by any route.
 - **Verify** the requester's identity. Another person must do it: the submitter is refused
   `subject_access_verifier_is_submitter`.
 - **Fulfil** with the identifier value again (it is not stored). The value must match the digest
@@ -1704,8 +1711,11 @@ store and `--credential-login`:
 - **Reject** with a reason (Article 12(4)). A refusal after the deadline is still a late answer, and
   is reported as one.
 - **Extend** once, by one or two months, with a reason, before the deadline passes (Article 12(3)).
-  You must tell the subject within the first month, with the reasons; the platform records that you
-  extended and why, and does not send the message.
+  You must tell the subject within the first month, with the reasons. When the request carries an
+  email address and this deployment can send email (an email sender and `--notification-drain-ms`),
+  the extension records that notice in its own transaction and the drain emails it, with the reason
+  and the new deadline; the 200's `subjectNotice` says `queued: true`. Otherwise it says
+  `queued: false` with why, and telling the subject is yours to do.
 
 Each act is recorded in `meta.audit_log` before it is written (503 if it cannot be), naming the
 request and never the identifier or the free-text reason. A shared api-key or an agent is refused:
@@ -1713,13 +1723,40 @@ each act names a person.
 
 Once an hour the automation scheduler reads every company's open requests (including a suspended,
 archived or pending-deletion one) and logs `[subject-access] … approaching` within seven days of the
-deadline and `… breached` past it, plus answers recorded late. It writes nothing and pages nobody;
-read your logs. The request table is fenced against a tenant `DELETE` but is erased with the tenant
+deadline and `… breached` past it, plus answers recorded late. Since ADR-0600 it also sends each
+holder of a `--subject-access-role` one in-app notice (and an email copy where email is configured)
+when a request first becomes approaching and again when it becomes breached, never every hour. A
+holder sees the notice only if they are granted the inbox (`--read-state-any-person`, on in the
+compose). It pages nobody.
+
+A suspended, archived or pending-deletion company can still submit, verify, fulfil, reject and
+extend its access requests under `--tenant-status-gate` (ADR-0600): the obligation to answer outlives
+a suspension. Every other write stays refused for those states, and a `deleted` company is refused
+everything, these routes included. The request table is fenced against a tenant `DELETE` but is erased with the tenant
 by Article 17; the audit rows recording each act are retained.
 
 **Upgrading**: `crossengin apply` adds the new nullable columns and widens `legal_basis` on a populated
 table with no manual step, and `eraser-role` must run again so the deletion role holds `DELETE` on the
 table (the compose runs it on every `up`).
+
+### Upgrading to local-day deadlines and extension notices (ADR-0600)
+
+- **A deletion-request extension granted after the deadline is now refused** (`deadline_already_passed`),
+  the rule access requests already had: Article 12(3) requires telling the subject of an extension
+  within the original period, so an extension granted later cannot be lawful.
+- **Deadlines count from the company's local day** where `defaults.timezone` is set, for access and
+  deletion requests submitted after the upgrade. Requests already stored keep the deadline they were
+  given.
+- `crossengin apply` adds `deadline_time_zone` and `extension_notice_queued_at` to
+  `meta.subject_access_requests` with no manual step. It also declares five table CHECKs pairing a
+  request's status with the fields that status needs (extension, four-eyes verification, verified
+  before an answer, the answer's fields, a named subject). On a table that holds rows the plan cannot
+  prove they hold, so it **reports** each one with the SQL rather than running it: `crossengin apply
+  --plan` prints `constraint_widening_unproven` with a `BEGIN; ALTER TABLE … ADD CONSTRAINT …; COMMIT;`
+  block, or `constraint_violated_by_existing_rows` with a `SELECT` of the rows that break it. Every row
+  the platform has written satisfies them, so on a healthy deployment run the printed blocks once;
+  a violating row is one written outside the platform and should be looked at before adding the
+  constraint. An empty table gets the constraints with no step.
 
 ## Rate limiting
 
@@ -2970,7 +3007,7 @@ ALTER TABLE meta.rate_limit_decisions DROP COLUMN IF EXISTS quota_definition_id;
 
 ## Sending email and SMS
 
-Every notice is written **in-app** first, and email and SMS are produced in exactly two ways, both
+Every notice is written **in-app** first, and email and SMS are produced in exactly three ways, all
 only for a channel this deployment can send on — a registered sender (the SES or Twilio block below)
 *and* a running drain. Neither is produced by configuring a provider alone:
 
@@ -2992,6 +3029,10 @@ only for a channel this deployment can send on — a registered sender (the SES 
   the decision email says so rather than a cancellation following it. The withdrawal link carries
   the candidate and the token after `#`, so neither reaches a proxy's or server's access log; a link
   sent before then, with `?c=…&t=…`, still works.
+- **Emails to a data subject** (ADR-0600), with `--subject-access-role` on: when a person extends an
+  access request's deadline and the request carries the requester's email address, the Article 12(3)
+  notice — the reason and the new deadline — is recorded in the extension's own transaction and sent
+  to that address, read from the request when the message is sent. Nothing else is ever sent to it.
 
 The `[notify]` boot line says, per channel, which of these write on it, and the `[careers]` line
 says whether applicant emails can be sent on this deployment at all.

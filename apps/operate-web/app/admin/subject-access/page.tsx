@@ -108,11 +108,25 @@ function RequestCard({ r, onChanged }: { r: SubjectAccessRequestView; onChanged:
         <dd>
           {when(r.deadline.at)}{" "}
           <span className={standingTone(r.deadline.standing)}>({tr(STANDING_KEYS[r.deadline.standing] ?? "subjectAccess.standing.unstated")})</span>
+          {r.deadline.timeZone !== null && (
+            <span className="block text-xs text-ink-muted">
+              {tr("subjectAccess.deadlineZone", { zone: r.deadline.timeZone })}
+            </span>
+          )}
         </dd>
+        <dt className="text-ink-muted">{tr("subjectAccess.contact")}</dt>
+        <dd>{r.contactAddressOnFile ? tr("subjectAccess.contactOnFile") : tr("subjectAccess.contactNone")}</dd>
         {r.deadline.extendedAt !== null && (
           <>
             <dt className="text-ink-muted">{tr("subjectAccess.extended")}</dt>
-            <dd>{tr("subjectAccess.extendedOn", { at: when(r.deadline.extendedAt), reason: r.deadline.extensionReason ?? "" })}</dd>
+            <dd>
+              {tr("subjectAccess.extendedOn", { at: when(r.deadline.extendedAt), reason: r.deadline.extensionReason ?? "" })}
+              <span className="block text-xs text-ink-muted">
+                {r.deadline.extensionNoticeQueuedAt !== null
+                  ? tr("subjectAccess.extensionNoticeQueued", { at: when(r.deadline.extensionNoticeQueuedAt) })
+                  : tr("subjectAccess.extensionNoticeNotQueued")}
+              </span>
+            </dd>
           </>
         )}
         {r.verifiedAt !== null && (
@@ -240,7 +254,9 @@ function RequestCard({ r, onChanged }: { r: SubjectAccessRequestView; onChanged:
                 className="rounded-lg border border-line px-4 py-1.5 text-sm font-semibold text-ink disabled:opacity-50"
                 onClick={() =>
                   act(extendSubjectAccessRequest(r.id, months, extensionReason.trim()), (v) =>
-                    tr("subjectAccess.extendedNotice", { id: r.id, at: when(v.request.deadline.at) }),
+                    v.subjectNotice?.queued === true
+                      ? tr("subjectAccess.extendedNoticeSent", { id: r.id, at: when(v.request.deadline.at) })
+                      : tr("subjectAccess.extendedNoticeNotSent", { id: r.id, at: when(v.request.deadline.at) }),
                   )
                 }
               >
@@ -266,6 +282,7 @@ export default function SubjectAccessPage() {
   const [identifier, setIdentifier] = useState("");
   const [value, setValue] = useState("");
   const [notes, setNotes] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
   const [busy, setBusy] = useState(false);
 
   const load = useCallback((): void => {
@@ -294,10 +311,18 @@ export default function SubjectAccessPage() {
     if (entity === undefined || field === undefined) return;
     setBusy(true);
     setError(null);
-    submitSubjectAccessRequest({ right, entity, field, value, ...(notes.trim() !== "" ? { notes: notes.trim() } : {}) })
+    submitSubjectAccessRequest({
+      right,
+      entity,
+      field,
+      value,
+      ...(notes.trim() !== "" ? { notes: notes.trim() } : {}),
+      ...(contactEmail.trim() !== "" ? { contactEmail: contactEmail.trim() } : {}),
+    })
       .then((v) => {
         setValue("");
         setNotes("");
+        setContactEmail("");
         changed(tr("subjectAccess.submittedNotice", { id: v.request.id, at: when(v.request.deadline.at) }));
       })
       .catch((e: unknown) => setError(sentence(e)))
@@ -363,6 +388,18 @@ export default function SubjectAccessPage() {
                   maxLength={2000}
                   onChange={(ev) => setNotes(ev.target.value)}
                 />
+              </label>
+              <label className="block text-sm">
+                <span className="block font-medium text-ink">{tr("subjectAccess.contactEmail")}</span>
+                <input
+                  type="email"
+                  dir="ltr"
+                  className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
+                  value={contactEmail}
+                  maxLength={200}
+                  onChange={(ev) => setContactEmail(ev.target.value)}
+                />
+                <span className="mt-1 block text-xs text-ink-muted">{tr("subjectAccess.contactEmailHelp")}</span>
               </label>
               {list.identifiers.length === 0 && <p className="text-sm text-ink-muted">{tr("subjectAccess.noIdentifiers")}</p>}
               <button

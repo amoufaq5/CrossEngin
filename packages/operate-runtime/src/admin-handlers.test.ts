@@ -207,6 +207,17 @@ describe("a settings save must say which document it replaces (ADR-0553)", () =>
   });
 });
 
+describe("the settings write refuses a time zone the runtime cannot resolve (ADR-0600)", () => {
+  it("answers 422 for an unknown zone and accepts a resolvable one", async () => {
+    const { ctx } = context(true);
+    const bad = await put(ctx, { defaults: { timezone: "Mars/Olympus" } });
+    expect(bad.status).toBe(422);
+    expect(bad.body["error"]).toBe("timezone_unresolvable");
+    const good = await put(ctx, { defaults: { timezone: "Asia/Dubai" } });
+    expect(good.status).toBe(200);
+  });
+});
+
 describe("the settings write declares what it answers (ADR-0553)", () => {
   it("declares the 428, both 400s and the 412, and the 422 only where jurisdictions are checked", () => {
     const codes = (r: readonly { status: string; code: string }[]) => r.map((x) => `${x.status} ${x.code}`).sort();
@@ -214,6 +225,7 @@ describe("the settings write declares what it answers (ADR-0553)", () => {
       "400 invalid_if_match",
       "400 invalid_settings",
       "412 settings_changed",
+      "422 timezone_unresolvable",
       "428 if_match_required",
     ]);
     expect(codes(adminSettingsUpdateRefusals({ jurisdictionsChecked: true }))).toContain(
@@ -230,6 +242,7 @@ describe("the settings write declares what it answers (ADR-0553)", () => {
     note(await put(ctx, { bogus: true }));
     note(await put(ctx, {}, { "if-match": '"00"' }));
     note(await put(ctx, { finance: { defaultTaxJurisdiction: "XX" } }));
+    note(await put(ctx, { defaults: { timezone: "Mars/Olympus" } }));
     for (const r of adminSettingsUpdateRefusals({ jurisdictionsChecked: true })) {
       expect([r.code, seen.get(r.code)]).toEqual([r.code, Number(r.status)]);
     }

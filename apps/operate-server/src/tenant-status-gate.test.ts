@@ -6,6 +6,7 @@ import { TENANT_LIFECYCLE_STATES, type TenantLifecycleState } from "@crossengin/
 import {
   CachedTenantStatusDirectory,
   DEFAULT_EXEMPT_OPERATION_PREFIXES,
+  DEFAULT_WRITE_OBLIGATION_OPERATION_IDS,
   READ_BLOCKING_STATES,
   TENANT_GATE_DECISIONS,
   WRITE_BLOCKING_STATES,
@@ -125,6 +126,47 @@ describe("blocking-state derivations", () => {
       // Reads blocked implies writes blocked — a state that forbids reading cannot permit writing.
       if (read) expect(write).toBe(true);
     }
+  });
+});
+
+describe("the subject-access obligation (ADR-0600)", () => {
+  it("lets a read-only company answer its access requests, and nothing else", async () => {
+    for (const state of ["suspended", "archived", "pending_deletion"] as const) {
+      for (const op of DEFAULT_WRITE_OBLIGATION_OPERATION_IDS) {
+        const gated = withTenantStatus(ok, op, { directory: directoryOf(state) });
+        expect((await gated(input("POST"))).status, `${state} ${op}`).toBe(200);
+      }
+      // A neighbouring write is still refused: the exemption names operations, not a prefix.
+      const other = withTenantStatus(ok, "meta.subjectAccess.export", { directory: directoryOf(state) });
+      expect((await other(input("POST"))).status, state).toBe(403);
+    }
+  });
+
+  it("names exactly the five request writes", () => {
+    expect([...DEFAULT_WRITE_OBLIGATION_OPERATION_IDS].sort()).toEqual([
+      "meta.subjectAccess.requests.extend",
+      "meta.subjectAccess.requests.fulfil",
+      "meta.subjectAccess.requests.reject",
+      "meta.subjectAccess.requests.submit",
+      "meta.subjectAccess.requests.verify",
+    ]);
+  });
+
+  it("still refuses a deleted company, an unknown one and an unreadable state", async () => {
+    const op = "meta.subjectAccess.requests.fulfil";
+    expect((await withTenantStatus(ok, op, { directory: directoryOf("deleted") })(input("POST"))).status).toBe(403);
+    const unknown = withTenantStatus(ok, op, {
+      directory: directoryOf(null),
+    });
+    expect((await unknown(input("POST"))).status).toBe(403);
+    const down = withTenantStatus(ok, op, {
+      directory: {
+        statusFor: async (): Promise<TenantLifecycleState | null> => {
+          throw new Error("down");
+        },
+      },
+    });
+    expect((await down(input("POST"))).status).toBe(503);
   });
 });
 

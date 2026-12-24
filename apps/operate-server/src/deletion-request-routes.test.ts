@@ -466,7 +466,24 @@ describe("submit", () => {
     await call(h.ctx, SUBMIT, { parsedBody: SUBMIT_BODY });
     // Article 12(3) is the platform's commitment, and the contract caps it — a body field could only
     // ask for something shorter or trip a refusal on a typo.
-    expect(h.submits[0]?.["deadlineAt"]).toBe("2026-11-02T13:00:00.000Z");
+    // The end of the receipt day's 30th calendar day after it, on the tenant's calendar (UTC with
+    // none configured, ADR-0600).
+    expect(h.submits[0]?.["deadlineAt"]).toBe("2026-11-02T23:59:59.999Z");
+  });
+
+  it("counts from the subject tenant's local day, and says which zone (ADR-0600)", async () => {
+    const h = harness({ deadlineDays: 30, tenantTimeZone: async () => "Pacific/Kiritimati" });
+    const res = await call(h.ctx, SUBMIT, { parsedBody: SUBMIT_BODY });
+    // 13:00 UTC on 3 October is already 4 October at UTC+14, so the 30 days run from the 4th and end
+    // at the end of 3 November there, 10:00 UTC.
+    expect(h.submits[0]?.["deadlineAt"]).toBe("2026-11-03T09:59:59.999Z");
+    expect((res.body as Record<string, unknown>)["deadlineZone"]).toEqual({
+      timeZone: "Pacific/Kiritimati",
+      source: "tenant_settings",
+    });
+    const unset = harness({ deadlineDays: 30, tenantTimeZone: async () => null });
+    const r2 = await call(unset.ctx, SUBMIT, { parsedBody: SUBMIT_BODY });
+    expect((r2.body as Record<string, unknown>)["deadlineZone"]).toEqual({ timeZone: "UTC", source: "utc_unset" });
   });
 
   it("refuses a body that names a deadline", () => {

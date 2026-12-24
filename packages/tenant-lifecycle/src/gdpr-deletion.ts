@@ -827,6 +827,17 @@ export const DEADLINE_EXTENSION_REFUSALS = [
    * the notification obligation is read against rather than the latest of several.
    */
   "already_extended",
+  /**
+   * The deadline in force had already passed when the extension was granted (ADR-0600).
+   *
+   * Article 12(3) obliges the controller to tell the data subject of an extension **within one month
+   * of receipt**, so an extension granted after the deadline is one the subject was not told of in
+   * time — recording it would turn a breach into an apparent extension, and every reader of
+   * `deadlineAt` would then read the breach as compliance. The access-request plan has refused this
+   * since ADR-0595 (`deadline_already_passed`); this is the same rule, one spelling for both requests.
+   * A request whose deadline has passed is answered late or refused late, and the sweep says so.
+   */
+  "deadline_already_passed",
   /** The proposed deadline is not later than the one in force, so it extends nothing. */
   "not_an_extension",
   /** Article 12(3) caps the total at three months from receipt. */
@@ -910,6 +921,17 @@ export function planDeadlineExtension(
   }
   const toMs = new Date(input.deadlineAt).getTime();
   const currentMs = new Date(request.deadlineAt).getTime();
+  // Not `!(granted <= current)`: an unreadable instant on either side must not read as "in time".
+  const grantedMs = new Date(input.deadlineExtendedAt).getTime();
+  if (!(Number.isFinite(grantedMs) && Number.isFinite(currentMs) && grantedMs <= currentMs)) {
+    return {
+      ok: false,
+      refusal: "deadline_already_passed",
+      detail:
+        `the deadline in force (${request.deadlineAt}) had passed at ${input.deadlineExtendedAt}; Article 12(3) ` +
+        "requires the subject to be told of an extension within the original period",
+    };
+  }
   if (!(toMs > currentMs)) {
     return {
       ok: false,
