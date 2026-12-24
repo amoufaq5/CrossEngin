@@ -424,6 +424,7 @@ import {
 } from "@crossengin/operate-runtime";
 import type { BillExtractionOptions } from "@crossengin/operate-runtime";
 import { describeFaultError, manifestRouteSpecs } from "@crossengin/operate-runtime";
+import type { SystemWriteOrigin, TenantEntityAccess } from "@crossengin/operate-runtime"; // Bank feeds (ADR-0616)
 import { columnPlansForManifest, verifyColumnSchema } from "@crossengin/operate-runtime-pg";
 import { resolvedClassifiedFields } from "@crossengin/kernel";
 import { DIGEST_TEMPLATE_ID, digestLocale } from "./digest-assembly.js";
@@ -685,6 +686,11 @@ import { PostgresMessageSenderStore } from "./message-sender-store.js";
 import { installTenantRouting, MessageSenderDirectory } from "./tenant-message-senders.js";
 import { buildTrackTrace, formatTrackTrace } from "./track-trace-wiring.js"; // Drug track-and-trace (ADR-0543)
 import { buildTrackTraceRoutes, TRACK_TRACE_REQUEUED_OPERATION } from "./track-trace-routes.js"; // Drug track-and-trace (ADR-0543)
+import { buildBankFeedRoutes } from "./bank-feed-routes.js"; // Bank feeds (ADR-0616)
+import { BankFeedService } from "./bank-feed-service.js"; // Bank feeds (ADR-0616)
+import { PostgresBankFeedStore } from "./bank-feed-store.js"; // Bank feeds (ADR-0616)
+import { BANK_FEED_WEBHOOK_PREFIX, buildBankFeedWebhookInterceptor } from "./bank-feed-webhooks.js"; // Bank feeds (ADR-0616)
+import { resolveBankFeedWiring } from "./bank-feed-wiring.js"; // Bank feeds (ADR-0616)
 import type { NotificationChannel } from "@crossengin/notifications";
 import {
   EVERY_PERSON,
@@ -2826,6 +2832,53 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     console.info(formatTrackTrace(options.trackTraceDrainMs, options.trackTraceRoles));
   }
   // ── Drug track-and-trace reporting ── end
+  // ── Bank feeds (ADR-0616) ── begin
+  // Lean, TrueLayer, Yapily, Plaid, Tink and SFTP sources. Every credential comes from the environment;
+  // the boot refuses without BANK_FEED_SECRET, or with a provider half configured. Lines are written
+  // through the system writer, as the job writes, under `--job-actor-role`.
+  const bankFeeds =
+    options.bankFeeds && conn !== undefined
+      ? (() => {
+          const wiring = resolveBankFeedWiring({ env: process.env, consoleUrl: options.consoleUrl });
+          const store = new PostgresBankFeedStore(conn, {
+            ...schemaOpt,
+            onUnreadable: (row) => console.error(`[bank-feeds] a stored row ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}`),
+          });
+          const accessFor = async (
+            tenantId: string,
+            origin: SystemWriteOrigin,
+          ): Promise<{ kind: "access"; access: TenantEntityAccess } | { kind: "unavailable"; reason: string }> => {
+            const resolved = await resolveJobAccess(tenantId);
+            if (resolved.kind === "unavailable") return { kind: "unavailable", reason: resolved.reason };
+            return {
+              kind: "access",
+              access: resolved.access.forTenant(tenantId, { roles: options.jobActorRoles, origin, standing: systemWriteStanding }),
+            };
+          };
+          const service = new BankFeedService({
+            store,
+            secret: wiring.secret,
+            providers: wiring.providers,
+            returnUrl: wiring.returnUrl,
+            accessFor,
+            // Resolved at the first notice rather than here: the notification store is built later in boot.
+            notices: {
+              record: async (dispatch) => {
+                const store = automationNoticeStore();
+                return store === null ? false : store.record(dispatch);
+              },
+            },
+            adminRoles: options.bankFeedAdminRoles,
+          });
+          for (const line of wiring.bootLines) console.info(`[bank-feeds] ${line}`);
+          console.info(
+            `[bank-feeds] sync: erp-core-bank-statement-import (hourly) and Sync now, as --job-actor-role ${options.jobActorRoles.join(", ")}; ` +
+              `managed by --bank-feed-admin-role ${options.bankFeedAdminRoles.join(", ")}`,
+          );
+          return { wiring, store, service, accessFor };
+        })()
+      : null;
+  // ── Bank feeds ── end
   // ── Outbound integrations (ADR-0567) ── begin
   // Record events are queued in the entity write's own transaction (ambient); the three user events
   // in the membership write's, through the hook the platform user stores below are given.
@@ -2896,6 +2949,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     einvoicing: einvoicing !== null,
     paymentGatewaySync: options.paymentGatewaySync, // ADR-0604
     shipmentTracking: options.shipmentTracking, // ADR-0604
+    bankFeeds: bankFeeds !== null,
   };
   const erpJobs = erpJobCoverage(manifest, options.jobActorRoles, erpJobCoverageOptions);
   // Which jobs run is a per-company answer (ADR-0541): a company served an industry pack, or its own
@@ -5736,6 +5790,21 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       }),
     );
   }
+  // Bank feeds (ADR-0616): connect, link, sync now, disconnect.
+  if (bankFeeds !== null) {
+    extraRouteList.push(
+      ...buildBankFeedRoutes({
+        service: bankFeeds.service,
+        providers: [...bankFeeds.wiring.providers.values()],
+        adminRoles: new Set(options.bankFeedAdminRoles),
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        readBankAccount: async (tenantId, id) => {
+          const resolved = await bankFeeds.accessFor(tenantId, { kind: "bank_feed", operation: "sync_now", syncId: randomUUID() });
+          return resolved.kind === "access" ? resolved.access.read("BankAccount", id) : null;
+        },
+      }),
+    );
+  }
   // Outbound integrations (ADR-0567): Settings → Integrations. Every change is recorded in the
   // tenant's own audit scope before it lands.
   if (integrations !== null) {
@@ -8074,6 +8143,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     notices: automationNoticeStore(), // pharmacovigilance deadline notices (ADR-0544)
     paymentGateway, // ADR-0604
     carrierTracking, // ADR-0604
+    bankFeeds: bankFeeds?.service ?? null, // Bank feeds (ADR-0616)
   });
   // The names this deployment's emitter can actually produce, for `event_unproducible` (ADR-0362).
   // Computed from the same `--event-prefix` `entityEventEffect` is given above, because a prefix on
@@ -10263,6 +10333,39 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         return (await careersIntake(raw, body)) ?? (await inner.dispatch(raw, body));
       },
     };
+  }
+
+  // Bank-feed webhooks (ADR-0616), in front of the gateway: a provider presents its own signature and
+  // no credential the gateway knows. Mounted whenever bank feeds are, so a webhook for a provider this
+  // deployment has not configured is a named 404 rather than the gateway's 401.
+  if (bankFeeds !== null) {
+    const leanWebhookSecret = bankFeeds.wiring.lean?.webhookSecret ?? null;
+    const leanProvider = bankFeeds.wiring.lean?.provider ?? null;
+    const plaidProvider = bankFeeds.wiring.plaid;
+    const tinkWebhookSecret = bankFeeds.wiring.tinkWebhookSecret;
+    const webhooks = buildBankFeedWebhookInterceptor({
+      service: bankFeeds.service,
+      secret: bankFeeds.wiring.secret,
+      ...(leanProvider !== null && leanWebhookSecret !== null
+        ? { lean: { webhookSecret: leanWebhookSecret, appUserIdOf: (customerId: string) => leanProvider.appUserIdOf(customerId) } }
+        : {}),
+      ...(plaidProvider !== null ? { plaid: { verify: (jwt: string | null, body: Uint8Array) => plaidProvider.verifyWebhook(jwt, body) } } : {}),
+      ...(tinkWebhookSecret !== null ? { tink: { webhookSecret: tinkWebhookSecret } } : {}),
+      onError: (err) => console.error("[bank-feeds] a webhook's sync failed", err instanceof Error ? err.name : err),
+    });
+    mountedOutOfRegistry.add("bank_feed_webhook");
+    const inner = dispatchTarget;
+    dispatchTarget = {
+      dispatch: async (raw, body): Promise<RawHttpResponse> => {
+        if (preAuthLimiter !== undefined && raw.method.toUpperCase() === "POST" && raw.url.startsWith(BANK_FEED_WEBHOOK_PREFIX)) {
+          const decision = preAuthLimiter.check(raw);
+          markPreAuthCounted(raw);
+          if (!decision.allowed) return preAuthLimitedResponse(decision.retryAfterSeconds);
+        }
+        return (await webhooks(raw, body)) ?? (await inner.dispatch(raw, body));
+      },
+    };
+    console.info(`[bank-feeds] webhooks: POST ${BANK_FEED_WEBHOOK_PREFIX}{lean,plaid/<token>,tink}, each verified by the provider's own signature`);
   }
 
   // RFC 8058 one-click unsubscribe (ADR-0572), in front of the gateway: a mailbox provider POSTs the

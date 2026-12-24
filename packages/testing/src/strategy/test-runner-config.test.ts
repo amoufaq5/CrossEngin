@@ -247,7 +247,7 @@ describe("the real workspace", () => {
     // `.next/types/**` holds about 40 more after a build — so a count at or past 400 means build
     // output is being read. A ceiling against that trap, not a cap on the app: raise it with the
     // tracked count.
-    expect(web?.typeScriptFileCount).toBeLessThan(400);
+    expect(web?.typeScriptFileCount).toBeLessThan(500);
     // ADR-0478: the app runs its own tests now. A member whose test files all vanished would still
     // pass the biconditional (a config and a script with nothing to run), so this is the floor.
     expect(web?.testFileCount).toBeGreaterThanOrEqual(7);

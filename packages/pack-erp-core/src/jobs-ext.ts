@@ -57,8 +57,8 @@ export const PAYMENT_GATEWAY_SYNC_JOB = job(
 export const BANK_STATEMENT_IMPORT_JOB = job(
   "erp-core-bank-statement-import",
   "Bank statement import",
-  "Imports bank statement lines via the banking integration (Plaid/SWIFT MT940) and matches them to payments for reconciliation.",
-  scheduled("0 5 * * *"),
+  "Syncs booked bank statement lines from each linked bank feed (Lean, TrueLayer, Yapily, Plaid, Tink or an SFTP drop) into the bank accounts they are linked to, ready to match to payments for reconciliation.",
+  scheduled("17 * * * *"),
   { concurrencyLimit: 3, inputDataClass: "commercial_sensitive", alertChannel: "finance-ops" },
 );
 

@@ -1133,6 +1133,23 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The request names the wrong record parameters for that action.",
     "Send exactly the path parameters the action takes, such as the record's id.",
   ),
+  // Bank feeds (ADR-0616).
+  "bank_feeds_unavailable": e("Bank feeds are not switched on for this deployment.", DEPLOYMENT),
+  "bank_feed_provider_unknown": e("That bank feed provider is not configured on this deployment.", "Choose one of the providers listed, or tell a platform operator."),
+  "bank_feed_source_invalid": badInput("The bank connection details were not complete or not valid."),
+  "bank_feed_connection_unknown": e("That bank connection does not exist or you cannot see it.", "Reload Bank feeds."),
+  "bank_feed_connection_not_pending": e("That bank connection is not waiting to be finished.", "Reload Bank feeds to see its current state."),
+  "bank_feed_connection_not_active": e("That bank connection is not connected right now.", "Reconnect the bank from Bank feeds, then try again."),
+  "bank_feed_consent_failed": e("The bank or provider did not accept the connection.", "Connect the bank again and complete every step the bank asks for."),
+  "bank_feed_provider_unavailable": e("The bank feed provider could not be reached or has not confirmed yet.", RETRY),
+  "bank_feed_account_unknown": e("The bank no longer offers that account on this connection.", "Reload the connection's accounts and choose again."),
+  "bank_feed_currency_mismatch": e("The bank's account and your bank account are in different currencies.", "Link it to a bank account in the same currency."),
+  "bank_feed_account_mismatch": e("The bank's account number does not match the account identifier on your bank account.", "Link the right account, or correct the bank account's account identifier."),
+  "bank_feed_account_identifier_unset": e("Your bank account has no account identifier (IBAN or account number) to check the bank's account against.", "Set the account identifier on the bank account, then link again."),
+  "bank_feed_bank_account_linked": e("That bank account already receives lines from a bank feed.", "Unlink the other feed first, or choose a different bank account."),
+  "bank_feed_account_linked": e("That account at the bank is already linked to one of your bank accounts.", "Unlink it first if you want to move it."),
+  "bank_feed_link_unknown": e("That linked account does not exist or you cannot see it.", "Reload Bank feeds."),
+  "bank_feed_sync_in_progress": e("That account is already being synced.", "Wait a minute, then reload Bank feeds."),
   // Bank statements (ADR-0504).
   "bank_statements_unavailable": e(
     "Bank statements are not available on this server right now.",

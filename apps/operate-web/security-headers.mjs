@@ -26,14 +26,17 @@
  * must already have passed `parseFileStorageOrigins`, so it is an exact origin and never a wildcard.
  * Absent or empty, the policy is exactly what it was.
  */
-export function contentSecurityPolicy({ development, fileStorageOrigins = [] }) {
+export function contentSecurityPolicy({ development, fileStorageOrigins = [], bankFeedSdks = [] }) {
+  const sdk = (directive) => bankFeedSdks.flatMap((name) => BANK_FEED_SDK_ORIGINS[name]?.[directive] ?? []);
+  const frames = sdk("frame-src");
   const directives = [
     ["default-src", "'self'"],
-    ["script-src", "'self'", "'unsafe-inline'", ...(development ? ["'unsafe-eval'"] : [])],
+    ["script-src", "'self'", "'unsafe-inline'", ...sdk("script-src"), ...(development ? ["'unsafe-eval'"] : [])],
     ["style-src", "'self'", "'unsafe-inline'"],
     ["img-src", "'self'"],
     ["font-src", "'self'"],
-    ["connect-src", "'self'", ...fileStorageOrigins, ...(development ? ["ws:"] : [])],
+    ["connect-src", "'self'", ...fileStorageOrigins, ...sdk("connect-src"), ...(development ? ["ws:"] : [])],
+    ...(frames.length > 0 ? [["frame-src", "'self'", ...frames]] : []),
     ["object-src", "'none'"],
     ["base-uri", "'self'"],
     ["form-action", "'self'"],
@@ -60,6 +63,42 @@ export function securityHeaders({ development }) {
   ];
   if (!development) headers.push({ key: "Strict-Transport-Security", value: "max-age=31536000" });
   return headers;
+}
+
+/**
+ * The bank-feed consent widgets a deployment opens in the browser (ADR-0616), each with the narrowest
+ * sources its provider documents: Lean's Link SDK loads from cdn.leantech.me, frames itself from
+ * there and calls Lean's API hosts; Plaid Link loads one script and frames itself from cdn.plaid.com.
+ * Added only when `OPERATE_WEB_BANK_FEED_SDKS` names the provider, so a deployment using neither (or
+ * using TrueLayer, Yapily or Tink, which redirect rather than embed) keeps the policy unchanged.
+ */
+export const BANK_FEED_SDK_ORIGINS = Object.freeze({
+  lean: {
+    "script-src": ["https://cdn.leantech.me"],
+    "frame-src": ["https://cdn.leantech.me"],
+    "connect-src": ["https://*.leantech.me"],
+  },
+  plaid: {
+    "script-src": ["https://cdn.plaid.com"],
+    "frame-src": ["https://cdn.plaid.com"],
+  },
+});
+
+export const BANK_FEED_SDKS_ENV = "OPERATE_WEB_BANK_FEED_SDKS";
+
+/** The names in `OPERATE_WEB_BANK_FEED_SDKS`, comma-separated; an unknown name throws, naming it. */
+export function parseBankFeedSdks(raw) {
+  if (raw === undefined || raw === null || raw.trim() === "") return [];
+  const out = [];
+  for (const entry of raw.split(",")) {
+    const name = entry.trim().toLowerCase();
+    if (name === "") continue;
+    if (!Object.hasOwn(BANK_FEED_SDK_ORIGINS, name)) {
+      throw new Error(`${BANK_FEED_SDKS_ENV} names ${entry.trim()}; only lean and plaid open a widget in the browser`);
+    }
+    if (!out.includes(name)) out.push(name);
+  }
+  return out;
 }
 
 /** The environment variable naming the file-storage origin(s) the console may upload to (ADR-0584). */

@@ -230,6 +230,20 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "forwarded", reason: "the invoice's own send transition's refusal, relayed by the issue route" }],
   },
+  // Bank feeds (ADR-0616): the routes answer a service refusal's own code through `refuse`, from one vocabulary.
+  [`${SERVER}/bank-feed-routes.ts::error`]: {
+    occurrences: 1,
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refuse",
+        argument: 1,
+        files: [`${SERVER}/bank-feed-routes.ts`],
+        forwarding: { "err.code": "`BANK_FEED_REFUSAL_CODES`, the bank-feed service's refusal vocabulary" },
+      },
+      { kind: "vocabulary", file: `${SERVER}/bank-feed-service.ts`, constant: "BANK_FEED_REFUSAL_CODES", take: "members" },
+    ],
+  },
   // ADR-0595: the subject-access request routes answer every refusal through `refuse(status, error, detail)`.
   [`${RUNTIME}/subject-access-requests.ts::error`]: {
     occurrences: 1,

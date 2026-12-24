@@ -10,6 +10,7 @@ import {
   buildLotBalanceDriftDispatches,
   buildPackTenancyLapsedDispatch,
   buildPackReminderDispatches,
+  buildBankFeedDispatches,
   buildPvDeadlineDispatches,
   buildReportDeliveredDispatch,
   buildReportRunRefusedDispatch,
@@ -126,6 +127,12 @@ function samples(): Record<string, DispatchInput> {
       TENANT,
       "government_case_sla",
       [{ id: "case_1", stage: "overdue" }],
+      NOW,
+    )[0] as DispatchInput,
+    [AUTOMATION_NOTICE_TEMPLATES.bankFeed]: buildBankFeedDispatches(
+      TENANT,
+      { provider: "truelayer", event: "consent_ended", connectionId: "bfc_0123456789abcdef0123456789abcdef", discriminator: NOW },
+      ["erp_admin"],
       NOW,
     )[0] as DispatchInput,
     [AUTOMATION_NOTICE_TEMPLATES.activityDue]: buildActivityDueDispatch(

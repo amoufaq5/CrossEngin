@@ -1,6 +1,6 @@
 import { PROXY_LIMIT_ENV, proxyLimitsFromEnv } from "@/lib/proxy-guard";
 
-import { FILE_STORAGE_ORIGIN_ENV, parseFileStorageOrigins } from "./security-headers.mjs";
+import { BANK_FEED_SDKS_ENV, FILE_STORAGE_ORIGIN_ENV, parseBankFeedSdks, parseFileStorageOrigins } from "./security-headers.mjs";
 
 /**
  * Runs once when the server starts, before the first request. Its one job is to validate and
@@ -23,5 +23,12 @@ export function register(): void {
     storage.length === 0
       ? `[web] file uploads: no storage origin in ${FILE_STORAGE_ORIGIN_ENV}, so the page policy lets the browser send a file nowhere but this origin`
       : `[web] file uploads: the page policy lets the browser send a file to ${storage.join(", ")} (${FILE_STORAGE_ORIGIN_ENV})`,
+  );
+  // Throws on an unknown name, for the same reason (ADR-0616).
+  const sdks = parseBankFeedSdks(process.env[BANK_FEED_SDKS_ENV]);
+  console.log(
+    sdks.length === 0
+      ? `[web] bank feeds: no consent widget in ${BANK_FEED_SDKS_ENV}, so the page policy loads no provider script (redirect providers need none)`
+      : `[web] bank feeds: the page policy admits the ${sdks.join(", ")} consent widget(s) (${BANK_FEED_SDKS_ENV})`,
   );
 }

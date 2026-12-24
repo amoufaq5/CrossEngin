@@ -16,10 +16,11 @@ function fn<T>(mod: Record<string, unknown>, name: string): T {
 }
 
 const headersModule = await load("./security-headers.mjs");
-const contentSecurityPolicy = fn<(opts: { development: boolean; fileStorageOrigins?: string[] }) => string>(
+const contentSecurityPolicy = fn<(opts: { development: boolean; fileStorageOrigins?: string[]; bankFeedSdks?: string[] }) => string>(
   headersModule,
   "contentSecurityPolicy",
 );
+const parseBankFeedSdks = fn<(raw: string | undefined) => string[]>(headersModule, "parseBankFeedSdks");
 const parseFileStorageOrigins = fn<(raw: string | undefined) => string[]>(headersModule, "parseFileStorageOrigins");
 const securityHeaders = fn<(opts: { development: boolean }) => Array<{ key: string; value: string }>>(
   headersModule,
@@ -85,6 +86,25 @@ describe("operate-web page security headers (M-07)", () => {
     expect(withStorage.get("img-src")).toEqual(["'self'"]);
     expect(withStorage.get("script-src")).toEqual(["'self'", "'unsafe-inline'"]);
     expect(contentSecurityPolicy({ development: false, fileStorageOrigins: [] })).toBe(contentSecurityPolicy({ development: false }));
+  });
+
+  it("adds a bank-feed widget's origins only when it is named, and nothing otherwise (ADR-0616)", () => {
+    expect(contentSecurityPolicy({ development: false, bankFeedSdks: [] })).toBe(contentSecurityPolicy({ development: false }));
+    expect(directives(contentSecurityPolicy({ development: false })).has("frame-src")).toBe(false);
+    const lean = directives(contentSecurityPolicy({ development: false, bankFeedSdks: ["lean"] }));
+    expect(lean.get("script-src")).toEqual(["'self'", "'unsafe-inline'", "https://cdn.leantech.me"]);
+    expect(lean.get("frame-src")).toEqual(["'self'", "https://cdn.leantech.me"]);
+    expect(lean.get("connect-src")).toEqual(["'self'", "https://*.leantech.me"]);
+    expect(lean.get("frame-ancestors")).toEqual(["'none'"]);
+    const plaid = directives(contentSecurityPolicy({ development: false, bankFeedSdks: ["plaid"] }));
+    expect(plaid.get("script-src")).toEqual(["'self'", "'unsafe-inline'", "https://cdn.plaid.com"]);
+    expect(plaid.get("connect-src")).toEqual(["'self'"]);
+  });
+
+  it("parses the bank-feed widget variable and refuses a provider that opens no widget", () => {
+    expect(parseBankFeedSdks(undefined)).toEqual([]);
+    expect(parseBankFeedSdks(" Lean, plaid ,lean")).toEqual(["lean", "plaid"]);
+    expect(() => parseBankFeedSdks("truelayer")).toThrow(/OPERATE_WEB_BANK_FEED_SDKS names truelayer/);
   });
 
   it("parses the storage origin variable into exact origins and refuses anything wider", () => {

@@ -43,6 +43,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   packTenancyLapsed: "automation.pack_tenancy_lapsed",
   packReminder: "automation.pack_reminder",
   subjectAccessDeadline: "automation.subject_access_deadline",
+  bankFeed: "automation.bank_feed",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -481,6 +482,53 @@ export function buildLotBalanceDriftDispatches(tenantId: string, drift: readonly
       templateId: AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift,
       idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift}:${roleSlug}:${fingerprint}`,
       correlationId: `${drift.length.toString()}:${fingerprint}`,
+      audience: { kind: "role_in_tenant", tenantId, roleSlug },
+      priority: "high",
+      queuedAt: now,
+    }),
+  );
+}
+
+/**
+ * A bank feed that stopped or refused a file (ADR-0616): told to the people who may connect and link
+ * a feed. The correlation id is the provider, the event and the connection — never a bank name, an
+ * account, a file name or an amount. A consent that ends is told once per time it ends (the stop's
+ * instant discriminates), and a refused statement file once per file identity.
+ */
+export const BANK_FEED_NOTICE_EVENTS = ["consent_ended", "file_refused"] as const;
+export type BankFeedNoticeEvent = (typeof BANK_FEED_NOTICE_EVENTS)[number];
+const BANK_FEED_PROVIDER = /^(lean|truelayer|yapily|plaid|tink|sftp)$/;
+const BANK_FEED_CONNECTION_ID = /^bfc_[0-9a-f]{32}$/;
+const BANK_FEED_PROVIDER_NAMES: Readonly<Record<string, string>> = Object.freeze({
+  lean: "Lean",
+  truelayer: "TrueLayer",
+  yapily: "Yapily",
+  plaid: "Plaid",
+  tink: "Tink",
+  sftp: "SFTP",
+});
+
+export interface BankFeedNotice {
+  readonly provider: string;
+  readonly event: BankFeedNoticeEvent;
+  readonly connectionId: string;
+  /** What makes this occurrence distinct from the last one of the same event. */
+  readonly discriminator: string;
+}
+
+export function buildBankFeedDispatches(
+  tenantId: string,
+  notice: BankFeedNotice,
+  roles: readonly string[],
+  now: string,
+): readonly DispatchInput[] {
+  const discriminator = sha256(notice.discriminator).slice(0, FINGERPRINT_HEX);
+  return roles.map((roleSlug) =>
+    baseDispatch({
+      tenantId,
+      templateId: AUTOMATION_NOTICE_TEMPLATES.bankFeed,
+      idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.bankFeed}:${roleSlug}:${notice.connectionId}:${notice.event}:${discriminator}`,
+      correlationId: `${notice.provider}:${notice.event}:${notice.connectionId}`,
       audience: { kind: "role_in_tenant", tenantId, roleSlug },
       priority: "high",
       queuedAt: now,
@@ -933,6 +981,31 @@ export function automationNoticeContent(
           detail: `An access request (${requestId}) must be answered by ${dueOn}. Fulfil it, refuse it with a reason, or — once, before the deadline, with a reason — extend it by up to two months.`,
           href,
         };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.bankFeed) {
+    if (parts.length !== 3) return null;
+    const [provider, event, connectionId] = parts as [string, string, string];
+    if (!BANK_FEED_PROVIDER.test(provider) || !BANK_FEED_CONNECTION_ID.test(connectionId)) return null;
+    const name = BANK_FEED_PROVIDER_NAMES[provider] ?? provider;
+    if (event === "consent_ended") {
+      return {
+        title: `A ${name} bank feed stopped: reconnect the bank`,
+        detail:
+          provider === "sftp"
+            ? "The SFTP source stopped because its server refused the credential or presented a different host key. Nothing more is imported from it until it is connected again with corrected settings."
+            : `The bank's consent for this ${name} feed expired, was withdrawn, or needs someone to sign in to the bank again. Nothing more is imported from it until a person reconnects it on the Bank feeds page.`,
+        href: "/bank/feeds",
+      };
+    }
+    if (event === "file_refused") {
+      return {
+        title: "A statement file in the SFTP drop was refused",
+        detail:
+          "A statement file the SFTP source picked up could not be imported, so none of its lines were written. It is not tried again until the file changes. The Bank feeds page names the file and why.",
+        href: "/bank/feeds",
+      };
+    }
+    return null;
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift) {
     if (parts.length !== 2) return null;

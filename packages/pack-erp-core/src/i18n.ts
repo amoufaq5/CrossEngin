@@ -559,6 +559,7 @@ const CORE_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "value.manager": "مدير",
   "value.manual": "يدوي",
   "value.camt053": "ملف CAMT.053",
+  "value.open_banking": "مصرفية مفتوحة",
   "value.mt940": "ملف MT940",
   "value.manufacturing": "تصنيع",
   "value.meals": "وجبات",

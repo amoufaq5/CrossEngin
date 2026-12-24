@@ -750,6 +750,10 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
   { table: "track_trace_events", column: "authority", link: "mirrors", ref: "@crossengin/operate-server:TRACK_TRACE_AUTHORITIES" },
   { table: "track_trace_events", column: "event_kind", link: "mirrors", ref: "@crossengin/operate-server:TRACK_TRACE_EVENT_KINDS" },
   { table: "track_trace_events", column: "status", link: "mirrors", ref: "@crossengin/operate-server:TRACK_TRACE_EVENT_STATUSES" },
+  // Bank feeds (ADR-0616).
+  { table: "bank_feed_connections", column: "provider", link: "mirrors", ref: "@crossengin/operate-server:BANK_FEED_PROVIDERS" },
+  { table: "bank_feed_connections", column: "status", link: "mirrors", ref: "@crossengin/operate-server:BANK_FEED_CONNECTION_STATUSES" },
+  { table: "bank_feed_accounts", column: "status", link: "mirrors", ref: "@crossengin/operate-server:BANK_FEED_LINK_STATUSES" },
   // Team chat (ADR-0566).
   { table: "chat_channels", column: "kind", link: "mirrors", ref: "@crossengin/operate-server:CHAT_CHANNEL_KINDS" },
   { table: "chat_members", column: "role", link: "mirrors", ref: "@crossengin/operate-server:CHAT_MEMBER_ROLES" },

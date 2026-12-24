@@ -78,6 +78,7 @@ import { careers } from "./careers";
 import { adminScim } from "./adminScim";
 import { adminMessageSender } from "./adminMessageSender";
 import { subjectAccess } from "./subjectAccess";
+import { bankFeeds } from "./bankFeeds";
 import { reportBuilder } from "./reportBuilder";
 import { reportSchedule } from "./reportSchedule";
 import { adminSaml } from "./adminSaml";
@@ -97,6 +98,7 @@ export const EN = {
   ...adminScim,
   ...adminMessageSender,
   ...subjectAccess,
+  ...bankFeeds,
   ...reportBuilder,
   ...reportSchedule,
   ...adminSaml,
@@ -174,4 +176,4 @@ export const EN = {
   ...unusualEntries,
 } as const;
 
-export const EN_AREAS = { code, account, accountCodePicker, adminAgents, adminBilling, adminSettings, agentRequests, aging, bank, bankStatements, billExtraction, boundedRead, changeSummary, columnChooser, common, design, designSummary, diffView, displayPreferences, entityList, entityRecord, financeSettings, format, home, importPage, inbox, incidents, industryPackPanel, industryPacks, layout, login, notifications, notificationSettings, oidcNotice, ownIndustryPack, platform, platformAccessRequests, platformDetail, platformIncidents, platformIncidentsDetail, platformNew, platformReviews, platformUsers, platformUsersDetail, readBillPanel, recordQuery, recordQuestionBox, referencePicker, refusalNotice, reportsAging, reportsPeriodClose, reportsWht, requestAccess, requestFailure, review, reviews, revisionNotice, roleWarnings, schemaView, session, setup, shellBar, sidebar, subscriptionBanner, unusualEntries, moduleBilling, einvoicing, einvoicePanel, pharma, trackTrace, integrations, pharmacovigilance, teamChat, crm, recruiting, careers, adminScim, reportBuilder, reportSchedule, adminSaml, webPush, receivedEinvoice, adminMessageSender, subjectAccess } as const;
+export const EN_AREAS = { code, account, accountCodePicker, adminAgents, adminBilling, adminSettings, agentRequests, aging, bank, bankStatements, billExtraction, boundedRead, changeSummary, columnChooser, common, design, designSummary, diffView, displayPreferences, entityList, entityRecord, financeSettings, format, home, importPage, inbox, incidents, industryPackPanel, industryPacks, layout, login, notifications, notificationSettings, oidcNotice, ownIndustryPack, platform, platformAccessRequests, platformDetail, platformIncidents, platformIncidentsDetail, platformNew, platformReviews, platformUsers, platformUsersDetail, readBillPanel, recordQuery, recordQuestionBox, referencePicker, refusalNotice, reportsAging, reportsPeriodClose, reportsWht, requestAccess, requestFailure, review, reviews, revisionNotice, roleWarnings, schemaView, session, setup, shellBar, sidebar, subscriptionBanner, unusualEntries, moduleBilling, einvoicing, einvoicePanel, pharma, trackTrace, integrations, pharmacovigilance, teamChat, crm, recruiting, careers, adminScim, reportBuilder, reportSchedule, adminSaml, webPush, receivedEinvoice, adminMessageSender, subjectAccess, bankFeeds } as const;

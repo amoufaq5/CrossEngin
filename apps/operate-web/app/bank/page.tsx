@@ -692,6 +692,7 @@ export default function BankPage() {
         subtitle={tr("bank.importStatementsMatchThemInvoices")}
       />
       <div className="space-y-5 p-6">
+        <Link href="/bank/feeds" className="text-sm text-brand-700 hover:underline">{tr("bankFeeds.openFeeds")}</Link>
         {accounts !== null && accounts.length === 0 && (
           <div className="rounded-xl border border-line bg-white p-5 text-sm text-ink-muted">{trn("bank.thereNoBankAccountYet", { link: <Link href="/e/bank-accounts?new=1" className="text-brand-700 hover:underline">{tr("bank.addOne")}</Link> })}</div>
         )}

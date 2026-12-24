@@ -5,6 +5,10 @@ import { describe, expect, it } from "vitest";
 import { AEAD_KEY_BYTES } from "./aead.js";
 import { sha256 } from "./hashing.js";
 import {
+  BANK_FEED_SEALING_KEY_DERIVATION_INFO,
+  deriveBankFeedRoutingKey,
+  deriveBankFeedSealingKey,
+  parseBankFeedSecret,
   derivePaymentGatewaySealingKey,
   PAYMENT_GATEWAY_SEALING_KEY_DERIVATION_INFO,
   parsePaymentGatewaySecret,
@@ -1163,5 +1167,30 @@ describe("payment gateway sealing derivation (ADR-0604)", () => {
 
   it("refuses a weak secret by its own variable's name", () => {
     expect(() => parsePaymentGatewaySecret("short")).toThrow(/PAYMENT_GATEWAY_SECRET.*too_short/);
+  });
+});
+
+describe("bank-feed sealing and routing derivations (ADR-0616)", () => {
+  const SECRET_B = new TextEncoder().encode("crossengin-bank-feed-secret-0123456789abcdefXYZ!");
+  const T1 = "00000000-0000-4000-8000-000000000001";
+
+  it("seals with the tenant as salt and its own label, apart from track-and-trace's", () => {
+    const expected = Buffer.from(
+      hkdfSync("sha256", SECRET_B, new TextEncoder().encode(T1), new TextEncoder().encode("crossengin.bank-feed-sealing.v1"), 32),
+    );
+    expect(BANK_FEED_SEALING_KEY_DERIVATION_INFO).toBe("crossengin.bank-feed-sealing.v1");
+    expect(Buffer.from(deriveBankFeedSealingKey(SECRET_B, T1)).equals(expected)).toBe(true);
+    expect(Buffer.from(deriveTrackTraceSealingKey(SECRET_B, T1)).equals(expected)).toBe(false);
+  });
+
+  it("routes under a deployment-wide key that is not any tenant's sealing key", () => {
+    const routing = Buffer.from(deriveBankFeedRoutingKey(SECRET_B));
+    expect(routing).toHaveLength(32);
+    expect(routing.equals(Buffer.from(deriveBankFeedSealingKey(SECRET_B, T1)))).toBe(false);
+    expect(routing.equals(Buffer.from(deriveBankFeedSealingKey(SECRET_B, "crossengin.bank-feed")))).toBe(false);
+  });
+
+  it("refuses a weak secret by its own variable's name", () => {
+    expect(() => parseBankFeedSecret("short")).toThrow(/BANK_FEED_SECRET.*too_short/);
   });
 });

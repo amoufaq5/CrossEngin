@@ -1012,3 +1012,67 @@ export function derivePaymentGatewaySealingKey(secret: Uint8Array, tenantId: str
     ),
   );
 }
+
+/**
+ * The info string for the key a company's bank-feed credentials are sealed under at rest (ADR-0616):
+ * whatever a bank-feed provider issued for the connection — a Lean customer and entity id, TrueLayer's
+ * access and refresh tokens, a Yapily consent token, a Plaid access token — and an SFTP drop's password
+ * or private key. Its own label and its own deployment secret (`BANK_FEED_SECRET`) for
+ * `EINVOICE_SEALING_KEY_DERIVATION_INFO`'s reason: rotating an unrelated variable must not disconnect
+ * every company's bank.
+ */
+export const BANK_FEED_SEALING_KEY_DERIVATION_INFO = "crossengin.bank-feed-sealing.v1";
+
+/**
+ * The info string for the deployment-wide key two things are made under, neither of which can be
+ * tenant-salted because the tenant is what they exist to find (ADR-0616): the opaque token a provider
+ * carries back to this deployment in a webhook (Lean's `app_user_id`, a Plaid item's webhook URL),
+ * which is the company's id sealed so the provider never holds it readable; and the keyed digest of a
+ * provider's handle (a customer or item id), compared inside that company once it is known.
+ */
+export const BANK_FEED_ROUTING_KEY_DERIVATION_INFO = "crossengin.bank-feed-routing.v1";
+
+const BANK_FEED_SECRET_LABEL = "bank-feed secret (BANK_FEED_SECRET)";
+
+/**
+ * The same validation for the bank-feed deployment secret, naming its own variable.
+ *
+ * @throws ColumnSecretRefused `unreplaced_placeholder`, `too_short` or `too_uniform`.
+ */
+export function parseBankFeedSecret(raw: string): Uint8Array {
+  const bytes = new TextEncoder().encode(raw);
+  refuseWeakSecret(bytes, BANK_FEED_SECRET_LABEL);
+  return bytes;
+}
+
+/** HKDF-SHA256(secret, salt = tenantId, info = `BANK_FEED_SEALING_KEY_DERIVATION_INFO`), tenant-salted. */
+export function deriveBankFeedSealingKey(secret: Uint8Array, tenantId: string): Uint8Array {
+  refuseWeakSecret(secret, BANK_FEED_SECRET_LABEL);
+  requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      secret,
+      new TextEncoder().encode(tenantId),
+      new TextEncoder().encode(BANK_FEED_SEALING_KEY_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}
+
+/**
+ * HKDF-SHA256(secret, salt = "crossengin.bank-feed", info = `BANK_FEED_ROUTING_KEY_DERIVATION_INFO`):
+ * deployment-wide by necessity (see the info string), and separated from the sealing key by its info.
+ */
+export function deriveBankFeedRoutingKey(secret: Uint8Array): Uint8Array {
+  refuseWeakSecret(secret, BANK_FEED_SECRET_LABEL);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      secret,
+      new TextEncoder().encode("crossengin.bank-feed"),
+      new TextEncoder().encode(BANK_FEED_ROUTING_KEY_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}

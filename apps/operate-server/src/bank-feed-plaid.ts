@@ -1,0 +1,277 @@
+import { createHash, createPublicKey, timingSafeEqual, verify as verifySignature, type KeyObject } from "node:crypto";
+
+import {
+  BankFeedError,
+  clip,
+  decimalOf,
+  defaultBankFeedFetch,
+  isoDateOf,
+  negateDecimal,
+  rec,
+  requestJson,
+  str,
+  type BankFeedConnectComplete,
+  type BankFeedConnectContext,
+  type BankFeedConnectStart,
+  type BankFeedFetch,
+  type BankFeedProvider,
+  type BankFeedSyncAccount,
+  type BankFeedSyncPage,
+  type CredentialHolder,
+  type FeedAccount,
+  type FeedTransaction,
+  type ProviderCredentials,
+} from "./bank-feed-model.js";
+import type { PlaidWebhookVerdict } from "./bank-feed-webhooks.js";
+
+/**
+ * Plaid (ADR-0616), UK open banking. From Plaid's public documentation (cited in the ADR): the client
+ * id and secret travel in each request body; `/link/token/create` (country GB, product
+ * `transactions`) gives the console a token to open Plaid Link with; Link hands back a public token
+ * exchanged at `/item/public_token/exchange` for the item's access token; accounts and the item's
+ * consent expiry from `/accounts/get`; transactions from `/transactions/sync`, a cursor over the item
+ * returning what was added, modified and removed. Plaid's amount is positive for money **out**, so it
+ * is negated. A pending transaction is skipped; a removed or modified one that was already written is
+ * reported on the link's result and never deleted or changed — the line is the company's record of
+ * what the bank booked, and a person decides what a bank's later correction means.
+ *
+ * Webhooks are verified (`Plaid-Verification`, ES256 JWT, key fetched from
+ * `/webhook_verification_key/get` by its `kid`; the claims commit to the body's SHA-256 and an issue
+ * time within five minutes). The item's webhook URL carries the company's sealed token.
+ */
+
+export const PLAID_ENVIRONMENTS = {
+  sandbox: "https://sandbox.plaid.com",
+  production: "https://production.plaid.com",
+} as const;
+
+export const PLAID_SYNC_COUNT = 500;
+export const PLAID_SYNC_PAGES_PER_CALL = 20;
+export const PLAID_WEBHOOK_MAX_AGE_SECONDS = 5 * 60;
+
+/** Plaid's error codes that mean the person must reconnect the item. */
+const CONSENT_ENDED = new Set([
+  "ITEM_LOGIN_REQUIRED",
+  "INVALID_ACCESS_TOKEN",
+  "ACCESS_NOT_GRANTED",
+  "ITEM_NOT_FOUND",
+  "USER_PERMISSION_REVOKED",
+  "NO_ACCOUNTS",
+]);
+
+export interface PlaidProviderOptions {
+  readonly clientId: string;
+  readonly secret: string;
+  readonly environment: "sandbox" | "production";
+  readonly apiUrl?: string;
+  /** Where Plaid sends this deployment's item webhooks; null registers none. */
+  readonly webhookBaseUrl: string | null;
+  readonly fetch?: BankFeedFetch;
+  readonly now?: () => Date;
+}
+
+export class PlaidProvider implements BankFeedProvider {
+  readonly name = "plaid" as const;
+  readonly baseUrl: string;
+  readonly environment: "sandbox" | "production";
+  private readonly fetchFn: BankFeedFetch;
+  private readonly now: () => Date;
+  private readonly keys = new Map<string, { key: KeyObject; expiredAt: number | null }>();
+
+  constructor(private readonly options: PlaidProviderOptions) {
+    this.environment = options.environment;
+    this.baseUrl = (options.apiUrl ?? PLAID_ENVIRONMENTS[options.environment]).replace(/\/+$/, "");
+    this.fetchFn = options.fetch ?? defaultBankFeedFetch;
+    this.now = options.now ?? (() => new Date());
+  }
+
+  private async call(path: string, body: Record<string, unknown>): Promise<Readonly<Record<string, unknown>>> {
+    const r = await requestJson(this.fetchFn, "Plaid", `${this.baseUrl}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_id: this.options.clientId, secret: this.options.secret, ...body }),
+    });
+    const out = rec(r.body);
+    if (r.status === 200) return out;
+    const code = str(out["error_code"]) ?? `http_${r.status.toString()}`;
+    if (CONSENT_ENDED.has(code)) {
+      throw new BankFeedError("consent_ended", `plaid_${code.toLowerCase()}`, `Plaid says the item needs to be reconnected (${code})`);
+    }
+    if (code === "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION") throw new BankFeedError("retryable", "plaid_sync_mutation", "Plaid's data changed during the sync");
+    if (code === "PRODUCT_NOT_READY" || out["error_type"] === "RATE_LIMIT_EXCEEDED") {
+      throw new BankFeedError("retryable", `plaid_${code.toLowerCase()}`, `Plaid is not ready (${code})`);
+    }
+    throw new BankFeedError("rejected", `plaid_${code.toLowerCase()}`, `Plaid refused the request (${code})`);
+  }
+
+  async start(ctx: BankFeedConnectContext): Promise<BankFeedConnectStart> {
+    const reconnectToken = str(rec(ctx.reconnecting)["accessToken"]);
+    const created = await this.call("/link/token/create", {
+      client_name: "CrossEngin",
+      country_codes: ["GB"],
+      language: "en",
+      user: { client_user_id: ctx.connectionId },
+      redirect_uri: ctx.returnUrl,
+      ...(this.options.webhookBaseUrl !== null ? { webhook: `${this.options.webhookBaseUrl}/v1/webhooks/bank-feeds/plaid/${ctx.tenantToken}` } : {}),
+      // Update mode (a reconnect) names the item's access token and no products.
+      ...(reconnectToken !== null ? { access_token: reconnectToken } : { products: ["transactions"] }),
+    });
+    const linkToken = str(created["link_token"]);
+    if (linkToken === null) throw new BankFeedError("rejected", "plaid_no_link_token", "Plaid returned no link token");
+    return {
+      credentials: reconnectToken !== null ? { reconnecting: ctx.reconnecting } : {},
+      lookupHandle: null,
+      action: { kind: "plaid_link", linkToken },
+    };
+  }
+
+  async complete(pending: ProviderCredentials, returned: Readonly<Record<string, string>>): Promise<BankFeedConnectComplete> {
+    const previous = rec(rec(pending)["reconnecting"]);
+    const publicToken = returned["public_token"];
+    let accessToken: string;
+    let itemId: string;
+    if (publicToken === undefined || publicToken.length === 0) {
+      // Update mode returns no public token: the item and its access token are the ones it held.
+      const held = str(previous["accessToken"]);
+      const heldItem = str(previous["itemId"]);
+      if (held === null || heldItem === null) throw new BankFeedError("rejected", "plaid_public_token_missing", "Plaid Link returned no public token");
+      accessToken = held;
+      itemId = heldItem;
+    } else {
+      const exchanged = await this.call("/item/public_token/exchange", { public_token: publicToken });
+      const a = str(exchanged["access_token"]);
+      const i = str(exchanged["item_id"]);
+      if (a === null || i === null) throw new BankFeedError("rejected", "plaid_exchange_failed", "Plaid returned no access token");
+      accessToken = a;
+      itemId = i;
+    }
+    const got = await this.call("/accounts/get", { access_token: accessToken });
+    return {
+      credentials: { accessToken, itemId },
+      lookupHandle: itemId,
+      consentExpiresAt: str(rec(got["item"])["consent_expiration_time"]),
+    };
+  }
+
+  private tokenOf(creds: CredentialHolder): string {
+    const t = str(rec(creds.current())["accessToken"]);
+    if (t === null) throw new BankFeedError("consent_ended", "plaid_no_access_token", "this connection holds no Plaid access token");
+    return t;
+  }
+
+  async accounts(creds: CredentialHolder): Promise<readonly FeedAccount[]> {
+    const got = await this.call("/accounts/get", { access_token: this.tokenOf(creds) });
+    const accounts = Array.isArray(got["accounts"]) ? (got["accounts"] as unknown[]).map(rec) : [];
+    return accounts.flatMap((a): FeedAccount[] => {
+      const id = str(a["account_id"]);
+      const currency = str(rec(a["balances"])["iso_currency_code"]);
+      if (id === null || currency === null) return [];
+      const mask = str(a["mask"]);
+      return [{ providerAccountId: id, name: str(a["official_name"]) ?? str(a["name"]), currency: currency.toUpperCase(), identifiers: mask !== null ? { mask } : {} }];
+    });
+  }
+
+  async sync(creds: CredentialHolder, account: BankFeedSyncAccount, state: string | null): Promise<BankFeedSyncPage> {
+    const accessToken = this.tokenOf(creds);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const transactions: FeedTransaction[] = [];
+      const removed: string[] = [];
+      const modified: string[] = [];
+      let cursor = state;
+      let more = false;
+      try {
+        for (let page = 0; page < PLAID_SYNC_PAGES_PER_CALL; page += 1) {
+          const body = await this.call("/transactions/sync", { access_token: accessToken, count: PLAID_SYNC_COUNT, ...(cursor !== null ? { cursor } : {}) });
+          const mine = (key: string): Readonly<Record<string, unknown>>[] =>
+            (Array.isArray(body[key]) ? (body[key] as unknown[]).map(rec) : []).filter((t) => t["account_id"] === account.providerAccountId);
+          for (const t of mine("added")) {
+            if (t["pending"] === true) continue;
+            const id = str(t["transaction_id"]);
+            const bookingDate = isoDateOf(t["date"]);
+            const out = decimalOf(t["amount"]);
+            if (id === null || bookingDate === null || out === null) continue;
+            transactions.push({
+              externalId: `plaid:${id}`.slice(0, 120),
+              bookingDate,
+              valueDate: null,
+              amount: negateDecimal(out),
+              currency: (str(t["iso_currency_code"]) ?? account.currency).toUpperCase(),
+              description: clip(t["name"], 500),
+              counterparty: clip(t["merchant_name"], 200),
+              reference: null,
+            });
+          }
+          for (const t of mine("modified")) {
+            const id = str(t["transaction_id"]);
+            if (id !== null && t["pending"] !== true) modified.push(`plaid:${id}`);
+          }
+          for (const t of mine("removed")) {
+            const id = str(t["transaction_id"]);
+            if (id !== null) removed.push(`plaid:${id}`);
+          }
+          cursor = str(body["next_cursor"]) ?? cursor;
+          more = body["has_more"] === true;
+          if (!more) break;
+        }
+        return { transactions, balances: [], state: cursor, more, removedExternalIds: removed, modifiedExternalIds: modified };
+      } catch (err) {
+        // Plaid's rule: data that changed mid-pagination restarts the loop from where this call began.
+        if (err instanceof BankFeedError && err.code === "plaid_sync_mutation" && attempt < 2) continue;
+        throw err;
+      }
+    }
+    throw new BankFeedError("retryable", "plaid_sync_mutation", "Plaid's data kept changing during the sync");
+  }
+
+  private async keyFor(kid: string): Promise<KeyObject | null> {
+    const cached = this.keys.get(kid);
+    const nowS = Math.floor(this.now().getTime() / 1000);
+    if (cached !== undefined && (cached.expiredAt === null || cached.expiredAt > nowS)) return cached.key;
+    const got = rec((await this.call("/webhook_verification_key/get", { key_id: kid }))["key"]);
+    if (got["alg"] !== "ES256" || got["crv"] !== "P-256" || str(got["x"]) === null || str(got["y"]) === null) return null;
+    const expired = typeof got["expired_at"] === "number" ? got["expired_at"] : null;
+    if (expired !== null && expired <= nowS) return null;
+    const key = createPublicKey({ key: { kty: "EC", crv: "P-256", x: got["x"] as string, y: got["y"] as string }, format: "jwk" });
+    this.keys.set(kid, { key, expiredAt: expired });
+    return key;
+  }
+
+  /** Verifies a webhook's `Plaid-Verification` JWT against the body it came with. */
+  async verifyWebhook(jwt: string | null, body: Uint8Array): Promise<PlaidWebhookVerdict> {
+    if (jwt === null) return { ok: false, reason: "header_missing" };
+    const parts = jwt.split(".");
+    if (parts.length !== 3) return { ok: false, reason: "malformed" };
+    const [h, p, s] = parts as [string, string, string];
+    let header: Readonly<Record<string, unknown>>;
+    let payload: Readonly<Record<string, unknown>>;
+    try {
+      header = rec(JSON.parse(Buffer.from(h, "base64url").toString("utf8")));
+      payload = rec(JSON.parse(Buffer.from(p, "base64url").toString("utf8")));
+    } catch {
+      return { ok: false, reason: "malformed" };
+    }
+    if (header["alg"] !== "ES256") return { ok: false, reason: "algorithm" };
+    const kid = str(header["kid"]);
+    if (kid === null || !/^[A-Za-z0-9_-]{1,200}$/.test(kid)) return { ok: false, reason: "kid" };
+    let key: KeyObject | null;
+    try {
+      key = await this.keyFor(kid);
+    } catch {
+      return { ok: false, reason: "key_unavailable" };
+    }
+    if (key === null) return { ok: false, reason: "key" };
+    const signature = Buffer.from(s, "base64url");
+    if (signature.length !== 64 || !verifySignature("sha256", Buffer.from(`${h}.${p}`), { key, dsaEncoding: "ieee-p1363" }, signature)) {
+      return { ok: false, reason: "signature" };
+    }
+    const iat = payload["iat"];
+    const nowS = Math.floor(this.now().getTime() / 1000);
+    if (typeof iat !== "number" || iat > nowS + 60 || nowS - iat > PLAID_WEBHOOK_MAX_AGE_SECONDS) return { ok: false, reason: "stale" };
+    const claimed = str(payload["request_body_sha256"]);
+    const actual = createHash("sha256").update(body).digest("hex");
+    if (claimed === null || claimed.length !== actual.length || !timingSafeEqual(Buffer.from(claimed), Buffer.from(actual))) {
+      return { ok: false, reason: "body" };
+    }
+    return { ok: true };
+  }
+}
