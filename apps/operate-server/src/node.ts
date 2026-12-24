@@ -2312,6 +2312,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   const deletionBootSchema = {
     targets: bootSchemaErasure.targets,
     blockingCycle: bootSchemaErasure.blockingCycle,
+    // ADR-0610: censused for leftover entity tables on every Postgres store, so a deployment that
+    // moved from pg-columns to pg cannot sign a proof over rows still sitting in them.
+    ...(options.store === "memory" ? {} : { declaredSchema: bootErasureSchema }),
     recordStorage: recordStorageDeclarationFor({
       store: options.store,
       schema: bootErasureSchema,
@@ -8678,6 +8681,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   tenantId: finding.tenantId,
                   reference: finding.reference,
                   relatedDeletionRequestId: finding.relatedDeletionRequestId,
+                  // The check's defects fingerprint the finding, so a person's close of this
+                  // episode holds whichever path re-finds it (ADR-0610).
+                  check: finding.check,
                   detail: finding.detail,
                 });
                 if (outcome?.action === "declared") {

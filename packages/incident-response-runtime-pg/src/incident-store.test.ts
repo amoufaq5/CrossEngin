@@ -179,6 +179,29 @@ describe("findOpenFor", () => {
   });
 });
 
+describe("findLatestEndedFor (ADR-0610)", () => {
+  it("asks for the newest ended incident for the signal, deterministically ordered", async () => {
+    const capture: Captured[] = [];
+    const conn = mockConnection(capture, respondTo([["SELECT", EMPTY]]));
+    expect(await new PostgresIncidentStore(conn).findLatestEndedFor("deletion_evidence:r1")).toBeNull();
+    expect(capture[0]?.sql).toContain("WHERE auto_declared_for = $1");
+    expect(capture[0]?.sql).toContain("status IN ('closed', 'cancelled')");
+    expect(capture[0]?.sql).toContain("ORDER BY declared_at DESC, incident_id DESC");
+    expect(capture[0]?.sql).toContain("LIMIT 1");
+    expect(capture[0]?.params).toEqual(["deletion_evidence:r1"]);
+  });
+
+  it("returns the stored record", async () => {
+    const record = declaredIncident({ autoDeclaredFor: "deletion_evidence:r1" });
+    const conn = mockConnection(
+      undefined,
+      respondTo([["SELECT", { rows: [incidentRow(record)], rowCount: 1 }]]),
+    );
+    const found = await new PostgresIncidentStore(conn).findLatestEndedFor("deletion_evidence:r1");
+    expect(found?.record.id).toBe(record.id);
+  });
+});
+
 describe("insert", () => {
   it("writes every column once at revision 1", async () => {
     const capture: Captured[] = [];

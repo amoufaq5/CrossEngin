@@ -4447,7 +4447,7 @@ export const META_TENANT_TOMBSTONES: TableDefinition = {
       type: "TEXT",
       notNull: true,
       default: "'v1'",
-      check: "proof_version IN ('v1', 'v2', 'v3', 'v4')",
+      check: "proof_version IN ('v1', 'v2', 'v3', 'v4', 'v5')",
     },
     /**
      * The deployment's capability declaration, inside the v2 signed bytes (ADR-0329).
@@ -4478,6 +4478,13 @@ export const META_TENANT_TOMBSTONES: TableDefinition = {
      * digests never covered it, and then refused by the contract's version pairing anyway.
      */
     { name: "record_storage", type: "JSONB" },
+    /**
+     * Which tables the deletion examined and which it deliberately left, inside the v5 signed bytes
+     * (ADR-0610). Nullable with no default, for `record_storage`'s reason: NULL is "this record's
+     * bytes do not cover the coverage", true of every v1 to v4 row, and any default would be a claim
+     * about tables nobody examined, written onto rows whose digests never covered it.
+     */
+    { name: "erasure_coverage", type: "JSONB" },
     /** The chain entry this record was anchored by, written in the same transaction (ADR-0286). */
     {
       name: "chain_entry_hash",

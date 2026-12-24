@@ -114,6 +114,9 @@ export const TOMBSTONE_COLUMNS = [
   // row read back without this column is a v4 label with nothing to hash — `scope_tampered` on an
   // honest proof, escalated at `sev1` (ADR-0324) — and the only way to avoid that is to read it.
   "record_storage",
+  // ADR-0610, read for `record_storage`'s reason: a v5 row without it is a v5 label with nothing to
+  // hash, which reads as `scope_tampered` on an honest proof.
+  "erasure_coverage",
   "chain_entry_hash",
   "chain_sequence_number",
 ] as const;
@@ -439,7 +442,8 @@ export class PostgresTombstoneStore {
           c === "attestations" ||
           c === "capability_declaration" ||
           c === "retained_obligations" ||
-          c === "record_storage"
+          c === "record_storage" ||
+          c === "erasure_coverage"
         )
           return `${n}::jsonb`;
         if (c === "chain_sequence_number") return `${n}::integer`;
@@ -474,6 +478,7 @@ export class PostgresTombstoneStore {
           // nothing was lawfully kept.
           stored.retainedObligations === undefined ? null : jsonOf(stored.retainedObligations),
           stored.recordStorage === undefined ? null : jsonOf(stored.recordStorage),
+          stored.erasureCoverage === undefined ? null : jsonOf(stored.erasureCoverage),
           entry.entryHash,
           entry.sequenceNumber,
         ],
@@ -736,6 +741,8 @@ export function rowToStoredTombstone(row: Record<string, unknown>): StoredTombst
   // digest was computed over. A row whose column holds something else fails the parse by name.
   const storage = parseJson(row["record_storage"]);
   if (storage !== null && storage !== undefined) candidate["recordStorage"] = storage;
+  const coverage = parseJson(row["erasure_coverage"]);
+  if (coverage !== null && coverage !== undefined) candidate["erasureCoverage"] = coverage;
 
   const record = TombstoneRecordSchema.parse(candidate);
   const hash = row["chain_entry_hash"];

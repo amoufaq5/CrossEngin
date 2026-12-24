@@ -206,19 +206,22 @@ function fake(opts: FakeOptions = {}): { readonly conn: PgConnection; readonly c
           });
         return { rows, rowCount: rows.length };
       }
-      if (sql.includes("FROM unnest($2::text[], $3::text[]) AS q(table_name, privilege)")) {
+      if (sql.includes("AS q(table_name, privilege, column_name)")) {
         const schema = String(params?.[0] ?? "");
         const tables = (params?.[1] ?? []) as readonly string[];
         const privileges = (params?.[2] ?? []) as readonly string[];
+        const columns = (params?.[3] ?? []) as readonly (string | null)[];
         const rows = tables.map((table, i) => {
           const present = !(opts.pipelineMissing ?? []).includes(`${schema}.${table}`);
+          const column = columns[i] ?? null;
+          const name = `${schema}.${table}${column === null ? "" : `.${column}`}`;
           return {
             table_name: table,
             privilege: privileges[i],
+            column_name: column,
             present,
             granted:
-              present &&
-              !(opts.pipelineUngranted ?? []).includes(`${schema}.${table} (${privileges[i] ?? ""})`),
+              present && !(opts.pipelineUngranted ?? []).includes(`${name} (${privileges[i] ?? ""})`),
           };
         });
         return { rows, rowCount: rows.length };
@@ -711,7 +714,7 @@ describe("a refusal erases nothing", () => {
     expect(absent.out.refusals.map((r) => r.reason)).toEqual(["table_missing"]);
     // Asks nothing of the pipeline's tables when no caller declared any.
     const plain = await erase();
-    expect(plain.calls.some((c) => c.sql.includes("q(table_name, privilege)"))).toBe(false);
+    expect(plain.calls.some((c) => c.sql.includes("q(table_name, privilege, column_name)"))).toBe(false);
   });
 
   it("does not need DELETE on a statutory table, which it only reads (ADR-0458)", async () => {
@@ -1210,6 +1213,31 @@ describe("the boot-schema census", () => {
     expect(census[0]?.params).toEqual([["public"]]);
   });
 
+  it("censuses the declared column-store schema even with no targets (ADR-0610)", async () => {
+    // The store switch: a deployment that served pg-columns and now serves pg passes no targets, and
+    // the tables it left behind hold this tenant's rows. Declared, the schema is censused and the
+    // leftover is refused by name rather than attested gone.
+    const { out, calls } = await erase(
+      { census: ["public.old_invoice"], rows: { "meta.orders": 1 } },
+      { bootSchema: { targets: [], blockingCycle: [], declaredSchema: "public" } },
+    );
+    expect(calls.filter((c) => c.sql.includes("pg_policy")).map((c) => c.params)).toEqual([[["public"]]]);
+    expect(out.refusals.map((r) => r.reason)).toEqual(["boot_schema_table_undeclared"]);
+    expect(out.refusals[0]?.detail).toContain("public.old_invoice");
+    // With no targets the deployment serves no typed tables, so the remedy names the store switch.
+    expect(out.refusals[0]?.detail).toContain("serves no typed tables");
+    expect(out.refusals[0]?.detail).not.toContain("this manifest does not declare");
+  });
+
+  it("never censuses the catalogued schema, even when it is the declared one", async () => {
+    const { out, calls } = await erase(
+      { census: ["meta.orders"], rows: { "meta.orders": 1 } },
+      { bootSchema: { targets: [], blockingCycle: [], declaredSchema: "meta" } },
+    );
+    expect(calls.filter((c) => c.sql.includes("pg_policy"))).toEqual([]);
+    expect(out.refusals).toEqual([]);
+  });
+
   it("says nothing about a relation of ours in a schema no boot target names", async () => {
     // The other side of the narrowing, and the limit it buys: a table left over from a deployment
     // that served its entity tables from another schema is outside this detector's reach, because
@@ -1374,12 +1402,14 @@ describe("probeErasureConfinement (ADR-0453)", () => {
     ]);
     // And, in the same transaction, every statement the rest of the pipeline issues (ADR-0458).
     const pipeline = h.calls.filter((c) => c.sql.includes("has_table_privilege(c.oid, q.privilege)"));
+    // One row per column for a column-level ask (ADR-0610), the column NULL for a table-level one.
+    const asks = DELETION_PIPELINE_PRIVILEGES.flatMap((p) =>
+      p.columns === undefined
+        ? [{ table: p.table, privilege: p.privilege, column: null as string | null }]
+        : p.columns.map((column) => ({ table: p.table, privilege: p.privilege, column })),
+    );
     expect(pipeline.map((c) => c.params)).toEqual([
-      [
-        "meta",
-        DELETION_PIPELINE_PRIVILEGES.map((p) => p.table),
-        DELETION_PIPELINE_PRIVILEGES.map((p) => p.privilege),
-      ],
+      ["meta", asks.map((a) => a.table), asks.map((a) => a.privilege), asks.map((a) => a.column)],
     ]);
     expect(probe).toEqual({
       probed: 4,

@@ -1693,7 +1693,11 @@ describe("table column shapes", () => {
     // `TOMBSTONE_PROOF_VERSIONS` are two spellings that must agree, and this is the one that fails
     // when a tag is added there and not here. A version the contract mints and the column refuses
     // takes the INSERT, not the parse.
-    expect(col("proof_version")?.check).toBe("proof_version IN ('v1', 'v2', 'v3', 'v4')");
+    expect(col("proof_version")?.check).toBe("proof_version IN ('v1', 'v2', 'v3', 'v4', 'v5')");
+    // ADR-0610: the erasure coverage the v5 bytes sign, nullable with no default like the others.
+    expect(col("erasure_coverage")?.type).toBe("JSONB");
+    expect(col("erasure_coverage")?.notNull).toBeUndefined();
+    expect(col("erasure_coverage")?.default).toBeUndefined();
     // Nullable, and paired with the version by the contract: v2 must carry it, v1 must not.
     expect(col("capability_declaration")?.type).toBe("JSONB");
     expect(col("capability_declaration")?.notNull).toBeUndefined();

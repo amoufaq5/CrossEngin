@@ -156,6 +156,8 @@ export const DELETION_REFUSAL_RETRYABILITY: {
     record_storage_undeclared: "final",
     record_storage_outside_proof: "final",
     record_storage_invalid: "final",
+    erasure_coverage_outside_proof: "final",
+    erasure_coverage_invalid: "final",
   }),
 });
 

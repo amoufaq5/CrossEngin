@@ -23,6 +23,8 @@ import {
   computeContentManifestSha256V2,
   computeContentManifestSha256V3,
   computeContentManifestSha256V4,
+  computeContentManifestSha256V5,
+  canonicalContentManifestV5,
   computeProofSha256,
   contentManifestSubjectOf,
   populateTombstoneHashes,
@@ -1050,11 +1052,65 @@ const CONTENT_DOMAIN_TAGS = {
   v2: "crossengin.tombstone.content.v2\n",
   v3: "crossengin.tombstone.content.v3\n",
   v4: "crossengin.tombstone.content.v4\n",
+  v5: "crossengin.tombstone.content.v5\n",
 } satisfies Record<TombstoneProofVersion, string>;
 
-describe("the four content domain tags", () => {
-  it("are four distinct strings", () => {
-    expect(new Set(Object.values(CONTENT_DOMAIN_TAGS)).size).toBe(4);
+const FIXTURE_COVERAGE = {
+  examinedTables: ["meta.lines", "meta.orders", "meta.users"],
+  retainedTables: ["meta.audit_log", "meta.invoices"],
+};
+
+function v5Body(coverage = FIXTURE_COVERAGE): string {
+  return canonicalContentManifestV5(
+    fixtureScope(),
+    fixtureDeclaration(),
+    POPULATED_CLAIM,
+    fixtureRecordStorage(),
+    coverage,
+  );
+}
+
+function v5Digest(coverage = FIXTURE_COVERAGE): string {
+  return computeContentManifestSha256V5(
+    fixtureScope(),
+    fixtureDeclaration(),
+    POPULATED_CLAIM,
+    fixtureRecordStorage(),
+    coverage,
+  );
+}
+
+describe("v5 content manifest (ADR-0610)", () => {
+  it("is the v4 body plus the coverage, under one more key", () => {
+    expect(v5Body()).toBe(
+      V4_FIXTURE_MANIFEST.replace(
+        ',"fileCount":25,',
+        ',"erasureCoverage":{"examinedTables":["meta.lines","meta.orders","meta.users"],' +
+          '"retainedTables":["meta.audit_log","meta.invoices"]},"fileCount":25,',
+      ),
+    );
+  });
+
+  it("changes when a table is examined that was not, which v4 bytes could not say", () => {
+    const fewer = { ...FIXTURE_COVERAGE, examinedTables: ["meta.orders"] };
+    expect(v5Digest(fewer)).not.toBe(v5Digest());
+    // The point of the version: the same scope under v4 hashes the same however many were examined.
+    expect(v4Digest()).toBe(v4Digest());
+  });
+
+  it("changes when the retained set changes", () => {
+    expect(v5Digest({ ...FIXTURE_COVERAGE, retainedTables: ["meta.audit_log"] })).not.toBe(v5Digest());
+  });
+
+  it("is hashed under its own tag", () => {
+    expect(v5Digest()).toBe(sha256(CONTENT_DOMAIN_TAGS.v5 + v5Body()));
+    expect(v5Digest()).not.toBe(v4Digest());
+  });
+});
+
+describe("the content domain tags", () => {
+  it("are distinct strings, one per version", () => {
+    expect(new Set(Object.values(CONTENT_DOMAIN_TAGS)).size).toBe(TOMBSTONE_PROOF_VERSIONS.length);
   });
 
   it("are each what their version's digest is actually computed under", () => {
@@ -1095,12 +1151,14 @@ interface CarriedPayload {
   readonly declaration: boolean;
   readonly retentionClaim: boolean;
   readonly recordStorage: boolean;
+  readonly erasureCoverage: boolean;
 }
 
-const CARRIED_COMBINATIONS: readonly CarriedPayload[] = [0, 1, 2, 3, 4, 5, 6, 7].map((bits) => ({
+const CARRIED_COMBINATIONS: readonly CarriedPayload[] = Array.from({ length: 16 }, (_, bits) => ({
   declaration: (bits & 1) !== 0,
   retentionClaim: (bits & 2) !== 0,
   recordStorage: (bits & 4) !== 0,
+  erasureCoverage: (bits & 8) !== 0,
 }));
 
 function sourceCarrying(
@@ -1113,6 +1171,7 @@ function sourceCarrying(
     ...(carried.declaration ? { capabilityDeclaration: fixtureDeclaration() } : {}),
     ...(carried.retentionClaim ? { retainedObligations: [] } : {}),
     ...(carried.recordStorage ? { recordStorage: fixtureRecordStorage() } : {}),
+    ...(carried.erasureCoverage ? { erasureCoverage: FIXTURE_COVERAGE } : {}),
   };
 }
 
@@ -1127,11 +1186,13 @@ describe("contentManifestSubjectOf pairs every version with exactly what its tag
       const matches =
         covers.declaration === carried.declaration &&
         covers.retentionClaim === carried.retentionClaim &&
-        covers.recordStorage === carried.recordStorage;
+        covers.recordStorage === carried.recordStorage &&
+        covers.erasureCoverage === carried.erasureCoverage;
       const label = [
         carried.declaration ? "declaration" : "no declaration",
         carried.retentionClaim ? "obligations" : "no obligations",
         carried.recordStorage ? "recordStorage" : "no recordStorage",
+        carried.erasureCoverage ? "erasureCoverage" : "no erasureCoverage",
       ].join(" + ");
       it(`${matches ? "accepts" : "refuses"} ${version} carrying ${label}`, () => {
         const subject = contentManifestSubjectOf(sourceCarrying(version, carried));

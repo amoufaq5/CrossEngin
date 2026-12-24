@@ -353,6 +353,28 @@ export class PostgresIncidentStore {
     return row === undefined ? null : rowToIncident(row);
   }
 
+  /**
+   * The most recent incident for an automated signal that has ended (`closed` or `cancelled`), or
+   * null (ADR-0610).
+   *
+   * Ordered by `declared_at DESC, incident_id DESC`, so two episodes declared in one instant still
+   * answer one row deterministically. A row that does not parse throws, `findOpenFor`'s rule: the
+   * caller is deciding whether to stay silent about a finding, and absorbing a tampered row there
+   * would be the one read that turns an edit into silence.
+   */
+  async findLatestEndedFor(autoDeclaredFor: string): Promise<StoredIncident | null> {
+    const result = await this.conn.query<Record<string, unknown>>(
+      `SELECT ${INCIDENT_COLUMNS} FROM ${SCHEMA}.${TABLE}
+       WHERE auto_declared_for = $1
+         AND status IN ('closed', 'cancelled')
+       ORDER BY declared_at DESC, incident_id DESC
+       LIMIT 1`,
+      [autoDeclaredFor],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : rowToIncident(row);
+  }
+
   async load(incidentId: string): Promise<StoredIncident | null> {
     const result = await this.conn.query<Record<string, unknown>>(
       `SELECT ${INCIDENT_COLUMNS} FROM ${SCHEMA}.${TABLE} WHERE incident_id = $1`,

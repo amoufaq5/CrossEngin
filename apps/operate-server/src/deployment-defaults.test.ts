@@ -2101,7 +2101,11 @@ describe("the Article 17 pipeline connects as a dedicated eraser role, not the s
     expect(script.lastIndexOf("GRANT SELECT, DELETE ON %I.%I TO %I")).toBeLessThan(commit);
     expect(script).toContain("a.attname = 'tenant_id'");
     expect(script).toContain("AND pg_get_expr(p.polqual, p.polrelid) = 'false')");
-    expect(script).not.toMatch(/GRANT[^;]*UPDATE/);
+    // No table-level UPDATE: the only UPDATE grants are ADR-0610's column grants on the company row
+    // and on meta.users, each listing its columns (checked against the pipeline's list below).
+    const updates = [...script.matchAll(/GRANT[^;]*?UPDATE(?! \()/g)];
+    expect(updates).toEqual([]);
+    expect([...script.matchAll(/UPDATE \(/g)]).toHaveLength(2);
     // No blanket read: an earlier version granted SELECT on every meta table, meta.users included,
     // and on every future one by default. Nothing is granted by default now, and the old default is
     // revoked on every run.
@@ -2135,7 +2139,9 @@ describe("the Article 17 pipeline connects as a dedicated eraser role, not the s
     );
     expect(statutory.length).toBeGreaterThanOrEqual(3);
     const pipeline = [
-      ...body("DELETION_PIPELINE_PRIVILEGES").matchAll(/\{ table: "([a-z_]+)", privilege: "(SELECT|INSERT)"/g),
+      ...body("DELETION_PIPELINE_PRIVILEGES").matchAll(
+        /\{ table: "([a-z_]+)", privilege: "(SELECT|INSERT)" as const \}/g,
+      ),
     ];
     expect(pipeline.length).toBeGreaterThanOrEqual(5);
     const selects = pipeline.filter((m) => m[2] === "SELECT").map((m) => m[1] ?? "");
@@ -2161,6 +2167,30 @@ describe("the Article 17 pipeline connects as a dedicated eraser role, not the s
     expect([...readback.matchAll(/'([a-z_]+)'/g)].map((m) => m[1] ?? "").sort()).toEqual(
       [...undeletable].sort(),
     );
+  });
+
+  it("grants ADR-0610's column privileges exactly as the pipeline asks for them", () => {
+    const lifecycle = readFileSync(
+      resolve(here, "../../../packages/tenant-lifecycle-pg/src/identity-erasure.ts"),
+      "utf8",
+    );
+    const constant = (name: string): string[] => {
+      const at = lifecycle.indexOf(`export const ${name}`);
+      expect(at, name).toBeGreaterThan(0);
+      return [...lifecycle.slice(at, lifecycle.indexOf("]);", at)).matchAll(/"([a-z0-9_]+)"/g)].map(
+        (m) => m[1] ?? "",
+      );
+    };
+    // The SQL concatenates adjacent literals, so read the statement with the quotes joined.
+    const flat = script.replace(/'\s*\n\s*'/g, "");
+    const listOf = (re: RegExp): string[] =>
+      (re.exec(flat)?.[1] ?? "").split(",").map((c) => c.trim()).filter((c) => c.length > 0);
+    expect(listOf(/GRANT UPDATE \(([^)]*)\) ON meta\.tenants/)).toEqual(constant("TENANT_RETIRE_COLUMNS"));
+    expect(listOf(/GRANT SELECT \(([^)]*)\), DELETE, UPDATE/)).toEqual(constant("USER_READ_COLUMNS"));
+    expect(listOf(/DELETE, UPDATE \(([^)]*)\) ON meta\.users/)).toEqual(constant("USER_ANONYMISED_COLUMNS"));
+    expect(flat).toContain("GRANT SELECT (user_id), DELETE ON meta.user_phone_verifications TO %I");
+    // Never a table-level SELECT on meta.users: that would hand the eraser every email and hash.
+    expect(flat).not.toMatch(/GRANT SELECT(, DELETE)? ON meta\.users/);
   });
 
   it("retires a role it provisioned once DELETION_PGUSER stops naming it", () => {

@@ -25,12 +25,20 @@ import {
 import {
   DELETION_PIPELINE_PRIVILEGES,
   eraseSharedTablesWithin,
+  probePipelinePrivileges,
   sharedTableErasureAttestation,
   sharedTableErasureScope,
   sharedTableRetention,
   type BootSchemaErasureInput,
   type SharedTableErasure,
 } from "./shared-table-erasure.js";
+import {
+  eraseFormerMembersWithin,
+  lockTenantRowWithin,
+  memberUserIdsWithin,
+  retireTenantWithin,
+  type IdentityErasure,
+} from "./identity-erasure.js";
 import { PostgresTombstoneStore, type StoredTombstone } from "./tombstone-store.js";
 
 /**
@@ -466,6 +474,15 @@ export type DeleteTenantOutcome =
         } | null;
       };
       /**
+       * What happened to the company's members' user rows (ADR-0610). `meta.users` carries no
+       * `tenant_id`, so before this the erasure left every member's email, name and phone behind,
+       * linked to no company. The rows erased here are also named in the proof: `meta.users` (and
+       * `meta.user_phone_verifications`) appear in the shared-table attestation's scope.
+       */
+      readonly identities: IdentityErasure;
+      /** Whether the company row was retired to `deleted` inside this transaction (ADR-0610). */
+      readonly tenantRetiredWithin: boolean;
+      /**
        * The `… -> deleted` transition as recorded, or `null` when no lifecycle block was supplied.
        *
        * Reported rather than assumed, for the reason this increment exists: a trail that is silently
@@ -730,16 +747,48 @@ export async function deleteTenantAtomically(
   try {
     return await conn.transaction(async (tx) => {
       entered = true;
+      const metaSchema = input.schema ?? "meta";
+      // Everything this pipeline reads, locks, updates and appends outside the erasure's own targets,
+      // asked before the first statement that needs any of it (ADR-0458, widened by ADR-0610): the
+      // row lock below is the first such statement, and a 42501 from it would abort the transaction
+      // with nothing destroyed and nothing able to say so.
+      const pipelinePrivileges = DELETION_PIPELINE_PRIVILEGES.filter(
+        (p) => input.lifecycle !== undefined || p.table !== "tenant_lifecycle_events",
+      );
+      const privileges = await probePipelinePrivileges(tx, metaSchema, pipelinePrivileges);
+      if (privileges.missing.length > 0 || privileges.ungranted.length > 0) {
+        const lacking = [...privileges.missing.map((m) => `${m} (absent)`), ...privileges.ungranted];
+        return {
+          ok: false,
+          refusals: [
+            {
+              stage: "erase" as const,
+              reason: "table_privilege_missing",
+              detail:
+                `this session lacks ${lacking.length.toString()} privilege(s) the deletion needs:` +
+                ` ${lacking.join(", ")}; nothing was destroyed. Grant them to the deletion role (the` +
+                " compose stack's eraser-role step re-grants on every up)",
+            },
+          ],
+        };
+      }
+      /*
+       * The company row, locked for the rest of the transaction (ADR-0610, register P2.11). Every
+       * insert into a table whose `tenant_id` references `meta.tenants` takes `FOR KEY SHARE` on this
+       * row and so waits for this transaction, which is what keeps a row from being written between
+       * the erasure's confirm-absence pass and the commit. First, before any read the erasure's
+       * decisions rest on.
+       */
+      const tenantRowLocked = await lockTenantRowWithin(tx, input.tenantId, { schema: metaSchema });
       /**
        * The tenant's state, read **before the first destructive statement**, so an unresolvable one is
        * a *returned* refusal and not a throw.
        *
        * That placement is the whole ordering argument on this side. The `fromState` has to be read
-       * while `meta.tenants` still holds the row, and the row is retired by the caller *after* this
-       * pipeline commits (ADR-0316, because the audit record's `tenant_id` references it) — so the
-       * only window in which the source state is knowable is inside this transaction and before the
-       * erasures. Reading it first also keeps the pipeline's own rule intact: a refusal is returned
-       * only while nothing has been destroyed.
+       * while `meta.tenants` still says what it was, and since ADR-0610 this transaction retires the
+       * row itself, after the tombstone is written — so the only point at which the source state is
+       * knowable is here, under the row lock and before the erasures. Reading it first also keeps the
+       * pipeline's own rule intact: a refusal is returned only while nothing has been destroyed.
        */
       let fromState: TenantLifecycleState | null = null;
       if (input.lifecycle !== undefined) {
@@ -792,9 +841,13 @@ export async function deleteTenantAtomically(
         }
       }
 
+      // Read before the erasure empties the memberships, which are the only record of who the
+      // company's members were (ADR-0610).
+      const members = await memberUserIdsWithin(tx, input.tenantId, { schema: metaSchema });
+
       // First, because every one of its refusals is established before it writes anything — so the one
       // ordering that keeps "a returned refusal means nothing was destroyed" true for both erasures.
-      const shared = await eraseSharedTablesWithin(tx, input.tenantId, authority, {
+      const sharedErasure = await eraseSharedTablesWithin(tx, input.tenantId, authority, {
         ...(input.schema !== undefined ? { schema: input.schema } : {}),
         // The erasure's own two fields, named rather than spread: it has no use for the record-storage
         // model and must not start reading one, since what the proof says about a group is a different
@@ -802,19 +855,19 @@ export async function deleteTenantAtomically(
         bootSchema: {
           targets: input.bootSchema.targets,
           blockingCycle: input.bootSchema.blockingCycle,
+          ...(input.bootSchema.declaredSchema !== undefined
+            ? { declaredSchema: input.bootSchema.declaredSchema }
+            : {}),
         },
         clock,
         // What this pipeline goes on to read and append, so a missing grant is refused before the
         // first DELETE (ADR-0458). The state read and the lifecycle append happen only with a
         // lifecycle block, so they are asked only then.
-        pipelinePrivileges: DELETION_PIPELINE_PRIVILEGES.filter(
-          (p) =>
-            input.lifecycle !== undefined ||
-            (p.table !== "tenants" && p.table !== "tenant_lifecycle_events"),
-        ),
+        // Already asked above, before the row lock, for every statement outside the targets.
+        pipelinePrivileges: [],
       });
-      if (shared.refusals.length > 0) {
-        return { ok: false, refusals: eraseRefusals(shared.refusals) };
+      if (sharedErasure.refusals.length > 0) {
+        return { ok: false, refusals: eraseRefusals(sharedErasure.refusals) };
       }
 
       const erasure = await eraseWithin(tx, input.tenantId, authority);
@@ -829,6 +882,15 @@ export async function deleteTenantAtomically(
         // happened to hold, or one condition answers two shapes for reasons the caller cannot see.
         throw new DeletionPipelineAborted(eraseRefusals(erasure.refusals));
       }
+
+      // The members the company leaves behind, after its memberships are gone so "a membership in
+      // another company" is exactly the rows still there (ADR-0610). Part of `shared_tables` and
+      // named in its scope: `meta.users` has no `tenant_id`, which is the whole reason it was missed.
+      const identities = await eraseFormerMembersWithin(tx, members, {
+        schema: metaSchema,
+        actors: [input.executedBy, input.approvedBy],
+      });
+      const shared = withIdentityErasure(sharedErasure, identities, metaSchema);
 
       // The objects, last of the three erasures (ADR-0487): after both database erasures have run and
       // passed their refusals — uncommitted, so still undone by a throw — and before the proof is
@@ -897,6 +959,13 @@ export async function deleteTenantAtomically(
           ...input.bootSchema.recordStorage,
           relationCount: input.bootSchema.targets.length,
         },
+        // Which tables this deletion examined and which it left, signed as v5 (ADR-0610): the scope
+        // names only the tables that lost rows, so without this "we looked and found nothing there"
+        // and "we did not look there" composed the same bytes.
+        erasureCoverage: {
+          examinedTables: [...new Set(shared.examinedTables)].sort(),
+          retainedTables: [...new Set(shared.retainedTables)].sort(),
+        },
         attestations,
       });
       if (!assembled.ok) {
@@ -907,6 +976,12 @@ export async function deleteTenantAtomically(
       }
 
       const stored = await store.writeWithin(tx, assembled.record, attestations);
+
+      // Retired inside the transaction, so the data, its proof and the `deleted` status commit
+      // together (ADR-0610). The lifecycle trail's `fromState` was read before any of this.
+      const tenantRetiredWithin = tenantRowLocked
+        ? await retireTenantWithin(tx, input.tenantId, { schema: metaSchema })
+        : false;
 
       /**
        * The transition, appended **last and in the same transaction**.
@@ -971,6 +1046,8 @@ export async function deleteTenantAtomically(
         ok: true,
         stored,
         lifecycleEvent,
+        identities,
+        tenantRetiredWithin,
         erased: {
           schema: erasure.schema,
           tables: erasure.erasedRelations.map((r) => `${erasure.schema}.${r.table}`),
@@ -1000,6 +1077,42 @@ export async function deleteTenantAtomically(
     };
     return { ok: false, refusals: [unavailable] };
   }
+}
+
+/**
+ * The shared-table erasure with the former members' rows folded in, so `meta.users` and
+ * `meta.user_phone_verifications` are named in the scope the proof commits to whenever a row there
+ * was deleted or anonymised (ADR-0610).
+ *
+ * An anonymised row counts as erased: its identifying values were destroyed, which is what the
+ * scope's figures describe, and the row that survives names nobody. Its bytes are not counted,
+ * because the eraser may not read the row whole; under-reporting what was measured is honest.
+ */
+function withIdentityErasure(
+  shared: SharedTableErasure,
+  identities: IdentityErasure,
+  schema: string,
+): SharedTableErasure {
+  const added: { table: string; rowCount: number; storageBytes: number }[] = [];
+  if (identities.phoneVerificationsDeleted > 0) {
+    added.push({
+      table: `${schema}.user_phone_verifications`,
+      rowCount: identities.phoneVerificationsDeleted,
+      storageBytes: 0,
+    });
+  }
+  const users = identities.deleted + identities.anonymised;
+  if (users > 0) added.push({ table: `${schema}.users`, rowCount: users, storageBytes: 0 });
+  const examined = [`${schema}.user_phone_verifications`, `${schema}.users`];
+  const rowCount = shared.rowCount + added.reduce((n, a) => n + a.rowCount, 0);
+  return {
+    ...shared,
+    erased: rowCount > 0,
+    nothingToErase: rowCount === 0,
+    erasedTables: [...shared.erasedTables, ...added],
+    examinedTables: [...shared.examinedTables, ...examined.filter((e) => !shared.examinedTables.includes(e))],
+    rowCount,
+  };
 }
 
 /**

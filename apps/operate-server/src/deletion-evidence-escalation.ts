@@ -333,6 +333,51 @@ export interface StallKindFlip {
   readonly to: string;
 }
 
+/**
+ * The metadata key, on a declared incident, holding the fingerprint of the finding it was declared for
+ * (ADR-0610). Read back by `isAcknowledged` when that incident has ended.
+ */
+export const FINDING_FINGERPRINT_METADATA_KEY = "findingFingerprint";
+
+/**
+ * What a person closing an incident is taken to have seen: the evidence's defects, sorted, and for the
+ * sweep its stall kind. The episode key is not in it because it is already the incident's
+ * `autoDeclaredFor`. A finding whose fingerprint differs is a different finding.
+ *
+ * Deliberately not the verdict or the tombstone's reference state: one episode is reached by three
+ * paths (a reconciliation verdict, the completed-request audit and the tombstone sweep), which carry
+ * different verdicts for one record, and a fingerprint that differed by path would re-declare every
+ * time the path changed.
+ */
+export function findingFingerprint(about: {
+  readonly defects: readonly string[];
+  readonly stallKind?: string;
+}): string {
+  return JSON.stringify({
+    defects: [...new Set(about.defects)].sort(),
+    stallKind: about.stallKind ?? null,
+  });
+}
+
+/**
+ * Whether the last ended incident for an episode acknowledges the finding in hand (ADR-0610).
+ *
+ * Only a `closed` incident counts. Nothing automated can reach `closed` (`triaged` needs the on-call
+ * roles), so a closed incident is a person's decision; `cancelled` is also what the declarer's own
+ * close-out writes when a signal recovers, and a recovery is not a decision about the finding. And it
+ * must be the *latest* ended incident: a later cancelled one means the finding went away and came back
+ * after the close, which the close never covered. An incident declared before the fingerprint existed
+ * carries none and acknowledges nothing, so such episodes behave as they always did.
+ */
+export function isAcknowledged(ended: IncidentRecord | null, fingerprint: string): boolean {
+  if (ended === null || ended.status !== "closed") return false;
+  for (let i = ended.timeline.length - 1; i >= 0; i--) {
+    const value = ended.timeline[i]?.metadata[FINDING_FINGERPRINT_METADATA_KEY];
+    if (typeof value === "string") return value === fingerprint;
+  }
+  return false;
+}
+
 /** The metadata key the episode's current stall kind lives under, on the record's own timeline. */
 export const STALL_KIND_METADATA_KEY = "stallKind";
 export const PREVIOUS_STALL_KIND_METADATA_KEY = "previousStallKind";
@@ -388,6 +433,12 @@ export const ESCALATION_ACTIONS = [
   "none",
   /** The declarer could not be reached. The next pass re-derives the finding and retries. */
   "failed",
+  /**
+   * A person closed this episode's last incident while the same finding stood, so nothing was
+   * declared, paged or recorded (ADR-0610). A finding that differs from the one that incident was
+   * declared for is declared as usual.
+   */
+  "acknowledged",
 ] as const;
 export type EscalationAction = (typeof ESCALATION_ACTIONS)[number];
 
@@ -460,6 +511,8 @@ export interface EscalatableFinding {
   readonly tombstoneId: string;
   readonly present: boolean;
   readonly defects?: readonly string[];
+  /** The evidence check, when the caller has one; its defects fingerprint the finding (ADR-0610). */
+  readonly check?: { readonly defects: readonly string[] } | null;
   readonly detail: string;
 }
 
@@ -477,6 +530,8 @@ export interface EscalatableTombstoneFinding {
   readonly reference: string;
   readonly relatedDeletionRequestId: string | null;
   readonly defects?: readonly string[];
+  /** The evidence check, when the caller has one; its defects fingerprint the finding (ADR-0610). */
+  readonly check?: { readonly defects: readonly string[] } | null;
   readonly detail: string;
 }
 
@@ -600,6 +655,7 @@ export class DeletionEvidenceEscalator {
         detail: `tenant ${finding.tenantId}, tombstone ${finding.tombstoneId}: ${finding.detail}`,
         tenantId: finding.tenantId,
         defects: finding.defects ?? [],
+        evidenceDefects: finding.defects ?? finding.check?.defects ?? [],
         // The audit direction has no reconciliation verdict — it is asked about requests that are
         // already `completed`. Recorded as null rather than as a borrowed verdict name, so the row
         // does not claim a reconciliation that never ran.
@@ -628,6 +684,7 @@ export class DeletionEvidenceEscalator {
       detail: `tenant ${finding.tenantId}, tombstone ${finding.tombstoneId} (${finding.reference}): ${finding.detail}`,
       tenantId: finding.tenantId,
       defects,
+      evidenceDefects: finding.defects ?? finding.check?.defects ?? [],
       // No reconciliation ran — this direction never asks about a request's status — so the row
       // records no verdict rather than borrowing a name from a path that did not execute, exactly
       // as `onAuditFinding` does.
@@ -773,6 +830,12 @@ export class DeletionEvidenceEscalator {
        */
       readonly tenantId: string | null;
       readonly defects: readonly string[];
+      /**
+       * The evidence's defects for the acknowledgement fingerprint, when they differ from `defects`
+       * (ADR-0610). Separate because `defects` also grades the declaration, and the audit and sweep
+       * paths grade without them today; the fingerprint must not depend on which path arrived.
+       */
+      readonly evidenceDefects?: readonly string[];
       readonly verdict: string | null;
       /**
        * An explicit grade, for a subject whose severity does not come from defects. A finding grades
@@ -825,6 +888,27 @@ export class DeletionEvidenceEscalator {
           ...(flip === null ? {} : { stallKindFlip: flip }),
         };
       }
+      // A person may have closed this episode's last incident while the same finding stood. Asked
+      // only after `findOpen` answered nothing, so an open episode never pays for the second read,
+      // and asked of an optional method, so a declarer without it declares as before. A throw here is
+      // a failed pass like any other declarer fault, and the next tick asks again.
+      const fingerprint = findingFingerprint({
+        defects: about.evidenceDefects ?? about.defects,
+        ...(about.stallKind !== undefined ? { stallKind: about.stallKind } : {}),
+      });
+      const ended = (await this.opts.declarer.findLatestEnded?.(key)) ?? null;
+      if (isAcknowledged(ended, fingerprint)) {
+        return {
+          ...this.episode(subject),
+          action: "acknowledged",
+          incidentId: ended?.id ?? null,
+          severity: null,
+          page: null,
+          closeOut: null,
+          audited: false,
+          detail: `closed as ${ended?.id ?? "?"} by a person while this same finding stood`,
+        };
+      }
       const record = await this.opts.declarer.declare({
         title: about.title,
         autoDeclaredFor: key,
@@ -838,6 +922,7 @@ export class DeletionEvidenceEscalator {
         metadata: {
           surface: `deletion-evidence/${subject.kind}/${subject.id}`,
           autoDeclared: true,
+          [FINDING_FINGERPRINT_METADATA_KEY]: fingerprint,
           // The episode's opening reading, so a later tick has something to compare against on the
           // record rather than in this process. Absent for every subject that has no kind, which is
           // what `currentStallKindOf` answers null for.

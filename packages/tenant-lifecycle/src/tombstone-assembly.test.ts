@@ -111,7 +111,7 @@ describe("the vocabulary", () => {
     expect(owners).toEqual(["tenant_schema"]);
   });
 
-  it("declares four outcomes, four dispositions and fifteen refusal reasons", () => {
+  it("declares four outcomes, four dispositions and seventeen refusal reasons", () => {
     expect([...ATTESTATION_OUTCOMES]).toEqual([
       "erased",
       "nothing_to_erase",
@@ -124,7 +124,8 @@ describe("the vocabulary", () => {
       "absent",
       "present_not_erased",
     ]);
-    expect(ASSEMBLY_REFUSAL_REASONS).toHaveLength(15);
+    // Seventeen since ADR-0610's two erasure-coverage refusals.
+    expect(ASSEMBLY_REFUSAL_REASONS).toHaveLength(17);
   });
 
   it("answers the attestation question for every disposition", () => {
@@ -1154,6 +1155,45 @@ describe("assembleTombstone, with scope derived from a declaration", () => {
     if (out.ok) return;
     expect(out.refusals.map((r) => r.reason)).toEqual(["record_storage_outside_proof"]);
     expect(out.refusals[0]?.detail).toContain("crossengin.tombstone.content.v1");
+  });
+
+  it("signs the erasure's coverage as v5 when it is supplied, and v4 when it is not (ADR-0610)", () => {
+    const coverage = { examinedTables: ["meta.orders", "meta.users"], retainedTables: ["meta.invoices"] };
+    const v5 = assembleTombstone(declaredInputOf(PERFORMED_ONLY, { erasureCoverage: coverage }));
+    expect(v5.ok).toBe(true);
+    if (!v5.ok) return;
+    expect(v5.record.proofVersion).toBe("v5");
+    expect(v5.record.erasureCoverage).toEqual(coverage);
+    const v4 = assembleTombstone(declaredInputOf(PERFORMED_ONLY));
+    expect(v4.ok).toBe(true);
+    if (!v4.ok) return;
+    expect(v4.record.proofVersion).toBe("v4");
+    // Same scope, different examined set, different digest — the distinction v4 could not make.
+    const fewer = assembleTombstone(
+      declaredInputOf(PERFORMED_ONLY, {
+        erasureCoverage: { ...coverage, examinedTables: ["meta.orders"] },
+      }),
+    );
+    expect(fewer.ok).toBe(true);
+    if (!fewer.ok) return;
+    expect(fewer.record.scope).toEqual(v5.record.scope);
+    expect(fewer.record.contentManifestSha256).not.toBe(v5.record.contentManifestSha256);
+  });
+
+  it("refuses erasure coverage on the legacy path, and an incoherent one anywhere", () => {
+    const coverage = { examinedTables: ["meta.orders"], retainedTables: [] };
+    const legacy = assembleTombstone(inputOf({ erasureCoverage: coverage }));
+    expect(legacy.ok).toBe(false);
+    if (legacy.ok) return;
+    expect(legacy.refusals.map((r) => r.reason)).toEqual(["erasure_coverage_outside_proof"]);
+    const unsorted = assembleTombstone(
+      declaredInputOf(PERFORMED_ONLY, {
+        erasureCoverage: { examinedTables: ["meta.users", "meta.orders"], retainedTables: [] },
+      }),
+    );
+    expect(unsorted.ok).toBe(false);
+    if (unsorted.ok) return;
+    expect(unsorted.refusals.map((r) => r.reason)).toEqual(["erasure_coverage_invalid"]);
   });
 
   it("refuses an incoherent record-storage declaration, naming the field", () => {

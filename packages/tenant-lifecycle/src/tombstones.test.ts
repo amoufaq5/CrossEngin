@@ -5,6 +5,9 @@ import {
   DECLARATION_BEARING_PROOF_VERSIONS,
   PROOF_VERSION_COVERAGE,
   RECORD_STORAGE_BEARING_PROOF_VERSIONS,
+  ERASURE_COVERAGE_BEARING_PROOF_VERSIONS,
+  TombstoneErasureCoverageSchema,
+  proofVersionCoversErasureCoverage,
   RECORD_STORAGE_MODELS,
   RETENTION_BEARING_PROOF_VERSIONS,
   TENANT_WIDE_ERASURE_HONOURS,
@@ -46,6 +49,8 @@ const DECLARATION: TombstoneCapabilityDeclaration = {
   caches: "absent",
 };
 
+const COVERAGE = { examinedTables: ["meta.orders", "meta.users"], retainedTables: ["meta.invoices"] };
+
 const RECORD_STORAGE: TombstoneRecordStorageDeclaration = {
   model: "typed_tables",
   schema: "public",
@@ -79,14 +84,15 @@ describe("constants", () => {
     expect(ANCHOR_KINDS).toContain("rfc3161_timestamp");
   });
 
-  it("TOMBSTONE_PROOF_VERSIONS is v1 then v2 then v3 then v4", () => {
-    expect(TOMBSTONE_PROOF_VERSIONS).toEqual(["v1", "v2", "v3", "v4"]);
+  it("TOMBSTONE_PROOF_VERSIONS is v1 then v2 then v3 then v4 then v5", () => {
+    expect(TOMBSTONE_PROOF_VERSIONS).toEqual(["v1", "v2", "v3", "v4", "v5"]);
   });
 
   it("names which versions carry the declaration, the retention claim and the storage", () => {
-    expect(DECLARATION_BEARING_PROOF_VERSIONS).toEqual(["v2", "v3", "v4"]);
-    expect(RETENTION_BEARING_PROOF_VERSIONS).toEqual(["v3", "v4"]);
-    expect(RECORD_STORAGE_BEARING_PROOF_VERSIONS).toEqual(["v4"]);
+    expect(DECLARATION_BEARING_PROOF_VERSIONS).toEqual(["v2", "v3", "v4", "v5"]);
+    expect(RETENTION_BEARING_PROOF_VERSIONS).toEqual(["v3", "v4", "v5"]);
+    expect(RECORD_STORAGE_BEARING_PROOF_VERSIONS).toEqual(["v4", "v5"]);
+    expect(ERASURE_COVERAGE_BEARING_PROOF_VERSIONS).toEqual(["v5"]);
   });
 
   it("gives every proof version but v1 bytes that carry something", () => {
@@ -626,9 +632,38 @@ describe("TombstoneRecordSchema", () => {
     ...(proofVersionCoversDeclaration(version) ? { capabilityDeclaration: DECLARATION } : {}),
     ...(proofVersionCoversRetentionClaim(version) ? { retainedObligations: [] } : {}),
     ...(proofVersionCoversRecordStorage(version) ? { recordStorage: RECORD_STORAGE } : {}),
+    ...(proofVersionCoversErasureCoverage(version) ? { erasureCoverage: COVERAGE } : {}),
   });
 
   const v4 = recordFor("v4");
+
+  it("accepts a v5 record carrying its erasure coverage, and refuses it without (ADR-0610)", () => {
+    expect(TombstoneRecordSchema.parse(recordFor("v5")).erasureCoverage).toEqual(COVERAGE);
+    const { erasureCoverage: _dropped, ...without } = recordFor("v5");
+    const r = TombstoneRecordSchema.safeParse(without);
+    expect(r.success).toBe(false);
+    if (r.success) return;
+    expect(r.error.issues[0]?.path).toEqual(["erasureCoverage"]);
+  });
+
+  it("refuses erasure coverage on every version whose bytes omit it", () => {
+    for (const version of TOMBSTONE_PROOF_VERSIONS.filter((v) => !proofVersionCoversErasureCoverage(v))) {
+      const r = TombstoneRecordSchema.safeParse({ ...recordFor(version), erasureCoverage: COVERAGE });
+      expect(r.success, version).toBe(false);
+    }
+  });
+
+  it("refuses coverage that is unsorted, duplicated, unqualified or in both lists", () => {
+    for (const bad of [
+      { examinedTables: ["meta.users", "meta.orders"], retainedTables: [] },
+      { examinedTables: ["meta.orders", "meta.orders"], retainedTables: [] },
+      { examinedTables: ["orders"], retainedTables: [] },
+      { examinedTables: ["meta.invoices"], retainedTables: ["meta.invoices"] },
+    ]) {
+      expect(TombstoneErasureCoverageSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    expect(TombstoneErasureCoverageSchema.safeParse(COVERAGE).success).toBe(true);
+  });
 
   it("accepts a v4 record carrying its record-storage declaration", () => {
     const parsed = TombstoneRecordSchema.parse(v4);

@@ -317,6 +317,25 @@ SELECT format('GRANT INSERT ON %s TO %I', t, :'eraser_user')
  WHERE to_regclass(t) IS NOT NULL
 \gexec
 
+-- ADR-0610: the deletion locks the company row FOR UPDATE for its whole transaction (a row lock
+-- needs UPDATE on a column) and retires it to 'deleted' inside it, and deletes or anonymises the
+-- members the company leaves behind in meta.users, which carries no tenant_id. Column grants, every
+-- one: the eraser reads only a user's id and session epoch -- never an email or a credential hash --
+-- and may overwrite only the columns the anonymisation blanks. Kept in step with
+-- DELETION_PIPELINE_PRIVILEGES by apps/operate-server/src/deployment-defaults.test.ts.
+SELECT format('GRANT UPDATE (status, updated_at) ON meta.tenants TO %I', :'eraser_user')
+ WHERE to_regclass('meta.tenants') IS NOT NULL
+\gexec
+SELECT format('GRANT SELECT (id, session_epoch), DELETE, UPDATE (email, display_name, phone_e164, status, '
+              'last_login_at, credential_hash, credential_updated_at, credential_failed_attempts, '
+              'credential_locked_until, session_epoch, preferred_locale, updated_at) ON meta.users TO %I',
+              :'eraser_user')
+ WHERE to_regclass('meta.users') IS NOT NULL
+\gexec
+SELECT format('GRANT SELECT (user_id), DELETE ON meta.user_phone_verifications TO %I', :'eraser_user')
+ WHERE to_regclass('meta.user_phone_verifications') IS NOT NULL
+\gexec
+
 -- The boot manifest's own entity tables (ADR-0350), recognised by the policy the column-store emitter
 -- writes on every one of them and nothing else writes — `censusBootSchemaTables`' signature.
 SELECT format('GRANT SELECT, DELETE ON %I.%I TO %I', n.nspname, c.relname, :'eraser_user')

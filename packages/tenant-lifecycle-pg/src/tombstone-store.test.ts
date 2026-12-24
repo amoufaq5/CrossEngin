@@ -260,7 +260,9 @@ describe("the column list", () => {
     expect(TOMBSTONE_COLUMNS).toContain("retained_obligations");
     // ADR-0351: the record-storage declaration the v4 bytes sign.
     expect(TOMBSTONE_COLUMNS).toContain("record_storage");
-    expect(TOMBSTONE_COLUMNS).toHaveLength(22);
+    // ADR-0610: the erasure coverage the v5 bytes sign.
+    expect(TOMBSTONE_COLUMNS).toContain("erasure_coverage");
+    expect(TOMBSTONE_COLUMNS).toHaveLength(23);
   });
 
   it("names a column the catalog declares, once each", () => {

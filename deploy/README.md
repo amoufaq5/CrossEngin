@@ -2572,6 +2572,26 @@ Run it before anyone generates the new service-provider keys, while every row st
 two CHECKs then cannot refuse it, and they are what stops a key being stored without its
 certificate. A deployment where no company had configured SAML gets both CHECKs from `migrate`.
 
+### Upgrading to member erasure and v5 deletion proofs (ADR-0610)
+
+A company deletion now also deletes (or, where an audit record still names them, anonymises) the
+people whose only membership was in that company, retires the company row inside its own
+transaction, and signs a `v5` proof naming every table it examined and retained. Three things move:
+
+- `meta.tenant_tombstones` gains a nullable `erasure_coverage` column, which `migrate` adds, and its
+  `proof_version` CHECK widens to admit `'v5'`, which `migrate` also plans (the new CHECK admits
+  everything the old one did). Until it has run, an API with `--deletion-capability` declared
+  refuses to start and prints the `ALTER`, rather than letting the proof's `INSERT` fail inside a
+  deletion.
+- The deletion role needs new column grants (`UPDATE (status, updated_at)` on `meta.tenants`, a
+  narrow `SELECT`, `UPDATE` and `DELETE` on `meta.users`, and `SELECT (user_id), DELETE` on
+  `meta.user_phone_verifications`). `eraser-role` grants them on the next `up`; a deletion that
+  runs before that is refused `table_privilege_missing` with nothing destroyed, and released for
+  retry.
+- A deployment that served `--store pg-columns` and now serves `--store pg` has its old entity
+  tables in `public` censused: a deletion is refused `boot_schema_table_undeclared` while they hold
+  rows nothing erases. Serve `pg-columns` again, or move and drop those tables.
+
 ### Before an upgrade that changes the schema
 
 - **Take a dump, because there is no down-migration.** That is a property of how `migrate` works

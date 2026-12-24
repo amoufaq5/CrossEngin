@@ -129,16 +129,24 @@ function probeConn(opts: {
       if (text.includes("FROM pg_roles r WHERE r.rolname = $1")) {
         return { rows: [{ droppable: opts.inheritsCreator === true }], rowCount: 1 };
       }
-      if (text.includes("FROM unnest($2::text[], $3::text[]) AS q(table_name, privilege)")) {
+      if (text.includes("AS q(table_name, privilege, column_name)")) {
+        // One row per (table, privilege, column); a column-scoped ask is keyed `schema.table.column`
+        // in `pipelineUngranted`, as the probe names it (ADR-0610).
         const schema = String(params?.[0] ?? "");
         const tables = (params?.[1] ?? []) as readonly string[];
         const privileges = (params?.[2] ?? []) as readonly string[];
-        const rows = tables.map((table, i) => ({
-          table_name: table,
-          privilege: privileges[i],
-          present: true,
-          granted: !(opts.pipelineUngranted ?? []).includes(`${schema}.${table} (${privileges[i] ?? ""})`),
-        }));
+        const columns = (params?.[3] ?? []) as readonly (string | null)[];
+        const rows = tables.map((table, i) => {
+          const column = columns[i] ?? null;
+          const name = `${schema}.${table}${column === null ? "" : `.${column}`}`;
+          return {
+            table_name: table,
+            privilege: privileges[i],
+            column_name: column,
+            present: true,
+            granted: !(opts.pipelineUngranted ?? []).includes(`${name} (${privileges[i] ?? ""})`),
+          };
+        });
         return { rows, rowCount: rows.length };
       }
       if (text.includes("AS droppable FROM pg_namespace n WHERE n.nspname = $1")) {

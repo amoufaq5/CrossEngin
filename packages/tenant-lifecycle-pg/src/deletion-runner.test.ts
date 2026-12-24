@@ -83,6 +83,15 @@ const OK: DeleteTenantOutcome = {
       dataReference: "meta.invoices",
     },
   },
+  identities: {
+    examined: 0,
+    deleted: 0,
+    anonymised: 0,
+    keptForOtherCompanies: 0,
+    keptAsDeletionActor: 0,
+    phoneVerificationsDeleted: 0,
+  },
+  tenantRetiredWithin: true,
   // The runner reads nothing off this, but the field is required so a committed result cannot
   // be silent about whether the transition was recorded.
   lifecycleEvent: {
