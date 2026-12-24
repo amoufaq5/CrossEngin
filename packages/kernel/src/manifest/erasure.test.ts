@@ -82,11 +82,12 @@ describe("EntitySchema.erasure", () => {
 
 describe("validateErasureDeclarations", () => {
   it("accepts each action in its own shape", () => {
-    for (const e of [
+    const declarations: readonly EntityErasure[] = [
       { action: "delete", reason: "nothing keeps it" },
       { action: "retain", reason: "tax", obligation: "tax_records_7y" },
       { action: "anonymise", reason: "referenced", anonymiseFields: ["email", "name"] },
-    ] as const) {
+    ];
+    for (const e of declarations) {
       expect(() => validateErasureDeclarations(manifest({ entities: [person(e)] }))).not.toThrow();
     }
   });
