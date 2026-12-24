@@ -34,6 +34,7 @@ import {
   DeletionRequestCommittedUnreadable,
   PostgresDeletionRequestStore,
   REQUEST_COLUMNS,
+  type DeadlineAuditReads,
   type DeadlineRequestPage,
   type UnreadableRequestRow,
 } from "./deletion-request-store.js";
@@ -432,7 +433,8 @@ function harness(
   const unansweredCalls: (number | undefined)[] = [];
   const lateRefusalCalls: (number | undefined)[] = [];
   const lateCompletionCalls: (number | undefined)[] = [];
-  const requests = {
+  const deadlineAuditReadsCalls: (number | undefined)[] = [];
+  const requestsFake = {
     transition: async (
       id: string,
       to: string,
@@ -513,7 +515,18 @@ function harness(
         limit,
       );
     },
-  } as unknown as PostgresDeletionRequestStore;
+    // ADR-0612: the sweep reads all three under one snapshot. Composed from the three fakes above,
+    // in the store's own order, so each counter still records its read and a test about one page is
+    // still a test about that page.
+    deadlineAuditReads: async (limit?: number): Promise<DeadlineAuditReads> => {
+      deadlineAuditReadsCalls.push(limit);
+      const waiting = await requestsFake.unanswered(limit);
+      const lateCompletions = await requestsFake.completedAfterDeadline(limit);
+      const lateRefusals = await requestsFake.rejectedAfterDeadline(limit);
+      return { waiting, lateCompletions, lateRefusals };
+    },
+  };
+  const requests = requestsFake as unknown as PostgresDeletionRequestStore;
   const tombstones = {
     findForRequest: async (): Promise<RowRead<StoredTombstone>> => ({
       records: behaviour.evidence ?? [],

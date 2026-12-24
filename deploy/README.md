@@ -2695,6 +2695,25 @@ Run it before anyone generates the new service-provider keys, while every row st
 two CHECKs then cannot refuse it, and they are what stops a key being stored without its
 certificate. A deployment where no company had configured SAML gets both CHECKs from `migrate`.
 
+### Upgrading to rotatable cursor keys (ADR-0612)
+
+Two behaviour changes on a deployment that sets `CURSOR_ENCRYPTION_SECRET`, and none on one that
+does not.
+
+- **Cursors are issued in a new envelope.** A `nextCursor` now starts `s2.<generation>.` where it
+  started `s1.`. A client that treats the cursor as an opaque string, which is the contract, sees no
+  difference. Cursors issued before the upgrade (`s1.`) are still opened, as generation 1, so a walk
+  that spans the upgrade carries on.
+- **An unsealed (plaintext) cursor is refused.** Before, a sealed deployment still opened a legacy
+  base64url-JSON cursor so that turning sealing on did not break walks in flight. It now answers
+  **400 `cursor_plaintext_refused`**. The only clients that can hold one are walks started before
+  the secret was first set and clients that build cursors by hand; both start the walk again with no
+  cursor. If you are turning `CURSOR_ENCRYPTION_SECRET` on for the first time on a busy deployment,
+  pass `--accept-plaintext-cursors` for a day and then remove it. The `[cursor] cursor key ring:`
+  boot line says which is in force.
+
+No schema change; `migrate` has nothing to do.
+
 ### Before an upgrade that changes the schema
 
 - **Take a dump, because there is no down-migration.** That is a property of how `migrate` works
@@ -2822,6 +2841,28 @@ rotate there.
 A tenant whose data key was *seeded* from the derived key (the migration into envelope mode) is
 still recomputable from the secret it was seeded under; `rekey` without `--rewrap-kek` moves it to a
 random key, which is what makes destroying that key bound anything.
+
+### Rotating the cursor secret
+
+`CURSOR_ENCRYPTION_SECRET` seals the entity-list page cursor. Changing it only costs cursors in
+flight, and a rotation can keep those working for a bounded window (ADR-0612):
+
+1. Move the current value to `CURSOR_ENCRYPTION_SECRET_PREVIOUS`, set `CURSOR_ENCRYPTION_SECRET`
+   to a new one, raise `CURSOR_ENCRYPTION_GENERATION` by one (it defaults to 1, so a first rotation
+   sets it to 2), and set `CURSOR_ENCRYPTION_PREVIOUS_UNTIL` to when the old key should stop
+   opening cursors: an ISO-8601 instant with an offset, such as `2027-01-07T00:00:00Z`, at most
+   seven days after the restart. `docker compose up -d api`.
+2. New cursors are sealed under the new generation. A cursor sealed under the previous one keeps
+   opening until the instant you set, then answers **400 `cursor_key_retired`** and the client
+   starts its walk again. The window closes in the running process; no restart is needed.
+3. After the window, remove `CURSOR_ENCRYPTION_SECRET_PREVIOUS` and
+   `CURSOR_ENCRYPTION_PREVIOUS_UNTIL` and restart (leave `CURSOR_ENCRYPTION_GENERATION` where it is).
+   An expired window left in place is reported at boot as inert, not refused.
+
+The API refuses to boot on a previous secret with no window, a window more than seven days away, or
+a previous secret beside generation 1 (there is no generation 0 to hold it as), naming the
+variable. The same secret also keys the AI tenant pseudonym (ADR-0456), so a rotation gives every
+tenant a new identity at the model vendor; the previous secret does not change that.
 
 ### Rotating the login pepper
 

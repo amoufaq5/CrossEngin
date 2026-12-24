@@ -50,13 +50,16 @@
 
 import {
   ColumnSecretRefused,
+  DEFAULT_KEY_GENERATION,
   deriveTenantCursorKey,
   parseCursorEncryptionSecret,
 } from "@crossengin/crypto";
 import { resolvedClassifiedFields, type Manifest } from "@crossengin/kernel";
 import {
+  MAX_CURSOR_KEY_GENERATION,
   buildCursorSealer,
   listConfigForEntity,
+  type CursorKeyRing,
   type CursorKeySource,
   type CursorSealer,
 } from "@crossengin/operate-runtime";
@@ -77,6 +80,34 @@ import type { DataClassification } from "@crossengin/types/meta-schema";
  * expensive one, in the direction that makes the cheap one unavailable.
  */
 export const CURSOR_ENCRYPTION_SECRET_VAR = "CURSOR_ENCRYPTION_SECRET";
+
+/**
+ * The cursor key ring's other three inputs (ADR-0612), all from the environment for the secret's
+ * reason — the previous secret *is* a secret, and the other two travel beside it so one rotation is
+ * one place an operator edits.
+ *
+ *   - `CURSOR_ENCRYPTION_GENERATION` names the generation the current secret seals under, default
+ *     1. Every cursor now carries its generation (`s2.<g>.`), so a deployment holding two keys opens
+ *     each cursor with the right one.
+ *   - `CURSOR_ENCRYPTION_SECRET_PREVIOUS` is the secret a rotation replaced, held as generation
+ *     `current − 1` so walks in flight keep opening.
+ *   - `CURSOR_ENCRYPTION_PREVIOUS_UNTIL` is when that stops — required whenever the previous secret
+ *     is set, and at most `MAX_PREVIOUS_WINDOW_MS` after boot, so the window is bounded by the
+ *     configuration rather than by an operator remembering to delete a variable.
+ */
+export const CURSOR_ENCRYPTION_SECRET_PREVIOUS_VAR = "CURSOR_ENCRYPTION_SECRET_PREVIOUS";
+export const CURSOR_ENCRYPTION_GENERATION_VAR = "CURSOR_ENCRYPTION_GENERATION";
+export const CURSOR_ENCRYPTION_PREVIOUS_UNTIL_VAR = "CURSOR_ENCRYPTION_PREVIOUS_UNTIL";
+
+/**
+ * The longest a previous cursor key may be held after boot: seven days. A cursor's whole lifetime is
+ * one caller's pagination, so a week is far past any walk in flight; anything longer is a rotation
+ * that has not finished rather than a window.
+ */
+export const MAX_PREVIOUS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The flag that keeps the ADR-0346 rollout bridge open on a sealed deployment (ADR-0612). */
+export const ACCEPT_PLAINTEXT_CURSORS_FLAG = "--accept-plaintext-cursors";
 
 /**
  * The opt-out named in the refusal. A constant rather than a string literal per message, so the
@@ -127,16 +158,23 @@ const MODE_DETAIL: Readonly<Record<CursorSealingMode, string>> = {
  * source, so a rotation is a new source rather than an invalidation.
  *
  * The one thing that is not shared with that function is the consequence of a rotation, and it
- * is the gentler one: a new generation makes every cursor in flight unopenable, which is a
- * caller restarting its pagination. A column key's generations have to coexist because the
- * ciphertext they wrote is at rest.
+ * is the gentler one: a new generation makes every cursor in flight unopenable once the previous
+ * key's window closes (ADR-0612's ring holds it for at most seven days), which is a caller
+ * restarting its pagination. A column key's generations have to coexist without a deadline because
+ * the ciphertext they wrote is at rest.
  */
 export function buildCursorKeySource(
   rawSecret: string,
   opts: { readonly generation?: number } = {},
 ): CursorKeySource {
   const secret = parseCursorSecretNamingItsConsumers(rawSecret);
-  const generation = opts.generation;
+  // **One derivation path** (ADR-0612). This used to branch on `generation === undefined`, deriving
+  // through the crypto default when unset and with the number when set — and since that default is
+  // 1, asking for generation 1 derived the very key an unset generation did, so "rotating to 1" was
+  // a no-op that looked like a rotation. The generation is now always a number, resolved once:
+  // unset *is* generation 1, by definition rather than by coincidence, and the ring refuses a
+  // rotation that does not move past the previous generation.
+  const generation = opts.generation ?? DEFAULT_KEY_GENERATION;
   const cache = new Map<string, Uint8Array>();
   return (tenantId: string): Uint8Array => {
     const hit = cache.get(tenantId);
@@ -145,10 +183,7 @@ export function buildCursorKeySource(
     // disagree about what an acceptable secret is; its refusal of an empty tenant id is allowed
     // to propagate rather than being turned into one shared key, which would seal every
     // tenant's cursors under a value any of them could open.
-    const derived =
-      generation === undefined
-        ? deriveTenantCursorKey(secret, tenantId)
-        : deriveTenantCursorKey(secret, tenantId, generation);
+    const derived = deriveTenantCursorKey(secret, tenantId, generation);
     cache.set(tenantId, derived);
     return derived;
   };
@@ -187,14 +222,81 @@ export function parseCursorSecretNamingItsConsumers(rawSecret: string): Uint8Arr
   }
 }
 
+/**
+ * What a sealed deployment does with a legacy plaintext cursor (ADR-0612). `not_applicable` when
+ * nothing is sealed: plaintext is then the only format there is, so there is nothing to refuse.
+ */
+export type LegacyPlaintextCursorStance = "refused" | "accepted" | "not_applicable";
+
+/** The ring's shape, for the boot line — no key material, only generations and the window. */
+export interface CursorKeyRingSummary {
+  readonly current: number;
+  /** `null` when no previous secret is held. */
+  readonly previous: {
+    readonly generation: number;
+    readonly until: string;
+    /** `false` when the window had already closed at boot: the previous key opens nothing. */
+    readonly open: boolean;
+  } | null;
+}
+
 export interface CursorSealingResolution {
   readonly mode: CursorSealingMode;
   /** Present iff `mode` is `sealed`; the other two modes are today's plaintext cursor. */
   readonly sealer: CursorSealer | null;
+  /** Present iff `mode` is `sealed`. */
+  readonly ring: CursorKeyRingSummary | null;
+  readonly legacyPlaintext: LegacyPlaintextCursorStance;
+  /** Configuration that is coherent but inert — said at boot at warning level, never refused. */
+  readonly warnings: readonly string[];
+}
+
+export const CURSOR_KEY_RING_REFUSALS = [
+  "generation_malformed",
+  "previous_without_secret",
+  "previous_without_rotation",
+  "previous_until_absent",
+  "previous_until_malformed",
+  "previous_until_too_far",
+] as const;
+export type CursorKeyRingRefusal = (typeof CURSOR_KEY_RING_REFUSALS)[number];
+
+/**
+ * A key-ring configuration that cannot be served, refused at boot by name. Never carries a secret:
+ * the message names variables and generations only.
+ */
+export class CursorKeyRingRefused extends Error {
+  constructor(
+    readonly reason: CursorKeyRingRefusal,
+    detail: string,
+  ) {
+    super(`cursor key ring refused (${reason}): ${detail}`);
+    this.name = "CursorKeyRingRefused";
+  }
+}
+
+const present = (v: string | null | undefined): v is string =>
+  v !== null && v !== undefined && v.trim().length > 0;
+
+/** An ISO-8601 instant **with** an offset; one without names no instant (ADR-0334's datetime rule). */
+const INSTANT_WITH_OFFSET_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function parseGeneration(raw: string | null | undefined): number {
+  if (!present(raw)) return DEFAULT_KEY_GENERATION;
+  const trimmed = raw.trim();
+  if (!/^[1-9][0-9]*$/.test(trimmed) || Number(trimmed) > MAX_CURSOR_KEY_GENERATION) {
+    throw new CursorKeyRingRefused(
+      "generation_malformed",
+      `${CURSOR_ENCRYPTION_GENERATION_VAR} must be a whole number from 1 to ` +
+        `${String(MAX_CURSOR_KEY_GENERATION)}, with no sign or leading zero`,
+    );
+  }
+  return Number(trimmed);
 }
 
 /**
- * The three-way resolution: a secret, a knowing acceptance, or neither.
+ * The resolution: a secret (with its ring), a knowing acceptance, or neither.
  *
  * **A secret wins over the flag, and the flag must not suppress sealing.** The flag *accepts* a
  * disclosure; it does not request one. A deployment that set a secret and also passed the flag —
@@ -207,16 +309,171 @@ export interface CursorSealingResolution {
  * environment variable set to the empty string reads as unset rather than reaching the parser as
  * a nought-byte secret. The **untrimmed** string is what the derivation sees, since the bytes an
  * operator supplied are the secret.
+ *
+ * **The ring (ADR-0612).** The current secret seals under `generation`; a previous secret, if set,
+ * is held as `generation − 1` and opens cursors until `previousUntil`, which the ring re-reads on
+ * every open through `now`, so the window closes in a running process without a restart. Six
+ * refusals, each a configuration that would otherwise be silently wrong: a previous secret with no
+ * current one, a previous secret beside generation 1 (there is no generation 0 to hold it as, and
+ * the two keys would collide on one tag), a previous secret with no end to its window or a window
+ * longer than `MAX_PREVIOUS_WINDOW_MS`, and an unreadable generation or instant. A window already
+ * closed at boot is a warning, not a refusal: the previous key is simply inert.
+ *
+ * `acceptPlaintext` defaults to **false** — a sealed deployment refuses a legacy plaintext cursor
+ * unless `--accept-plaintext-cursors` says otherwise. That is the safe direction, so the default is
+ * the safe one rather than a choice a caller can inherit by omission.
  */
 export function resolveCursorSealing(input: {
   readonly secret: string | null;
   readonly allowDisclosure: boolean;
+  readonly previousSecret?: string | null;
+  readonly generation?: string | null;
+  readonly previousUntil?: string | null;
+  readonly acceptPlaintext?: boolean;
+  readonly now?: () => number;
 }): CursorSealingResolution {
   const secret = input.secret;
-  if (secret !== null && secret.trim().length > 0) {
-    return { mode: "sealed", sealer: buildCursorSealer(buildCursorKeySource(secret)) };
+  const warnings: string[] = [];
+  const previousSet = present(input.previousSecret);
+  if (secret === null || secret.trim().length === 0) {
+    if (previousSet) {
+      throw new CursorKeyRingRefused(
+        "previous_without_secret",
+        `${CURSOR_ENCRYPTION_SECRET_PREVIOUS_VAR} is set and ${CURSOR_ENCRYPTION_SECRET_VAR} is ` +
+          "not, so nothing would seal and the previous key would open cursors no one issues — set " +
+          "the current secret, or remove the previous one",
+      );
+    }
+    if (input.acceptPlaintext === true) {
+      warnings.push(
+        `${ACCEPT_PLAINTEXT_CURSORS_FLAG} is set and unused: nothing is sealed, so plaintext is ` +
+          "the only cursor format and there is nothing to accept",
+      );
+    }
+    return {
+      mode: input.allowDisclosure ? "plaintext_accepted" : "absent",
+      sealer: null,
+      ring: null,
+      legacyPlaintext: "not_applicable",
+      warnings,
+    };
   }
-  return { mode: input.allowDisclosure ? "plaintext_accepted" : "absent", sealer: null };
+  const now = input.now ?? Date.now;
+  const generation = parseGeneration(input.generation);
+  const currentKeys = buildCursorKeySource(secret, { generation });
+  let previous: CursorKeyRingSummary["previous"] = null;
+  let previousKeys: CursorKeySource | null = null;
+  let previousUntilMs = 0;
+  if (previousSet) {
+    if (generation === DEFAULT_KEY_GENERATION) {
+      throw new CursorKeyRingRefused(
+        "previous_without_rotation",
+        `${CURSOR_ENCRYPTION_SECRET_PREVIOUS_VAR} is set while ${CURSOR_ENCRYPTION_GENERATION_VAR} ` +
+          "is 1: the previous key is held as the generation before the current one, and there is " +
+          `no generation 0. Set ${CURSOR_ENCRYPTION_GENERATION_VAR} to one more than the ` +
+          "generation the previous secret sealed under (2, for a first rotation)",
+      );
+    }
+    const rawUntil = input.previousUntil;
+    if (!present(rawUntil)) {
+      throw new CursorKeyRingRefused(
+        "previous_until_absent",
+        `${CURSOR_ENCRYPTION_SECRET_PREVIOUS_VAR} is set without ` +
+          `${CURSOR_ENCRYPTION_PREVIOUS_UNTIL_VAR}: a previous key is held for a bounded window, ` +
+          "and the window needs an end — an ISO-8601 instant with an offset",
+      );
+    }
+    const untilText = rawUntil.trim();
+    const untilMs = INSTANT_WITH_OFFSET_RE.test(untilText) ? Date.parse(untilText) : Number.NaN;
+    if (!Number.isFinite(untilMs)) {
+      throw new CursorKeyRingRefused(
+        "previous_until_malformed",
+        `${CURSOR_ENCRYPTION_PREVIOUS_UNTIL_VAR} must be an ISO-8601 instant with an offset, ` +
+          "such as 2027-01-07T00:00:00Z",
+      );
+    }
+    const bootMs = now();
+    if (untilMs - bootMs > MAX_PREVIOUS_WINDOW_MS) {
+      throw new CursorKeyRingRefused(
+        "previous_until_too_far",
+        `${CURSOR_ENCRYPTION_PREVIOUS_UNTIL_VAR} is more than seven days after this boot: a cursor ` +
+          "lives for one caller's pagination, so a longer window is a rotation left unfinished",
+      );
+    }
+    previousUntilMs = untilMs;
+    try {
+      previousKeys = buildCursorKeySource(input.previousSecret as string, {
+        generation: generation - 1,
+      });
+    } catch (err) {
+      // The shared parser's refusal names the current variable; a weak *previous* secret has to
+      // name the variable that holds it, or the remedy points at the wrong line of `.env`.
+      if (!(err instanceof ColumnSecretRefused)) throw err;
+      throw new ColumnSecretRefused(
+        err.reason,
+        "the previous cursor secret is not strong enough to derive a key from",
+        CURSOR_ENCRYPTION_SECRET_PREVIOUS_VAR,
+      );
+    }
+    const open = untilMs > bootMs;
+    if (!open) {
+      warnings.push(
+        `${CURSOR_ENCRYPTION_PREVIOUS_UNTIL_VAR} has passed, so the previous cursor key opens ` +
+          `nothing: remove ${CURSOR_ENCRYPTION_SECRET_PREVIOUS_VAR} and ` +
+          `${CURSOR_ENCRYPTION_PREVIOUS_UNTIL_VAR}`,
+      );
+    }
+    previous = { generation: generation - 1, until: new Date(untilMs).toISOString(), open };
+  } else if (present(input.previousUntil)) {
+    warnings.push(
+      `${CURSOR_ENCRYPTION_PREVIOUS_UNTIL_VAR} is set and unused: there is no ` +
+        `${CURSOR_ENCRYPTION_SECRET_PREVIOUS_VAR} for it to bound`,
+    );
+  }
+  const ring: CursorKeyRing = {
+    current: generation,
+    keyFor(tenantId: string, asked: number): Uint8Array | null {
+      if (asked === generation) return currentKeys(tenantId);
+      if (previousKeys !== null && asked === generation - 1 && now() < previousUntilMs) {
+        return previousKeys(tenantId);
+      }
+      return null;
+    },
+  };
+  const acceptPlaintext = input.acceptPlaintext === true;
+  return {
+    mode: "sealed",
+    sealer: buildCursorSealer(ring, { legacyPlaintext: acceptPlaintext ? "accept" : "refuse" }),
+    ring: { current: generation, previous },
+    legacyPlaintext: acceptPlaintext ? "accepted" : "refused",
+    warnings,
+  };
+}
+
+/**
+ * The key ring's boot line (ADR-0612): which generation seals, whether a previous key is held and
+ * until when, and what a legacy plaintext cursor gets. `null` when nothing is sealed, because the
+ * mode line already says so. No key material, only generations and instants.
+ */
+export function formatCursorKeyRing(resolution: CursorSealingResolution): string | null {
+  if (resolution.ring === null) return null;
+  const { current, previous } = resolution.ring;
+  const previousClause =
+    previous === null
+      ? "no previous key is held, so a cursor sealed under any other generation is refused " +
+        "(cursor_key_retired)"
+      : previous.open
+        ? `generation ${String(previous.generation)} is still opened until ${previous.until}, ` +
+          "then refused (cursor_key_retired)"
+        : `generation ${String(previous.generation)}'s window closed at ${previous.until}, so it ` +
+          "opens nothing";
+  const plaintextClause =
+    resolution.legacyPlaintext === "accepted"
+      ? `legacy plaintext cursors are accepted (${ACCEPT_PLAINTEXT_CURSORS_FLAG}), unbound and ` +
+        "forgeable"
+      : `legacy plaintext cursors are refused (cursor_plaintext_refused); ` +
+        `${ACCEPT_PLAINTEXT_CURSORS_FLAG} accepts them during a rollout`;
+  return `cursor key ring: sealing under generation ${String(current)}; ${previousClause}; ${plaintextClause}`;
 }
 
 /** The boot line. Carries the mode first, because that is what an operator greps for. */

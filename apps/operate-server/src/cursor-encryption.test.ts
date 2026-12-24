@@ -14,6 +14,7 @@ import {
   buildCursorKeySource,
   decideCursorDisclosure,
   formatCursorDisclosure,
+  formatCursorKeyRing,
   formatCursorSealing,
   resolveCursorSealing,
   surveySortableClassifiedFields,
@@ -743,5 +744,154 @@ describe("the two verdicts beside each other", () => {
         "cursor disclosure:",
       ),
     ).toBe(true);
+  });
+});
+
+describe("the cursor key ring (ADR-0612)", () => {
+  const OLD = "zyxwvutsrqponmlkjihg9876543210zyxwvu";
+  const CTX = { tenantId: TENANT_A, entity: "Roster", sort: [] };
+  const PLAIN = encodeKeyset({ k: [], id: "r-1" });
+  const T0 = Date.parse("2026-12-24T00:00:00Z");
+
+  it("seals under generation 1 by default and says the plaintext stance", () => {
+    const r = resolveCursorSealing({ secret: SECRET, allowDisclosure: false });
+    expect(r.ring).toEqual({ current: 1, previous: null });
+    expect(r.legacyPlaintext).toBe("refused");
+    expect(r.sealer?.seal(PLAIN, CTX).startsWith("s2.1.")).toBe(true);
+    expect(r.sealer?.open(PLAIN, CTX)).toEqual({ kind: "refused", reason: "plaintext_not_accepted" });
+  });
+
+  it("accepts plaintext only when asked", () => {
+    const r = resolveCursorSealing({ secret: SECRET, allowDisclosure: false, acceptPlaintext: true });
+    expect(r.legacyPlaintext).toBe("accepted");
+    expect(r.sealer?.open(PLAIN, CTX)).toEqual({ kind: "plain", value: PLAIN });
+  });
+
+  it("keeps a walk working across a rotation, until the window closes", () => {
+    let now = T0;
+    const before = resolveCursorSealing({ secret: OLD, allowDisclosure: false, now: () => now });
+    const cursor = before.sealer?.seal(PLAIN, CTX) ?? "";
+    const after = resolveCursorSealing({
+      secret: SECRET,
+      allowDisclosure: false,
+      previousSecret: OLD,
+      generation: "2",
+      previousUntil: "2026-12-25T00:00:00Z",
+      now: () => now,
+    });
+    expect(after.ring).toEqual({
+      current: 2,
+      previous: { generation: 1, until: "2026-12-25T00:00:00.000Z", open: true },
+    });
+    expect(after.sealer?.open(cursor, CTX)).toEqual({ kind: "opened", value: PLAIN });
+    expect(after.sealer?.seal(PLAIN, CTX).startsWith("s2.2.")).toBe(true);
+    now = Date.parse("2026-12-25T00:00:01Z");
+    expect(after.sealer?.open(cursor, CTX)).toEqual({ kind: "refused", reason: "key_generation_not_held" });
+    // The current generation is unaffected by the window.
+    expect(after.sealer?.open(after.sealer.seal(PLAIN, CTX), CTX).kind).toBe("opened");
+  });
+
+  it("derives generation 1 identically whether or not it is named, so naming it is not a rotation", () => {
+    const unnamed = resolveCursorSealing({ secret: SECRET, allowDisclosure: false });
+    const named = resolveCursorSealing({ secret: SECRET, allowDisclosure: false, generation: "1" });
+    expect(named.sealer?.open(unnamed.sealer?.seal(PLAIN, CTX) ?? "", CTX).kind).toBe("opened");
+  });
+
+  it("refuses a previous secret beside generation 1", () => {
+    expect(() =>
+      resolveCursorSealing({
+        secret: SECRET,
+        allowDisclosure: false,
+        previousSecret: OLD,
+        previousUntil: "2026-12-25T00:00:00Z",
+        now: () => T0,
+      }),
+    ).toThrow(/previous_without_rotation/);
+  });
+
+  it("refuses a previous secret with no window, an unreadable window, or one over seven days", () => {
+    const base = { secret: SECRET, allowDisclosure: false, previousSecret: OLD, generation: "2", now: () => T0 };
+    expect(() => resolveCursorSealing(base)).toThrow(/previous_until_absent/);
+    expect(() => resolveCursorSealing({ ...base, previousUntil: "2026-12-25" })).toThrow(/previous_until_malformed/);
+    expect(() => resolveCursorSealing({ ...base, previousUntil: "2026-12-25T00:00:00" })).toThrow(
+      /previous_until_malformed/,
+    );
+    expect(() => resolveCursorSealing({ ...base, previousUntil: "2027-01-01T00:00:01Z" })).toThrow(
+      /previous_until_too_far/,
+    );
+  });
+
+  it("names the previous variable when the previous secret is too weak", () => {
+    let caught: unknown;
+    try {
+      resolveCursorSealing({
+        secret: SECRET,
+        allowDisclosure: false,
+        previousSecret: "zq9",
+        generation: "2",
+        previousUntil: "2026-12-25T00:00:00Z",
+        now: () => T0,
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ColumnSecretRefused);
+    expect((caught as Error).message).toContain("CURSOR_ENCRYPTION_SECRET_PREVIOUS");
+    expect((caught as Error).message).not.toContain("zq9");
+  });
+
+  it("refuses a previous secret with no current secret", () => {
+    expect(() =>
+      resolveCursorSealing({ secret: null, allowDisclosure: true, previousSecret: OLD }),
+    ).toThrow(/previous_without_secret/);
+  });
+
+  it("refuses a malformed generation", () => {
+    for (const generation of ["0", "-1", "01", "2.5", "x", "1000001"]) {
+      expect(() => resolveCursorSealing({ secret: SECRET, allowDisclosure: false, generation })).toThrow(
+        /generation_malformed/,
+      );
+    }
+  });
+
+  it("warns, not refuses, on a window already closed and on inert settings", () => {
+    const closed = resolveCursorSealing({
+      secret: SECRET,
+      allowDisclosure: false,
+      previousSecret: OLD,
+      generation: "2",
+      previousUntil: "2026-12-23T00:00:00Z",
+      now: () => T0,
+    });
+    expect(closed.ring?.previous?.open).toBe(false);
+    expect(closed.warnings.join(" ")).toContain("opens nothing");
+    expect(resolveCursorSealing({ secret: SECRET, allowDisclosure: false, previousUntil: "2026-12-25T00:00:00Z" }).warnings).toHaveLength(1);
+    const unsealed = resolveCursorSealing({ secret: null, allowDisclosure: true, acceptPlaintext: true });
+    expect(unsealed.legacyPlaintext).toBe("not_applicable");
+    expect(unsealed.warnings.join(" ")).toContain("--accept-plaintext-cursors");
+  });
+
+  it("names no secret in any refusal or boot line", () => {
+    const r = resolveCursorSealing({
+      secret: SECRET,
+      allowDisclosure: false,
+      previousSecret: OLD,
+      generation: "2",
+      previousUntil: "2026-12-25T00:00:00Z",
+      now: () => T0,
+    });
+    const line = formatCursorKeyRing(r) ?? "";
+    expect(line).toContain("generation 2");
+    expect(line).toContain("generation 1 is still opened until 2026-12-25T00:00:00.000Z");
+    expect(line).toContain("cursor_plaintext_refused");
+    expect(line).not.toContain(SECRET);
+    expect(line).not.toContain(OLD);
+    try {
+      resolveCursorSealing({ secret: SECRET, allowDisclosure: false, previousSecret: OLD, now: () => T0, previousUntil: "x" });
+    } catch (err) {
+      expect((err as Error).message).not.toContain(OLD);
+      expect((err as Error).message).not.toContain(SECRET);
+    }
+    expect(formatCursorKeyRing(resolveCursorSealing({ secret: null, allowDisclosure: false }))).toBeNull();
   });
 });

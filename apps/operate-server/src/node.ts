@@ -204,9 +204,13 @@ import {
 } from "./column-encryption.js";
 import {
   ALLOW_CURSOR_DISCLOSURE_FLAG,
+  CURSOR_ENCRYPTION_GENERATION_VAR,
+  CURSOR_ENCRYPTION_PREVIOUS_UNTIL_VAR,
+  CURSOR_ENCRYPTION_SECRET_PREVIOUS_VAR,
   CURSOR_ENCRYPTION_SECRET_VAR,
   decideCursorDisclosure,
   formatCursorDisclosure,
+  formatCursorKeyRing,
   formatCursorSealing,
   resolveCursorSealing,
   surveySortableClassifiedFields,
@@ -2095,9 +2099,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // secret above it. Resolved before the obligation check because that check refuses a boot whose
   // list grants filter rows with the cursor left in the clear, and it can only ask that question
   // once it knows which of the three modes is in force.
+  // ADR-0612: the ring's other inputs ride beside the secret, and a ring that cannot be served —
+  // a previous key with no window, or beside generation 1 — refuses the boot by name.
   const cursorSealing = resolveCursorSealing({
     secret: process.env[CURSOR_ENCRYPTION_SECRET_VAR] ?? null,
     allowDisclosure: options.allowCursorDisclosure,
+    previousSecret: process.env[CURSOR_ENCRYPTION_SECRET_PREVIOUS_VAR] ?? null,
+    generation: process.env[CURSOR_ENCRYPTION_GENERATION_VAR] ?? null,
+    previousUntil: process.env[CURSOR_ENCRYPTION_PREVIOUS_UNTIL_VAR] ?? null,
+    acceptPlaintext: options.acceptPlaintextCursors,
   });
   const abacObligations = checkAbacObligations({
     manifest,
@@ -2110,6 +2120,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // Said on every boot, not only when a list filters rows: a deployment that set the secret should
   // see that its cursors are sealed, and one that accepted the disclosure should see that it did.
   console.info(`[cursor] ${formatCursorSealing(cursorSealing.mode)}`);
+  const cursorKeyRingLine = formatCursorKeyRing(cursorSealing);
+  if (cursorKeyRingLine !== null) console.info(`[cursor] ${cursorKeyRingLine}`);
+  for (const warning of cursorSealing.warnings) console.warn(`[cursor] ${warning}`);
   // The second question, and the one that is live on the shipped default. The refusal above is
   // about a *withheld row's position* and fires only where a grant filters rows, of which the
   // measured count across the seven packs is zero — so it is vacuously silent on every deployment
@@ -11081,6 +11094,7 @@ function buildReplayRunners(
         // tenant id is the only thing that makes this read return a row at all.
         if (coverage.kind !== "tenant") throw new Error("access_reviews requires a tenant scope");
         const replayer = new AccessReviewReplayer({
+          conn,
           campaignStore: new PostgresAccessReviewCampaignStore(conn),
           itemStore: new PostgresAccessReviewItemStore(conn),
           decisionStore: new PostgresAccessReviewDecisionStore(conn),

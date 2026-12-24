@@ -122,16 +122,29 @@ export class PostgresAccessReviewCampaignStore {
     tenantId: string,
     campaignId: string,
   ): Promise<AccessReviewCampaign | null> {
-    return withTenantContext(this.conn, tenantId, async (tx) => {
-      const result = await tx.query<CampaignRow>(
-        `SELECT ${SELECT_COLUMNS} FROM ${SCHEMA}.${TABLE} c
-          WHERE c.campaign_id = $1 AND ${tenantScopePredicate("c", 2)}
-          LIMIT 1`,
-        [campaignId, tenantId],
-      );
-      const row = result.rows[0];
-      return row === undefined ? null : rowToCampaign(row);
-    });
+    return withTenantContext(this.conn, tenantId, (tx) =>
+      this.getByCampaignIdWithin(tx, tenantId, campaignId),
+    );
+  }
+
+  /**
+   * `getByCampaignId` on a transaction the caller already holds, with tenant context set — for the
+   * replayer, which reads the campaign and its children under one snapshot (ADR-0612). The
+   * predicate is unchanged, so the read is confined by `tenant_id` whatever the caller's context.
+   */
+  async getByCampaignIdWithin(
+    tx: PgConnection,
+    tenantId: string,
+    campaignId: string,
+  ): Promise<AccessReviewCampaign | null> {
+    const result = await tx.query<CampaignRow>(
+      `SELECT ${SELECT_COLUMNS} FROM ${SCHEMA}.${TABLE} c
+        WHERE c.campaign_id = $1 AND ${tenantScopePredicate("c", 2)}
+        LIMIT 1`,
+      [campaignId, tenantId],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : rowToCampaign(row);
   }
 
   /**

@@ -1,4 +1,4 @@
-import type { PgConnection } from "@crossengin/kernel-pg";
+import { SNAPSHOT_READ_ONLY, type PgConnection } from "@crossengin/kernel-pg";
 
 export const SET_TENANT_CONTEXT_SQL =
   "SELECT set_config('app.current_tenant_id', $1, true)";
@@ -45,4 +45,28 @@ export async function withTenantContext<T>(
     await tx.query(SET_TENANT_CONTEXT_SQL, [tenantId]);
     return fn(tx);
   });
+}
+
+/**
+ * `withTenantContext`, opened as one `REPEATABLE READ READ ONLY` snapshot (ADR-0612).
+ *
+ * For a reader that compares two reads against each other: every statement in `fn` sees the moment
+ * the first one did, so a row added, moved or removed between them cannot make the two disagree. The
+ * level rides on the `BEGIN` (`SNAPSHOT_READ_ONLY`), which is what lets the `set_config` that sets
+ * the tenant context be the snapshot's first statement — `SET TRANSACTION` after it would raise
+ * `25001`. The tenant context is still set, and the reads still carry their `tenant_id` predicate,
+ * so a non-owner is confined exactly as it is under `withTenantContext`.
+ */
+export async function withTenantSnapshot<T>(
+  conn: PgConnection,
+  tenantId: string,
+  fn: (tx: PgConnection) => Promise<T>,
+): Promise<T> {
+  if (!TENANT_ID_RE.test(tenantId)) {
+    throw new Error(`invalid tenantId for RLS context: ${JSON.stringify(tenantId)}`);
+  }
+  return conn.transaction(async (tx) => {
+    await tx.query(SET_TENANT_CONTEXT_SQL, [tenantId]);
+    return fn(tx);
+  }, SNAPSHOT_READ_ONLY);
 }

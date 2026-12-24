@@ -1,4 +1,4 @@
-import type { PgConnection, UnreadableRow } from "@crossengin/kernel-pg";
+import { SNAPSHOT_READ_ONLY, type PgConnection, type UnreadableRow } from "@crossengin/kernel-pg";
 import type { WorkflowDefinition } from "@crossengin/workflow-engine";
 import {
   type ProjectedInstance,
@@ -378,9 +378,6 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-/** One consistent view of the log and its projections; see `WorkflowReplayer.verifyInstance`. */
-export const SNAPSHOT_SQL = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
-
 export class WorkflowReplayer {
   private readonly conn: PgConnection;
   private readonly definitions: ReadonlyMap<string, WorkflowDefinition>;
@@ -562,16 +559,18 @@ export class WorkflowReplayer {
    * no ordering of the reads could fix. With the append atomic and the reads in one
    * `REPEATABLE READ` snapshot, the projection a reader sees is the fold of the log it sees, so a
    * difference is drift and not timing. `READ ONLY` makes a serialization failure unreachable — it
-   * needs a write — so a sweep needs no retry loop. The isolation level is the transaction's first
-   * statement because Postgres refuses it after any query (`25001`), and nothing here sets a tenant
-   * context first, since a replay is deliberately cross-tenant (see `probeVisibility`).
+   * needs a write — so a sweep needs no retry loop. Since ADR-0612 the level rides on the `BEGIN`
+   * through `PgConnection.transaction`'s snapshot option, the one spelling every snapshot reader in
+   * the workspace shares, where it used to be a `SET TRANSACTION` this module issued as the
+   * transaction's first statement. Nothing here sets a tenant context, since a replay is
+   * deliberately cross-tenant (see `probeVisibility`).
    */
   async verifyInstance(instanceId: string): Promise<VerifyReport> {
     const verifiable = (await this.probeVisibility()).usable;
-    return this.conn.transaction(async (tx) => {
-      await tx.query(SNAPSHOT_SQL);
-      return this.verifyInstanceIn(tx, instanceId, verifiable);
-    });
+    return this.conn.transaction(
+      (tx) => this.verifyInstanceIn(tx, instanceId, verifiable),
+      SNAPSHOT_READ_ONLY,
+    );
   }
 
   private async verifyInstanceIn(

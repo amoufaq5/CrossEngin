@@ -877,9 +877,12 @@ export class DeletionReconciler {
    * filter either applies" — true of one snapshot and **false of two**, because `rejected` is
    * absorbing while the four waiting statuses are not: a request rejected between the two reads is
    * `submitted` at the first and `rejected` at the second, so it arrives in **both** lists, is
-   * reported twice and is counted twice in `examined`. Each store read opens its own
-   * `conn.transaction`, and a bare `BEGIN` is READ COMMITTED, so one transaction is not one
-   * snapshot and there is nothing above these two reads that could make them one.
+   * reported twice and is counted twice in `examined`. Each store read opened its own
+   * `conn.transaction`, and a bare `BEGIN` is READ COMMITTED, so one transaction was not one
+   * snapshot and there was nothing above these reads that could make them one. **Since ADR-0612
+   * there is**: `deadlineAuditReads` runs all three under one `REPEATABLE READ READ ONLY` snapshot,
+   * which closes the window this paragraph describes on a real connection. The de-duplication below
+   * stays as the backstop for a connection that ignores the option.
    *
    * De-duplicating is exact where **reordering is not**, which is the whole reason it is the fix:
    * this is a *partition* rather than a containment, so ADR-0407's directional rule does not reach
@@ -891,12 +894,14 @@ export class DeletionReconciler {
    */
   async auditDeadlines(limit = DEFAULT_DEADLINE_AUDIT_LIMIT): Promise<DeadlineAuditPage> {
     const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
-    const waiting = await this.opts.requests.unanswered(bounded);
-    // Both answered reads **after** the waiting one, for the de-duplication's reason: both terminal
-    // statuses are absorbing, so a request that left the waiting set between the reads is seen again
-    // by the later read under the status it ended at, which is the one the Map below keeps.
-    const lateCompletions = await this.opts.requests.completedAfterDeadline(bounded);
-    const lateRefusals = await this.opts.requests.rejectedAfterDeadline(bounded);
+    // **One snapshot for the three reads** (ADR-0612). They used to be three transactions, so three
+    // READ COMMITTED moments; read together under `REPEATABLE READ READ ONLY` the three pages
+    // partition one moment of the table. The answered reads still come **after** the waiting one,
+    // and the `Map` below still de-duplicates: both are now a backstop rather than the fix, for a
+    // `PgConnection` that runs the body as a plain transaction (the option is optional and a fake
+    // ignores it), where the ADR-0408 reasoning below is still what makes the answer exact.
+    const { waiting, lateCompletions, lateRefusals } =
+      await this.opts.requests.deadlineAuditReads(bounded);
     // Forwarded here rather than inside the reads, which is what following `scanAll`'s shape buys:
     // one place decides what a refused row does, and the count below cannot be derived from a
     // different set than the one the reporter saw.

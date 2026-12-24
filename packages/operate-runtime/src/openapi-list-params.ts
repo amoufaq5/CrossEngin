@@ -17,18 +17,20 @@ export interface ParameterDoc {
  * while the server reads it.
  *
  * `cursor`'s description is **one string whether or not `CURSOR_ENCRYPTION_SECRET` is set**, and
- * that is a decision rather than a simplification: `open()` tests only the `s1.` prefix and hands
- * anything else back as plaintext, so the set of values the server *accepts* is byte-for-byte
- * identical in both modes — only the values it *issues* differ. Branching on the mode would make
- * the document a function of a deployment secret, so two deployments of one manifest would publish
- * two different contracts for one parameter.
+ * that is a decision rather than a simplification: branching on the mode would make the document a
+ * function of a deployment secret, so two deployments of one manifest would publish two different
+ * contracts for one parameter. The one contract both modes honour is *pass back a value this
+ * deployment issued*. (This comment used to add that the accepted set is identical in both modes;
+ * since ADR-0612 a sealed deployment refuses an unsealed cursor unless `--accept-plaintext-cursors`
+ * is passed, so the accepted sets differ and only the issued-value contract is common.)
  */
 const FIXED_PARAM_PROSE: Readonly<Record<(typeof RESERVED_LIST_PARAMS)[number], string>> = {
   limit: "Page size.",
   cursor:
-    "An opaque page cursor, taken from a previous response's `nextCursor`. Treat it as opaque: it " +
-    "is sealed when the deployment configures a cursor secret and reversible base64url otherwise, " +
-    "and the accepted set is the same either way. Terminate a walk on `nextCursor === null` and " +
+    "An opaque page cursor, taken from a previous response's `nextCursor`. Treat it as opaque and " +
+    "pass back only a value this deployment issued: it is sealed when the deployment configures a " +
+    "cursor secret, and a sealing deployment refuses one it did not seal or no longer holds the key " +
+    "for, answering 400 — start the walk again. Terminate a walk on `nextCursor === null` and " +
     "nothing else — a page may be short or empty while the cursor is still non-null.",
   sort: "Field to order by.",
   order: "Order direction.",

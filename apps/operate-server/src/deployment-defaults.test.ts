@@ -14,6 +14,11 @@ import {
   COLUMN_ENCRYPTION_SECRET_PREVIOUS_VAR,
 } from "./column-secret-ring.js";
 import { CREDENTIAL_PEPPER_RETIRED_PREFIX, CREDENTIAL_PEPPER_VERSION_VAR } from "./credential-auth-env.js";
+import {
+  CURSOR_ENCRYPTION_GENERATION_VAR,
+  CURSOR_ENCRYPTION_PREVIOUS_UNTIL_VAR,
+  CURSOR_ENCRYPTION_SECRET_PREVIOUS_VAR,
+} from "./cursor-encryption.js";
 import { DEFAULT_HTTP_LISTENER_SETTINGS } from "./http-listener.js";
 import { IntegrityProofConfigSchema } from "./integrity-proof.js";
 import { notificationListGrant } from "./notification-routes.js";
@@ -2808,8 +2813,12 @@ describe("rotation, the subscription gate and backups are documented where an op
       `${CREDENTIAL_PEPPER_RETIRED_PREFIX}3`,
       STRIPE_API_KEY_VAR,
       STRIPE_WEBHOOK_SECRET_VAR,
+      // ADR-0612's cursor key ring.
+      CURSOR_ENCRYPTION_SECRET_PREVIOUS_VAR,
+      CURSOR_ENCRYPTION_GENERATION_VAR,
+      CURSOR_ENCRYPTION_PREVIOUS_UNTIL_VAR,
     ];
-    expect(forwarded.length).toBe(9);
+    expect(forwarded.length).toBe(12);
     for (const v of forwarded) {
       expect(api, `the api service does not forward ${v}`).toContain(`${v}: \${${v}:-}`);
       expect(apiCommandArgs().join(" "), `${v} is on argv`).not.toContain(v);

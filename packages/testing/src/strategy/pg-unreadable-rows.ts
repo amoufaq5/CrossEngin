@@ -2205,7 +2205,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
   },
   {
     file: "packages/access-reviews-runtime-pg/src/decision-store.ts",
-    scope: "campaignMismatches",
+    scope: "campaignMismatchesWithin",
     conversion: "<inline>",
     reason: "record_asserted_not_parsed",
     fencedBy: "nothing",

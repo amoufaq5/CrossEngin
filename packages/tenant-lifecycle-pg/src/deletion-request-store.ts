@@ -2,6 +2,7 @@ import {
   readRows,
   readRowsWithUnreadable,
   textIdentity,
+  SNAPSHOT_READ_ONLY,
   unreadableDetail,
   type PgConnection,
 } from "@crossengin/kernel-pg";
@@ -326,6 +327,21 @@ export interface DeadlineRequestPage {
   readonly unreadable: readonly UnreadableRequestRow[];
   readonly rowsRead: number;
 }
+
+/** The three Article 12(3) pages, read under one snapshot by `deadlineAuditReads`. */
+export interface DeadlineAuditReads {
+  readonly waiting: DeadlineRequestPage;
+  readonly lateCompletions: DeadlineRequestPage;
+  readonly lateRefusals: DeadlineRequestPage;
+}
+
+/** The deadline reads' page bound, one spelling for the four methods that take it. */
+function boundDeadlineLimit(limit: number): number {
+  return Math.max(1, Math.min(500, Math.trunc(limit)));
+}
+
+/** The cross-tenant read grant the deadline sweep claims, transaction-locally. */
+const PLATFORM_AUDIT_READ_SQL = "SELECT set_config('app.platform_audit', 'on', true)";
 
 function deadlineRequestPage(rows: readonly Record<string, unknown>[]): DeadlineRequestPage {
   const read = readRowsWithUnreadable(rows, rowToDeletionRequest, (row) =>
@@ -718,16 +734,20 @@ export class PostgresDeletionRequestStore {
    * two readings, and the standing is computed by `assessDeadline` rather than by a `WHERE`.
    */
   async unanswered(limit = 100): Promise<DeadlineRequestPage> {
-    const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
+    const bounded = boundDeadlineLimit(limit);
     return this.conn.transaction(async (tx) => {
-      await tx.query("SELECT set_config('app.platform_audit', 'on', true)");
-      const result = await tx.query<Record<string, unknown>>(
-        `SELECT ${REQUEST_COLUMNS.join(", ")} FROM ${this.table}
-          WHERE status = ANY($1::text[]) ORDER BY deadline_at, request_id LIMIT $2`,
-        [[...UNANSWERED_DELETION_REQUEST_STATUSES], bounded],
-      );
-      return deadlineRequestPage(result.rows);
+      await tx.query(PLATFORM_AUDIT_READ_SQL);
+      return this.unansweredWithin(tx, bounded);
     });
+  }
+
+  private async unansweredWithin(tx: PgConnection, bounded: number): Promise<DeadlineRequestPage> {
+    const result = await tx.query<Record<string, unknown>>(
+      `SELECT ${REQUEST_COLUMNS.join(", ")} FROM ${this.table}
+        WHERE status = ANY($1::text[]) ORDER BY deadline_at, request_id LIMIT $2`,
+      [[...UNANSWERED_DELETION_REQUEST_STATUSES], bounded],
+    );
+    return deadlineRequestPage(result.rows);
   }
 
   /**
@@ -753,17 +773,24 @@ export class PostgresDeletionRequestStore {
    * query rather than silently falling outside every sweep.
    */
   async rejectedAfterDeadline(limit = 100): Promise<DeadlineRequestPage> {
-    const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
+    const bounded = boundDeadlineLimit(limit);
     return this.conn.transaction(async (tx) => {
-      await tx.query("SELECT set_config('app.platform_audit', 'on', true)");
-      const result = await tx.query<Record<string, unknown>>(
-        `SELECT ${REQUEST_COLUMNS.join(", ")} FROM ${this.table}
-          WHERE status = 'rejected' AND rejected_at > deadline_at
-          ORDER BY rejected_at DESC, request_id LIMIT $1`,
-        [bounded],
-      );
-      return deadlineRequestPage(result.rows);
+      await tx.query(PLATFORM_AUDIT_READ_SQL);
+      return this.rejectedAfterDeadlineWithin(tx, bounded);
     });
+  }
+
+  private async rejectedAfterDeadlineWithin(
+    tx: PgConnection,
+    bounded: number,
+  ): Promise<DeadlineRequestPage> {
+    const result = await tx.query<Record<string, unknown>>(
+      `SELECT ${REQUEST_COLUMNS.join(", ")} FROM ${this.table}
+        WHERE status = 'rejected' AND rejected_at > deadline_at
+        ORDER BY rejected_at DESC, request_id LIMIT $1`,
+      [bounded],
+    );
+    return deadlineRequestPage(result.rows);
   }
 
   /**
@@ -783,17 +810,51 @@ export class PostgresDeletionRequestStore {
    * correct because the contract refuses a completed row without it (the row would be unreadable).
    */
   async completedAfterDeadline(limit = 100): Promise<DeadlineRequestPage> {
-    const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
+    const bounded = boundDeadlineLimit(limit);
     return this.conn.transaction(async (tx) => {
-      await tx.query("SELECT set_config('app.platform_audit', 'on', true)");
-      const result = await tx.query<Record<string, unknown>>(
-        `SELECT ${REQUEST_COLUMNS.join(", ")} FROM ${this.table}
-          WHERE status = 'completed' AND completed_at > deadline_at
-          ORDER BY completed_at DESC, request_id LIMIT $1`,
-        [bounded],
-      );
-      return deadlineRequestPage(result.rows);
+      await tx.query(PLATFORM_AUDIT_READ_SQL);
+      return this.completedAfterDeadlineWithin(tx, bounded);
     });
+  }
+
+  private async completedAfterDeadlineWithin(
+    tx: PgConnection,
+    bounded: number,
+  ): Promise<DeadlineRequestPage> {
+    const result = await tx.query<Record<string, unknown>>(
+      `SELECT ${REQUEST_COLUMNS.join(", ")} FROM ${this.table}
+        WHERE status = 'completed' AND completed_at > deadline_at
+        ORDER BY completed_at DESC, request_id LIMIT $1`,
+      [bounded],
+    );
+    return deadlineRequestPage(result.rows);
+  }
+
+  /**
+   * The Article 12(3) sweep's three reads under **one** `REPEATABLE READ READ ONLY` snapshot
+   * (ADR-0612, register P2.17).
+   *
+   * Read as three transactions they were three READ COMMITTED snapshots, and the waiting set is not
+   * closed against the two answered ones: a request rejected or completed between the reads was
+   * `submitted` at the first and terminal at the second, so it arrived in two pages. ADR-0408
+   * de-duplicated that in the reconciler, which is exact for the duplicate and is kept as a
+   * backstop; this makes the three pages partition one moment, so `examined`, `complete` and every
+   * finding describe the same table rather than three versions of it.
+   *
+   * Under `app.platform_audit` like each read alone, because the sweep is cross-tenant and the
+   * table's platform read arm is gated on it — so a non-owner reads every scope here exactly as it
+   * did, and nothing about confinement changes. A **bounded** body (three pages of at most 500
+   * rows), which is what keeps the vacuum horizon the snapshot pins short.
+   */
+  async deadlineAuditReads(limit = 100): Promise<DeadlineAuditReads> {
+    const bounded = boundDeadlineLimit(limit);
+    return this.conn.transaction(async (tx) => {
+      await tx.query(PLATFORM_AUDIT_READ_SQL);
+      const waiting = await this.unansweredWithin(tx, bounded);
+      const lateCompletions = await this.completedAfterDeadlineWithin(tx, bounded);
+      const lateRefusals = await this.rejectedAfterDeadlineWithin(tx, bounded);
+      return { waiting, lateCompletions, lateRefusals };
+    }, SNAPSHOT_READ_ONLY);
   }
 
   /**

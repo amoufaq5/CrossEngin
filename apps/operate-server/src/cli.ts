@@ -62,7 +62,7 @@ import {
   type HttpListenerSettings,
 } from "./http-listener.js";
 import { PRE_AUTH_LIMIT_FLAG, parsePreAuthLimitPolicy, type PreAuthLimitPolicy } from "./pre-auth-limit.js";
-import { ALLOW_CURSOR_DISCLOSURE_FLAG } from "./cursor-encryption.js";
+import { ACCEPT_PLAINTEXT_CURSORS_FLAG, ALLOW_CURSOR_DISCLOSURE_FLAG } from "./cursor-encryption.js";
 import { ALLOW_UNCOVERED_SETTLEMENT_FLAG } from "./settlement-coverage-survey.js";
 import type { DeclaredModelPrice } from "./ai-design.js";
 import { AiModelPriceInvalid, parseDeclaredModelPrice } from "./ai-design-pricing.js";
@@ -194,6 +194,13 @@ export interface ServeOptions {
    * deployment that sets the secret gets sealed cursors whether or not it also passes this.
    */
   readonly allowCursorDisclosure: boolean;
+  /**
+   * `--accept-plaintext-cursors` (ADR-0612): keep opening a legacy plaintext keyset cursor on a
+   * deployment that seals. Off by default — a sealed deployment refuses one with
+   * `cursor_plaintext_refused`, since an unsealed cursor carries no binding and a client can build
+   * one. Meaningless without `CURSOR_ENCRYPTION_SECRET`, and said so at boot.
+   */
+  readonly acceptPlaintextCursors: boolean;
   /**
    * Accepts knowingly that a document may be marked settled while completed payments do not cover
    * its total — the state in which the aging subledger reports nothing open and the GL control
@@ -1172,6 +1179,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let store: StoreKind = "memory";
   let allowPlaintextPhi = false;
   let allowCursorDisclosure = false;
+  let acceptPlaintextCursors = false;
   let allowUncoveredSettlement = false;
   let allowDanglingReferences = false;
   let segregationOfDuties = false;
@@ -1709,6 +1717,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       allowPlaintextPhi = true;
     } else if (arg === ALLOW_CURSOR_DISCLOSURE_FLAG) {
       allowCursorDisclosure = true;
+    } else if (arg === ACCEPT_PLAINTEXT_CURSORS_FLAG) {
+      acceptPlaintextCursors = true;
     } else if (arg === ALLOW_UNCOVERED_SETTLEMENT_FLAG) {
       allowUncoveredSettlement = true;
     } else if (arg === "--allow-dangling-references") {
@@ -3969,6 +3979,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     workflowCancelRoles,
     allowPlaintextPhi,
     allowCursorDisclosure,
+    acceptPlaintextCursors,
     allowUncoveredSettlement,
     allowDanglingReferences,
     segregationOfDuties,
@@ -4671,6 +4682,16 @@ Options:
                        the environment (never argv) to seal them instead; this
                        flag only accepts the disclosure, and does not suppress
                        sealing when a secret is set.
+  --accept-plaintext-cursors
+                       On a deployment that seals cursors, keep opening a
+                       legacy unsealed one. Off by default: an unsealed cursor
+                       is refused 400 cursor_plaintext_refused, because it is
+                       bound to nothing and a client can build one. Pass it for
+                       the length of a rollout that turns sealing on.
+                       CURSOR_ENCRYPTION_SECRET_PREVIOUS (with
+                       CURSOR_ENCRYPTION_PREVIOUS_UNTIL, at most seven days
+                       ahead) keeps a rotated-out key opening cursors; raise
+                       CURSOR_ENCRYPTION_GENERATION by one with each rotation.
   ${ALLOW_UNCOVERED_SETTLEMENT_FLAG}
                        Let a document be marked paid while completed payments do
                        not cover its total. Off by default: the aging report

@@ -10,10 +10,63 @@ export interface PgConnection {
     sql: string,
     params?: readonly unknown[],
   ): Promise<PgQueryResult<T>>;
-  transaction<T>(fn: (tx: PgConnection) => Promise<T>): Promise<T>;
+  /**
+   * `options` is **optional and trailing**, so every existing implementation and fake still
+   * satisfies this interface by contravariance — and a fake that ignores it runs the body as a plain
+   * transaction, which is why a caller must never rely on the snapshot for *correctness* it could
+   * not also reach another way (see `PG_TRANSACTION_MODES`).
+   */
+  transaction<T>(
+    fn: (tx: PgConnection) => Promise<T>,
+    options?: PgTransactionOptions,
+  ): Promise<T>;
   withAdvisoryLock<T>(lockKey: bigint, fn: () => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
+
+/**
+ * What kind of transaction `PgConnection.transaction` opens (ADR-0612).
+ *
+ * `read_write` is a bare `BEGIN`, which is READ COMMITTED: every statement takes its own snapshot,
+ * so **one transaction is not one snapshot**, and two reads compared against each other inside it
+ * can describe two different moments. That is what CLAUDE.md register P2.17 measured at three
+ * sites. `snapshot_read_only` is `REPEATABLE READ READ ONLY`: every statement in the body reads the
+ * one snapshot the first statement took, so two reads compared against each other describe the same
+ * moment by construction.
+ *
+ * Three facts decide the shape, each measured in ADR-0408:
+ *
+ *   - **The level is set on the `BEGIN` itself.** `SET TRANSACTION ISOLATION LEVEL …` issued after
+ *     any query raises `25001`, and every tenant-scoped body here starts with a `set_config`, so the
+ *     separate-statement spelling cannot compose with tenant context. On the `BEGIN` it does: the
+ *     `set_config` that follows is the snapshot's first statement and is read under it.
+ *   - **`READ ONLY` makes `40001` unreachable** for the body: a serialization failure needs a write,
+ *     so a sweep needs no retry loop. It also makes a write inside the body a `25006` refusal rather
+ *     than a silent success, which is the fence on a mode named for reading. `set_config` is not a
+ *     write and is permitted.
+ *   - **It pins the vacuum horizon for as long as the body runs** — 18,001 dead tuples were held
+ *     against a concurrent delete-plus-vacuum while one snapshot stayed open. So it is for a bounded
+ *     body that reads a handful of pages, never for an unbounded walk; a long sweep inside one trades
+ *     table bloat for exactness.
+ *
+ * A total map rather than a ternary, so a third mode is a compile error at the one place that
+ * renders the statement.
+ */
+export const PG_TRANSACTION_MODES = ["read_write", "snapshot_read_only"] as const;
+export type PgTransactionMode = (typeof PG_TRANSACTION_MODES)[number];
+
+export interface PgTransactionOptions {
+  /** Absent is `read_write`, the behaviour of every transaction before this option existed. */
+  readonly mode?: PgTransactionMode;
+}
+
+export const PG_TRANSACTION_BEGIN: Readonly<Record<PgTransactionMode, string>> = {
+  read_write: "BEGIN",
+  snapshot_read_only: "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+};
+
+/** The one spelling of "open the read-only snapshot" for a caller holding a `PgConnection`. */
+export const SNAPSHOT_READ_ONLY: PgTransactionOptions = { mode: "snapshot_read_only" };
 
 /**
  * The GUCs a **platform-scope** write is elevated by, and the whole of that vocabulary.

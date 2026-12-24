@@ -423,6 +423,12 @@ services:
       # base64url JSON. 32+ random bytes; changing it only costs cursors in flight (one 400 and a
       # restarted page walk).
       CURSOR_ENCRYPTION_SECRET: ${CURSOR_ENCRYPTION_SECRET:-}
+      # Rotating it without breaking walks in flight (ADR-0612): move the old value to _PREVIOUS,
+      # set a new one, raise _GENERATION by one, and set _PREVIOUS_UNTIL (at most seven days ahead).
+      # Empty means no rotation in progress and generation 1. README "Rotating the cursor secret".
+      CURSOR_ENCRYPTION_SECRET_PREVIOUS: ${CURSOR_ENCRYPTION_SECRET_PREVIOUS:-}
+      CURSOR_ENCRYPTION_GENERATION: ${CURSOR_ENCRYPTION_GENERATION:-}
+      CURSOR_ENCRYPTION_PREVIOUS_UNTIL: ${CURSOR_ENCRYPTION_PREVIOUS_UNTIL:-}
       # The api-key specs (`token:role:tenant[:principal]`), newline- or comma-separated. A spec's
       # token IS the credential, so it belongs here and not in `command:` below — argv is readable
       # via `ps` by any user on the host. Until this variable existed the flag was the only route,

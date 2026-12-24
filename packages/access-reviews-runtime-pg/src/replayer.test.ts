@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SNAPSHOT_READ_ONLY } from "@crossengin/kernel-pg";
 
 import { PostgresAccessReviewCampaignStore } from "./campaign-store.js";
 import { PostgresAccessReviewDecisionStore } from "./decision-store.js";
@@ -256,6 +257,7 @@ function connFor(
 
 function replayerOn(conn: FakeConn): AccessReviewReplayer {
   return new AccessReviewReplayer({
+    conn,
     campaignStore: new PostgresAccessReviewCampaignStore(conn),
     itemStore: new PostgresAccessReviewItemStore(conn),
     decisionStore: new PostgresAccessReviewDecisionStore(conn),
@@ -276,6 +278,7 @@ function stores(campaignRows: unknown[], itemRows: unknown[], decisionRows: unkn
     return { rows: [], rowCount: 0 };
   });
   return new AccessReviewReplayer({
+    conn,
     campaignStore: new PostgresAccessReviewCampaignStore(conn),
     itemStore: new PostgresAccessReviewItemStore(conn),
     decisionStore: new PostgresAccessReviewDecisionStore(conn),
@@ -396,6 +399,31 @@ describe("AccessReviewReplayer", () => {
     const replayer = stores([campaignDbRow], [itemDbRow], []);
     const summary = await replayer.summarize(UUIDS.tenant, "arc_00000001");
     expect(summary).toEqual({ campaigns: 1, items: 1, decisions: 0, issues: 0 });
+  });
+
+  it("reads the campaign and both children in ONE read-only snapshot, tenant context first", async () => {
+    // ADR-0612 (register P2.17). Each store read used to open its own transaction, and a bare BEGIN
+    // is READ COMMITTED, so the campaign record and the items compared against it were three
+    // different moments. One transaction, opened with the snapshot option, and every statement of
+    // the replay inside it — with the tenant context set first, so a non-owner is still confined.
+    const conn = connFor([campaignDbRow], [itemDbRow], []);
+    await replayerOn(conn).replayCampaign(UUIDS.tenant, "arc_00000001");
+    expect(conn.transactionOptions).toEqual([SNAPSHOT_READ_ONLY]);
+    expect(conn.calls[0]?.sql).toContain("set_config('app.current_tenant_id'");
+    expect(conn.calls[0]?.params).toEqual([UUIDS.tenant]);
+    const reads = conn.calls.slice(1).map((c) => c.sql);
+    expect(reads).toHaveLength(4);
+    expect(reads[0]).toContain("FROM meta.access_review_campaigns c");
+    expect(reads[1]).toContain("FROM meta.access_review_items i");
+    expect(reads[2]).toContain("FROM meta.access_review_decisions d");
+    expect(reads[3]).toContain("d.campaign_id <> i.campaign_id");
+  });
+
+  it("an unreadable campaign row still ends inside the one snapshot, as a finding", async () => {
+    const conn = connFor([{ ...campaignDbRow, created_at: null }], [], []);
+    const replay = await replayerOn(conn).replayCampaign(UUIDS.tenant, "arc_00000001");
+    expect(replay.issues.map((i) => i.kind)).toEqual(["unreadable_campaign_row"]);
+    expect(conn.transactionOptions).toEqual([SNAPSHOT_READ_ONLY]);
   });
 
   it("replayCampaign carries the scope it was asked for into its own report", async () => {
