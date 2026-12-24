@@ -864,6 +864,42 @@ describe("parseServeArgs", () => {
   });
 });
 
+describe("parseServeArgs — metrics listener (ADR-0597)", () => {
+  it("is off unless --metrics-port is given, and binds loopback by default", () => {
+    const off = parseServeArgs(["--pack", "erp-core"]);
+    expect(off.metricsPort).toBeNull();
+    const on = parseServeArgs(["--pack", "erp-core", "--metrics-port", "9464"]);
+    expect(on.metricsPort).toBe(9464);
+    expect(on.metricsHost).toBe("127.0.0.1");
+  });
+
+  it("takes an address literal or localhost for --metrics-host and refuses a name to resolve", () => {
+    expect(parseServeArgs(["--pack", "erp-core", "--metrics-port=9464", "--metrics-host=::1"]).metricsHost).toBe("::1");
+    expect(parseServeArgs(["--pack", "erp-core", "--metrics-port", "9464", "--metrics-host", "0.0.0.0"]).metricsHost).toBe(
+      "0.0.0.0",
+    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--metrics-port", "9464", "--metrics-host", "metrics.example"]),
+    ).toThrow(/invalid --metrics-host/);
+  });
+
+  it("refuses a host with no port, the API port, a bad port and a repeat", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--metrics-host", "127.0.0.1"])).toThrow(
+      /--metrics-host needs --metrics-port/,
+    );
+    expect(() => parseServeArgs(["--pack", "erp-core", "--port", "9000", "--metrics-port", "9000"])).toThrow(
+      /is the API port/,
+    );
+    expect(() => parseServeArgs(["--pack", "erp-core", "--metrics-port", "8787"])).toThrow(/is the API port/);
+    for (const bad of ["70000", "-1", "9e3", "abc"]) {
+      expect(() => parseServeArgs(["--pack", "erp-core", "--metrics-port", bad])).toThrow(/invalid --metrics-port/);
+    }
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--metrics-port", "9464", "--metrics-port", "9465"]),
+    ).toThrow(/more than once/);
+  });
+});
+
 describe("parsePruneArgs", () => {
   const TENANT = "00000000-0000-4000-8000-000000000001";
 

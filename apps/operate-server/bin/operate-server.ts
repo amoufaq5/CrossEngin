@@ -54,7 +54,7 @@ import {
   runAiPseudonymLookup,
 } from "../src/ai-pseudonym-lookup.js";
 
-const CLI_VERSION = "0.0.0";
+import { OPERATE_SERVER_VERSION } from "../src/version.js";
 
 async function runPrune(argv: readonly string[]): Promise<number> {
   let options;
@@ -409,7 +409,7 @@ async function main(): Promise<number> {
     return 0;
   }
   if (options.version) {
-    process.stdout.write(`${CLI_VERSION}\n`);
+    process.stdout.write(`${OPERATE_SERVER_VERSION}\n`);
     return 0;
   }
 

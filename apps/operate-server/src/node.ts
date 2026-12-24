@@ -30,7 +30,9 @@ import {
   SERVING_POOL_SETTINGS,
   describePgChannel,
   surveyCheckAdmission,
+  nodePgPoolStats,
   type CheckAdmissionSurvey,
+  type PgPoolStats,
 } from "@crossengin/kernel-pg";
 import { META_TABLES } from "@crossengin/kernel/bootstrap";
 import {
@@ -859,6 +861,15 @@ import {
 } from "./report-schedule-runner.js";
 import { chatNoticeContent } from "./team-chat-model.js";
 import { finalizeOuterResponse, pathOfUrl, payloadTooLargeResponse } from "./outer-response.js";
+import { ServingMetrics, type RequestObserver } from "./metrics.js";
+import {
+  formatMetricsListener,
+  isLoopbackHost,
+  startMetricsListener,
+  type RunningMetricsListener,
+} from "./metrics-listener.js";
+import { QueueGaugeScheduler } from "./metrics-queue-reader.js";
+import { OPERATE_SERVER_VERSION } from "./version.js";
 import { JobScheduler, PostgresTenantSource, StaticTenantSource, type TenantSource } from "./scheduler.js";
 import { PostgresEntityEventSink } from "./entity-events.js";
 import { buildSloEnforcement, loadSloConfig } from "./slo-config.js";
@@ -1102,6 +1113,11 @@ export function createNodeRequestListener(
    * front of the first, to pick a buffer size.
    */
   routeBodyLimits: readonly RouteBodyLimit[] = [],
+  /**
+   * Metrics (ADR-0597): each request is observed from the first byte to the response, including a
+   * 413 and a listener 500, and the gateway names its operation through the observation's context.
+   */
+  observer: RequestObserver | null = null,
 ): (req: NodeReqLike, res: NodeResLike) => Promise<void> {
   // Resolved once, at build time, rather than per request: an out-of-band limit must fail the boot,
   // not every request after it. Each override is range-checked the same way, for the same reason.
@@ -1111,14 +1127,18 @@ export function createNodeRequestListener(
     bytes: resolveMaxRequestBodyBytes(o.bytes),
   }));
   return async (req, res) => {
+    const observation = observer?.begin() ?? null;
     // The last step before the socket, on every exit (ADR-0473): the six security headers merged,
     // an id ensured, and a 5xx no inner layer reported logged under the id it was given.
-    const finalize = (response: RawHttpResponse): RawHttpResponse =>
-      finalizeOuterResponse(response, {
+    const finalize = (response: RawHttpResponse): RawHttpResponse => {
+      const finalized = finalizeOuterResponse(response, {
         method: req.method ?? "GET",
         path: pathOfUrl(req.url ?? "/"),
         onUnreportedServerError: logServerError,
       });
+      observation?.end(finalized.status);
+      return finalized;
+    };
     try {
       const body = await readLimitedBody(req, routeBodyLimitFor(req.url ?? "/", overrides, limit));
       const raw: RawHttpRequest = {
@@ -1127,7 +1147,11 @@ export function createNodeRequestListener(
         headers: req.headers,
         remoteAddress: req.socket?.remoteAddress ?? null,
       };
-      const response = finalize(await server.dispatch(raw, body));
+      const dispatched =
+        observation === null
+          ? await server.dispatch(raw, body)
+          : await observation.within(() => server.dispatch(raw, body));
+      const response = finalize(dispatched);
       res.writeHead(response.status, response.headers);
       res.end(response.body ?? undefined);
     } catch (err) {
@@ -1249,6 +1273,8 @@ interface ResolvedStores {
    * leaves these to the database and enforces every other declaration by lock-and-check (ADR-0540).
    */
   readonly documentUniqueIndexes?: readonly DocumentUniqueIndex[];
+  /** The serving pool's occupancy, for the metrics surface (ADR-0597); present exactly when `conn` is. */
+  readonly poolStats?: () => PgPoolStats | null;
 }
 
 async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<ResolvedStores> {
@@ -1354,6 +1380,7 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
   const ambient = new AmbientTransactions();
   const pooled = createNodePgConnection(pgConfig, { pool: pgPool });
   const conn = ambient.wrap(pooled);
+  const poolStats = (): PgPoolStats | null => nodePgPoolStats(pooled);
   const schema = options.schema ?? undefined;
   // The envelope is built here and not beside the derivation, because it needs the connection the
   // derivation does not. The derived source stays live either way: in envelope mode it is the
@@ -1532,7 +1559,7 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
       ],
       store,
     );
-    return { store, allocator, settingsStore, conn, columnKey, columnConn, ambient };
+    return { store, allocator, settingsStore, conn, columnKey, columnConn, ambient, poolStats };
   }
   const store = new PostgresEntityStore(conn, {
     ...(options.schema !== null ? { schema: options.schema } : {}),
@@ -1605,7 +1632,7 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
     );
   }
   const documentUniqueIndexes = allIndexes.results.filter((r) => r.outcome === "enforced").map((r) => r.index);
-  return { store, allocator, settingsStore, conn, ambient, documentUniqueIndexes };
+  return { store, allocator, settingsStore, conn, ambient, documentUniqueIndexes, poolStats };
 }
 
 /** Each way a document-store index build can fail, as the boot survey's reason for it. */
@@ -1817,8 +1844,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   console.info(
     `[auth] ${formatEdgeTrustSurvey(options.trustedEdgeClientCert, mtlsClients)}`,
   );
-  const { store, allocator, settingsStore, conn, columnKey, columnConn, ambient, documentUniqueIndexes = [] } =
+  const { store, allocator, settingsStore, conn, columnKey, columnConn, ambient, documentUniqueIndexes = [], poolStats } =
     await resolveStore(options, manifest);
+  // Metrics (ADR-0597): built before any observer so the execution sink and the integrity proof can
+  // feed it, and served on its own listener once the gateway's operationIds are known.
+  const servingMetrics =
+    options.metricsPort !== null
+      ? new ServingMetrics({ version: OPERATE_SERVER_VERSION, startedAtMs: Date.now() })
+      : null;
+  if (servingMetrics !== null && poolStats !== undefined) servingMetrics.setPoolSource(poolStats);
   // The role per-tenant schemas are created as and owned by (ADR-0491). Read once, because the
   // deletion probe and the per-tenant registry must mean the same role by it. Unset on
   // `--store pg-columns`, the shipped owner is adopted when the app-role step provisioned it, which it
@@ -7141,13 +7175,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // still answers `verdict=verified`, so without the reason the one standing condition an
         // operator has to act on — and the unbounded cost it carries — is reported nowhere
         // (ADR-0371). The stored verdict commits to the mode and deliberately not to the reason.
-        onPass: (report) =>
+        onPass: (report) => {
+          servingMetrics?.recordIntegrityVerdict(report.scope, report.verdict);
           console.info(
             `[integrity-proof] scope=${report.scope ?? "platform"} verdict=${report.verdict}` +
               ` chain=${report.chain.mode}` +
               (report.chain.fullBecause === null ? "" : `:${report.chain.fullBecause}`) +
               ` sigs=${report.chain.signatures.checked.toString()}`,
-          ),
+          );
+        },
         // A provable tamper is the one outcome worth shouting about; `unproven` is not a finding.
         onFinding: (report) => console.error(`[integrity-proof] COMPROMISED\n${formatIntegrityProof(report)}`),
         ...(escalator !== null
@@ -7161,21 +7197,27 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               },
             }
           : {}),
-        onError: (err) => console.error("[integrity-proof] pass error", err),
+        onError: (err) => {
+          servingMetrics?.recordIntegrityError();
+          console.error("[integrity-proof] pass error", err);
+        },
         // `console.error` and not `console.warn`, because this is the detector reporting that it
         // did not run: the previous pass's verdict stands and is now stale by an interval, and for
         // a scope whose fold never fits the interval this is the *only* line that will ever appear
         // again — `onPass` is unreachable there, so a warn would make a dead detector a quiet one.
         // Deliberately not deduplicated: repeated for as long as it has not run is the signal.
-        onPassSkipped: (reason) =>
+        onPassSkipped: (reason) => {
+          servingMetrics?.recordIntegrityPassSkipped();
           console.error(
             `[integrity-proof] a pass was already in flight, so this tick verified NOTHING` +
               ` (${reason}) — the last verdict per scope is now at least one interval stale. One` +
               ` pass holds a whole scope's chain, so if this repeats, the fold is outlasting` +
               ` --integrity-proof's interval: raise it, narrow the scope set with` +
               ` --integrity-proof-config, or lower the chain's sampleRate`,
-          ),
+          );
+        },
       });
+      servingMetrics?.integrityProofWired();
     }
   }
   // Tenant lifecycle enforcement on the request path (ADR-0334). The column has existed since
@@ -7413,6 +7455,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   if (metering !== null) executionSinks.push(metering.observer.asExecutionSink());
   if (auditChain !== null) executionSinks.push(auditChain.observer.asExecutionSink());
   if (executionCapture !== null) executionSinks.push(executionCapture.asExecutionSink());
+  if (servingMetrics !== null) executionSinks.push(servingMetrics.executionSink);
   const onExecution =
     executionSinks.length > 0
       ? (execution: PipelineExecution): void => {
@@ -10045,7 +10088,45 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     dispatchTarget,
     options.maxRequestBodyBytes,
     routeBodyLimits,
+    servingMetrics,
   );
+  // The metrics listener (ADR-0597): labelled only with the boot registry's operationIds, read now
+  // that every route is registered. Started before the API listener so a scraper never sees the API
+  // up and its metrics absent.
+  let metricsListener: RunningMetricsListener | null = null;
+  let queueGauges: QueueGaugeScheduler | null = null;
+  if (servingMetrics !== null && options.metricsPort !== null) {
+    servingMetrics.declareOperations(gateway.routes.list().map((r) => r.operationId));
+    if (conn !== undefined) {
+      queueGauges = new QueueGaugeScheduler({
+        conn,
+        ...(options.schema !== null ? { schema: options.schema } : {}),
+        onSnapshot: (snapshot) => servingMetrics.setQueueSnapshot(snapshot),
+        onError: (err) => {
+          servingMetrics.recordQueueReadError();
+          console.warn(
+            "[metrics] queue gauge read failed; crossengin_job_runs and crossengin_notification_dispatches" +
+              " are withheld until the next read succeeds:",
+            err instanceof Error ? err.message : String(err),
+          );
+        },
+      });
+    }
+    queueGauges?.start();
+    metricsListener = await startMetricsListener({
+      host: options.metricsHost,
+      port: options.metricsPort,
+      render: () => servingMetrics.render(),
+    });
+    const metricsLine = `[metrics] ${formatMetricsListener(metricsListener, servingMetrics.declaredOperationCount)}`;
+    if (isLoopbackHost(metricsListener.host)) console.info(metricsLine);
+    else console.warn(metricsLine);
+    console.info(
+      conn !== undefined
+        ? "[metrics] job queue and notification backlog gauges read every 60s, per tenant when row security confines this session"
+        : "[metrics] no Postgres store: the job queue and notification backlog gauges are unavailable",
+    );
+  }
   const server = createServer((req, res) => {
     void listener(req as unknown as NodeReqLike, res as unknown as NodeResLike);
   });
@@ -10061,6 +10142,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     close: () =>
       new Promise<void>((resolve, reject) => {
         poller?.stop();
+        queueGauges?.stop();
+        void metricsListener?.close();
         accessRequestSweeper?.stop();
         manifestPoller?.stop();
         jobScheduler?.stop();

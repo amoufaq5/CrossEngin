@@ -1739,6 +1739,57 @@ none: `/readyz` while the database is unreachable, the login when it sheds load 
 gateway cannot be built — that one is logged once per refusal as `[tenant-gateway]`, naming the
 tenant and the cause.
 
+## Metrics (Prometheus, ADR-0597)
+
+The API can serve Prometheus metrics on a **second listener**, never on the API port:
+`--metrics-port 9464` serves `GET /metrics` on `127.0.0.1:9464` with no credential, and
+`--metrics-host <address>` changes the address it binds to (an IP literal or `localhost`; a
+non-loopback address is warned about at boot). It is off unless the flag is given, and the shipped
+`docker-compose.yml` does not pass it, because nothing in the stack scrapes it. The boot line
+`[metrics] serving /metrics on …` says where it is.
+
+No label names a tenant, a user, a record or a path. What it reports:
+
+| Metric | What it is |
+| --- | --- |
+| `crossengin_http_requests_total{operation,status_class}` | Requests answered. `operation` is the matched route's operationId if the deployment's own manifest declared it; `before_route` for a refusal ahead of route matching (every 401); `unmatched` for no route (404, 405); `outside_gateway` for the health probes, the login, the webhooks, a pre-auth 429 or a 413; `other` for a route outside the boot manifest (a company's own design, an industry pack). |
+| `crossengin_http_request_duration_seconds{operation}` | Histogram, from the first byte the listener reads to the response being ready. |
+| `crossengin_gateway_denials_total{stage,outcome}` | Requests the gateway ended with `deny` or `error`, by the stage that ended it. |
+| `crossengin_gateway_auth_outcomes_total{auth_outcome}` | Every request through the gateway, by its authentication outcome. |
+| `crossengin_db_pool_connections{state}`, `_total`, `crossengin_db_pool_waiting`, `crossengin_db_pool_max` | The serving pool. `waiting` above zero for long means `--pg-pool-max` is too small. |
+| `crossengin_job_runs{status}`, `crossengin_notification_dispatches{status}` | Job runs `pending`/`running`/`dead-lettered`, and dispatches still with the drain, read every 60 s. |
+| `crossengin_queue_read_mode{mode}`, `crossengin_queue_read_complete`, `crossengin_queue_tenants_read` | How the two gauges above were read. As the confined `crossengin_app` role a plain count sees nothing, so each tenant is counted under its own context (`per_tenant`), up to 500 tenants; past that `complete` is 0 and the figures are a lower bound. If a read fails, the two gauges are withheld rather than shown as zero, and `crossengin_queue_read_errors_total` rises. |
+| `crossengin_integrity_proof_scopes{verdict}` | With `--integrity-proof`: how many chain scopes the latest pass left `verified`, `unproven` or `compromised`. Counts only. |
+| `crossengin_build_info{version}`, `crossengin_process_start_time_seconds`, `crossengin_process_uptime_seconds` | The version and the process's age. |
+
+To scrape it from a Prometheus on the same VM, add to the `api` service in `docker-compose.yml`:
+
+```yaml
+    command:
+      # … the existing flags, then:
+      - --metrics-port
+      - "9464"
+      - --metrics-host
+      - 0.0.0.0
+    ports:
+      - "127.0.0.1:8787:8787"
+      - "127.0.0.1:9464:9464"
+```
+
+Inside the container the listener must bind `0.0.0.0` for Docker's port mapping to reach it, so it is
+also reachable from the other containers on the compose network (no route through Caddy leads to
+it). Publish it on `127.0.0.1` only, as above, and point Prometheus at `127.0.0.1:9464`:
+
+```yaml
+scrape_configs:
+  - job_name: crossengin-api
+    static_configs:
+      - targets: ["127.0.0.1:9464"]
+```
+
+The figures are per process and reset when it restarts. A request served through the edge adapter
+(Workers) is not counted.
+
 ## Day-2 operations
 
 - **Update to a new version:** `git pull && docker compose up -d --build`

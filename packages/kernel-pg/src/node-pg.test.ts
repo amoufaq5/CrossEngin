@@ -72,7 +72,7 @@ type FakePool = InstanceType<typeof FakePool>;
 
 vi.mock("pg", () => ({ default: { Pool: FakePool, Client: FakeProbeClient } }));
 
-const { createNodePgConnection, PG_POOL_EVENT_KINDS, pgTlsPlan } = await import("./node-pg.js");
+const { createNodePgConnection, nodePgPoolStats, PG_POOL_EVENT_KINDS, pgTlsPlan } = await import("./node-pg.js");
 
 const CONFIG: PgConfig = {
   host: "db",
@@ -378,6 +378,36 @@ describe("createNodePgConnection — pool settings", () => {
     });
     expect(err?.message).toBe("set_config refused");
     expect(events.map((e) => e.kind)).toEqual(["session_settings_failed"]);
+  });
+});
+
+describe("nodePgPoolStats", () => {
+  it("reads node-postgres's own counters and the configured ceiling", () => {
+    const conn = createNodePgConnection(CONFIG, { pool: { ...SERVING_POOL_SETTINGS, maxConnections: 7 } });
+    Object.assign(lastPool(), { totalCount: 4, idleCount: 1, waitingCount: 2 });
+    expect(nodePgPoolStats(conn)).toEqual({ total: 4, idle: 1, waiting: 2, max: 7 });
+  });
+
+  it("answers null for a connection this module did not build, rather than zeros", () => {
+    const fake = {
+      query: () => Promise.reject(new Error("unused")),
+      transaction: () => Promise.reject(new Error("unused")),
+      withAdvisoryLock: () => Promise.reject(new Error("unused")),
+      close: () => Promise.resolve(),
+    };
+    expect(nodePgPoolStats(fake)).toBeNull();
+  });
+
+  it("answers null before a negotiated pool exists, and the counts once it does", async () => {
+    FakePool.last = null;
+    FakeProbeClient.answer = () => null;
+    const conn = createNodePgConnection(
+      { ...CONFIG, ssl: "prefer" },
+      { onTlsNegotiated: () => undefined, onPoolEvent: () => undefined },
+    );
+    expect(nodePgPoolStats(conn)).toBeNull();
+    await conn.query("SELECT 1");
+    expect(nodePgPoolStats(conn)).toMatchObject({ total: 0, idle: 0, waiting: 0 });
   });
 });
 

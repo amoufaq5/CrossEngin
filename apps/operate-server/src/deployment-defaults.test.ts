@@ -3079,3 +3079,30 @@ describe("--store pg-columns sets itself up in compose order (ADR-0547)", () => 
     expect(readme).not.toContain("without it an assignment answers `503 industry_pack_storage_unavailable`");
   });
 });
+
+describe("the metrics listener (ADR-0597)", () => {
+  const args = apiCommandArgs();
+
+  it("is not mounted by the shipped compose, because nothing in the stack scrapes it", () => {
+    // A port published with no consumer is a surface for nobody (ADR-0376's withdrawn default). If
+    // a Prometheus joins the stack, this assertion is the one to change, together with the publish
+    // the next one holds to loopback.
+    expect(args).not.toContain("--metrics-port");
+    expect(args).not.toContain("--metrics-host");
+  });
+
+  it("publishes no metrics port on anything but loopback", () => {
+    const compose = readFileSync(COMPOSE, "utf8");
+    for (const m of compose.matchAll(/^\s*-\s*"?([0-9.:[\]]*:)?(\d+):9464"?\s*$/gm)) {
+      expect(m[1], `a port mapping to 9464 binds ${m[0].trim()}`).toBe("127.0.0.1:");
+    }
+  });
+
+  it("is documented where an operator looks, with the loopback publish", () => {
+    const readme = readFileSync(README, "utf8");
+    expect(readme).toContain("## Metrics (Prometheus, ADR-0597)");
+    expect(readme).toContain("--metrics-port");
+    expect(readme).toContain('"127.0.0.1:9464:9464"');
+    expect(readme).not.toMatch(/^\s*-\s*"9464:9464"/m);
+  });
+});
