@@ -39,7 +39,11 @@ export const REPORT_AGGREGATE_FNS = ["count", "sum", "min", "max", "avg"] as con
 export type ReportAggregateFn = (typeof REPORT_AGGREGATE_FNS)[number];
 
 export const REPORT_DATE_BUCKETS = ["day", "month", "year"] as const;
-export type ReportDateBucket = (typeof REPORT_DATE_BUCKETS)[number];
+/** A time of day cut to its hour (`09`) or its hour and minute (`09:30`) (ADR-0598). */
+export const REPORT_TIME_BUCKETS = ["hour", "minute"] as const;
+export const REPORT_BUCKETS = [...REPORT_DATE_BUCKETS, ...REPORT_TIME_BUCKETS] as const;
+/** Every bucket a group may name; which ones a field takes is decided by its kind in `planReport`. */
+export type ReportDateBucket = (typeof REPORT_BUCKETS)[number];
 
 /** Who besides its owner may open a saved report. Every viewer runs it under their own grants. */
 export const SAVED_REPORT_SHARINGS = ["private", "entity_readers", "roles"] as const;
@@ -73,7 +77,7 @@ export const ReportDefinitionSchema = z
     groupBy: z
       .array(
         z
-          .object({ field: FieldName, via: FieldName.optional(), bucket: z.enum(REPORT_DATE_BUCKETS).optional() })
+          .object({ field: FieldName, via: FieldName.optional(), bucket: z.enum(REPORT_BUCKETS).optional() })
           .strict(),
       )
       .max(REPORT_MAX_GROUPS),
@@ -140,7 +144,7 @@ export interface ReportWithheld {
 }
 
 /** What a field is, for deciding what a report may do with it. A total map over the field kinds. */
-type FieldUse = "text" | "integer" | "decimal" | "boolean" | "date" | "datetime" | "reference" | "opaque";
+type FieldUse = "text" | "integer" | "decimal" | "boolean" | "date" | "datetime" | "time" | "reference" | "opaque";
 
 const FIELD_USE: { readonly [K in PrimitiveFieldType["kind"] | "array"]: FieldUse } = {
   text: "text",
@@ -149,7 +153,7 @@ const FIELD_USE: { readonly [K in PrimitiveFieldType["kind"] | "array"]: FieldUs
   decimal: "decimal",
   boolean: "boolean",
   date: "date",
-  time: "text",
+  time: "time",
   datetime: "datetime",
   duration: "opaque",
   uuid: "text",
@@ -392,8 +396,12 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
     if (own.use === "opaque" || own.use === "decimal") {
       return refused("report_field_not_reportable", `a report does not group by ${d.entity}.${g.field}, a ${own.kind} field`);
     }
-    if (g.bucket !== undefined && own.use !== "date" && own.use !== "datetime") {
+    const timeBucket = g.bucket === "hour" || g.bucket === "minute";
+    if (g.bucket !== undefined && !timeBucket && own.use !== "date" && own.use !== "datetime") {
       return refused("report_field_not_reportable", `${d.entity}.${g.field} is not a date, so it is not grouped by ${g.bucket}`);
+    }
+    if (timeBucket && own.use !== "time") {
+      return refused("report_field_not_reportable", `${d.entity}.${g.field} is not a time of day, so it is not grouped by ${g.bucket}`);
     }
     if (own.use === "datetime" && g.bucket === undefined) {
       return refused("report_field_not_reportable", `group ${d.entity}.${g.field} by day, month or year: an instant is not a group`);
@@ -488,6 +496,15 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
     }
     if (sort.some((x) => x.key === s.key)) return refused("report_definition_invalid", `${s.key} is sorted twice`);
     sort.push({ key: s.key, direction: s.direction });
+  }
+  // A detail report that names no order shows its rows in the entity list's own default order, on
+  // both paths, so the database path can read them as the list's own page (ADR-0598). Only when the
+  // viewer may read every field of that order: a row order taken from a value withheld from the
+  // reader would disclose it, so such a report keeps the id order it had.
+  if (mode === "detail" && sort.length === 0 && listConfig.defaultSort.length > 0) {
+    if (listConfig.defaultSort.every((s) => fields.has(s.field) && !withheld.has(s.field))) {
+      for (const s of listConfig.defaultSort) sort.push({ key: s.field, direction: s.direction });
+    }
   }
 
   return {
@@ -645,8 +662,16 @@ function finish(acc: Acc, a: PlannedAggregate): AggregateValue {
   return { value: pick(only) };
 }
 
-/** A group value as a date bucket cuts it; null when the value is no date. */
+/**
+ * A group value as a bucket cuts it; null when the value is no date (a calendar bucket) or no time of
+ * day (`hour`, `minute`). A time arrives in its canonical wire form `HH:mm:ss[.f]` (ADR-0334), so the
+ * hour is its first two characters and the hour and minute its first five.
+ */
 export function bucketValue(raw: unknown, bucket: ReportDateBucket): string | null {
+  if (bucket === "hour" || bucket === "minute") {
+    if (typeof raw !== "string" || !/^\d{2}:\d{2}:\d{2}/.test(raw)) return null;
+    return raw.slice(0, bucket === "hour" ? 2 : 5);
+  }
   if (typeof raw !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(raw)) return null;
   return bucket === "day" ? raw.slice(0, 10) : bucket === "month" ? raw.slice(0, 7) : raw.slice(0, 4);
 }
@@ -848,6 +873,39 @@ export function computeReport(plan: ReportPlan, records: readonly Rec[]): Comput
   const totals = new Map<string, Acc>(plan.aggregates.map((a) => [a.key, newAcc()]));
   for (const r of records) feedAll(totals, r);
   if (plan.mode === "totals") return finishTotalsReport(plan, totals, unreadable, records.length);
+
+  // The entity list's own row order (ADR-0598), which the database path reads its rows in: a row with
+  // no value sorts last in either direction, as all three stores order a list page (ADR-0333).
+  const sorted = [...records];
+  sorted.sort((x, y) => {
+    for (const s of plan.sort) {
+      const a = scalar(x[s.key]);
+      const b = scalar(y[s.key]);
+      if (a === null || b === null) {
+        if (a === b) continue;
+        return a === null ? 1 : -1;
+      }
+      const c = compareScalar(a, b);
+      if (c !== 0) return s.direction === "asc" ? c : -c;
+    }
+    return compareScalar(scalar(x["id"]), scalar(y["id"]));
+  });
+  return finishDetailReport(plan, sorted.slice(0, plan.limit), totals, unreadable, records.length);
+}
+
+/**
+ * A detail report from its shown rows, already ordered and cut, and accumulators over every
+ * matching record. Shared by both paths (ADR-0598): the record path sorts and cuts here, the
+ * database path is handed the rows the entity's own list returned in the list's order, and the
+ * cells, the hops a row needs read and the truncation are built by this one function.
+ */
+export function finishDetailReport(
+  plan: ReportPlan,
+  shown: readonly Rec[],
+  totals: Map<string, ReportAcc>,
+  unreadable: number,
+  recordCount: number,
+): ComputedReport {
   const finishedTotals = Object.fromEntries(plan.aggregates.map((a) => [a.key, finish(totals.get(a.key)!, a)]));
   const hopIds = new Map<string, Set<string>>();
   const wantHop = (target: string | null, id: Scalar): void => {
@@ -856,16 +914,6 @@ export function computeReport(plan: ReportPlan, records: readonly Rec[]): Comput
     set.add(id);
     hopIds.set(target, set);
   };
-
-  const sorted = [...records];
-  sorted.sort((x, y) => {
-    for (const s of plan.sort) {
-      const c = compareScalar(scalar(x[s.key]), scalar(y[s.key]));
-      if (c !== 0) return s.direction === "asc" ? c : -c;
-    }
-    return compareScalar(scalar(x["id"]), scalar(y["id"]));
-  });
-  const shown = sorted.slice(0, plan.limit);
   const detailRows = shown.map((r) => {
     const cells: Record<string, Scalar> = {};
     for (const c of plan.columns) {
@@ -885,8 +933,8 @@ export function computeReport(plan: ReportPlan, records: readonly Rec[]): Comput
     detailRows,
     groupedRows: [],
     totals: finishedTotals,
-    rowsTotal: records.length,
-    truncated: records.length > plan.limit,
+    rowsTotal: recordCount,
+    truncated: recordCount > detailRows.length,
     unreadableValues: unreadable,
     hopIds,
   };

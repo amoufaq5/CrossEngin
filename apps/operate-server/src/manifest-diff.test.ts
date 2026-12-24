@@ -1049,7 +1049,7 @@ describe("the section census", () => {
     expect(view.impact).toBe("breaking");
   });
 
-  it("names a validated_only section without calling it breaking", () => {
+  it("names an added report without calling it breaking (reports are served since ADR-0598)", () => {
     const next = baseWithUnreadSections();
     next["reports"] = {
       customer_roster: {
@@ -1061,12 +1061,12 @@ describe("the section census", () => {
     };
     const view = diffManifests(baseWithUnreadSections(), next);
     expect(sectionChange(view, "reports")).toMatchObject({
-      reach: "validated_only",
+      reach: "served",
       added: ["customer_roster"],
       mayWithhold: false,
     });
-    // Named rather than silent, and additive rather than breaking: no runtime reads it, so the
-    // change serves nothing, but a reviewer must still not be shown `No changes`.
+    // Named rather than silent, and additive rather than breaking: a new built-in report adds a
+    // runnable report and takes nothing away, but a reviewer must still not be shown `No changes`.
     expect(view.impact).toBe("additive");
   });
 
@@ -1090,8 +1090,8 @@ describe("the section census", () => {
     ).toEqual([
       // A removed job: `served`, so a reviewer must be told something may be withheld.
       ["jobs", true],
-      // A whole section declared where there was none, and `validated_only`: nothing reads it, so
-      // nothing can be withheld by it.
+      // A whole section declared where there was none: served since ADR-0598, but an added report
+      // adds a runnable report and withholds nothing.
       ["reports", false],
     ]);
   });
@@ -1099,8 +1099,14 @@ describe("the section census", () => {
   it("sends the kernel's sentence for each reach rather than leaving the client to key on it", () => {
     const next = baseWithUnreadSections();
     next["jobs"] = {};
-    next["reports"] = {
-      r: { kind: "tabular", name: "R", entity: "Customer", columns: ["display_name"] },
+    next["files"] = {
+      attachment: {
+        name: "Attachment",
+        allowedMimeTypes: ["text/plain"],
+        maxSize: "10KB",
+        storage: { bucket: "b", prefix: "p" },
+        dataClass: "internal",
+      },
     };
     const view = diffManifests(baseWithUnreadSections(), next);
 

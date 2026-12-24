@@ -1,6 +1,7 @@
 import {
   AggregateDeclined,
   type AggregateDeclineReason,
+  type AggregateOrderSpec,
   type AggregateMeasureResult,
   type EntityAggregateGroup,
   type EntityAggregatePart,
@@ -11,7 +12,9 @@ import type { PgConnection } from "@crossengin/kernel-pg";
 
 import {
   buildListSql,
+  MAX_SQL_NUMERIC_TEXT_LENGTH,
   refusableSurfaces,
+  SQL_NUMERIC_TEXT_PATTERN,
   type ColumnExpr,
   type ColumnUnavailableReason,
   type ListSqlAdapter,
@@ -44,6 +47,51 @@ export interface AggregateFieldSqlAdapter {
   instant(field: string): ColumnExpr;
   /** A number as `numeric`, NULL where the stored value is no numeral. */
   numeric(field: string): ColumnExpr;
+  /**
+   * A time of day as its canonical wire text — `HH:mm:ss`, a fraction with trailing zeros stripped
+   * when one is present, Postgres's own `TIME` output (ADR-0334) — NULL where the stored value is
+   * no time of day (ADR-0598).
+   */
+  timeText(field: string): ColumnExpr;
+}
+
+/**
+ * The canonical calendar-date text of a text expression, or NULL (ADR-0598): `YYYY-MM-DD` naming a
+ * real day, which is the only spelling `toDateWire` accepts. Before this the document store read a
+ * date's text as it was stored, so a stored word was a group of its own and the earliest of a
+ * column, where the record path — reading through the store's date decorator — counts it as a value
+ * it cannot read. The calendar check is nested for `guardedTimestamptzCast`'s reason: the integer
+ * casts would raise on a text the pattern is there to exclude, and only `CASE` guarantees order.
+ * Year `0000` reads as no date, because `make_date` refuses it.
+ */
+export function guardedDateText(expr: string): string {
+  const t = `btrim(${expr})`;
+  const y = `substring(${t}, 1, 4)::int`;
+  const m = `substring(${t}, 6, 2)::int`;
+  const d = `substring(${t}, 9, 2)::int`;
+  return (
+    `CASE WHEN ${t} ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$' AND substring(${t}, 1, 4) <> '0000'` +
+    ` THEN CASE WHEN EXTRACT(MONTH FROM make_date(${y}, ${m}, 1) + (${d} - 1)) = ${m} THEN ${t} END END`
+  );
+}
+
+/**
+ * What `toTimeWire` accepts, as a pattern Postgres can test before a cast that would otherwise
+ * raise: an hour of one or two digits up to 23, two-digit minutes and optional two-digit seconds,
+ * and a fraction. The fraction is held to six digits, the `TIME` type's precision: a longer one
+ * would be rounded by the cast where the wire form keeps every digit, so it reads as no time rather
+ * than as a different one. Nothing the write path accepts carries more than the wire form, which is
+ * what every stored value written through the API is.
+ */
+export const SQL_TIME_TEXT_PATTERN = "^([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,6})?)?$";
+
+/**
+ * The canonical time-of-day text of a text expression, or NULL. `::time::text` is Postgres's `TIME`
+ * output, which is the wire spelling `toTimeWire` produces (a fraction with its trailing zeros
+ * stripped); the pattern guards the cast so a stored word reads as no time rather than raising.
+ */
+export function guardedTimeText(expr: string): string {
+  return `CASE WHEN btrim(${expr}) ~ '${SQL_TIME_TEXT_PATTERN}' THEN (btrim(${expr}))::time::text END`;
 }
 
 const DECLINE_FOR: { readonly [K in ColumnUnavailableReason]: AggregateDeclineReason } = {
@@ -59,6 +107,74 @@ function need(expr: ColumnExpr, field: string): string {
 
 const BUCKET_LENGTH = { day: 10, month: 7, year: 4 } as const;
 const BUCKET_FORMAT = { day: "YYYY-MM-DD", month: "YYYY-MM", year: "YYYY" } as const;
+/** How much of `HH:mm:ss…` a time-of-day bucket keeps. */
+const TIME_BUCKET_LENGTH = { hour: 2, minute: 5 } as const;
+
+/**
+ * A group key's order expressions (ADR-0598): a numeral by its value, then everything by byte
+ * order. The record path compares two keys as numbers when both read as decimals and as text
+ * otherwise; this is the same order wherever a column's keys are all numerals or none are, which is
+ * every key a typed column or a date bucket produces. A mixed column is ordered numerals first.
+ */
+function keyOrder(key: string, direction: "asc" | "desc"): string[] {
+  const dir = direction === "asc" ? "ASC" : "DESC";
+  return [
+    `(CASE WHEN ${key} ~ '^-?[0-9]' AND length(${key}) <= ${MAX_SQL_NUMERIC_TEXT_LENGTH.toString()} AND ${key} ~ '${SQL_NUMERIC_TEXT_PATTERN}' THEN (${key})::numeric END) ${dir}`,
+    `${key} COLLATE "C" ${dir}`,
+  ];
+}
+
+/** The order expressions of one term, over the `parts` rows of one group. */
+function orderTerm(term: AggregateOrderSpec, keys: readonly string[], measureKinds: readonly string[]): string[] {
+  const dir = term.direction === "asc" ? "ASC" : "DESC";
+  if (term.by === "key") {
+    const key = keys[term.group];
+    if (key === undefined) throw new Error(`aggregate order names group ${term.group.toString()}, which the query does not group by`);
+    return keyOrder(key, term.direction);
+  }
+  if (term.by === "count") return [`sum(n) ${dir}`];
+  const kind = measureKinds[term.measure];
+  if (kind === undefined) throw new Error(`aggregate order names measure ${term.measure.toString()}, which the query does not take`);
+  if (!Number.isInteger(term.scale) || term.scale < 0 || term.scale > 1000) {
+    throw new Error(`aggregate order: scale ${term.scale.toString()} is not one a numeric can round to`);
+  }
+  const p = `m${term.measure.toString()}`;
+  if (kind !== "number") {
+    // The earliest or latest of a date or an instant, compared as the fixed-width text it is.
+    if (term.fn !== "min" && term.fn !== "max") throw new Error(`aggregate order: ${term.fn} is not taken over a ${kind}`);
+    return [`${term.fn}(${p}_${term.fn} COLLATE "C") ${dir}`];
+  }
+  const scale = term.scale.toString();
+  if (term.across === "all_parts") {
+    const contributing = `FILTER (WHERE ${p}_n > 0)`;
+    const figure =
+      term.fn === "sum"
+        ? term.emptySum === "zero"
+          ? `coalesce(sum(${p}_sum::numeric) ${contributing}, 0)`
+          : `sum(${p}_sum::numeric) ${contributing}`
+        : term.fn === "min"
+          ? `min(${p}_min::numeric)`
+          : term.fn === "max"
+            ? `max(${p}_max::numeric)`
+            : `round(sum(${p}_sum::numeric) ${contributing} / nullif(sum(${p}_n), 0), ${scale})`;
+    return [`${figure} ${dir}`];
+  }
+  // Transaction money: the record path orders a group by its lowest currency code that carries a
+  // figure, then by that currency's figure. A part with no currency is no currency's money.
+  const has = `FILTER (WHERE cur IS NOT NULL AND cur <> '' AND ${p}_n > 0)`;
+  const perPart =
+    term.fn === "sum"
+      ? `${p}_sum::numeric`
+      : term.fn === "min"
+        ? `${p}_min::numeric`
+        : term.fn === "max"
+          ? `${p}_max::numeric`
+          : `round(${p}_sum::numeric / ${p}_n, ${scale})`;
+  return [
+    `min(cur COLLATE "C") ${has} ${dir}`,
+    `(array_agg(${perPart} ORDER BY cur COLLATE "C") ${has})[1] ${dir}`,
+  ];
+}
 /** `Date.prototype.toISOString`'s spelling, which is the wire form of an instant (ADR-0334). */
 const ISO_INSTANT_FORMAT = `'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`;
 
@@ -93,6 +209,12 @@ export function buildAggregateSql(
   );
   const refusable = refusableSurfaces(listed.unserveable);
   if (refusable.length > 0) throw new AggregateDeclined("filter_not_expressible", refusable[0]!.field);
+  // Asked of the list's own adapter, so "can a page be ordered by this" has one answer (ADR-0598).
+  for (const field of query.orderableFields ?? []) {
+    if (field === "id") continue;
+    const expr = list.columnExpr(field);
+    if (expr.kind === "unavailable") throw new AggregateDeclined(DECLINE_FOR[expr.reason], field);
+  }
 
   // Every per-row expression is evaluated once, in `src`, and the aggregates read its columns: the
   // JSONB store's guarded casts are three regular expressions and a date check per value, and
@@ -110,13 +232,25 @@ export function buildAggregateSql(
       key = need(fields.text(g.field), g.field);
     } else if (g.kind === "date") {
       const dt = need(fields.dateText(g.field), g.field);
+      if (g.bucket === "hour" || g.bucket === "minute") {
+        throw new Error(`aggregate group ${g.field}: a calendar date is not cut by ${g.bucket}`);
+      }
       key =
         g.bucket === null
           ? dt
           : `CASE WHEN ${dt} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN substr(${dt}, 1, ${BUCKET_LENGTH[g.bucket].toString()}) END`;
+    } else if (g.kind === "time") {
+      const tt = need(fields.timeText(g.field), g.field);
+      if (g.bucket !== null && g.bucket !== "hour" && g.bucket !== "minute") {
+        throw new Error(`aggregate group ${g.field}: a time of day is not cut by ${g.bucket}`);
+      }
+      key = g.bucket === null ? tt : `substr(${tt}, 1, ${TIME_BUCKET_LENGTH[g.bucket].toString()})`;
     } else {
       // An instant is only ever grouped through a bucket, cut in UTC — where the wire form is.
       const at = need(fields.instant(g.field), g.field);
+      if (g.bucket === "hour" || g.bucket === "minute") {
+        throw new Error(`aggregate group ${g.field}: an instant is not cut by ${g.bucket}`);
+      }
       key = `to_char((${at}) AT TIME ZONE 'UTC', '${BUCKET_FORMAT[g.bucket ?? "day"]}')`;
     }
     srcCols.push(`${key} AS ${k}`);
@@ -160,7 +294,8 @@ export function buildAggregateSql(
         `min(${p}v COLLATE "C") AS ${p}_min`,
         `max(${p}v COLLATE "C") AS ${p}_max`,
         `count(${p}v) AS ${p}_n`,
-        `0::bigint AS ${p}_u`,
+        // A present value that is no calendar date, counted as the record path counts it (ADR-0598).
+        `count(*) FILTER (WHERE ${p}p AND ${p}v IS NULL) AS ${p}_u`,
       );
     } else {
       srcCols.push(`${need(fields.instant(m.field), m.field)} AS ${p}v`);
@@ -188,11 +323,18 @@ export function buildAggregateSql(
     `'b', jsonb_build_array(${bucketCounts.map((_, i) => `b${i.toString()}`).join(", ")}))`;
   const ceiling = `$${(params.push(query.groupCeiling), params.length).toString()}`;
   const outerKeys = keys.length > 0 ? `${keys.join(", ")}, ` : "";
+  // The order the ceiling cuts in: the query's terms, then every key ascending as the tie-break, so
+  // the order is total and a cut is the same on every run (ADR-0598).
+  const measureKinds = query.measures.map((m) => m.kind);
+  const orderBy = [
+    ...(query.order ?? []).flatMap((t) => orderTerm(t, keys, measureKinds)),
+    ...keys.flatMap((k) => keyOrder(k, "asc")),
+  ];
   const sql =
     `WITH src AS MATERIALIZED (SELECT ${srcCols.join(", ")} FROM ${from} WHERE ${listed.where}), ` +
     `parts AS (SELECT ${partSelect.join(", ")} FROM src GROUP BY ${[...keys, "cur"].join(", ")}) ` +
     `SELECT ${outerKeys}jsonb_agg(${part} ORDER BY cur) AS parts, count(*) OVER () AS group_count FROM parts` +
-    (keys.length > 0 ? ` GROUP BY ${keys.join(", ")} ORDER BY ${keys.join(", ")}` : "") +
+    (keys.length > 0 ? ` GROUP BY ${keys.join(", ")} ORDER BY ${orderBy.join(", ")}` : "") +
     ` LIMIT ${ceiling}`;
   return { sql, params };
 }

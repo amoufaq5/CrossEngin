@@ -5,6 +5,7 @@ import {
   type AggregateDeclineReason,
   type AggregateGroupSpec,
   type AggregateMeasureSpec,
+  type AggregateOrderSpec,
   type EntityAggregateGroup,
   type EntityAggregateQuery,
   type EntityAggregateResult,
@@ -13,6 +14,7 @@ import {
 
 import {
   FUNCTIONAL_BUCKET,
+  finishDetailReport,
   finishGroupedReport,
   finishTotalsReport,
   mergeAccBucket,
@@ -46,7 +48,6 @@ import {
  *    ABAC obligation refuses, and an aggregate in SQL would count them;
  *  - **a field is ciphertext at rest** (`encryptAtRest` on `--store pg-columns`): nothing can be
  *    grouped or summed over non-deterministic bytes, and the record path decrypts;
- *  - **a group key is a time of day**, whose wire spelling the database does not reproduce;
  *  - **the store does not aggregate** (the in-memory store; a routed store that cannot).
  *
  * The figures come back as `numeric` text and are folded into the same accumulators the record path
@@ -59,8 +60,8 @@ export const REPORT_GROUP_CEILING = 20_000;
 
 /** Why a report was computed record by record rather than in the database. */
 export const REPORT_MEMORY_REASONS = [
-  "detail_report",
   "pushdown_disabled",
+  "sort_not_expressible",
   "store_does_not_aggregate",
   "row_policy",
   "group_not_expressible",
@@ -112,7 +113,17 @@ const TEXT_KEY_KINDS = new Set([
 
 export interface PushdownPlan {
   readonly kind: "query";
+  /**
+   * For a grouped report, its groups and totals; for a report of totals, its totals; for a detail
+   * report, the totals and the row count over every matching record — its rows are read through the
+   * entity's own list, in `listSort`'s order.
+   */
   readonly query: EntityAggregateQuery;
+  /**
+   * A detail report's order as the list's own `?sort=&order=` (ADR-0598), or null for a report with
+   * no sort on an entity whose list orders by id alone. Null on every other mode.
+   */
+  readonly listSort: { readonly field: string; readonly direction: "asc" | "desc" } | null;
   /** The measure each aggregate reads, by field. */
   readonly measureOf: ReadonlyMap<string, number>;
   readonly keyRead: readonly KeyRead[];
@@ -134,10 +145,9 @@ export function pushdownFor(
   listConfig: ListConfig,
   groupCeiling = REPORT_GROUP_CEILING,
 ): PushdownDecision {
-  if (plan.mode === "detail") return memory("detail_report");
-  // Any obligation on the list grant may be one the list answers per row by dropping records
-  // (ADR-0345). Which ones would is the evaluator's to say per request, so every one declines.
-  if (manifest.permissions?.[plan.entity]?.list?.abac !== undefined) return memory("row_policy");
+  // Whether the list drops rows per record (ADR-0345) is the evaluator's answer for this request,
+  // so the route asks it (`listDropsRowsFor`, ADR-0598) rather than this function guessing from
+  // whether the grant names an obligation at all.
   const fields = reportFields(manifest, plan.entity);
   if (fields === null) return memory("not_a_column");
   // A filter on a field named like one of the list's own parameters (`q`, `limit`, `sort`, …) is not
@@ -146,6 +156,21 @@ export function pushdownFor(
   // otherwise; the record path answers it exactly as the list does.
   const reserved = Object.keys(plan.listQuery).find((k) => (RESERVED_LIST_PARAMS as readonly string[]).includes(k.replace(/\[.*$/, "")));
   if (reserved !== undefined) return memory("filter_not_expressible", reserved.replace(/\[.*$/, ""));
+
+  // A detail report's rows are the list's own page, so its order must be one the list serves: one
+  // sortable field (the list appends the id tie-break the record path also uses), or none on a list
+  // whose default order is that tie-break alone. Anything else is ordered by the record path.
+  let listSort: { readonly field: string; readonly direction: "asc" | "desc" } | null = null;
+  if (plan.mode === "detail") {
+    if (plan.sort.length > 1) return memory("sort_not_expressible", plan.sort[1]!.key);
+    const only = plan.sort[0];
+    if (only === undefined) {
+      if (listConfig.defaultSort.length > 0) return memory("sort_not_expressible", listConfig.defaultSort[0]!.field);
+    } else {
+      if (!listConfig.sortableFields.includes(only.key)) return memory("sort_not_expressible", only.key);
+      listSort = { field: only.key, direction: only.direction };
+    }
+  }
 
   const groups: AggregateGroupSpec[] = [];
   const keyRead: KeyRead[] = [];
@@ -170,6 +195,37 @@ export function pushdownFor(
     measures.push({ field: a.field, kind, scale: a.scale });
   }
 
+  // The report's own sort, in SQL, so a ceiling that cuts the groups keeps the first by that sort
+  // rather than the first by key (ADR-0598). With no sort the store's default is the keys ascending,
+  // which is what the record path does.
+  const order: AggregateOrderSpec[] = [];
+  for (const s of plan.mode === "grouped" ? plan.sort : []) {
+    const gi = plan.groups.findIndex((g) => g.key === s.key);
+    if (gi >= 0) {
+      order.push({ by: "key", group: gi, direction: s.direction });
+      continue;
+    }
+    const a = plan.aggregates.find((x) => x.key === s.key);
+    if (a === undefined) return memory("not_a_column", s.key);
+    if (a.measure === "count" || a.field === null) {
+      order.push({ by: "count", direction: s.direction });
+      continue;
+    }
+    const measure = measureOf.get(a.field);
+    // A withheld total is refused as a sort key by the plan; one that reaches here is computed.
+    if (measure === undefined) return memory("not_a_column", a.field);
+    order.push({
+      by: "measure",
+      measure,
+      fn: a.fn === "count" ? "sum" : a.fn,
+      across: a.money === "transaction" ? "first_currency" : "all_parts",
+      // A plain number's empty sum reads `0`; money's reads no value, so it sorts as one.
+      emptySum: a.measure === "number" ? "zero" : "null",
+      scale: a.fn === "avg" ? a.scale + 2 : a.scale,
+      direction: s.direction,
+    });
+  }
+
   return {
     kind: "query",
     query: {
@@ -181,22 +237,32 @@ export function pushdownFor(
       // Only when a total that is shown must be kept per currency; a withheld one asks for nothing.
       currencyField: transactionMoney ? plan.currencyField : null,
       groupCeiling,
+      ...(order.length > 0 ? { order } : {}),
+      // The store declines when it cannot order a list page by the field — a ciphertext column —
+      // so a detail report never shows rows in an order the list silently dropped (ADR-0598).
+      ...(listSort !== null ? { orderableFields: [listSort.field] } : {}),
     },
+    listSort,
     measureOf,
     keyRead,
   };
 }
 
 function groupSpec(g: PlannedGroup): { readonly spec: AggregateGroupSpec; readonly read: KeyRead } | null {
-  if (g.kind === "date") return { spec: { field: g.field, kind: "date", bucket: g.bucket }, read: "text" };
+  const timeBucket = g.bucket === "hour" || g.bucket === "minute";
+  if (g.kind === "date") return timeBucket ? null : { spec: { field: g.field, kind: "date", bucket: g.bucket }, read: "text" };
   if (g.kind === "datetime") {
-    return g.bucket === null ? null : { spec: { field: g.field, kind: "datetime", bucket: g.bucket }, read: "text" };
+    return g.bucket === null || timeBucket ? null : { spec: { field: g.field, kind: "datetime", bucket: g.bucket }, read: "text" };
+  }
+  // A time of day, as it is or cut to its hour or minute, in the wire's canonical spelling (ADR-0598).
+  if (g.kind === "time") {
+    return g.bucket === null || timeBucket ? { spec: { field: g.field, kind: "time", bucket: g.bucket }, read: "text" } : null;
   }
   if (g.bucket !== null) return null;
   if (g.kind === "integer") return { spec: { field: g.field, kind: "text", bucket: null }, read: "number" };
   if (g.kind === "boolean") return { spec: { field: g.field, kind: "text", bucket: null }, read: "boolean" };
   if (TEXT_KEY_KINDS.has(g.kind)) return { spec: { field: g.field, kind: "text", bucket: null }, read: "text" };
-  // A time of day (`TIME`) and anything not named above: the record path reads them.
+  // Anything not named above: the record path reads it.
   return null;
 }
 
@@ -309,5 +375,27 @@ export function reportFromAggregate(
       groupCeiling: pushed.query.groupCeiling,
       groupsComplete,
     },
+  };
+}
+
+/**
+ * A detail report from its totals, computed by the database over every matching record, and the
+ * rows the entity's own list returned in the list's order and cut at the report's limit (ADR-0598).
+ * `totals` is the same query with no groups; an empty result is no matching record.
+ */
+export function detailFromAggregate(
+  plan: ReportPlan,
+  pushed: PushdownPlan,
+  totals: EntityAggregateResult,
+  rows: readonly Readonly<Record<string, unknown>>[],
+): PushedReport {
+  const whole = totals.groups[0];
+  const folded = whole === undefined ? null : accsOf(plan, pushed, whole);
+  const accs = folded?.accs ?? new Map(plan.aggregates.map((x) => [x.key, newAcc()]));
+  const records = folded?.records ?? 0;
+  return {
+    computed: finishDetailReport(plan, rows, accs, folded?.unreadable ?? 0, records),
+    recordsRead: records,
+    aggregation: { path: "database", groupsRead: 0, groupCount: 0, groupCeiling: pushed.query.groupCeiling, groupsComplete: true },
   };
 }

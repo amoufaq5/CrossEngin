@@ -96,8 +96,11 @@ export type ManifestSectionReach = (typeof MANIFEST_SECTION_REACHES)[number];
  *
  * The non-`served` entries, with the reader that fixes each — because "nothing reads it" is the
  * claim that went stale, and a named reader is checkable where an absence is not.
- * `validated_only`: `integrations`, `files`, `reports`, `dashboards` and `search` are each named by
- * one `validateManifest` call and by nothing on the request path. `unread`: `validateManifest`
+ * `validated_only`: `integrations`, `files`, `dashboards` and `search` are each named by one
+ * `validateManifest` call and by nothing on the request path. `reports` was the fifth member until
+ * ADR-0598, which made a declared report runnable through the report builder's engine (listed beside
+ * the saved reports and run as the viewer at `GET /v1/report-builder/declared/{id}/run`), so a
+ * change to it alters what a request gets and it is `served`. `unread`: `validateManifest`
  * names `customWidgets` and `theme` nowhere — it is a hand-written sequence of twelve calls and
  * those are not among them, which is why they are a reach of their own rather than
  * `validated_only`. `i18n` was the third member until ADR-0532, which made its `translations` the
@@ -127,7 +130,7 @@ export const MANIFEST_SECTION_REACH: Readonly<Record<ManifestSectionName, Manife
   integrations: "validated_only",
   jobs: "served",
   files: "validated_only",
-  reports: "validated_only",
+  reports: "served",
   dashboards: "validated_only",
   views: "served",
   customWidgets: "unread",

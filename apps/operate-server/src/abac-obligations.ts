@@ -242,8 +242,9 @@ export interface AbacObligationCheck {
    *
    * **Reported and never refused**, and the distinction is ADR-0340's own: its refusal has no
    * escape hatch because *serving a grant with its qualifier removed is the opposite of what the
-   * manifest declares*. Nothing serves a report or a dashboard — `@crossengin/reporting` is
-   * imported only by manifest validation — so there is no partially-honoured grant here, and the
+   * manifest declares*. Nothing serves a dashboard, and since ADR-0598 the report builder lists a
+   * declared report whose grant carries an obligation as **not runnable** rather than running it
+   * with the qualifier removed — so there is no partially-honoured grant here either way, and the
    * remedy for an author who wants one enforced does not exist (ADR-0334: a remedy that cannot work
    * is worse than none). The two positions that *were* deletable were deleted instead, at a
    * measured cost of zero: `PermissionRefSchema.abac` on a view, and the redundant unbounded
@@ -754,7 +755,8 @@ function unservedNote(unserved: readonly UnservedAbacObligation[]): string {
   return (
     `${unserved.length.toString()} at a position nothing serves and no survey walks, so ` +
     `${unserved.length === 1 ? "it is" : "they are"} NOT enforced and NOT refused at boot: ` +
-    `${rendered} — nothing in this binary serves a report or a dashboard, so move the obligation ` +
+    `${rendered} — the report builder lists a declared report whose grant carries one as not ` +
+    `runnable rather than running it, and nothing serves a dashboard, so move the obligation ` +
     `to the entity's own grant in manifest.permissions, or drop it`
   );
 }

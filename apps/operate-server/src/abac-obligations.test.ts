@@ -455,7 +455,7 @@ describe("formatAbacObligationCheck", () => {
     );
     expect(line).not.toContain("none declared");
     expect(line).toMatch(
-      /^abac obligations: none on an entity grant, but 1 at a position nothing serves and no survey walks, so it is NOT enforced and NOT refused at boot: reports\.weekly_dispensing\.permissions -> 'same_facility' — nothing in this binary serves a report or a dashboard, so move the obligation to the entity's own grant in manifest\.permissions, or drop it$/,
+      /^abac obligations: none on an entity grant, but 1 at a position nothing serves and no survey walks, so it is NOT enforced and NOT refused at boot: reports\.weekly_dispensing\.permissions -> 'same_facility' — the report builder lists a declared report whose grant carries one as not runnable rather than running it, and nothing serves a dashboard, so move the obligation to the entity's own grant in manifest\.permissions, or drop it$/,
     );
   });
 

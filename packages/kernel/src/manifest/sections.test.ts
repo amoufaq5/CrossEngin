@@ -390,7 +390,7 @@ describe("manifest section census", () => {
       integrations: "validated_only",
       jobs: "served",
       files: "validated_only",
-      reports: "validated_only",
+      reports: "served",
       dashboards: "validated_only",
       views: "served",
       customWidgets: "unread",
@@ -404,9 +404,9 @@ describe("manifest section census", () => {
       counts.set(reach, (counts.get(reach) ?? 0) + 1);
     }
     expect(Object.fromEntries([...counts].sort())).toEqual({
-      served: 10,
+      served: 11,
       unread: 2,
-      validated_only: 5,
+      validated_only: 4,
     });
   });
 });
@@ -618,7 +618,8 @@ describe("diffManifestSections", () => {
     const after = manifest({
       jobs: { nightly: JOB("0 3 * * *") },
       theme: { density: "compact" },
-      reports: { r: { kind: "tabular", entity: "Patient" } },
+      // `files` and not `reports`, which is served since ADR-0598.
+      files: { f: FILE_TYPE("10KB") },
     });
     const changes = diffManifestSections(before, after);
     // Non-vacuity: one change per reach, so each sentence is exercised rather than one of three.
@@ -788,12 +789,13 @@ describe("manifestSectionChangeMayWithhold", () => {
   it("is false for a validated_only section, not only an unread one", () => {
     const change = only(
       diffManifestSections(
-        manifest({ reports: { aging: { kind: "tabular", entity: "Patient" } } }),
+        manifest({ files: { f: FILE_TYPE("10KB") } }),
         manifest(),
       ),
     );
-    expect(change.section).toBe("reports");
-    expect(MANIFEST_SECTION_REACH.reports).toBe("validated_only");
+    // `reports` was this test's subject until ADR-0598 served it; `files` is validated_only still.
+    expect(change.section).toBe("files");
+    expect(MANIFEST_SECTION_REACH.files).toBe("validated_only");
     expect(change.presence).toBe("removed");
     expect(manifestSectionChangeMayWithhold(change)).toBe(false);
   });

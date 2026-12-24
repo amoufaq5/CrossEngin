@@ -4,7 +4,7 @@
  * `MANIFEST_SECTION_REACH` is the kernel's total map of how far each of the seventeen sections
  * reaches a request, and until this module it had no reader outside the kernel: the design-review
  * diff carries its sentence per *change*, and nothing said at boot which *declared* sections this
- * deployment will validate, hash and then serve to nobody. A manifest declaring `reports` or `theme`
+ * deployment will validate, hash and then serve to nobody. A manifest declaring `dashboards` or `theme`
  * booted with no word that both are inert here.
  *
  * Derived from the kernel over **every** non-served section rather than three hand-named ones, so a

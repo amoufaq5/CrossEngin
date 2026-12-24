@@ -9,6 +9,7 @@ import {
 import { fieldLabelKeys, manifestLabel, pickManifestLocale, titleCaseIdentifier, type Manifest } from "@crossengin/kernel/manifest";
 import {
   AggregateDeclined,
+  keepingUnreadableStoredValues,
   operationId,
   type EntityAggregator,
   type ExtraGatewayRoute,
@@ -35,10 +36,13 @@ import {
   type ReportWithheld,
 } from "./report-builder-model.js";
 import { SAVED_REPORT_CATALOG_LIMIT, type SavedReport, type SavedReportStorePort } from "./report-builder-store.js";
+import { declaredReportAdmits, declaredReports, type DeclaredReport } from "./report-declared.js";
 import {
+  detailFromAggregate,
   memoryReasonForDecline,
   pushdownFor,
   reportFromAggregate,
+  type PushdownPlan,
   type ReportAggregation,
   type ReportMemoryReason,
 } from "./report-pushdown.js";
@@ -72,6 +76,8 @@ export const REPORT_BUILDER_OPERATIONS = {
   deleteSaved: "reportBuilder.deleteSaved",
   runSaved: "reportBuilder.runSaved",
   exportSaved: "reportBuilder.exportSaved",
+  runDeclared: "reportBuilder.runDeclared",
+  exportDeclared: "reportBuilder.exportDeclared",
 } as const;
 
 export const REPORT_BUILDER_REFUSAL_CODES = [
@@ -84,6 +90,7 @@ export const REPORT_BUILDER_REFUSAL_CODES = [
   "report_catalog_full",
   "report_sharing_invalid",
   "report_person_required",
+  "report_not_runnable",
 ] as const;
 
 type Rec = Readonly<Record<string, unknown>>;
@@ -156,7 +163,12 @@ const RUN_REFUSALS: readonly OpenApiRouteRefusal[] = [
 
 /** One sentence per code across every route: the API description holds one body per code. */
 const REQUEST_INVALID: OpenApiRouteRefusal = { status: "400", code: "report_request_invalid", sentence: "The body is not what this route takes." };
-const NOT_FOUND: OpenApiRouteRefusal = { status: "404", code: "report_not_found", sentence: "No saved report with this id is shared with the caller." };
+const NOT_FOUND: OpenApiRouteRefusal = { status: "404", code: "report_not_found", sentence: "No report with this id is shared with the caller." };
+const NOT_RUNNABLE: OpenApiRouteRefusal = {
+  status: "409",
+  code: "report_not_runnable",
+  sentence: "The manifest declares a report this engine does not compute; its listing says why.",
+};
 const NOT_OWNER: OpenApiRouteRefusal = { status: "403", code: "report_not_owner", sentence: "Only the report's owner changes or deletes it." };
 const SHARING_INVALID: OpenApiRouteRefusal = {
   status: "400",
@@ -186,6 +198,8 @@ export const REPORT_BUILDER_ROUTE_REFUSALS: Readonly<Record<keyof typeof REPORT_
   deleteSaved: [NOT_OWNER, NOT_FOUND],
   runSaved: [NOT_FOUND, ...RUN_REFUSALS],
   exportSaved: [NOT_FOUND, ...RUN_REFUSALS],
+  runDeclared: [NOT_FOUND, NOT_RUNNABLE, ...RUN_REFUSALS],
+  exportDeclared: [NOT_FOUND, NOT_RUNNABLE, ...RUN_REFUSALS],
 };
 
 /** A refusal answered by a handler the route dispatched to, passed back as it was answered. */
@@ -218,11 +232,11 @@ function issues(err: z.ZodError): string {
 const AGGREGATE_WORDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   en: {
     count: "Count", sum: "Sum of {f}", min: "Lowest {f}", max: "Highest {f}", avg: "Average {f}", currency: "Totals currency", total: "Total",
-    functional: "functional", id: "ID", day: "day", month: "month", year: "year",
+    functional: "functional", id: "ID", day: "day", month: "month", year: "year", hour: "hour", minute: "hour and minute",
   },
   ar: {
     count: "العدد", sum: "مجموع {f}", min: "أدنى {f}", max: "أعلى {f}", avg: "متوسط {f}", currency: "عملة الإجماليات", total: "الإجمالي",
-    functional: "العملة الوظيفية", id: "المعرّف", day: "اليوم", month: "الشهر", year: "السنة",
+    functional: "العملة الوظيفية", id: "المعرّف", day: "اليوم", month: "الشهر", year: "السنة", hour: "الساعة", minute: "الساعة والدقيقة",
   },
 };
 
@@ -407,16 +421,46 @@ export function buildReportBuilder(
   };
 
   /**
-   * The groups and totals the database computed (ADR-0591), or why this report is computed record by
-   * record. The list handler is run as the viewer for one row first, so a refusal it answers — the
+   * A detail report's rows, read through the entity's own list handler as the viewer in the list's
+   * own order and cursor (ADR-0598), until the report's limit or the end. The list appends the id
+   * tie-break and seals and opens its own cursor, so nothing about paging is re-implemented here.
+   */
+  const listRows = async (c: Caller, p: ReportPlan, sort: PushdownPlan["listSort"]): Promise<Rec[]> => {
+    const entry = c.facts.recordQuery.catalog.get(p.entity);
+    const pageSize = Math.max(1, Math.min(500, entry?.listConfig.maxLimit ?? 100));
+    const rows: Rec[] = [];
+    let cursor: string | null = null;
+    for (;;) {
+      const want = Math.min(pageSize, p.limit - rows.length);
+      const out = await dispatch(c, operationId(p.entity, "list"), {}, {
+        ...p.listQuery,
+        ...(sort !== null ? { sort: sort.field, order: sort.direction } : {}),
+        limit: String(want),
+        ...(cursor !== null ? { cursor } : {}),
+      });
+      if (out.kind !== "json" || out.status >= 400) throw new Answered(out);
+      const page = out.body as { data?: Rec[]; page?: { nextCursor?: string | null } };
+      for (const r of page.data ?? []) if (rows.length < p.limit) rows.push(r);
+      cursor = page.page?.nextCursor ?? null;
+      if (cursor === null || rows.length >= p.limit) return rows;
+    }
+  };
+
+  /**
+   * The report computed by the database (ADR-0591, ADR-0598), or why this report is computed record
+   * by record. The list handler is run as the viewer for one row first, so a refusal it answers — the
    * entity grant, a gate on the list route, a filter the store cannot express — is this report's
    * answer exactly as it would be on the record path's first page.
+   *
+   * A grouped report and a report of totals are one aggregate statement. A detail report is its
+   * totals and row count from that statement, and its rows from the entity's own list in the list's
+   * order: the store never re-implements a cursor, and the figures cover every matching record.
    */
   const pushedDown = async (
     c: Caller,
     p: ReportPlan,
   ): Promise<{ readonly computed: ComputedReport; readonly recordsRead: number; readonly aggregation: ReportAggregation } | { readonly memory: ReportMemoryReason; readonly field: string | null }> => {
-    if (wiring.pushdown === false) return { memory: p.mode === "detail" ? "detail_report" : "pushdown_disabled", field: null };
+    if (wiring.pushdown === false) return { memory: "pushdown_disabled", field: null };
     const entry = c.facts.recordQuery.catalog.get(p.entity);
     const decision = entry === undefined ? null : pushdownFor(p, manifest, entry.listConfig);
     if (decision === null || decision.kind === "memory") {
@@ -424,13 +468,22 @@ export function buildReportBuilder(
     }
     const aggregator = c.facts.aggregator;
     if (aggregator === null) return { memory: "store_does_not_aggregate", field: null };
+    // Asked of the evaluator for this request (ADR-0598): only an obligation the list answers per
+    // row drops rows, and a total in SQL would count the ones it drops. An obligation answered
+    // without a record either serves every row or refuses the list whole, which the probe answers.
+    if (c.facts.recordQuery.listDropsRowsFor(c.principal, p.entity)) return { memory: "row_policy", field: null };
     const probe = await dispatch(c, operationId(p.entity, "list"), {}, { ...p.listQuery, limit: "1" });
     if (probe.kind !== "json" || probe.status >= 400) throw new Answered(probe);
     try {
+      if (p.mode === "detail") {
+        // The totals first: the store declines there when it cannot order a page by the sort field.
+        const totals = await aggregator.aggregateRecords(c.tenantId, p.entity, decision.query);
+        return detailFromAggregate(p, decision, totals, await listRows(c, p, decision.listSort));
+      }
       const result = await aggregator.aggregateRecords(c.tenantId, p.entity, decision.query);
       const totals =
         result.groupCount > result.groups.length && decision.query.groups.length > 0
-          ? await aggregator.aggregateRecords(c.tenantId, p.entity, { ...decision.query, groups: [] })
+          ? await aggregator.aggregateRecords(c.tenantId, p.entity, { ...decision.query, groups: [], order: [] })
           : null;
       return reportFromAggregate(p, decision, result, totals);
     } catch (err) {
@@ -439,8 +492,16 @@ export function buildReportBuilder(
     }
   };
 
-  /** Runs a plan as the viewer: the groups and totals, then the labels read through a hop. */
-  const run = async (c: Caller, p: ReportPlan) => {
+  /**
+   * Runs a plan as the viewer: the groups and totals, then the labels read through a hop.
+   *
+   * Every read inside it keeps a stored value the serving contract cannot render as a marker the
+   * arithmetic counts (ADR-0598), so both paths name an unreadable value in `unreadableValues`
+   * rather than one counting it and the other refusing the report with `500 page_unreadable`.
+   */
+  const run = (c: Caller, p: ReportPlan) => keepingUnreadableStoredValues(() => runKeeping(c, p));
+
+  const runKeeping = async (c: Caller, p: ReportPlan) => {
     const pushed = await pushedDown(c, p);
     let computed: ComputedReport;
     let recordsRead: number;
@@ -553,6 +614,37 @@ export function buildReportBuilder(
     return r;
   };
 
+  // ---- the manifest's own reports (ADR-0598) ------------------------------------------------------
+
+  /** Translated once per gateway: the manifest is fixed for the gateway's life. */
+  const declared = declaredReports(manifest);
+
+  /** Who sees a declared report: one whose grant their roles satisfy and whose entity they may list. */
+  const canViewDeclared = (c: Caller, r: DeclaredReport): boolean =>
+    listable(c, r.entity) && declaredReportAdmits(manifest, r, c.roles);
+
+  const declaredView = (r: DeclaredReport) => ({
+    id: r.id,
+    kind: r.kind,
+    entity: r.entity,
+    label: r.label,
+    description: r.description,
+    builtIn: true,
+    canEdit: false,
+    runnable: r.runnable,
+    ...(r.runnable ? { definition: r.definition, omitted: r.omitted } : { reason: r.reason, detail: r.detail }),
+  });
+
+  /** A runnable declared report this caller may run, or the refusal. */
+  const runnableDeclared = (c: Caller, id: string): Extract<DeclaredReport, { runnable: true }> => {
+    const r = declared.find((x) => x.id === id);
+    if (r === undefined || !canViewDeclared(c, r)) {
+      throw new Answered(refuse(404, "report_not_found", "no report with this id is shared with you"));
+    }
+    if (!r.runnable) throw new Answered(json(409, { error: "report_not_runnable", detail: r.detail, reason: r.reason }));
+    return r;
+  };
+
   // ---- handlers ----------------------------------------------------------------------------------
 
   const preview: Handler = guarded(async (input) => {
@@ -569,7 +661,34 @@ export function buildReportBuilder(
     const c = callerOf(input.principal, input.request.id);
     if ("kind" in c) return c;
     const all = await wiring.store.list(c.tenantId);
-    return json(200, { data: all.filter((r) => canView(c, r)).map((r) => view(c, r)) });
+    return json(200, {
+      data: all.filter((r) => canView(c, r)).map((r) => view(c, r)),
+      // The manifest's own reports beside them (ADR-0598): read-only, run as the viewer like any saved
+      // report, and listed when not runnable too, with the reason, so a declaration is never hidden.
+      declared: declared.filter((r) => canViewDeclared(c, r)).map(declaredView),
+    });
+  });
+
+  const runDeclared: Handler = guarded(async (input) => {
+    const c = callerOf(input.principal, input.request.id);
+    if ("kind" in c) return c;
+    const r = runnableDeclared(c, input.params["reportId"] ?? "");
+    const p = plan(c, r.definition);
+    if ("kind" in p) return p;
+    const { body } = await run(c, p);
+    return json(200, { ...body, report: declaredView(r) });
+  });
+
+  const exportDeclared: Handler = guarded(async (input) => {
+    const c = callerOf(input.principal, input.request.id);
+    if ("kind" in c) return c;
+    const r = runnableDeclared(c, input.params["reportId"] ?? "");
+    const p = plan(c, r.definition);
+    if ("kind" in p) return p;
+    const result = await run(c, p);
+    const raw = input.request.query["locale"];
+    const requested = Array.isArray(raw) ? raw[0] : raw;
+    return csvResponse(csvOf(p, result, typeof requested === "string" ? requested : null), r.id);
   });
 
   const save: Handler = guarded(async (input) => {
@@ -655,7 +774,7 @@ export function buildReportBuilder(
   });
 
   /** The CSV of one run, headed in `requestedLocale` (the manifest's default when it names none it carries). */
-  const csvOf = (p: ReportPlan, result: Awaited<ReturnType<typeof run>>, requestedLocale: string | null): string => {
+  const csvOf = (p: ReportPlan, result: Awaited<ReturnType<typeof runKeeping>>, requestedLocale: string | null): string => {
     const locale = pickManifestLocale(manifest, requestedLocale);
     const words = AGGREGATE_WORDS[locale.toLowerCase().startsWith("ar") ? "ar" : "en"]!;
     const label = (entity: string, field: string): string =>
@@ -682,8 +801,11 @@ export function buildReportBuilder(
     const result = await run(c, p);
     const raw = input.request.query["locale"];
     const requested = Array.isArray(raw) ? raw[0] : raw;
-    const csv = csvOf(p, result, typeof requested === "string" ? requested : null);
-    const fileName = `${saved.name.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "report"}.csv`;
+    return csvResponse(csvOf(p, result, typeof requested === "string" ? requested : null), saved.name);
+  });
+
+  const csvResponse = (csv: string, name: string): HandlerOutput => {
+    const fileName = `${name.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "report"}.csv`;
     return {
       kind: "bytes",
       status: 200,
@@ -695,7 +817,7 @@ export function buildReportBuilder(
       // A byte-order mark so a spreadsheet reads the UTF-8 file — Arabic headings and names — as UTF-8.
       bodyBytes: new TextEncoder().encode(`\uFEFF${csv}\r\n`),
     };
-  });
+  };
 
   // ---- the engine as background work uses it (ADR-0582) ------------------------------------------
 
@@ -774,6 +896,8 @@ export function buildReportBuilder(
     { route: route(O.deleteSaved, "DELETE", [...base, "reports", { param: "reportId" }]), handler: deleteSaved, refusals: R.deleteSaved },
     { route: route(O.runSaved, "GET", [...base, "reports", { param: "reportId" }, "run"]), handler: runSaved, refusals: R.runSaved },
     { route: route(O.exportSaved, "GET", [...base, "reports", { param: "reportId" }, "export"]), handler: exportSaved, refusals: R.exportSaved },
+    { route: route(O.runDeclared, "GET", [...base, "declared", { param: "reportId" }, "run"]), handler: runDeclared, refusals: R.runDeclared },
+    { route: route(O.exportDeclared, "GET", [...base, "declared", { param: "reportId" }, "export"]), handler: exportDeclared, refusals: R.exportDeclared },
   ];
   return { routes, runner };
 }

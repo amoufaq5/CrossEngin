@@ -41,7 +41,9 @@ describe("buildAggregateSql over the document store", () => {
     // Inlined, the planner re-evaluates each column expression in every aggregate reading it.
     expect(built.sql).toContain("WITH src AS MATERIALIZED (SELECT");
     expect(built.sql).toContain("count(*) OVER () AS group_count");
-    expect(built.sql).toContain("GROUP BY g0 ORDER BY g0");
+    // With no order asked for, groups come back by key: numerals by value, the rest by byte order.
+    expect(built.sql).toContain("GROUP BY g0 ORDER BY (CASE WHEN g0 ~ '^-?[0-9]'");
+    expect(built.sql).toContain(`g0 COLLATE "C" ASC LIMIT`);
     // The group ceiling is bound, never interpolated.
     expect(built.params[built.params.length - 1]).toBe(100);
     expect(built.sql).toMatch(/LIMIT \$3$/);
@@ -73,7 +75,9 @@ describe("buildAggregateSql over the document store", () => {
         currencyField: null,
       }),
     );
-    expect(built.sql).toContain("substr((document ->> 'issued_on'), 1, 7)");
+    // A stored date is read through the calendar guard, so a word in the field is no date (ADR-0598).
+    expect(built.sql).toContain("THEN substr((CASE WHEN btrim((document ->> 'issued_on')) ~ '^[0-9]{4}-(0[1-9]|1[0-2])");
+    expect(built.sql).toContain(", 1, 7) END AS g0");
     expect(built.sql).toContain("AT TIME ZONE 'UTC', 'YYYY')");
     expect(built.sql).toContain("AS b0");
     expect(built.sql).toContain("NULL::text AS cur");
@@ -95,6 +99,72 @@ describe("buildAggregateSql over the document store", () => {
   });
 });
 
+describe("buildAggregateSql: a time of day and the order groups are cut in (ADR-0598)", () => {
+  it("groups a time of day by its canonical text, its hour or its hour and minute, guarding the cast", () => {
+    const built = doc(
+      query({
+        groups: [
+          { field: "opens_at", kind: "time", bucket: "hour" },
+          { field: "closes_at", kind: "time", bucket: null },
+        ],
+        measures: [],
+        currencyField: null,
+      }),
+    );
+    expect(built.sql).toContain("substr((CASE WHEN btrim((document ->> 'opens_at')) ~ '^([01]?[0-9]|2[0-3]):[0-5][0-9]");
+    expect(built.sql).toContain("::time::text END), 1, 2) AS g0");
+    expect(built.sql).toContain("(btrim((document ->> 'closes_at')))::time::text END) AS g1");
+    // A bucketed time counts the present values that are no time; an unbucketed one does not.
+    expect(built.sql).toContain("count(*) FILTER (WHERE g0p AND g0 IS NULL) AS b0");
+    expect(built.sql).toContain("0 AS b1");
+    expect(() => doc(query({ groups: [{ field: "opens_at", kind: "time", bucket: "month" }], measures: [], currencyField: null }))).toThrow();
+    expect(() => doc(query({ groups: [{ field: "issued_on", kind: "date", bucket: "hour" }], measures: [], currencyField: null }))).toThrow();
+  });
+
+  it("orders groups by the report's sort before the ceiling cuts them, with the keys as the tie-break", () => {
+    const built = doc(
+      query({
+        measures: [{ field: "total", kind: "number", scale: 3 }],
+        order: [
+          { by: "measure", measure: 0, fn: "sum", across: "first_currency", emptySum: "null", scale: 5, direction: "desc" },
+          { by: "count", direction: "asc" },
+        ],
+      }),
+    );
+    const orderBy = built.sql.slice(built.sql.indexOf(" ORDER BY ", built.sql.indexOf("FROM parts")));
+    expect(orderBy).toContain(`min(cur COLLATE "C") FILTER (WHERE cur IS NOT NULL AND cur <> '' AND m0_n > 0) DESC`);
+    expect(orderBy).toContain(`(array_agg(m0_sum::numeric ORDER BY cur COLLATE "C") FILTER (WHERE cur IS NOT NULL AND cur <> '' AND m0_n > 0))[1] DESC`);
+    expect(orderBy).toContain("sum(n) ASC");
+    expect(orderBy.indexOf("sum(n) ASC")).toBeLessThan(orderBy.indexOf(`g0 COLLATE "C" ASC`));
+  });
+
+  it("folds every part for a plain number, reading an empty sum as zero, and orders an average at its rendered scale", () => {
+    const sum = doc(query({ order: [{ by: "measure", measure: 0, fn: "sum", across: "all_parts", emptySum: "zero", scale: 3, direction: "asc" }] }));
+    expect(sum.sql).toContain("coalesce(sum(m0_sum::numeric) FILTER (WHERE m0_n > 0), 0) ASC");
+    const avg = doc(query({ order: [{ by: "measure", measure: 0, fn: "avg", across: "all_parts", emptySum: "null", scale: 5, direction: "desc" }] }));
+    expect(avg.sql).toContain("round(sum(m0_sum::numeric) FILTER (WHERE m0_n > 0) / nullif(sum(m0_n), 0), 5) DESC");
+  });
+
+  it("counts a present date that is no calendar date, as the record path counts it", () => {
+    const built = doc(query({ measures: [{ field: "issued_on", kind: "date", scale: 0 }], currencyField: null }));
+    expect(built.sql).toContain("count(*) FILTER (WHERE m0p AND m0v IS NULL) AS m0_u");
+    expect(built.sql).toContain("EXTRACT(MONTH FROM make_date(");
+  });
+
+  it("orders the earliest or latest date as byte-ordered text, and refuses a term naming nothing", () => {
+    const built = doc(
+      query({
+        measures: [{ field: "issued_on", kind: "date", scale: 0 }],
+        currencyField: null,
+        order: [{ by: "measure", measure: 0, fn: "max", across: "all_parts", emptySum: "null", scale: 0, direction: "asc" }],
+      }),
+    );
+    expect(built.sql).toContain(`max(m0_max COLLATE "C") ASC`);
+    expect(() => doc(query({ order: [{ by: "key", group: 3, direction: "asc" }] }))).toThrow(/group 3/);
+    expect(() => doc(query({ order: [{ by: "measure", measure: 4, fn: "sum", across: "all_parts", emptySum: "zero", scale: 0, direction: "asc" }] }))).toThrow(/measure 4/);
+  });
+});
+
 describe("buildAggregateSql over a store with a ciphertext column", () => {
   const list: ListSqlAdapter = {
     columnExpr: (f) => (f === "mrn" ? columnUnavailable("encrypted_at_rest") : sqlColumn(`"${f}"`)),
@@ -109,6 +179,7 @@ describe("buildAggregateSql over a store with a ciphertext column", () => {
     dateText: (f) => sqlColumn(`to_char("${f}", 'YYYY-MM-DD')`),
     instant: (f) => sqlColumn(`"${f}"`),
     numeric: (f) => sqlColumn(`"${f}"::numeric`),
+    timeText: (f) => sqlColumn(`"${f}"::text`),
   };
   const build = (q: EntityAggregateQuery) => buildAggregateSql(q, list, fields, `public."patient"`, [`"tenant_id" = $1`], [TENANT]);
 
@@ -122,6 +193,19 @@ describe("buildAggregateSql over a store with a ciphertext column", () => {
     expect(caught).toBeInstanceOf(AggregateDeclined);
     expect((caught as AggregateDeclined).reason).toBe("encrypted_at_rest");
     expect((caught as AggregateDeclined).field).toBe("mrn");
+  });
+
+  it("declines when a list page would be ordered by the encrypted column (ADR-0598)", () => {
+    let caught: unknown = null;
+    try {
+      build(query({ groups: [], measures: [], currencyField: null, orderableFields: ["mrn"] }));
+    } catch (err) {
+      caught = err;
+    }
+    expect((caught as AggregateDeclined).reason).toBe("encrypted_at_rest");
+    expect((caught as AggregateDeclined).field).toBe("mrn");
+    // A column that can be ordered by, and the id tie-break, are asked nothing further.
+    expect(() => build(query({ groups: [], measures: [], currencyField: null, orderableFields: ["family_name", "id"] }))).not.toThrow();
   });
 
   it("declines a filter on the encrypted column rather than totalling every row", () => {

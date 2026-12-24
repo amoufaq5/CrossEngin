@@ -16,6 +16,7 @@ import { backArrow, currentLocale, tr } from "@/lib/i18n";
 import {
   DATE_BUCKETS,
   FILTER_OPS,
+  TIME_BUCKETS,
   ROW_LIMIT_MAX,
   SHARINGS,
   aggregateFnsFor,
@@ -29,6 +30,7 @@ import {
   groupKey,
   isDateField,
   isGroupableField,
+  isTimeField,
   previewReport,
   runSavedReport,
   saveReport,
@@ -343,6 +345,19 @@ function Builder({
                 >
                   {f.input === "date" && <option value="">{tr("reportBuilder.bucket.none")}</option>}
                   {DATE_BUCKETS.map((b) => (
+                    <option key={b} value={b}>{tr(`reportBuilder.bucket.${b}`)}</option>
+                  ))}
+                </select>
+              )}
+              {f !== undefined && isTimeField(f) && (
+                <select
+                  value={g.bucket ?? ""}
+                  onChange={(e) => onChange({ ...d, groupBy: d.groupBy.map((x, j) => (j === i ? { field: x.field, ...(e.target.value === "" ? {} : { bucket: e.target.value as DateBucket }) } : x)) })}
+                  className={inputClass}
+                  aria-label={tr("reportBuilder.timeBucketLabel")}
+                >
+                  <option value="">{tr("reportBuilder.bucket.exactTime")}</option>
+                  {TIME_BUCKETS.map((b) => (
                     <option key={b} value={b}>{tr(`reportBuilder.bucket.${b}`)}</option>
                   ))}
                 </select>

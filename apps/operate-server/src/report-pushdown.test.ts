@@ -61,16 +61,35 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
       const d = new Date(v);
       return Number.isNaN(d.getTime()) ? null : d.toISOString();
     };
+    const calendarDate = (v: unknown): string | null => {
+      const t = text(v);
+      if (t === null || !/^\d{4}-\d{2}-\d{2}$/.test(t)) return null;
+      const d = new Date(`${t}T00:00:00.000Z`);
+      return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === t ? t : null;
+    };
+    const timeOfDay = (v: unknown): string | null => {
+      const t = text(v);
+      return t !== null && /^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?$/.test(t) ? t : null;
+    };
+    const CAL = { day: 10, month: 7, year: 4 } as const;
     const keyOf = (r: EntityRecord, g: EntityAggregateQuery["groups"][number]): string | null => {
       const raw = r[g.field];
       if (g.kind === "text") return text(raw);
       if (g.kind === "date") {
-        const t = text(raw);
+        const t = calendarDate(raw);
         if (g.bucket === null || t === null) return t;
-        return /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, { day: 10, month: 7, year: 4 }[g.bucket]) : null;
+        if (g.bucket === "hour" || g.bucket === "minute") throw new Error("a date is not cut by a time of day");
+        return t.slice(0, CAL[g.bucket]);
+      }
+      if (g.kind === "time") {
+        const t = timeOfDay(raw);
+        if (g.bucket === null || t === null) return t;
+        if (g.bucket !== "hour" && g.bucket !== "minute") throw new Error("a time of day is not cut by a date bucket");
+        return t.slice(0, g.bucket === "hour" ? 2 : 5);
       }
       const i = instant(raw);
-      return i === null ? null : i.slice(0, { day: 10, month: 7, year: 4 }[g.bucket ?? "day"]);
+      if (g.bucket === "hour" || g.bucket === "minute") throw new Error("an instant is not cut by a time of day");
+      return i === null ? null : i.slice(0, CAL[g.bucket ?? "day"]);
     };
     const parts = new Map<string, { keys: (string | null)[]; cur: string | null; rows: EntityRecord[] }>();
     for (const r of rows) {
@@ -116,13 +135,18 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
               unreadable,
             };
           }
-          const values = p.rows
-            .map((r) => r[m.field])
-            .filter(present)
-            .map((v) => (m.kind === "datetime" ? instant(v) : text(v)))
+          const presentValues = p.rows.map((r) => r[m.field]).filter(present);
+          const values = presentValues
+            .map((v) => (m.kind === "datetime" ? instant(v) : calendarDate(v)))
             .filter((v): v is string => v !== null)
             .sort();
-          return { sum: null, min: values[0] ?? null, max: values[values.length - 1] ?? null, n: values.length, unreadable: 0 };
+          return {
+            sum: null,
+            min: values[0] ?? null,
+            max: values[values.length - 1] ?? null,
+            n: values.length,
+            unreadable: presentValues.length - values.length,
+          };
         }),
       };
       const gid = JSON.stringify(p.keys);
@@ -130,7 +154,58 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
       g.parts.push(part);
       groups.set(gid, g);
     }
-    const ordered = [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, g]) => g);
+    // The order the store cuts in: the query's terms, then every key ascending (ADR-0598). Nulls
+    // last ascending and first descending, as Postgres orders them by default.
+    const cmp = (a: string | number | null, b: string | number | null, dir: "asc" | "desc"): number => {
+      if (a === b) return 0;
+      if (a === null) return dir === "asc" ? 1 : -1;
+      if (b === null) return dir === "asc" ? -1 : 1;
+      const numeral = (x: string | number): number | null =>
+        typeof x === "number" ? x : /^-?[0-9]+(\.[0-9]+)?$/.test(x) ? Number(x) : null;
+      const na = numeral(a);
+      const nb = numeral(b);
+      const c = na !== null && nb !== null ? (na < nb ? -1 : na > nb ? 1 : 0) : na !== null ? -1 : nb !== null ? 1 : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
+      return dir === "asc" ? c : -c;
+    };
+    const figure = (g: { parts: EntityAggregatePart[] }, t: NonNullable<EntityAggregateQuery["order"]>[number]): (string | number | null)[] => {
+      if (t.by === "count") return [g.parts.reduce((n, p) => n + p.count, 0)];
+      if (t.by === "key") return [];
+      const ms = g.parts.map((p) => ({ cur: p.currency, m: p.measures[t.measure]! })).filter((x) => x.m.n > 0);
+      const units = (v: string | null): bigint | null => (v === null ? null : scaledUnits(v, q.measures[t.measure]!.scale));
+      const asNumber = (u: bigint | null, scale: number): number | null => (u === null ? null : Number(u) / 10 ** scale);
+      const measureScale = q.measures[t.measure]!.scale;
+      const pick = (sel: typeof ms): number | null => {
+        if (sel.length === 0) return t.fn === "sum" && t.emptySum === "zero" ? 0 : null;
+        if (t.fn === "min") return Math.min(...sel.map((x) => asNumber(units(x.m.min), measureScale)!));
+        if (t.fn === "max") return Math.max(...sel.map((x) => asNumber(units(x.m.max), measureScale)!));
+        const sum = sel.reduce((acc, x) => acc + (asNumber(units(x.m.sum), measureScale) ?? 0), 0);
+        return t.fn === "sum" ? sum : sum / sel.reduce((n, x) => n + x.m.n, 0);
+      };
+      if (t.across === "all_parts") return [pick(ms)];
+      const withCurrency = ms.filter((x) => x.cur !== null && x.cur !== "").sort((a, b) => (a.cur! < b.cur! ? -1 : 1));
+      const first = withCurrency[0];
+      return first === undefined ? [null, null] : [first.cur, pick([first])];
+    };
+    const ordered = [...groups.values()].sort((x, y) => {
+      for (const t of q.order ?? []) {
+        if (t.by === "key") {
+          const c = cmp(x.keys[t.group] ?? null, y.keys[t.group] ?? null, t.direction);
+          if (c !== 0) return c;
+          continue;
+        }
+        const fx = figure(x, t);
+        const fy = figure(y, t);
+        for (let i = 0; i < fx.length; i += 1) {
+          const c = cmp(fx[i] ?? null, fy[i] ?? null, t.direction);
+          if (c !== 0) return c;
+        }
+      }
+      for (let i = 0; i < x.keys.length; i += 1) {
+        const c = cmp(x.keys[i] ?? null, y.keys[i] ?? null, "asc");
+        if (c !== 0) return c;
+      }
+      return 0;
+    });
     return { groups: ordered.slice(0, q.groupCeiling), groupCount: ordered.length };
   }
 }
@@ -310,11 +385,27 @@ describe("what the database path does not decide", () => {
     }
   });
 
-  it("computes a detail report record by record, and says so", async () => {
+  it("orders a detail report by more than one key record by record, because the list sorts by one", async () => {
     const { database, seed } = await harness();
     await seedInvoices(seed);
-    const res = await send(database, "key-acct", { definition: { ...BASE, columns: [{ field: "invoice_number" }], aggregates: [{ fn: "count" }] } });
-    expect(res.json["aggregation"]).toEqual({ path: "memory", reason: "detail_report", field: null });
+    const res = await send(database, "key-acct", {
+      definition: {
+        ...BASE,
+        columns: [{ field: "invoice_number" }, { field: "currency" }, { field: "total" }],
+        sort: [{ key: "currency", direction: "asc" }, { key: "total", direction: "desc" }],
+      },
+    });
+    expect(res.json["aggregation"]).toEqual({ path: "memory", reason: "sort_not_expressible", field: "total" });
+  });
+
+  it("orders a detail report record by record when its sort is not one the list serves", async () => {
+    const { database, seed } = await harness();
+    await seedInvoices(seed);
+    // `issue_date` is a column of the report and not one of the Invoice list's sortable fields.
+    const res = await send(database, "key-acct", {
+      definition: { ...BASE, columns: [{ field: "invoice_number" }, { field: "issue_date" }], sort: [{ key: "issue_date", direction: "asc" }] },
+    });
+    expect(res.json["aggregation"]).toEqual({ path: "memory", reason: "sort_not_expressible", field: "issue_date" });
   });
 
   it("falls back to reading records when the store declines, naming the field and the reason", async () => {
@@ -365,6 +456,185 @@ describe("what the database path does not decide", () => {
   });
 });
 
+const DETAIL_CASES: readonly { readonly name: string; readonly definition: Record<string, unknown> }[] = [
+  {
+    name: "sorted by a sortable money column, descending, with totals",
+    definition: {
+      ...BASE,
+      columns: [{ field: "invoice_number" }, { field: "currency" }, { field: "total" }, { field: "account_id", via: "name" }],
+      aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }, { fn: "max", field: "issue_date" }],
+      sort: [{ key: "total", direction: "desc" }],
+    },
+  },
+  {
+    name: "with no sort, in the list's own default order",
+    definition: { ...BASE, columns: [{ field: "invoice_number" }, { field: "due_date" }], aggregates: [{ fn: "count" }] },
+  },
+  {
+    name: "filtered, sorted by text ascending, and cut at its row limit",
+    definition: {
+      ...BASE,
+      columns: [{ field: "invoice_number" }, { field: "state" }],
+      filters: [{ field: "state", op: "eq", value: "sent" }],
+      aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }],
+      sort: [{ key: "invoice_number", direction: "asc" }],
+      limit: 2,
+    },
+  },
+];
+
+describe("a detail report computed by the database agrees with the record path (ADR-0598)", () => {
+  for (const c of DETAIL_CASES) {
+    it(c.name, async () => {
+      const { database, memory, store, seed } = await harness();
+      await seedInvoices(seed);
+      const viaDatabase = await send(database, "key-acct", { definition: c.definition });
+      const viaMemory = await send(memory, "key-acct", { definition: c.definition });
+      expect(viaDatabase.status).toBe(200);
+      expect(viaMemory.status).toBe(200);
+      expect(viaDatabase.json["aggregation"]).toMatchObject({ path: "database" });
+      expect(store.calls.length).toBeGreaterThan(0);
+      expect(figures(viaDatabase.json)).toEqual(figures(viaMemory.json));
+    });
+  }
+
+  it("cuts the rows at the limit and keeps the totals and the row count over every record", async () => {
+    const { database, seed } = await harness();
+    await seedInvoices(seed);
+    const res = await send(database, "key-acct", {
+      definition: { ...BASE, columns: [{ field: "invoice_number" }], aggregates: [{ fn: "count" }], sort: [{ key: "invoice_number", direction: "desc" }], limit: 2 },
+    });
+    expect(res.json["aggregation"]).toMatchObject({ path: "database" });
+    expect(res.json["rowsTotal"]).toBe(5);
+    expect(res.json["truncated"]).toBe(true);
+    expect((res.json["rows"] as { cells: Record<string, unknown> }[]).map((r) => r.cells["invoice_number"])).toEqual(["INV-5", "INV-4"]);
+    expect(res.json["totals"]).toEqual({ count: { count: 5 } });
+  });
+
+  it("asks the store whether a page can be ordered by the sort field, and reads records when it cannot", async () => {
+    const { database, memory, store, seed } = await harness();
+    await seedInvoices(seed);
+    const definition = { ...BASE, columns: [{ field: "invoice_number" }, { field: "total" }], sort: [{ key: "total", direction: "asc" }] };
+    await send(database, "key-acct", { definition });
+    expect(store.calls.at(-1)?.orderableFields).toEqual(["total"]);
+    store.declineWith = new AggregateDeclined("encrypted_at_rest", "total");
+    const viaDatabase = await send(database, "key-acct", { definition });
+    expect(viaDatabase.json["aggregation"]).toEqual({ path: "memory", reason: "encrypted_at_rest", field: "total" });
+    expect(figures(viaDatabase.json)).toEqual(figures(await send(memory, "key-acct", { definition }).then((r) => r.json)));
+  });
+});
+
+describe("a record policy the evaluator answers without a record (ADR-0598)", () => {
+  it("keeps the database path, because such a policy serves every row or refuses the list whole", async () => {
+    const base = await loadBuiltinPack("erp-core");
+    const invoice = base.permissions?.["Invoice"];
+    const manifest = {
+      ...base,
+      permissions: { ...base.permissions, Invoice: { ...invoice, list: { roles: invoice?.list?.roles ?? [], abac: "finance_staff" } } },
+    } as Manifest;
+    const store = new ReferenceAggregatingStore();
+    const server = buildOperateHttpServer({
+      edgeTrust: "untrusted",
+      manifest,
+      store,
+      reportBuilder: { store: new InMemorySavedReportStore(() => NOW) },
+      apiKeys: [parseApiKeySpec(`key-acct:erp_accountant:${TENANT}:${ACCOUNTANT}`)],
+      // Answered from the principal alone: never deferred to a record.
+      abac: {
+        evaluator: () => "satisfied",
+        answerableKeys: new Set(["finance_staff"]),
+        recordBearingKeys: new Set(),
+        attributeDirectory: { attributesFor: async () => ({}) },
+      },
+      now: () => NOW,
+    }).httpServer;
+    const seed = (entity: string, record: Record<string, unknown>, tenant = TENANT) =>
+      store.create(tenant, entity, { created_at: NOW.toISOString(), updated_at: NOW.toISOString(), ...record });
+    await seedInvoices(seed);
+    const res = await send(server, "key-acct", { definition: { ...BASE, groupBy: [{ field: "currency" }], aggregates: [{ fn: "count" }] } });
+    expect(res.status).toBe(200);
+    expect(res.json["aggregation"]).toMatchObject({ path: "database" });
+    expect(res.json["totals"]).toEqual({ count: { count: 5 } });
+  });
+});
+
+async function timeHarness() {
+  const base = await loadBuiltinPack("erp-core");
+  const manifest = {
+    ...base,
+    entities: (base.entities ?? []).map((e) =>
+      e.name === "Invoice" ? { ...e, fields: [...e.fields, { name: "cutoff_time", type: { kind: "time" } }] } : e,
+    ),
+  } as Manifest;
+  const h = await harness({ manifest });
+  const acme = await h.seed("Account", { name: "Acme", billing_email: "ap@acme.example", status: "active" });
+  const invoice = (n: string, cutoff: string | null, total: string) =>
+    h.seed("Invoice", {
+      account_id: acme.id,
+      invoice_number: n,
+      state: "sent",
+      document_type: "invoice",
+      currency: "USD",
+      subtotal: total,
+      tax_total: "0.000",
+      total,
+      issue_date: "2026-12-01",
+      due_date: "2026-12-31",
+      ...(cutoff === null ? {} : { cutoff_time: cutoff }),
+    });
+  await invoice("T-1", "09:15:00", "1.000");
+  await invoice("T-2", "09:45:30", "2.000");
+  await invoice("T-3", "17:05:00", "4.000");
+  await invoice("T-4", null, "8.000");
+  // A value no time of day reads as: counted unreadable on both paths, never a group of its own.
+  await invoice("T-5", "25:99", "16.000");
+  return h;
+}
+
+describe("grouping on a time of day (ADR-0598)", () => {
+  for (const bucket of ["hour", "minute"] as const) {
+    it(`groups by the ${bucket}, on both paths, and counts an unreadable time once`, async () => {
+      const { database, memory } = await timeHarness();
+      const definition = { ...BASE, groupBy: [{ field: "cutoff_time", bucket }], aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }] };
+      const viaDatabase = await send(database, "key-acct", { definition });
+      const viaMemory = await send(memory, "key-acct", { definition });
+      expect(viaDatabase.status).toBe(200);
+      expect(viaDatabase.json["aggregation"]).toMatchObject({ path: "database" });
+      expect(viaDatabase.json["unreadableValues"]).toBe(1);
+      expect(figures(viaDatabase.json)).toEqual(figures(viaMemory.json));
+      const keys = (viaDatabase.json["rows"] as { keys: Record<string, unknown> }[]).map((r) => r.keys[`cutoff_time:${bucket}`]);
+      expect(keys).toEqual(bucket === "hour" ? ["09", "17", null] : ["09:15", "09:45", "17:05", null]);
+    });
+  }
+
+  it("refuses an hour bucket on a field that is not a time of day, and a calendar bucket on one that is", async () => {
+    const { database } = await timeHarness();
+    const onDate = await send(database, "key-acct", { definition: { ...BASE, groupBy: [{ field: "issue_date", bucket: "hour" }], aggregates: [{ fn: "count" }] } });
+    expect([onDate.status, onDate.json["error"]]).toEqual([400, "report_field_not_reportable"]);
+    const onTime = await send(database, "key-acct", { definition: { ...BASE, groupBy: [{ field: "cutoff_time", bucket: "month" }], aggregates: [{ fn: "count" }] } });
+    expect([onTime.status, onTime.json["error"]]).toEqual([400, "report_field_not_reportable"]);
+  });
+});
+
+describe("a stored value the serving contract cannot render (ADR-0598)", () => {
+  it("is counted unreadable on both paths rather than refusing the report on one", async () => {
+    const { database, memory, seed } = await harness();
+    await seedInvoices(seed);
+    await seed("Invoice", { invoice_number: "INV-BAD", state: "sent", document_type: "invoice", currency: "USD", subtotal: "1", tax_total: "0", total: "not a number", issue_date: "2026-12-02", due_date: "2026-12-31" });
+    for (const definition of [
+      { ...BASE, groupBy: [{ field: "currency" }], aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }] },
+      { ...BASE, columns: [{ field: "invoice_number" }], aggregates: [{ fn: "sum", field: "total" }], sort: [{ key: "invoice_number", direction: "asc" }] },
+    ]) {
+      const viaDatabase = await send(database, "key-acct", { definition });
+      const viaMemory = await send(memory, "key-acct", { definition });
+      expect([viaDatabase.status, viaMemory.status]).toEqual([200, 200]);
+      expect(viaDatabase.json["aggregation"]).toMatchObject({ path: "database" });
+      expect(viaMemory.json["unreadableValues"]).toBe(1);
+      expect(figures(viaDatabase.json)).toEqual(figures(viaMemory.json));
+    }
+  });
+});
+
 describe("the group ceiling", () => {
   it("cuts the groups shown when there are more than it, keeps the totals over every record, and says so", async () => {
     const { manifest } = await harness();
@@ -411,5 +681,48 @@ describe("the group ceiling", () => {
     expect(res.json["truncated"]).toBe(true);
     expect((res.json["rows"] as unknown[]).length).toBe(3);
     expect(res.json["totals"]).toEqual({ count: { count: 5 }, "sum:total": { byCurrency: [{ currency: "USD", value: "5.000" }] } });
+  });
+});
+
+describe("which groups a cut keeps (ADR-0598)", () => {
+  it("keeps the first groups by the report's sort, not by key", async () => {
+    const { manifest } = await harness();
+    const store = new ReferenceAggregatingStore();
+    const server = buildOperateHttpServer({
+      edgeTrust: "untrusted",
+      manifest,
+      store,
+      reportBuilder: { store: new InMemorySavedReportStore(() => NOW) },
+      apiKeys: [parseApiKeySpec(`key-acct:erp_accountant:${TENANT}:${ACCOUNTANT}`)],
+      now: () => NOW,
+    }).httpServer;
+    const acme = await store.create(TENANT, "Account", { name: "Acme", billing_email: "ap@acme.example", status: "active" });
+    for (const [n, total] of [["INV-A", "1.000"], ["INV-B", "9.000"], ["INV-C", "3.000"], ["INV-D", "7.000"], ["INV-E", "5.000"]] as const) {
+      await store.create(TENANT, "Invoice", {
+        account_id: acme.id,
+        invoice_number: n,
+        state: "sent",
+        document_type: "invoice",
+        currency: "USD",
+        subtotal: total,
+        tax_total: "0.000",
+        total,
+        issue_date: "2026-12-01",
+        due_date: "2026-12-31",
+        created_at: NOW.toISOString(),
+        updated_at: NOW.toISOString(),
+      });
+    }
+    const original = store.aggregateRecords.bind(store);
+    store.aggregateRecords = async (t, e, q) => {
+      const r = await original(t, e, q);
+      return q.groups.length === 0 ? r : { groups: r.groups.slice(0, 3), groupCount: r.groupCount };
+    };
+    const res = await send(server, "key-acct", {
+      definition: { ...BASE, groupBy: [{ field: "invoice_number" }], aggregates: [{ fn: "sum", field: "total" }], sort: [{ key: "sum:total", direction: "desc" }] },
+    });
+    expect(store.calls[0]?.order).toEqual([{ by: "measure", measure: 0, fn: "sum", across: "first_currency", emptySum: "null", scale: 3, direction: "desc" }]);
+    expect((res.json["rows"] as { keys: Record<string, unknown> }[]).map((r) => r.keys["invoice_number"])).toEqual(["INV-B", "INV-D", "INV-E"]);
+    expect(res.json["aggregation"]).toMatchObject({ groupsComplete: false, groupCount: 5 });
   });
 });

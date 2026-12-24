@@ -10,7 +10,10 @@ import type { UiEntitySchema, UiFieldSchema } from "@/lib/schema";
 export const AGGREGATE_FNS = ["count", "sum", "min", "max", "avg"] as const;
 export type AggregateFn = (typeof AGGREGATE_FNS)[number];
 export const DATE_BUCKETS = ["day", "month", "year"] as const;
-export type DateBucket = (typeof DATE_BUCKETS)[number];
+/** A time of day cut to its hour or its hour and minute (ADR-0598). */
+export const TIME_BUCKETS = ["hour", "minute"] as const;
+/** Any bucket a group may be cut by; which ones a field takes depends on its kind. */
+export type DateBucket = (typeof DATE_BUCKETS)[number] | (typeof TIME_BUCKETS)[number];
 export const FILTER_OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "in", "contains"] as const;
 export type FilterOp = (typeof FILTER_OPS)[number];
 export const SHARINGS = ["private", "entity_readers", "roles"] as const;
@@ -116,10 +119,6 @@ export function previewReport(definition: ReportDefinition): Promise<ReportResul
   return call<ReportResult>("/preview", { method: "POST", body: JSON.stringify({ definition }) });
 }
 
-export async function listSavedReports(): Promise<readonly SavedReport[]> {
-  return (await call<{ data: SavedReport[] }>("/reports")).data;
-}
-
 export function getSavedReport(id: string): Promise<SavedReport> {
   return call<SavedReport>(`/reports/${encodeURIComponent(id)}`);
 }
@@ -134,6 +133,70 @@ export function editReport(id: string, expectedVersion: number, input: SavedRepo
 
 export function deleteReport(id: string): Promise<void> {
   return call<void>(`/reports/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** A report this system's design declares (ADR-0598): read-only, run under the viewer's own grants. */
+export const DECLARED_NOT_RUNNABLE_REASONS = [
+  "kind_not_runnable",
+  "filter_not_runnable",
+  "aggregation_not_runnable",
+  "bucket_not_runnable",
+  "field_path_not_runnable",
+  "shape_not_runnable",
+  "limit_not_runnable",
+  "obligation_not_discharged",
+  "definition_invalid",
+] as const;
+export type DeclaredNotRunnableReason = (typeof DECLARED_NOT_RUNNABLE_REASONS)[number];
+
+export const DECLARED_OMITTED_PARTS = ["comparison", "sparkline", "threshold"] as const;
+export type DeclaredOmittedPart = (typeof DECLARED_OMITTED_PARTS)[number];
+
+interface DeclaredReportBase {
+  readonly id: string;
+  readonly kind: string;
+  readonly entity: string;
+  readonly label: Readonly<Record<string, string>> | null;
+  readonly description: string | null;
+  readonly builtIn: true;
+  readonly canEdit: false;
+}
+
+export type DeclaredReport =
+  | (DeclaredReportBase & { readonly runnable: true; readonly definition: ReportDefinition; readonly omitted: readonly string[] })
+  | (DeclaredReportBase & { readonly runnable: false; readonly reason: string; readonly detail: string });
+
+export interface ReportCatalog {
+  readonly saved: readonly SavedReport[];
+  /** Absent from a server that predates ADR-0598, which serves no declared report. */
+  readonly declared: readonly DeclaredReport[];
+}
+
+export async function listReports(): Promise<ReportCatalog> {
+  const body = await call<{ data: SavedReport[]; declared?: DeclaredReport[] }>("/reports");
+  return { saved: body.data, declared: body.declared ?? [] };
+}
+
+export function runDeclaredReport(id: string): Promise<ReportResult & { readonly report: DeclaredReport }> {
+  return call<ReportResult & { readonly report: DeclaredReport }>(`/declared/${encodeURIComponent(id)}/run`);
+}
+
+/** Where the browser downloads a declared report's CSV. */
+export function declaredExportHref(id: string, locale: string): string {
+  return `${BASE}/declared/${encodeURIComponent(id)}/export?locale=${encodeURIComponent(locale)}`;
+}
+
+/** A declared report's name in the reader's language: its label, else its id. */
+export function declaredReportName(r: DeclaredReport, locale: string): string {
+  return r.label?.[locale] ?? r.label?.["en"] ?? r.id;
+}
+
+export function isDeclaredNotRunnableReason(v: string): v is DeclaredNotRunnableReason {
+  return (DECLARED_NOT_RUNNABLE_REASONS as readonly string[]).includes(v);
+}
+
+export function isDeclaredOmittedPart(v: string): v is DeclaredOmittedPart {
+  return (DECLARED_OMITTED_PARTS as readonly string[]).includes(v);
 }
 
 export function runSavedReport(id: string): Promise<ReportResult & { readonly report: SavedReport }> {
@@ -154,6 +217,11 @@ export function isNumericField(f: UiFieldSchema): boolean {
 
 export function isDateField(f: UiFieldSchema): boolean {
   return f.input === "date" || f.input === "datetime";
+}
+
+/** A time of day, which a group cuts by hour or minute (ADR-0598). */
+export function isTimeField(f: UiFieldSchema): boolean {
+  return f.input === "time";
 }
 
 export function isGroupableField(f: UiFieldSchema): boolean {

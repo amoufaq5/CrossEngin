@@ -832,6 +832,25 @@ describe("the pieces, on inputs the workspace does not hold", () => {
     expect(resolveFunction(index, "packages/b-pg/src/other.ts", "helper")).toBeNull();
   });
 
+  it("never binds a call to a function in a package the file does not import (ADR-0598)", () => {
+    const pkg = (text: string, file: string, name: string): WorkspaceSourceFile => ({ package: name, file, text });
+    const index = buildFunctionIndex([
+      pkg("export function keyOf(): string { return ''; }", "packages/a-pg/src/one.ts", "@crossengin/a-pg"),
+      pkg("const keyOf = (t: string): string => `${t}.x`;\nexport function use() { return keyOf('a'); }", "packages/c-pg/src/three.ts", "@crossengin/c-pg"),
+      pkg("export function nothingDeclared() { return keyOf('a'); }", "packages/d-pg/src/four.ts", "@crossengin/d-pg"),
+      pkg('import { keyOf as k } from "@crossengin/a-pg";\nexport function viaImport() { return k(); }', "packages/e-pg/src/five.ts", "@crossengin/e-pg"),
+      pkg('import { keyOf } from "../../a-pg/src/one.js";\nexport function viaRelative() { return keyOf(); }', "packages/f-pg/src/six.ts", "@crossengin/f-pg"),
+    ]);
+    // The workspace holds exactly one braced `keyOf`, and a file that neither declares nor imports
+    // it does not call it: before ADR-0598 this resolved to `a-pg`'s.
+    expect(resolveFunction(index, "packages/d-pg/src/four.ts", "keyOf")).toBeNull();
+    // An expression-bodied arrow in the file is the file's own helper.
+    expect(resolveFunction(index, "packages/c-pg/src/three.ts", "keyOf")?.file).toBe("packages/c-pg/src/three.ts");
+    // An import, by package name and under an alias, or by a relative path, is followed.
+    expect(resolveFunction(index, "packages/e-pg/src/five.ts", "k")?.file).toBe("packages/a-pg/src/one.ts");
+    expect(resolveFunction(index, "packages/f-pg/src/six.ts", "keyOf")?.file).toBe("packages/a-pg/src/one.ts");
+  });
+
   it("splits arguments at the top level only", () => {
     expect(splitArguments("rows, rowToWidget, (r) => id(r, 1), report")).toEqual([
       "rows",
