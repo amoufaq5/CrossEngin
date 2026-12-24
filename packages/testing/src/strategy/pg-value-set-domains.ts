@@ -852,7 +852,7 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
   { table: "chargeback_statements", column: "status", link: "mirrors", ref: "@crossengin/finops:ChargebackStatementSchema.status" },
   { table: "cost_attribution", column: "allocation_method", link: "mirrors", ref: "@crossengin/finops:ALLOCATION_METHODS" },
   { table: "cost_attribution", column: "category", link: "mirrors", ref: "@crossengin/finops:COST_CATEGORIES" },
-  { table: "cost_attribution", column: "environment", link: "mirrors", ref: "@crossengin/finops:CostAttributionRecordSchema.environment" },
+  { table: "cost_attribution", column: "environment", link: "mirrors", ref: "@crossengin/finops:COST_ENVIRONMENTS" },
   { table: "cost_attribution", column: "region", link: "mirrors", ref: "@crossengin/residency:REGIONS" },
   { table: "cost_attribution", column: "source_data_class", link: "mirrors", ref: "@crossengin/finops:CostAttributionRecordSchema.sourceDataClass" },
   { table: "cost_budgets", column: "period", link: "mirrors", ref: "@crossengin/finops:BUDGET_PERIODS" },

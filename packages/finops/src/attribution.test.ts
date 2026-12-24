@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { ENVIRONMENTS } from "@crossengin/deploy";
+import { FLAG_ENVIRONMENTS } from "@crossengin/feature-flags";
 import {
   ALLOCATION_METHODS,
+  COST_ENVIRONMENTS,
+  COST_ENVIRONMENT_ORIGIN,
   CURRENCY_CODES,
   CostAttributionRecordSchema,
   aggregateByCategory,
@@ -176,5 +180,27 @@ describe("helpers", () => {
     const out = aggregateByTenant(records);
     expect(out["t-1"]).toBe(10_000);
     expect(out["t-2"]).toBe(5_000);
+  });
+});
+
+describe("COST_ENVIRONMENTS (ADR-0613)", () => {
+  const deploy = new Set<string>(ENVIRONMENTS);
+  const flags = new Set<string>(FLAG_ENVIRONMENTS);
+
+  it("is exactly the union of the deployment and flag-evaluation environments", () => {
+    expect([...COST_ENVIRONMENTS].sort()).toEqual([...new Set([...deploy, ...flags])].sort());
+  });
+
+  it("names, for every member, the vocabularies that declare it", () => {
+    for (const env of COST_ENVIRONMENTS) {
+      const expected =
+        deploy.has(env) && flags.has(env) ? "both" : deploy.has(env) ? "deployment" : "flag_evaluation";
+      expect(COST_ENVIRONMENT_ORIGIN[env]).toBe(expected);
+    }
+  });
+
+  it("records the two vocabularies as genuinely non-nesting, so a union is needed at all", () => {
+    expect([...deploy].some((e) => !flags.has(e))).toBe(true);
+    expect([...flags].some((e) => !deploy.has(e))).toBe(true);
   });
 });

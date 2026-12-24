@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { RUNBOOK_ID_PATTERN } from "@crossengin/dr";
+import { META_INCIDENT_RUNBOOK_EXECUTIONS } from "@crossengin/kernel/bootstrap";
 import {
   EXECUTION_STATUSES,
   RunbookExecutionSchema,
@@ -207,5 +209,12 @@ describe("helpers", () => {
     expect(isExecutionComplete("failed")).toBe(true);
     expect(isExecutionComplete("aborted")).toBe(true);
     expect(isExecutionComplete("running")).toBe(false);
+  });
+});
+
+describe("the runbook id has one spelling (ADR-0613)", () => {
+  it("matches the catalog's CHECK on meta.incident_runbook_executions.runbook_id, which cannot import it", () => {
+    const column = META_INCIDENT_RUNBOOK_EXECUTIONS.columns.find((c) => c.name === "runbook_id");
+    expect(column?.check).toBe(`runbook_id ~ '${RUNBOOK_ID_PATTERN.source}'`);
   });
 });

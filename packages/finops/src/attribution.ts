@@ -18,6 +18,30 @@ export const CURRENCY_CODES = ["USD", "EUR", "GBP", "AED", "SAR", "SGD", "INR", 
 export type CurrencyCode = (typeof CURRENCY_CODES)[number];
 export const CurrencyCodeSchema = z.enum(CURRENCY_CODES);
 
+/**
+ * The environments a cost can be attributed to (ADR-0613). It is the **union** of two vocabularies
+ * that do not nest — `@crossengin/deploy`'s `ENVIRONMENTS` (where an app is deployed, which has
+ * `local` and no `sandbox`) and `@crossengin/feature-flags`' `FLAG_ENVIRONMENTS` (where a flag is
+ * evaluated, which has `sandbox` and no `local`) — because a cost is incurred by either. It is a
+ * literal rather than a spread of the two, since this package depends on neither and the union would
+ * then list three members twice; `COST_ENVIRONMENT_ORIGIN` says which vocabulary each member comes
+ * from, and its test compares that against both sources in both directions.
+ */
+export const COST_ENVIRONMENTS = ["local", "preview", "staging", "production", "sandbox"] as const;
+export type CostEnvironment = (typeof COST_ENVIRONMENTS)[number];
+export const CostEnvironmentSchema = z.enum(COST_ENVIRONMENTS);
+
+/** Which source vocabulary declares each cost environment; a total map, so a sixth is a compile error. */
+export const COST_ENVIRONMENT_ORIGIN: Readonly<
+  Record<CostEnvironment, "deployment" | "flag_evaluation" | "both">
+> = Object.freeze({
+  local: "deployment",
+  preview: "both",
+  staging: "both",
+  production: "both",
+  sandbox: "flag_evaluation",
+});
+
 export const CostAttributionRecordSchema = z
   .object({
     id: z.string().min(1),
@@ -26,10 +50,7 @@ export const CostAttributionRecordSchema = z
     tenantId: z.string().min(1).nullable(),
     appId: z.string().min(1).nullable().default(null),
     region: RegionSchema.nullable().default(null),
-    environment: z
-      .enum(["local", "preview", "staging", "production", "sandbox"])
-      .nullable()
-      .default(null),
+    environment: CostEnvironmentSchema.nullable().default(null),
     category: CostCategorySchema,
     allocationMethod: AllocationMethodSchema,
     currency: CurrencyCodeSchema,

@@ -1075,6 +1075,9 @@ importers:
       '@crossengin/tenant-lifecycle':
         specifier: workspace:*
         version: link:../tenant-lifecycle
+      '@crossengin/types':
+        specifier: workspace:*
+        version: link:../types
       zod:
         specifier: ^3.23.0
         version: 3.25.76
@@ -1122,6 +1125,9 @@ importers:
       '@crossengin/residency':
         specifier: workspace:*
         version: link:../residency
+      '@crossengin/types':
+        specifier: workspace:*
+        version: link:../types
       zod:
         specifier: ^3.23.0
         version: 3.25.76
@@ -1351,6 +1357,12 @@ importers:
       '@crossengin/config':
         specifier: workspace:*
         version: link:../config
+      '@crossengin/deploy':
+        specifier: workspace:*
+        version: link:../deploy
+      '@crossengin/feature-flags':
+        specifier: workspace:*
+        version: link:../feature-flags
       '@crossengin/testing':
         specifier: workspace:*
         version: link:../testing
@@ -1438,6 +1450,9 @@ importers:
 
   packages/incident-response:
     dependencies:
+      '@crossengin/dr':
+        specifier: workspace:*
+        version: link:../dr
       zod:
         specifier: ^3.23.0
         version: 3.25.76
@@ -1445,6 +1460,9 @@ importers:
       '@crossengin/config':
         specifier: workspace:*
         version: link:../config
+      '@crossengin/kernel':
+        specifier: workspace:*
+        version: link:../kernel
       '@crossengin/testing':
         specifier: workspace:*
         version: link:../testing
@@ -1532,6 +1550,9 @@ importers:
 
   packages/jobs:
     dependencies:
+      '@crossengin/types':
+        specifier: workspace:*
+        version: link:../types
       zod:
         specifier: ^3.23.0
         version: 3.25.76
@@ -1755,6 +1776,9 @@ importers:
 
   packages/ml-training:
     dependencies:
+      '@crossengin/types':
+        specifier: workspace:*
+        version: link:../types
       zod:
         specifier: ^3.23.0
         version: 3.25.76
@@ -2730,6 +2754,9 @@ importers:
 
   packages/workflow-engine:
     dependencies:
+      '@crossengin/auth':
+        specifier: workspace:*
+        version: link:../auth
       '@crossengin/jobs':
         specifier: workspace:*
         version: link:../jobs

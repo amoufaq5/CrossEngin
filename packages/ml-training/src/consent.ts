@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DATA_CLASSIFICATIONS } from "@crossengin/types/meta-schema";
 
 const Iso8601 = z.string().datetime({ offset: true });
 
@@ -12,14 +13,13 @@ export const TRAINING_PURPOSES = [
 export type TrainingPurpose = (typeof TRAINING_PURPOSES)[number];
 export const TrainingPurposeSchema = z.enum(TRAINING_PURPOSES);
 
-export const DATA_CLASSES = [
-  "public",
-  "internal",
-  "commercial_sensitive",
-  "pii",
-  "phi",
-  "regulated",
-] as const;
+/**
+ * Training consent's data classes are the manifest's field classification and not a vocabulary of their own
+ * (ADR-0613): this was one of four identical copies of `@crossengin/types`' `DATA_CLASSIFICATIONS`,
+ * and a second spelling of a classification is a place for the two to drift. The name stays, because
+ * `FORBIDDEN_TRAINING_DATA_CLASSES` and the dataset schemas read it.
+ */
+export const DATA_CLASSES = DATA_CLASSIFICATIONS;
 export type DataClass = (typeof DATA_CLASSES)[number];
 export const DataClassSchema = z.enum(DATA_CLASSES);
 
