@@ -8,6 +8,7 @@ import {
   buildEinvoiceRejectionDispatch,
   buildJobFailureDispatch,
   buildLotBalanceDriftDispatches,
+  buildPackReminderDispatches,
   buildPvDeadlineDispatches,
   buildReportDeliveredDispatch,
   buildReportRunRefusedDispatch,
@@ -116,6 +117,12 @@ function samples(): Record<string, DispatchInput> {
     [AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift]: buildLotBalanceDriftDispatches(
       TENANT,
       [{ lotId: "lot_1", warehouseId: "wh_1", stored: null, derived: { onHand: "1", allocated: "0" } }],
+      NOW,
+    )[0] as DispatchInput,
+    [AUTOMATION_NOTICE_TEMPLATES.packReminder]: buildPackReminderDispatches(
+      TENANT,
+      "government_case_sla",
+      [{ id: "case_1", stage: "overdue" }],
       NOW,
     )[0] as DispatchInput,
     [AUTOMATION_NOTICE_TEMPLATES.activityDue]: buildActivityDueDispatch(

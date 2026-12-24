@@ -701,8 +701,9 @@ describe("the real workspace", () => {
     // 128 since ADR-0582 added a saved report's schedule, its runs and each person's delivery,
     // ADR-0580 its SCIM groups, their members and the group-to-role mappings, and ADR-0587
     // `meta.tenant_message_senders`, a company's own email domain and SMS sender. 129 since ADR-0592
-    // added `meta.scim_group_children`, which SCIM groups sit inside which.
-    expect(byTarget.get("meta.tenants.id")).toBe(129);
+    // added `meta.scim_group_children`, which SCIM groups sit inside which. 130 since ADR-0604 added
+    // `meta.tenant_payment_gateways`, a company's own Stripe connection.
+    expect(byTarget.get("meta.tenants.id")).toBe(130);
     // 96 and not 97 since ADR-0370 dropped `notification_templates.approved_by`'s, which is this
     // assertion doing its job rather than a figure to carry: the edit that removed the reference
     // failed here, naming the count, before anything else in the sweep noticed. 96: ADR-0490 added

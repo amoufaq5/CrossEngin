@@ -295,6 +295,14 @@ import {
   packBillingChanged,
 } from "./industry-pack-billing.js";
 import { resolveStripeApiBaseUrl } from "./stripe-catalog.js";
+import {
+  buildDhlTrackingClient,
+  DHL_API_BASE_URL_VAR,
+  DHL_API_KEY_VAR,
+  isAcceptableCarrierBaseUrl,
+} from "./carrier-tracking.js"; // ADR-0604
+import { buildStripeChargeReader, resolvePaymentGatewaySecret } from "./payment-gateway.js"; // ADR-0604
+import { buildPaymentGatewaySource, PostgresPaymentGatewayStore } from "./payment-gateway-store.js"; // ADR-0604
 import { S3ObjectStore } from "@crossengin/files-s3";
 import { PostgresFileStore } from "./file-store.js";
 import { ObjectFileService } from "./file-service.js";
@@ -2845,6 +2853,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     segregationOfDuties: options.segregationOfDuties,
     fxRatesSources: options.fxRatesSources,
     einvoicing: einvoicing !== null,
+    paymentGatewaySync: options.paymentGatewaySync, // ADR-0604
+    shipmentTracking: options.shipmentTracking, // ADR-0604
   };
   const erpJobs = erpJobCoverage(manifest, options.jobActorRoles, erpJobCoverageOptions);
   // Which jobs run is a per-company answer (ADR-0541): a company served an industry pack, or its own
@@ -7811,6 +7821,39 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             .join(", ")}`,
     );
   }
+  // ---- outside connections for two declared jobs (ADR-0604) -------------------------------------
+  // Each company's own Stripe restricted key, sealed under PAYMENT_GATEWAY_SECRET (environment only,
+  // ADR-0301); a missing or weak secret refuses the boot rather than serve a job that could open no key.
+  let paymentGateway: ReturnType<typeof buildPaymentGatewaySource> | null = null;
+  if (options.paymentGatewaySync && conn !== undefined) {
+    const secret = resolvePaymentGatewaySecret(process.env);
+    if (!secret.ok) throw new Error(`[payment-gateway] --payment-gateway-sync: ${secret.detail}`);
+    paymentGateway = buildPaymentGatewaySource({
+      store: new PostgresPaymentGatewayStore(conn, schemaOpt),
+      secret: secret.secret,
+      reader: buildStripeChargeReader({ fetch: (url, init) => fetch(url, init), baseUrl: stripeBaseUrl }),
+    });
+    console.info(
+      `[payment-gateway] Stripe charges that name an invoice are recorded as Payments every 15 minutes for each company that connected a key (operate-server payment-gateway connect), from ${stripeBaseUrl ?? "https://api.stripe.com"}; verified against a stand-in only`,
+    );
+  }
+  // The deployment's DHL tracking key (DHL issues it to an application, not to each shipper).
+  let carrierTracking: { readonly client: ReturnType<typeof buildDhlTrackingClient>; readonly perRun: number } | null = null;
+  if (options.shipmentTracking === "dhl" && conn !== undefined) {
+    const key = process.env[DHL_API_KEY_VAR] ?? "";
+    if (key === "") throw new Error(`[shipment-tracking] --shipment-tracking dhl needs ${DHL_API_KEY_VAR} in the environment`);
+    const base = process.env[DHL_API_BASE_URL_VAR];
+    if (base !== undefined && base !== "" && !isAcceptableCarrierBaseUrl(base)) {
+      throw new Error(`[shipment-tracking] ${DHL_API_BASE_URL_VAR} must be https, or http on a loopback host`);
+    }
+    carrierTracking = {
+      client: buildDhlTrackingClient({ apiKey: key, fetch: (url, init) => fetch(url, init), baseUrl: base === "" ? null : (base ?? null) }),
+      perRun: options.shipmentTrackingPerRun,
+    };
+    console.info(
+      `[shipment-tracking] DHL is asked about up to ${options.shipmentTrackingPerRun.toString()} shipped shipment(s) per company per run, from ${base !== undefined && base !== "" ? base : "https://api-eu.dhl.com"}; verified against a stand-in only`,
+    );
+  }
   // Every manifest this deployment can serve a company: its own, and each industry pack it sells per
   // company (ADR-0541). A handler is provided for a job **some** of them serve; whether it runs for a
   // given company is that company's question (`tenantJobs.admits`), asked of its own manifest by the
@@ -7847,6 +7890,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     fxRates,
     einvoicing: einvoicing?.service ?? null, // E-invoicing (ADR-0530, ADR-0531)
     notices: automationNoticeStore(), // pharmacovigilance deadline notices (ADR-0544)
+    paymentGateway, // ADR-0604
+    carrierTracking, // ADR-0604
   });
   // The names this deployment's emitter can actually produce, for `event_unproducible` (ADR-0362).
   // Computed from the same `--event-prefix` `entityEventEffect` is given above, because a prefix on

@@ -171,6 +171,15 @@ export const SHIPMENT_ENTITY: Entity = {
     { name: "tracking_number", type: { kind: "text", maxLength: 120 }, indexed: true },
     { name: "shipped_at", type: { kind: "datetime" } },
     { name: "delivered_at", type: { kind: "datetime" } },
+    // Where the carrier last said the parcel was, and when it said so (ADR-0604): written by
+    // erp-core-shipment-tracking-sync for a carrier this binary has a tracking client for, and by a
+    // person for any other. Free of the lifecycle: `delivered` here is the carrier's word, and the
+    // sync also fires `deliver`, which is what moves the shipment.
+    {
+      name: "tracking_status",
+      type: { kind: "enum", values: ["awaiting_pickup", "in_transit", "delivered", "exception", "not_reported"] },
+    },
+    { name: "tracking_status_at", type: { kind: "datetime" } },
   ],
   indexes: [{ fields: ["state", "sales_order_id"] }],
 };

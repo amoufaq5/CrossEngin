@@ -975,3 +975,40 @@ export function deriveSamlSpKeySealingKey(secret: Uint8Array, tenantId: string):
     ),
   );
 }
+
+/**
+ * The info string for the key a company's own payment-gateway credential — a Stripe restricted key —
+ * is sealed under at rest (ADR-0604). Its own label and its own deployment secret
+ * (`PAYMENT_GATEWAY_SECRET`) for `WEBHOOK_SEALING_KEY_DERIVATION_INFO`'s reason: the key reads the
+ * company's card payments, so rotating an unrelated variable must not strand every company's
+ * reconciliation, and a leak of one deployment secret must not open another's columns.
+ */
+export const PAYMENT_GATEWAY_SEALING_KEY_DERIVATION_INFO = "crossengin.payment-gateway-sealing.v1";
+
+const PAYMENT_GATEWAY_SECRET_LABEL = "payment gateway secret (PAYMENT_GATEWAY_SECRET)";
+
+/**
+ * The same validation for the payment-gateway deployment secret, naming its own variable.
+ *
+ * @throws ColumnSecretRefused `unreplaced_placeholder`, `too_short` or `too_uniform`.
+ */
+export function parsePaymentGatewaySecret(raw: string): Uint8Array {
+  const bytes = new TextEncoder().encode(raw);
+  refuseWeakSecret(bytes, PAYMENT_GATEWAY_SECRET_LABEL);
+  return bytes;
+}
+
+/** HKDF-SHA256(secret, salt = tenantId, info = `PAYMENT_GATEWAY_SEALING_KEY_DERIVATION_INFO`), tenant-salted. */
+export function derivePaymentGatewaySealingKey(secret: Uint8Array, tenantId: string): Uint8Array {
+  refuseWeakSecret(secret, PAYMENT_GATEWAY_SECRET_LABEL);
+  requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      secret,
+      new TextEncoder().encode(tenantId),
+      new TextEncoder().encode(PAYMENT_GATEWAY_SEALING_KEY_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}

@@ -493,6 +493,10 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "sms_subaccount_token_sealed",
       "updated_by",
     ]);
+    // ADR-0604's payment-gateway connections: the last sync's refusal sentence and the actor, named for
+    // the same reason.
+    const paymentGatewayChecks = unclassified.filter((d) => d.table === "meta.tenant_payment_gateways");
+    expect(paymentGatewayChecks.map((d) => d.column).sort()).toEqual(["created_by", "last_sync_error"]);
     // ADR-0595's subject-access request: the extension reason's text bound, named for the same reason.
     const subjectAccessRequestChecks = unclassified.filter(
       (d) => d.table === "meta.subject_access_requests" && d.expression !== instantRangeCheck(d.column),
@@ -500,6 +504,7 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     expect(subjectAccessRequestChecks.map((d) => d.column).sort()).toEqual(["deadline_extension_reason"]);
     expect(
       unclassified.length -
+        paymentGatewayChecks.length -
         subjectAccessRequestChecks.length -
         messageSenderChecks.length -
         savedReportChecks.length -

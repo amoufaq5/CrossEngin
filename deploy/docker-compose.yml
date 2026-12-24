@@ -760,6 +760,20 @@ services:
       # handler at all, and the boot line says so.
       - --job-actor-role
       - erp_admin
+      # The industry packs sold per company grant their entities to their own roles, not to erp_admin,
+      # so their reminder jobs read as these (ADR-0604): each lists one pack's records, and front_desk
+      # also moves a day-old scheduled encounter to no_show. A role a company's manifest does not
+      # declare grants nothing there, so on an erp-core company these change nothing.
+      - --job-actor-role
+      - project_manager
+      - --job-actor-role
+      - registrar
+      - --job-actor-role
+      - case_worker
+      - --job-actor-role
+      - receiving_clerk
+      - --job-actor-role
+      - front_desk
       # Daily exchange rates (ADR-0503): at 04:00 UTC the rate refresh records the European Central
       # Bank's reference rates from each active currency into the workspace's functional currency
       # (Settings → defaults.currency), so a foreign-currency invoice or bill posts at the day's rate

@@ -661,7 +661,9 @@ describe("background jobs (ADR-0430, ADR-0440; on by the owner's decision)", () 
   });
 
   it("states the role jobs write as, because it decides what an unattended process may change", () => {
-    expect(valuesAfter(args, "--job-actor-role")).toEqual(["erp_admin"]);
+    // erp_admin first (the starter chart's writer), then one role per industry pack whose reminder job
+    // reads that pack's records, which erp_admin is granted none of (ADR-0604).
+    expect(valuesAfter(args, "--job-actor-role")).toEqual(["erp_admin", "project_manager", "registrar", "case_worker", "receiving_clerk", "front_desk"]);
   });
 
   it("schedules the unusual-entries review daily, and delivers what it and a failed job report (ADR-0500)", () => {

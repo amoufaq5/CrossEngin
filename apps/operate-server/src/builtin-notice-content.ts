@@ -5,6 +5,8 @@ import {
   AUTOMATION_NOTICE_TEMPLATES,
   automationNoticeContent,
   type AutomationNoticeContent,
+  isPackReminderKey,
+  type PackReminderKey,
 } from "./automation-notices.js";
 import {
   APPLICANT_NOTICE_TEMPLATES,
@@ -88,6 +90,7 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   AUTOMATION_NOTICE_TEMPLATES.activityDue,
   AUTOMATION_NOTICE_TEMPLATES.reportDelivered,
   AUTOMATION_NOTICE_TEMPLATES.reportRunRefused,
+  AUTOMATION_NOTICE_TEMPLATES.packReminder,
   RECRUITING_NOTICE_TEMPLATES.applicationReceived,
   APPLICANT_NOTICE_TEMPLATES.acknowledgement,
   APPLICANT_NOTICE_TEMPLATES.interview,
@@ -360,6 +363,49 @@ const LOT_DRIFT_KIND: BuiltinNoticeKind = {
         "وجدت المطابقة اليومية أرصدة دفعات مخزّنة لا تطابق ما تجمعه حركاتها. لم يُغيَّر شيء. افتح صفحة الأدوية لمعرفة التفاصيل.",
       href: en.href,
     };
+  },
+};
+
+/** The Arabic of each industry-pack reminder (ADR-0604), keyed as `PACK_REMINDERS` is. */
+const PACK_REMINDER_ARABIC: Readonly<Record<PackReminderKey, { readonly noun: string; readonly detail: string }>> = Object.freeze({
+  construction_schedule: {
+    noun: "مشروع أو أمر عمل",
+    detail:
+      "وجد الفحص اليومي مشاريع نشطة تجاوز موعد إنجازها المستهدف أو يحلّ خلال 14 يومًا، وأوامر عمل ما زالت مجدولة لتاريخ مضى. افتح المشاريع لتعديل مواعيدها أو تسريع أعمالها.",
+  },
+  education_enrollments_pending: {
+    noun: "تسجيل",
+    detail:
+      "وجد الفحص اليومي تسجيلات ما زالت في حالة «مسجّل» ولم تُفعَّل. فعّلها أو اسحبها. لم يُرسل بريد إلى الطلاب: عنوان الطالب ليس مستلمًا للإشعارات.",
+  },
+  government_case_sla: {
+    noun: "معاملة",
+    detail:
+      "وجد الفحص كل ساعة معاملات مفتوحة (استلام أو قيد المراجعة) تجاوز موعد إنجازها أو يحلّ خلال 24 ساعة. أنجزها قبل الموعد. لا تحدد المعاملة موظفًا مسؤولًا، فأُبلغ جميع موظفي المعاملات.",
+  },
+  grocery_expiring_lots: {
+    noun: "دفعة قابلة للتلف",
+    detail:
+      "وجد الفحص اليومي دفعات مستلمة أو معروضة تنتهي صلاحيتها خلال ثلاثة أيام أو انتهت. خفّض سعرها أو اسحبها أو سجّل انتهاءها. لم يُغيَّر شيء.",
+  },
+  retail_low_stock: {
+    noun: "صنف",
+    detail:
+      "وجد الفحص كل ساعة أصنافًا نشطة يقل مخزونها المتوفر في جميع المستودعات عن نقطة إعادة الطلب. أعد طلبها. منتج التجزئة لا يحمل مخزونًا خاصًا به، فيقرأ الفحص مستويات مخزون أصناف المخزون.",
+  },
+});
+
+const PACK_REMINDER_KIND: BuiltinNoticeKind = {
+  producer: "scheduled_job_notice",
+  reader: MEMBER,
+  copies: { email: true, sms: false, push_mobile: false },
+  read: (correlationId, language, ctx) => {
+    const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.packReminder, correlationId, ctx);
+    if (en === null || language === "en") return en;
+    const [key = "", count = ""] = parts(correlationId);
+    if (!isPackReminderKey(key)) return null;
+    const ar = PACK_REMINDER_ARABIC[key];
+    return { title: `${count} — ${ar.noun}: يحتاج إلى إجراء`, detail: ar.detail, href: en.href };
   },
 };
 
@@ -728,6 +774,7 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [AUTOMATION_NOTICE_TEMPLATES.activityDue]: ACTIVITY_DUE_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.reportDelivered]: REPORT_DELIVERED_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.reportRunRefused]: REPORT_RUN_REFUSED_KIND,
+  [AUTOMATION_NOTICE_TEMPLATES.packReminder]: PACK_REMINDER_KIND,
   [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: APPLICATION_RECEIVED_KIND,
   [APPLICANT_NOTICE_TEMPLATES.acknowledgement]: ACKNOWLEDGEMENT_KIND,
   [APPLICANT_NOTICE_TEMPLATES.interview]: INTERVIEW_KIND,

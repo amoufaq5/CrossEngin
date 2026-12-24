@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 import { AEAD_KEY_BYTES } from "./aead.js";
 import { sha256 } from "./hashing.js";
 import {
+  derivePaymentGatewaySealingKey,
+  PAYMENT_GATEWAY_SEALING_KEY_DERIVATION_INFO,
+  parsePaymentGatewaySecret,
   ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
   CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO,
   deriveCareersConsentWithdrawalKey,
@@ -1142,5 +1145,23 @@ describe("SAML service-provider key sealing derivation (ADR-0581)", () => {
     expect(() => parseSamlSsoSecret("short")).toThrow(/SAML_SSO_SECRET.*too_short/);
     expect(() => parseSamlSsoSecret("REPLACE_WITH_32_PLUS_RANDOM_CHARS_xxxxx")).toThrow(/unreplaced_placeholder/);
     expect(() => deriveSamlSpKeySealingKey(SECRET_S, "")).toThrow(/non-empty/);
+  });
+});
+
+describe("payment gateway sealing derivation (ADR-0604)", () => {
+  const SECRET_P = new TextEncoder().encode("crossengin-payment-gateway-secret-0123456789XYZ!");
+  const T1 = "00000000-0000-4000-8000-000000000001";
+
+  it("is HKDF-SHA256 with the tenant as salt and its own label, apart from the webhook secret's", () => {
+    const expected = Buffer.from(
+      hkdfSync("sha256", SECRET_P, new TextEncoder().encode(T1), new TextEncoder().encode("crossengin.payment-gateway-sealing.v1"), 32),
+    );
+    expect(PAYMENT_GATEWAY_SEALING_KEY_DERIVATION_INFO).toBe("crossengin.payment-gateway-sealing.v1");
+    expect(Buffer.from(derivePaymentGatewaySealingKey(SECRET_P, T1)).equals(expected)).toBe(true);
+    expect(Buffer.from(deriveWebhookSealingKey(SECRET_P, T1)).equals(expected)).toBe(false);
+  });
+
+  it("refuses a weak secret by its own variable's name", () => {
+    expect(() => parsePaymentGatewaySecret("short")).toThrow(/PAYMENT_GATEWAY_SECRET.*too_short/);
   });
 });

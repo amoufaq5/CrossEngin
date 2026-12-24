@@ -117,8 +117,9 @@ function harness(
 describe("erpJobCoverage", () => {
   it("serves the six erp-core jobs whose work the shipped entities express, and names why for the other nine", () => {
     const { coverage } = harness();
-    // The pharma pack's ids (ADR-0533) are declared by `erp-pharma`, not by core.
-    const core = (id: string): boolean => !id.startsWith("erp-pharma-");
+    // The pharma pack's ids (ADR-0533) are declared by `erp-pharma`, not by core, and each industry
+    // pack's reminder (ADR-0604) by its own pack.
+    const core = (id: string): boolean => id.startsWith("erp-core-");
     expect([...coverage.handled].sort()).toEqual(
       ERP_JOB_HANDLER_IDS.filter((id) => core(id) && ERP_JOB_SOURCE_ABSENCES[id] === undefined),
     );
@@ -481,13 +482,14 @@ describe("overdue invoice handler", () => {
     expect(await h.run("erp-core-overdue-invoice-reminder")).toEqual({ status: "completed", output: { examined: 0 } });
   });
 
-  it("is refused by the manifest's grants when the actor role lacks the transition, and fails naming it", async () => {
+  it("is declined by name when the actor role lacks the transition, rather than failing every run", async () => {
+    // Before ADR-0604 the coverage served it and every run failed `mark_overdue 403 forbidden`; the
+    // grant is a fact about the manifest, so it is decided before a provider is built.
     const h = harness({ roles: ["erp_viewer"] });
-    expect(h.coverage.handled).toContain("erp-core-overdue-invoice-reminder");
-    await h.seed("Invoice", { account_id: "a1", invoice_number: "INV-1", state: "sent", currency: "USD", issue_date: "2026-01-01", due_date: "2026-02-01", subtotal: "1.00", tax_total: "0.00", total: "1.00", document_type: "invoice" });
-    const result = await h.run("erp-core-overdue-invoice-reminder");
-    expect(result).toMatchObject({ status: "failed", retryable: false, error: { code: "writes_refused" } });
-    expect((result as { error: { message: string } }).error.message).toMatch(/mark_overdue 403 forbidden/);
+    expect(h.coverage.handled).not.toContain("erp-core-overdue-invoice-reminder");
+    expect(h.coverage.declined.find((d) => d.jobId === "erp-core-overdue-invoice-reminder")?.reason).toMatch(
+      /holds no grant to fire Invoice\.mark_overdue/,
+    );
   });
 
   it("stops at a cancellation rather than finishing the sweep", async () => {

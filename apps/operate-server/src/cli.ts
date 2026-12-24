@@ -761,6 +761,15 @@ export interface ServeOptions {
   readonly trackTraceRoles: readonly string[];
   readonly trackTraceDrainMs: number;
   /**
+   * Outside connections for two declared jobs (ADR-0604) ── begin. `paymentGatewaySync` serves
+   * `erp-core-payment-gateway-sync` (each company's own Stripe restricted key, sealed under
+   * `PAYMENT_GATEWAY_SECRET`); `shipmentTracking` names the carrier `erp-core-shipment-tracking-sync`
+   * asks (`dhl`, key `DHL_API_KEY`), asking at most `shipmentTrackingPerRun` shipments a run. ── end
+   */
+  readonly paymentGatewaySync: boolean;
+  readonly shipmentTracking: "dhl" | null;
+  readonly shipmentTrackingPerRun: number;
+  /**
    * Outbound integrations (ADR-0567) ── begin. Webhooks, Slack and Microsoft Teams: record events and
    * three user events queued in the write's own transaction, drained every `integrationsDrainMs`.
    * Needs a Postgres store and `WEBHOOK_SECRET`. `integrationsAllowLoopback` admits http and loopback
@@ -1276,6 +1285,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let trackTrace = false; // Drug track-and-trace (ADR-0543)
   const trackTraceRoles: string[] = []; // Drug track-and-trace (ADR-0543)
   let trackTraceDrainMs = 60_000; // Drug track-and-trace (ADR-0543)
+  let paymentGatewaySync = false; // ADR-0604
+  let shipmentTracking: "dhl" | null = null; // ADR-0604
+  let shipmentTrackingPerRun: number | null = null; // ADR-0604
   let integrations = false; // Outbound integrations (ADR-0567)
   let messageSenders = false; // A company's own email domain and SMS sender (ADR-0587)
   let integrationsDrainMs = 5_000; // Outbound integrations (ADR-0567)
@@ -2190,6 +2202,19 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       trackTraceDrainMs = n;
       i += consumed();
+    } else if (arg === "--payment-gateway-sync") {
+      paymentGatewaySync = true; // ADR-0604
+    } else if (arg === "--shipment-tracking" || arg.startsWith("--shipment-tracking=")) {
+      const raw = takeValue(arg, next, "--shipment-tracking"); // ADR-0604
+      if (raw !== "dhl") throw new CliUsageError(`invalid --shipment-tracking: ${raw} (dhl is the one carrier with a tracking client)`);
+      shipmentTracking = raw;
+      i += consumed();
+    } else if (arg === "--shipment-tracking-per-run" || arg.startsWith("--shipment-tracking-per-run=")) {
+      const raw = takeValue(arg, next, "--shipment-tracking-per-run"); // ADR-0604
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1 || n > 500) throw new CliUsageError(`invalid --shipment-tracking-per-run: ${raw} (1..500)`);
+      shipmentTrackingPerRun = n;
+      i += consumed();
     } else if (arg === "--message-senders") {
       messageSenders = true; // ADR-0587
     } else if (arg === "--integrations") {
@@ -2870,6 +2895,16 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   }
   if (!trackTrace && trackTraceRoles.length > 0) {
     throw new CliUsageError("--track-trace-role needs --track-trace");
+  }
+  // Outside connections (ADR-0604): the Stripe keys are a table; both jobs write through the queue.
+  if (paymentGatewaySync && store === "memory") {
+    throw new CliUsageError("--payment-gateway-sync requires a Postgres store (--store pg or pg-columns)");
+  }
+  if (shipmentTracking !== null && store === "memory") {
+    throw new CliUsageError("--shipment-tracking requires a Postgres store (--store pg or pg-columns)");
+  }
+  if (shipmentTracking === null && shipmentTrackingPerRun !== null) {
+    throw new CliUsageError("--shipment-tracking-per-run needs --shipment-tracking");
   }
   if ((aiDesign || perTenantManifests) && store === "memory") {
     throw new CliUsageError("--ai-design / --per-tenant-manifests require a Postgres store (--store pg or pg-columns)");
@@ -3961,6 +3996,11 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     trackTrace,
     trackTraceRoles: trackTraceRoles.length > 0 ? trackTraceRoles : ["qualified_person", "regulatory_affairs", "erp_admin"],
     trackTraceDrainMs,
+    paymentGatewaySync,
+    shipmentTracking,
+    // Five a run is 240 a day per company at the declared half-hourly cadence, inside the daily
+    // quota DHL's developer portal documents for a free key (250); raise it with a paid key.
+    shipmentTrackingPerRun: shipmentTrackingPerRun ?? 5,
     integrations,
     messageSenders,
     integrationsDrainMs,
@@ -5349,6 +5389,20 @@ Options:
   --track-trace-role <role>  May read the reporting outbox and queue a failed event again (repeatable;
                        default qualified_person, regulatory_affairs, erp_admin)
   --track-trace-drain-ms <ms>  How often due events are submitted (default 60000, 1000..86400000)
+  --payment-gateway-sync  Serve erp-core-payment-gateway-sync (ADR-0604): every 15 minutes, record each
+                       company's settled Stripe card charges that name an invoice in their metadata as
+                       completed Payments against it, through the same guards and postings a person's
+                       payment takes. Each company connects its own Stripe restricted key with
+                       'operate-server payment-gateway connect'. Needs a Postgres store and
+                       PAYMENT_GATEWAY_SECRET; STRIPE_API_BASE_URL points it at a stand-in. Verified
+                       against a stand-in only, not against Stripe.
+  --shipment-tracking <carrier>  Serve erp-core-shipment-tracking-sync (ADR-0604) with this carrier's
+                       tracking client: dhl (DHL_API_KEY, DHL_API_BASE_URL for a stand-in). Every 30
+                       minutes, each shipped shipment whose carrier names DHL gets its tracking status,
+                       and a delivered one is moved to delivered. Needs a Postgres store. Verified
+                       against a stand-in only, not against DHL.
+  --shipment-tracking-per-run <n>  Shipments asked about per company per run (default 5, 1..500), a
+                       window that moves through them so each is asked in turn.
   --message-senders    A company's own sender: email from its verified domain in the platform's SES
                        account, SMS from a platform number assigned to it or from its own Twilio
                        subaccount (Settings → Email and SMS sender, --admin-role; the operator assigns
