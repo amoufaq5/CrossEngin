@@ -5,8 +5,13 @@ import {
   PAYROLL_JURISDICTIONS,
   PAYROLL_MODULES,
   PayrollRefusal,
+  PAY_LINE_KINDS,
+  PAYROLL_LIABILITIES,
   type PaymentFileEntry,
   type PayrollEmployeeFacts,
+  type PayrollFilingEntry,
+  type PayLineKind,
+  type PayrollLiability,
   type PayrollJurisdiction,
 } from "@crossengin/payroll";
 
@@ -21,9 +26,14 @@ import type { EntityRecord, EntityStore } from "./store.js";
  * `GET /v1/payroll/runs/{id}/payment-file` is the salary transfer file a bank takes — the Saudi WPS
  * wages file, the Emirati WPS SIF — built by the jurisdiction's module from an approved run's
  * payslips, its employees' bank facts and the employer facts in the company's
- * `payroll.employerFacts`. A jurisdiction whose module has no file (UK, Egypt) is refused by name.
- * The file carries every employee's net pay and account, so it is served only to a caller who may
- * read **all** of those fields — never a file with some silently dropped (ADR-0488's rule).
+ * `payroll.employerFacts`, and the UK Bacs Standard 18 credit file (ADR-0618). A jurisdiction whose
+ * module has no file (Egypt) is refused by name. `?format=<name>` asks instead for one of the
+ * module's other documents (the UK `rti_fps`, the run's RTI Full Payment Submission, ADR-0618):
+ * a document to download, never something sent anywhere. The file carries every employee's net
+ * pay and account, so it is served only to a caller who may read **all** of those fields — never a
+ * file with some silently dropped (ADR-0488's rule). A filing's identity facts (National Insurance
+ * number, birth date, address) come from the payroll profile, which the same rule already requires
+ * be read in full; the employee's name is taken as the transfer file takes it.
  *
  * `GET /v1/payroll/payslips/{id}/document` is one payslip as its printable view shows it: the
  * payslip, its lines, whose it is and the rule set behind it. Payroll staff read any payslip they
@@ -121,7 +131,7 @@ function safeName(v: string): string {
 
 export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Handler {
   const { ctx, store } = input;
-  return async ({ principal, params }) => {
+  return async ({ principal, params, request }) => {
     const tenantId = principal?.tenantId ?? null;
     if (tenantId === null)
       return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
@@ -129,6 +139,10 @@ export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Ha
     const id = params["id"];
     if (id === undefined || id === "")
       return json(400, { error: "invalid_request", detail: "a payroll run id is required" });
+    const rawFormat = request.query["format"];
+    if (Array.isArray(rawFormat))
+      return json(400, { error: "invalid_request", detail: "give the format once" });
+    const format = rawFormat === undefined || rawFormat === "" ? null : rawFormat;
     if (!canRead(ctx, p, PAYROLL_ENTITY.run, null)) {
       return json(403, {
         error: "forbidden",
@@ -152,7 +166,20 @@ export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Ha
         detail: "the run names no payroll jurisdiction",
       });
     const module = PAYROLL_MODULES[jurisdiction];
-    if (module.paymentFile === undefined) {
+    const filing = format === null ? null : (module.filings?.[format] ?? null);
+    if (format !== null && filing === null) {
+      const formats = Object.keys(module.filings ?? {});
+      return json(400, {
+        error: "payroll_file_format_unknown",
+        detail:
+          formats.length === 0
+            ? `${jurisdiction} payroll has no document besides the payment file; ask without a format`
+            : `${jurisdiction} payroll's documents besides the payment file are: ${formats.join(", ")}`,
+        formats,
+      });
+    }
+    const paymentFile = module.paymentFile;
+    if (format === null && paymentFile === undefined) {
       return json(409, {
         error: "payroll_payment_file_not_supported",
         detail: `${jurisdiction} payroll has no salary transfer file in this build; pay the run's net amounts through your bank`,
@@ -183,6 +210,7 @@ export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Ha
     );
     const currency = s(run, "currency") ?? module.currency;
     const entries: PaymentFileEntry[] = [];
+    const filingEntries: PayrollFilingEntry[] = [];
     for (const slip of payslips) {
       if (!readsInFull(ctx, p, PAYROLL_ENTITY.payslip, slip)) return needsFullRead();
       const profile = await store.get(
@@ -233,6 +261,36 @@ export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Ha
             ? (profile["jurisdiction_facts"] as Record<string, unknown>)
             : {},
       };
+      if (filing !== null) {
+        const ytd = slip["year_to_date"];
+        const figures =
+          typeof ytd === "object" &&
+          ytd !== null &&
+          (ytd as { taxYear?: unknown }).taxYear === (s(run, "tax_year") ?? derivedTaxYear(run)) &&
+          typeof (ytd as { figures?: unknown }).figures === "object" &&
+          (ytd as { figures?: unknown }).figures !== null
+            ? (ytd as { figures: Record<string, unknown> }).figures
+            : {};
+        filingEntries.push({
+          employee: employeeFacts,
+          givenName: s(employee, "given_name") ?? "",
+          familyName: s(employee, "family_name") ?? "",
+          grossMinor: gross,
+          netMinor: net,
+          lines: lines.map((l) => ({
+            code: s(l, "code") ?? "",
+            kind: lineKind(l["kind"]),
+            amountMinor: minor(l["amount"]),
+            statutory: l["statutory"] === true,
+            liability: lineLiability(l["liability"]),
+          })),
+          yearToDate: Object.fromEntries(
+            Object.entries(figures).filter(
+              (e): e is [string, number] => typeof e[1] === "number" && Number.isSafeInteger(e[1]),
+            ),
+          ),
+        });
+      }
       entries.push({
         employee: employeeFacts,
         displayName: displayName(employee),
@@ -249,23 +307,27 @@ export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Ha
     const payDate = s(run, "pay_date") ?? "";
     const frequency = (s(run, "pay_frequency") ?? "monthly") as "monthly";
     const derived = payrollPeriodFor(jurisdiction, frequency, start, payDate);
+    const period = {
+      frequency,
+      periodStart: start,
+      periodEnd: end,
+      payDate,
+      taxYear: s(run, "tax_year") ?? derived.taxYear,
+      periodNumber:
+        typeof run["period_number"] === "number" ? run["period_number"] : derived.periodNumber,
+    };
+    const createdAt = (input.clock?.now() ?? new Date()).toISOString();
     let file;
     try {
-      file = module.paymentFile({
-        period: {
-          frequency,
-          periodStart: start,
-          periodEnd: end,
-          payDate,
-          taxYear: s(run, "tax_year") ?? derived.taxYear,
-          periodNumber:
-            typeof run["period_number"] === "number" ? run["period_number"] : derived.periodNumber,
-        },
+      const common = {
+        period,
         currency,
         employerFacts: employerFacts as Record<string, unknown>,
-        entries,
-        createdAt: (input.clock?.now() ?? new Date()).toISOString(),
-      });
+        createdAt,
+      };
+      if (filing !== null) file = filing({ ...common, entries: filingEntries });
+      else if (paymentFile !== undefined) file = paymentFile({ ...common, entries });
+      else throw new Error("unreachable: no payment file and no filing");
     } catch (e) {
       if (!(e instanceof PayrollRefusal)) throw e;
       return json(422, { error: `payroll_${e.code}`, detail: e.message });
@@ -282,6 +344,27 @@ export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Ha
       bodyBytes: new TextEncoder().encode(file.content),
     };
   };
+}
+
+function derivedTaxYear(run: EntityRecord): string | null {
+  const jurisdiction = run["jurisdiction"];
+  const start = s(run, "period_start");
+  const payDate = s(run, "pay_date");
+  if (!isJurisdiction(jurisdiction) || start === null || payDate === null) return null;
+  const frequency = (s(run, "pay_frequency") ?? "monthly") as "monthly";
+  return payrollPeriodFor(jurisdiction, frequency, start, payDate).taxYear;
+}
+
+function lineKind(v: unknown): PayLineKind {
+  return typeof v === "string" && (PAY_LINE_KINDS as readonly string[]).includes(v)
+    ? (v as PayLineKind)
+    : "information";
+}
+
+function lineLiability(v: unknown): PayrollLiability | null {
+  return typeof v === "string" && (PAYROLL_LIABILITIES as readonly string[]).includes(v)
+    ? (v as PayrollLiability)
+    : null;
 }
 
 function needsFullRead(): HandlerOutput {

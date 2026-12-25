@@ -16,7 +16,7 @@ import {
   EG_PERSONAL_EXEMPTION_POUNDS,
   EG_TAX_YEAR_2026,
 } from "./eg-rules.js";
-import { monthlySalaryTax } from "./eg-tax.js";
+import { irregularPayTax, monthlySalaryTax } from "./eg-tax.js";
 
 /**
  * Egyptian payroll for 2026, monthly: salary tax under Income Tax Law No. 91 of 2005 as amended by
@@ -30,6 +30,13 @@ import { monthlySalaryTax } from "./eg-tax.js";
  *
  * Year-to-date keys (piastres), each previous + this month: gross_pay, taxable_pay (after social
  * insurance), tax_paid, social_insurance_employee, social_insurance_employer, martyrs_fund.
+ *
+ * Irregular pay (ADR-0618): earnings whose code is listed in `irregularPayCodes` may be taxed by the
+ * difference method (`irregularPayMethod: "difference"`) instead of being annualised with the month.
+ * The default is `"annualise"`, the literal reading of article 10 of Law No. 91 of 2005 (the month's
+ * revenue converted to annual revenue), which never withholds less than the year-end settlement
+ * finally charges; the difference method is common practice and was not confirmed against an ETA
+ * publication, so it is chosen per employee.
  */
 
 export const EgPayrollFactsSchema = z
@@ -43,6 +50,16 @@ export const EgPayrollFactsSchema = z
     insurable: z.boolean(),
     /** When set, no salary tax is withheld; the reason is shown on the payslip. */
     taxExemptReason: z.string().min(3).max(200).nullable().default(null),
+    /** Pay codes that are irregular (a one-off bonus, an incentive): see `irregularPayMethod`. */
+    irregularPayCodes: z
+      .array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/))
+      .max(50)
+      .default([]),
+    /**
+     * How irregular pay is taxed: `annualise` (with the month, the default) or `difference` (the
+     * annual tax with it once less the annual tax without it, withheld in full this month).
+     */
+    irregularPayMethod: z.enum(["annualise", "difference"]).default("annualise"),
   })
   .strict()
   .refine((f) => !f.insurable || f.insuranceNumber !== undefined, {
@@ -138,8 +155,53 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   const martyrs = applyRate(gross, EG_MARTYRS_FUND_RATE);
 
   const taxable = base("taxable") - siEmployee;
-  const tax = facts.taxExemptReason === null ? monthlySalaryTax(taxable) : null;
+  const irregularCodes = new Set(facts.irregularPayCodes);
+  const irregularGross = sumMinor(
+    earnings.filter((l) => l.taxable && irregularCodes.has(l.code)).map((l) => l.amountMinor),
+  );
+  // Social insurance and taxable deductions come off the regular pay first; whatever they exceed it
+  // by comes off the irregular pay.
+  const regularTaxable = Math.max(0, taxable - irregularGross);
+  const irregularTaxable = Math.max(0, Math.min(irregularGross, taxable));
+  const useDifference =
+    facts.taxExemptReason === null &&
+    facts.irregularPayMethod === "difference" &&
+    irregularTaxable > 0;
+  const tax =
+    facts.taxExemptReason !== null
+      ? null
+      : useDifference
+        ? (() => {
+            const t = irregularPayTax(regularTaxable, irregularTaxable);
+            return {
+              monthlyTaxPiastres: t.regular.monthlyTaxPiastres + t.irregularTaxPiastres,
+              basis:
+                `regular pay ${formatEgp(regularTaxable)} × 12 less the ${formatEgp(EG_PERSONAL_EXEMPTION_POUNDS * 100)} exemption, ` +
+                `rounded down to ten pounds: annual net ${formatEgp(t.regular.annualNetPounds * 100)}; annual tax ${formatEgp(t.regular.annualTaxPiastres)} ÷ 12 ` +
+                `is ${formatEgp(t.regular.monthlyTaxPiastres)}; plus irregular pay ${formatEgp(irregularTaxable)} by the difference method: ` +
+                `annual tax with it once ${formatEgp(t.annualWithIrregular.annualTaxPiastres)} less ${formatEgp(t.regular.annualTaxPiastres)} without it ` +
+                `is ${formatEgp(t.irregularTaxPiastres)}`,
+            };
+          })()
+        : (() => {
+            const t = monthlySalaryTax(taxable);
+            return {
+              monthlyTaxPiastres: t.monthlyTaxPiastres,
+              basis:
+                `month's taxable pay ${formatEgp(Math.max(0, taxable))} × 12 less the ${formatEgp(EG_PERSONAL_EXEMPTION_POUNDS * 100)} exemption, ` +
+                `rounded down to ten pounds: annual net ${formatEgp(t.annualNetPounds * 100)}; annual tax ${formatEgp(t.annualTaxPiastres)} ÷ 12`,
+            };
+          })();
   if (tax === null) warnings.push(`no salary tax withheld: ${facts.taxExemptReason}`);
+  if (
+    facts.taxExemptReason === null &&
+    facts.irregularPayMethod === "annualise" &&
+    irregularTaxable > 0
+  ) {
+    warnings.push(
+      `irregular pay ${formatEgp(irregularTaxable)} was annualised with the month, which overstates this month's tax; the year-end settlement corrects it`,
+    );
+  }
 
   const out: CalculatedPayLine[] = lines.map((l) => ({
     code: l.code,
@@ -156,10 +218,7 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
       "Salary tax",
       "deduction",
       tax === null ? 0 : tax.monthlyTaxPiastres,
-      tax === null
-        ? `exempt: ${facts.taxExemptReason}`
-        : `month's taxable pay ${formatEgp(Math.max(0, taxable))} × 12 less the ${formatEgp(EG_PERSONAL_EXEMPTION_POUNDS * 100)} exemption, ` +
-            `rounded down to ten pounds: annual net ${formatEgp(tax.annualNetPounds * 100)}; annual tax ${formatEgp(tax.annualTaxPiastres)} ÷ 12`,
+      tax === null ? `exempt: ${facts.taxExemptReason}` : tax.basis,
       "income_tax",
     ),
   );

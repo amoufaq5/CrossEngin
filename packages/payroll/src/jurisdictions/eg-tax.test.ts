@@ -60,3 +60,13 @@ describe("monthlySalaryTax", () => {
     expect(monthlySalaryTax(-500).monthlyTaxPiastres).toBe(0);
   });
 });
+
+describe("irregularPayTax (difference method)", () => {
+  it("charges the bonus the annual tax it adds, once", async () => {
+    const { irregularPayTax } = await import("./eg-tax.js");
+    const t = irregularPayTax(egp(10_000), egp(30_000));
+    expect(t.regular.monthlyTaxPiastres).toBe(egp(812.5));
+    expect(t.annualWithIrregular.annualTaxPiastres).toBe(egp(15_750));
+    expect(t.irregularTaxPiastres).toBe(egp(6_000));
+  });
+});

@@ -69,6 +69,7 @@ type Opts = {
   body?: Record<string, unknown>;
   role?: string;
   as?: string;
+  query?: Record<string, string | readonly string[]>;
 };
 
 async function harness(functional: "GBP" | "SAR") {
@@ -116,6 +117,7 @@ async function harness(functional: "GBP" | "SAR") {
         bodyBytes: null,
         clientIp: "203.0.113.1",
         edgeTrust: "untrusted",
+        ...(opts.query !== undefined ? { query: opts.query } : {}),
       }),
       route,
       principal: principal(opts.role ?? "payroll_officer", opts.as ?? OFFICER_A),
@@ -178,10 +180,37 @@ async function harness(functional: "GBP" | "SAR") {
     (await store.list(TENANT, "JournalLine")).filter((l) => l["journal_entry_id"] === entryId);
   const get = async (entity: string, id: string) => (await store.get(TENANT, entity, id))!;
   const list = (entity: string) => store.list(TENANT, entity);
-  return { call, ok, refused, employee, component, entryImbalance, lines, get, list, store };
+  return {
+    call,
+    ok,
+    refused,
+    employee,
+    component,
+    entryImbalance,
+    lines,
+    get,
+    list,
+    store,
+    settingsStore,
+  };
 }
 
 const GB_FACTS = { taxCode: "1257L", niCategory: "A" };
+const GB_RTI = {
+  nino: "AB123456C",
+  gender: "F",
+  hoursWorked: "C",
+  address: { lines: ["1 High Street", "Leeds"], postcode: "LS1 1AA" },
+};
+const GB_EMPLOYER = {
+  bacs: {
+    serviceUserNumber: "123456",
+    originatingSortCode: "200000",
+    originatingAccountNumber: "55779911",
+    originatingAccountName: "Example Ltd",
+  },
+  rti: { payeReference: "123/AB456", accountsOfficeReference: "123PA00045678" },
+};
 
 describe("payroll is wired on ERP Core", () => {
   it("serves the seven entities and stamps what the server computes", () => {
@@ -287,7 +316,11 @@ describe("a payroll profile's facts are the jurisdiction module's to judge", () 
 });
 
 describe("a GB run: calculate, approve by a second person, post, pay", () => {
-  async function gbRun(h: Awaited<ReturnType<typeof harness>>, extraDeduction = false) {
+  async function gbRun(
+    h: Awaited<ReturnType<typeof harness>>,
+    extraDeduction = false,
+    files?: { readonly period: readonly [string, string, string] },
+  ) {
     const emp = await h.employee(1);
     const profile = await h.ok("payrollProfile.create", {
       body: {
@@ -295,8 +328,16 @@ describe("a GB run: calculate, approve by a second person, post, pay", () => {
         jurisdiction: "GB",
         nationality: "GB",
         hire_date: "2024-01-15",
-        jurisdiction_facts: GB_FACTS,
+        // Month 10 with no earlier payslip: taxed on the month 1 basis, as a new starter's code is.
+        jurisdiction_facts:
+          files === undefined ? GB_FACTS : { ...GB_FACTS, taxCode: "1257L M1", rti: GB_RTI },
         user_id: EMPLOYEE_USER,
+        ...(files === undefined
+          ? {}
+          : {
+              birth_date: "1985-06-15",
+              bank_facts: { sortCode: "404784", accountNumber: "70872490" },
+            }),
       },
     });
     const basic = await h.component("basic", "earning", {
@@ -330,12 +371,12 @@ describe("a GB run: calculate, approve by a second person, post, pay", () => {
       body: {
         jurisdiction: "GB",
         pay_frequency: "monthly",
-        period_start: "2026-04-06",
-        period_end: "2026-05-05",
-        pay_date: "2026-04-25",
+        period_start: files?.period[0] ?? "2026-04-06",
+        period_end: files?.period[1] ?? "2026-05-05",
+        pay_date: files?.period[2] ?? "2026-04-25",
       },
     });
-    return { runId: String(run["id"]), profileId: String(profile["id"]) };
+    return { runId: String(run["id"]), profileId: String(profile["id"]), employeeId: emp };
   }
 
   it("calculates 1257L category A, refuses self-approval, and posts a balanced entry", async () => {
@@ -391,13 +432,100 @@ describe("a GB run: calculate, approve by a second person, post, pay", () => {
     expect((await h.list("Payslip"))[0]!["status"]).toBe("paid");
   });
 
-  it("refuses the GB salary transfer file by name: the UK module defines none", async () => {
+  it("downloads a Bacs Standard 18 file and an RTI FPS document for an approved run", async () => {
+    const h = await harness("GBP");
+    // Tax month 10, paid on a Friday in the future, so the Bacs processing day has not passed.
+    const { runId, employeeId } = await gbRun(h, false, {
+      period: ["2027-01-06", "2027-02-05", "2027-01-29"],
+    });
+    await h.store.update(TENANT, "Employee", employeeId, {
+      given_name: "Jane",
+      family_name: "O'Neill",
+    });
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    await h.ok("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
+
+    // No employer facts for GB yet: refused by name before any file is built.
+    const unset = await h.refused(PAYROLL_PAYMENT_FILE_OPERATION_ID, { params: { id: runId } });
+    expect(unset).toMatchObject({ status: 422, error: "payroll_employer_facts_unset" });
+
+    const current = await h.settingsStore.get(TENANT);
+    await h.settingsStore.put(TENANT, {
+      ...current,
+      payroll: { employerFacts: { ...current.payroll?.employerFacts, GB: GB_EMPLOYER } },
+    } as TenantSettings);
+
+    const bacs = await h.call(PAYROLL_PAYMENT_FILE_OPERATION_ID, { params: { id: runId } });
+    expect(bacs.kind).toBe("bytes");
+    if (bacs.kind !== "bytes") return;
+    expect(bacs.headers?.["x-crossengin-payroll-format"]).toBe("bacs_standard18");
+    const lines = new TextDecoder()
+      .decode(bacs.bodyBytes)
+      .split("\r\n")
+      .filter((l) => l !== "");
+    expect(lines.map((l) => l.slice(0, 4))).toEqual([
+      "VOL1",
+      "HDR1",
+      "HDR2",
+      "UHL1",
+      expect.any(String),
+      expect.any(String),
+      "EOF1",
+      "EOF2",
+      "UTL1",
+    ]);
+    const credit = lines[4]!;
+    expect(credit).toHaveLength(100);
+    expect(credit.slice(0, 14)).toBe("40478470872490");
+    expect(credit.slice(15, 17)).toBe("99");
+    expect(credit.slice(82, 100).trimEnd()).toBe("JANE O NEILL"); // the Bacs character set has no apostrophe;
+    expect(lines[5]!.slice(15, 17)).toBe("17");
+
+    const fps = await h.call(PAYROLL_PAYMENT_FILE_OPERATION_ID, {
+      params: { id: runId },
+      query: { format: "rti_fps" },
+    });
+    expect(fps.kind).toBe("bytes");
+    if (fps.kind !== "bytes") return;
+    expect(fps.headers?.["content-type"]).toBe("application/xml");
+    expect(fps.headers?.["x-crossengin-payroll-format"]).toBe("rti_fps");
+    const xml = new TextDecoder().decode(fps.bodyBytes);
+    expect(xml).toContain("<NINO>AB123456C</NINO>");
+    expect(xml).toContain("<MonthNo>10</MonthNo>");
+    expect(xml).toContain("<TaxablePay>3000.00</TaxablePay>");
+    expect(xml).toContain('<TaxCode BasisNonCumulative="yes">1257L</TaxCode>');
+    expect(xml).not.toContain("IRmark");
+    expect(xml).toContain("<Sur>O&apos;Neill</Sur>");
+
+    const unknown = await h.refused(PAYROLL_PAYMENT_FILE_OPERATION_ID, {
+      params: { id: runId },
+      query: { format: "eps" },
+    });
+    expect(unknown).toMatchObject({ status: 400, error: "payroll_file_format_unknown" });
+    expect(unknown.body["formats"]).toEqual(["rti_fps"]);
+    const twice = await h.refused(PAYROLL_PAYMENT_FILE_OPERATION_ID, {
+      params: { id: runId },
+      query: { format: ["rti_fps", "rti_fps"] },
+    });
+    expect(twice).toMatchObject({ status: 400, error: "invalid_request" });
+  });
+
+  it("refuses an FPS when the employee's RTI facts are missing, naming the field and never a value", async () => {
     const h = await harness("GBP");
     const { runId } = await gbRun(h);
     await h.ok("payrollRun.calculate", { params: { id: runId } });
     await h.ok("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
-    const file = await h.refused(PAYROLL_PAYMENT_FILE_OPERATION_ID, { params: { id: runId } });
-    expect(file).toMatchObject({ status: 409, error: "payroll_payment_file_not_supported" });
+    const current = await h.settingsStore.get(TENANT);
+    await h.settingsStore.put(TENANT, {
+      ...current,
+      payroll: { employerFacts: { ...current.payroll?.employerFacts, GB: GB_EMPLOYER } },
+    } as TenantSettings);
+    const out = await h.refused(PAYROLL_PAYMENT_FILE_OPERATION_ID, {
+      params: { id: runId },
+      query: { format: "rti_fps" },
+    });
+    expect(out).toMatchObject({ status: 422, error: "payroll_facts_invalid" });
+    expect(String(out.body["detail"])).toContain("rti.gender");
   });
 
   it("stores a module refusal on the payslip and refuses to approve the run while it stands", async () => {

@@ -104,13 +104,13 @@ export default function PayrollPage() {
     }
   }
 
-  async function download(id: string): Promise<void> {
+  async function download(id: string, format?: string): Promise<void> {
     setRefusal(null);
     setNotice(null);
     setBusy(`${id}:file`);
     try {
-      await downloadPaymentFile(id);
-      setNotice(tr("payroll.fileDownloaded"));
+      await downloadPaymentFile(id, format);
+      setNotice(tr(format === undefined ? "payroll.fileDownloaded" : "payroll.fpsDownloaded"));
     } catch (err: unknown) {
       setRefusal({ err, operation: "GET /v1/payroll/runs/{id}/payment-file" });
     } finally {
@@ -260,6 +260,11 @@ export default function PayrollPage() {
                         onDownload={
                           PAYMENT_FILE_STATES.includes(status) ? () => void download(id) : null
                         }
+                        onDownloadFps={
+                          PAYMENT_FILE_STATES.includes(status) && text(r, "jurisdiction") === "GB"
+                            ? () => void download(id, "rti_fps")
+                            : null
+                        }
                       />
                     );
                   })}
@@ -284,6 +289,7 @@ function RunRow(props: {
   busy: string | null;
   onAct: (a: RunAction) => void;
   onDownload: (() => void) | null;
+  onDownloadFps: (() => void) | null;
 }) {
   const { run, runEntity } = props;
   const id = text(run, "id");
@@ -331,6 +337,16 @@ function RunRow(props: {
                 className="rounded-lg border border-line px-2 py-1 text-xs hover:bg-surface-soft disabled:opacity-50"
               >
                 {tr("payroll.downloadFile")}
+              </button>
+            )}
+            {props.onDownloadFps !== null && (
+              <button
+                type="button"
+                disabled={props.busy !== null}
+                onClick={props.onDownloadFps}
+                className="rounded-lg border border-line px-2 py-1 text-xs hover:bg-surface-soft disabled:opacity-50"
+              >
+                {tr("payroll.downloadFps")}
               </button>
             )}
             <button

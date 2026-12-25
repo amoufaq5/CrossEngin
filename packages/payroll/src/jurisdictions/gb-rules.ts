@@ -250,6 +250,15 @@ export const GB_2026_27_RULE_SET: RuleSetDescriptor = {
       url: "https://www.nidirect.gov.uk/articles/employer-and-government-payments-workplace-pensions",
     },
     {
+      title:
+        "HMRC: Real Time Information internet submissions 2026 to 2027 technical specifications (RIM 2027 v1.0, FPS schema)",
+      url: "https://www.gov.uk/government/publications/real-time-information-internet-submissions-2026-to-2027-technical-specifications",
+    },
+    {
+      title: "HSBC: Bacs Standard 18 Message Implementation Guide (February 2022)",
+      url: "https://www.hsbcnet.com/-/media/hsbcnet/client-transition/bacs-standard-18-mig-feb-2022.pdf",
+    },
+    {
       title: "Scottish Government: Scottish Income Tax rates and bands 2026 to 2027",
       url: "https://www.gov.scot/publications/scottish-income-tax-rates-and-bands/pages/2026-to-2027/",
     },
@@ -260,6 +269,9 @@ export const GB_2026_27_RULE_SET: RuleSetDescriptor = {
     "the 50% regulatory limit, Class 1 thresholds and rates for every category letter, student and " +
     "postgraduate loan thresholds and rates, and the automatic-enrolment qualifying earnings band were " +
     "each checked against the official source named. Rounding of pension contributions is not set by " +
-    "statute; this module rounds each to the nearest penny, half up. Directors' annual earnings periods, " +
-    "RTI (FPS/EPS) submission and BACS files are not implemented.",
+    "statute; this module rounds each to the nearest penny, half up. Directors' NICs use the annual or " +
+    "pro-rata annual earnings period of section 6 of the NI guidance (the standard method; the alternative " +
+    "arrangements are not implemented), checked against its worked examples 5 and 6. The Bacs Standard 18 file " +
+    "and the RTI Full Payment Submission are documents to download (ADR-0618); nothing is submitted to HMRC " +
+    "or a bank, and no EPS is built.",
 };

@@ -30,6 +30,7 @@ export const payroll: TranslationOf<typeof en> = {
   "payroll.netTotal": "صافي الأجر",
   "payroll.actions": "الإجراءات",
   "payroll.downloadFile": "ملف تحويل الرواتب",
+  "payroll.downloadFps": "إقرار RTI FPS بصيغة XML",
   "payroll.showPayslips": "القسائم",
   "payroll.hidePayslips": "إخفاء القسائم",
   "payroll.payslipsHeading": "قسائم هذا المسيّر",
@@ -49,6 +50,8 @@ export const payroll: TranslationOf<typeof en> = {
   "payroll.fourEyesHint": "لا يجوز لمن احتسب المسيّر أن يعتمده.",
   "payroll.done": "تم.",
   "payroll.fileDownloaded": "نُزّل ملف تحويل الرواتب. ارفعه إلى مصرفك، ثم سجّل الدفع بزر الدفع.",
+  "payroll.fpsDownloaded":
+    "نُزّل إقرار الدفع الكامل. لم يُرسَل إلى مصلحة الضرائب البريطانية: أرسله ببرنامج RTI لديك.",
   "payroll.payslipTitle": "قسيمة الراتب",
   "payroll.payslipSubtitle": "تاريخ الدفع {date}",
   "payroll.print": "طباعة",

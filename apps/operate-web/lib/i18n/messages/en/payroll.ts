@@ -27,6 +27,7 @@ export const payroll = {
   "payroll.netTotal": "Net pay",
   "payroll.actions": "Actions",
   "payroll.downloadFile": "Salary transfer file",
+  "payroll.downloadFps": "RTI FPS (XML)",
   "payroll.showPayslips": "Payslips",
   "payroll.hidePayslips": "Hide payslips",
   "payroll.payslipsHeading": "Payslips in this run",
@@ -47,6 +48,8 @@ export const payroll = {
   "payroll.done": "Done.",
   "payroll.fileDownloaded":
     "The salary transfer file was downloaded. Upload it to your bank, then record the payment with Pay.",
+  "payroll.fpsDownloaded":
+    "The Full Payment Submission was downloaded. It has not been sent to HMRC: submit it with your RTI software.",
   "payroll.payslipTitle": "Payslip",
   "payroll.payslipSubtitle": "Pay date {date}",
   "payroll.print": "Print",

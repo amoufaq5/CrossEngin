@@ -226,6 +226,36 @@ export interface PayrollPaymentFile {
   readonly content: string;
 }
 
+/**
+ * One employee's payslip as a statutory filing reads it (the UK RTI Full Payment Submission): the
+ * calculated lines and year-to-date figures the payslip stored, plus the name the filing carries.
+ * Unlike a {@link PaymentFileEntry} it carries every statutory figure, so a caller serves a filing
+ * only to someone who may read all of them.
+ */
+export interface PayrollFilingEntry {
+  readonly employee: PayrollEmployeeFacts;
+  readonly givenName: string;
+  readonly familyName: string;
+  readonly grossMinor: number;
+  readonly netMinor: number;
+  readonly lines: readonly Pick<
+    CalculatedPayLine,
+    "code" | "kind" | "amountMinor" | "statutory" | "liability"
+  >[];
+  /** The payslip's year-to-date figures after this payment, keyed as the module wrote them. */
+  readonly yearToDate: Readonly<Record<string, number>>;
+}
+
+export interface PayrollFilingInput {
+  readonly period: PayPeriod;
+  readonly currency: string;
+  /** The same employer facts a payment file reads; each filing validates the part it needs. */
+  readonly employerFacts: Readonly<Record<string, unknown>>;
+  readonly entries: readonly PayrollFilingEntry[];
+  /** Supplied by the caller so the module stays free of a clock. */
+  readonly createdAt: string;
+}
+
 export interface JurisdictionModule {
   readonly jurisdiction: PayrollJurisdiction;
   readonly currency: string;
@@ -238,6 +268,11 @@ export interface JurisdictionModule {
   calculate(input: PayrollCalculationInput): PayrollCalculationResult;
   endOfService?(input: EndOfServiceInput): EndOfServiceResult;
   paymentFile?(input: PaymentFileInput): PayrollPaymentFile;
+  /**
+   * Documents a run produces besides the payment file, by format name (the UK `rti_fps`). Each is
+   * a document to download, never a submission: no module sends anything anywhere.
+   */
+  readonly filings?: Readonly<Record<string, (input: PayrollFilingInput) => PayrollPaymentFile>>;
 }
 
 export const PAYROLL_REFUSAL_CODES = [
