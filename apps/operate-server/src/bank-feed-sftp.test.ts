@@ -71,7 +71,12 @@ function holderOf(credentials: Readonly<Record<string, unknown>>): CredentialHol
   return { current: () => credentials, replace: async () => undefined };
 }
 
-const account = { providerAccountId: "sftp:x", currency: "USD", bankAccountIdentifier: null };
+const account = {
+  connectionId: "bfc_x",
+  providerAccountId: "sftp:x",
+  currency: "USD",
+  bankAccountIdentifier: null,
+};
 
 describe("parseSftpSourceInput", () => {
   it("normalises a source and refuses one with no pinned host key", () => {

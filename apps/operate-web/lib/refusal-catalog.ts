@@ -1190,6 +1190,9 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   signature_invalid: operatorOnly(
     "A delivery provider's message carried a signature that did not verify.",
   ),
+  webhook_stale: operatorOnly(
+    "A bank feed provider's webhook was dated outside the window this server accepts, so it was not acted on.",
+  ),
   event_not_suppressible: operatorOnly(
     "A delivery provider reported an event that does not stop delivery.",
   ),

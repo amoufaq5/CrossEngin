@@ -1028,6 +1028,9 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   payload_unrecognized: operatorOnly("لم تُعرف رسالة من مزوّد التسليم."),
   signature_malformed: operatorOnly("حملت رسالة من مزوّد التسليم توقيعًا مشوّهًا."),
   signature_invalid: operatorOnly("حملت رسالة من مزوّد التسليم توقيعًا لم يجتز التحقق."),
+  webhook_stale: operatorOnly(
+    "حمل إشعار من مزوّد الربط المصرفي تاريخًا خارج المدة التي يقبلها هذا الخادم، فلم يُعمل به.",
+  ),
   event_not_suppressible: operatorOnly("أبلغ مزوّد التسليم عن حدث لا يوقف التسليم."),
   recipient_missing: operatorOnly("لم تذكر رسالة مزوّد التسليم أي مستلم."),
   invalid_suppression: operatorOnly("تعذّر تحويل رسالة مزوّد التسليم إلى حظر تسليم."),

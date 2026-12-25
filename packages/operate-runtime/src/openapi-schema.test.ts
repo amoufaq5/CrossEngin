@@ -259,9 +259,10 @@ describe("entitySchemas over the real erp-core pack", () => {
     // BankStatementBalance (nine own) and InventoryOpeningBalance (seven own), each with four auditable
     // fields; 577 and 821 since ADR-0599's `InventoryOpeningBalance.pre_revaluation_standard_cost`;
     // 579 and 823 with ADR-0604's `Shipment.tracking_status` and `tracking_status_at`; 678 and 950
-    // since ADR-0606's seven payroll entities (+99 own, each with four auditable fields).
-    expect(own).toBe(678);
-    expect(resolved).toBe(950);
+    // since ADR-0606's seven payroll entities (+99 own, each with four auditable fields); 679 and
+    // 951 since ADR-0619's `BankStatementBalance.balance_type`.
+    expect(own).toBe(679);
+    expect(resolved).toBe(951);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });

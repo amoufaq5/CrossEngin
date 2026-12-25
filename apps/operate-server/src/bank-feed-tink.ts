@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 
 import {
   BankFeedError,
+  balancesOrProblem,
   clip,
   defaultBankFeedFetch,
   isoDateOf,
@@ -19,6 +20,7 @@ import {
   type BankFeedSyncPage,
   type CredentialHolder,
   type FeedAccount,
+  type FeedBalance,
   type FeedTransaction,
   type ProviderCredentials,
 } from "./bank-feed-model.js";
@@ -124,6 +126,16 @@ export function verifyTinkSignature(
     const given = Buffer.from(s.toLowerCase(), "hex");
     return given.length === expected.length && timingSafeEqual(given, expected);
   });
+}
+
+/** The `t` of an `X-Tink-Signature` header, or null; read only after the header has verified. */
+export function tinkSignatureTimestamp(header: string | null): string | null {
+  if (header === null) return null;
+  for (const kv of header.split(",")) {
+    const [k, v] = kv.trim().split("=", 2);
+    if (k === "t" && v !== undefined && /^\d{1,12}$/.test(v)) return v;
+  }
+  return null;
 }
 
 /** The company's sealed token as a Tink `external_user_id` (hex, as Tink suggests lower-case characters). */
@@ -313,7 +325,7 @@ export class TinkProvider implements BankFeedProvider {
     return { credentials, lookupHandle: userId, consentExpiresAt: consent };
   }
 
-  private async userToken(creds: CredentialHolder): Promise<string> {
+  private async userToken(creds: CredentialHolder, scope: string = DATA_SCOPE): Promise<string> {
     const userId = str(rec(creds.current())["userId"]);
     if (userId === null)
       throw new BankFeedError(
@@ -323,7 +335,7 @@ export class TinkProvider implements BankFeedProvider {
       );
     const grant = await this.form(
       "/api/v1/oauth/authorization-grant",
-      { user_id: userId, scope: DATA_SCOPE },
+      { user_id: userId, scope },
       await this.clientToken("authorization:grant"),
     );
     const code = str(grant["code"]);
@@ -476,7 +488,80 @@ export class TinkProvider implements BankFeedProvider {
       pageToken = str(body["nextPageToken"]);
       if (pageToken === null) break;
     }
-    // Tink states a booked balance now, not what a day closed at, so none is recorded.
-    return { transactions, balances: [], state: to, more: false, consentExpiresAt };
+    const b = await balancesOrProblem(() => this.balances(token, account, now));
+    return { transactions, ...b, state: to, more: false, consentExpiresAt };
+  }
+
+  /**
+   * The account's balances (ADR-0619) from `/data/v2/accounts` (the `balances:read` scope;
+   * https://docs.tink.com/resources/transactions/list-accounts-and-balances): `balances.booked` — booked
+   * transactions only — is an interim booked balance, and `balances.available`, where the bank states
+   * one, an interim available balance. Tink states what the account holds when it last refreshed
+   * (`dates.lastRefreshed`), not what a day closed at, so neither is recorded as a closing balance.
+   */
+  private async balances(
+    token: string,
+    account: BankFeedSyncAccount,
+    now: Date,
+  ): Promise<FeedBalance[]> {
+    let found: Readonly<Record<string, unknown>> | undefined;
+    let pageToken: string | null = null;
+    for (let page = 0; page < TINK_MAX_PAGES && found === undefined; page += 1) {
+      const qs = pageToken !== null ? `?pageToken=${encodeURIComponent(pageToken)}` : "";
+      const body = await this.get(`/data/v2/accounts${qs}`, token);
+      found = (
+        Array.isArray(body["accounts"]) ? (body["accounts"] as unknown[]).map(rec) : []
+      ).find((a) => a["id"] === account.providerAccountId);
+      pageToken = str(body["nextPageToken"]);
+      if (pageToken === null) break;
+    }
+    if (found === undefined) return [];
+    const date = isoDateOf(rec(found["dates"])["lastRefreshed"]) ?? todayOf(now);
+    const out: FeedBalance[] = [];
+    for (const [field, balanceType] of [
+      ["booked", "interim_booked"],
+      ["available", "interim_available"],
+    ] as const) {
+      const amount = rec(rec(rec(found["balances"])[field])["amount"]);
+      const figure = tinkAmount(amount["value"]);
+      if (figure === null) continue;
+      out.push({
+        balanceType,
+        statementReference: `tink:${balanceType}:${date}`,
+        closingDate: date,
+        closingBalance: figure,
+        currency: (str(amount["currencyCode"]) ?? account.currency).toUpperCase(),
+        fileFormat: "open_banking",
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Deletes the Tink user this connection made (ADR-0619): `POST /api/v1/user/delete` with a user
+   * token of scope `user:delete`; "when a user is deleted, all consents, related account information,
+   * and transactions are also permanently deleted"
+   * (https://docs.tink.com/resources/transactions/managing-consents). Each connection makes its own
+   * Tink user, so deleting it ends this connection's consent and nobody else's. Tink answering the
+   * user grant with 404 means the user is already gone, which reaches the caller as `consent_ended`.
+   */
+  async revoke(creds: CredentialHolder): Promise<void> {
+    const token = await this.userToken(creds, "user:delete");
+    const r = await requestJson(this.fetchFn, "Tink", `${this.baseUrl}/api/v1/user/delete`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    if (r.status >= 200 && r.status < 300) return;
+    if (r.status === 401 || r.status === 404)
+      throw new BankFeedError(
+        "consent_ended",
+        "tink_user_gone",
+        "Tink no longer holds this connection's user",
+      );
+    throw new BankFeedError(
+      "rejected",
+      `tink_http_${r.status.toString()}`,
+      `Tink refused the deletion (${r.status.toString()})`,
+    );
   }
 }

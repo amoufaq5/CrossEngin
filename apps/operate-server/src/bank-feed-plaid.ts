@@ -8,6 +8,7 @@ import {
 
 import {
   BankFeedError,
+  balancesOrProblem,
   clip,
   decimalOf,
   defaultBankFeedFetch,
@@ -16,6 +17,7 @@ import {
   rec,
   requestJson,
   str,
+  todayOf,
   type BankFeedConnectComplete,
   type BankFeedConnectContext,
   type BankFeedConnectStart,
@@ -25,15 +27,16 @@ import {
   type BankFeedSyncPage,
   type CredentialHolder,
   type FeedAccount,
+  type FeedBalance,
   type FeedTransaction,
   type ProviderCredentials,
 } from "./bank-feed-model.js";
 import type { PlaidWebhookVerdict } from "./bank-feed-webhooks.js";
 
 /**
- * Plaid (ADR-0616), UK open banking. From Plaid's public documentation (cited in the ADR): the client
- * id and secret travel in each request body; `/link/token/create` (country GB, product
- * `transactions`) gives the console a token to open Plaid Link with; Link hands back a public token
+ * Plaid (ADR-0616), UK, European and North American open banking. From Plaid's public documentation
+ * (cited in the ADR): the client id and secret travel in each request body; `/link/token/create`
+ * (the deployment's countries, `PLAID_COUNTRY_CODES`, `GB` by default; product `transactions`) gives the console a token to open Plaid Link with; Link hands back a public token
  * exchanged at `/item/public_token/exchange` for the item's access token; accounts and the item's
  * consent expiry from `/accounts/get`; transactions from `/transactions/sync`, a cursor over the item
  * returning what was added, modified and removed. Plaid's amount is positive for money **out**, so it
@@ -55,6 +58,42 @@ export const PLAID_SYNC_COUNT = 500;
 export const PLAID_SYNC_PAGES_PER_CALL = 20;
 export const PLAID_WEBHOOK_MAX_AGE_SECONDS = 5 * 60;
 
+/**
+ * The country codes `/link/token/create` accepts (https://plaid.com/docs/api/link/, `country_codes`:
+ * "Possible values: US, GB, ES, NL, FR, IE, CA, DE, IT, PL, DK, NO, SE, EE, LT, LV, PT, BE, AT, FI").
+ * Which of them a Plaid client may use is what Plaid approved it for, which this deployment cannot
+ * see; a code outside this list is refused at boot rather than at the first Link.
+ */
+export const PLAID_COUNTRY_CODES = [
+  "US",
+  "GB",
+  "ES",
+  "NL",
+  "FR",
+  "IE",
+  "CA",
+  "DE",
+  "IT",
+  "PL",
+  "DK",
+  "NO",
+  "SE",
+  "EE",
+  "LT",
+  "LV",
+  "PT",
+  "BE",
+  "AT",
+  "FI",
+] as const;
+export type PlaidCountryCode = (typeof PLAID_COUNTRY_CODES)[number];
+/** What a deployment that names no countries offers, which is what every deployment offered before ADR-0619. */
+export const PLAID_DEFAULT_COUNTRY_CODES: readonly PlaidCountryCode[] = ["GB"];
+
+export function isPlaidCountryCode(value: unknown): value is PlaidCountryCode {
+  return typeof value === "string" && (PLAID_COUNTRY_CODES as readonly string[]).includes(value);
+}
+
 /** Plaid's error codes that mean the person must reconnect the item. */
 const CONSENT_ENDED = new Set([
   "ITEM_LOGIN_REQUIRED",
@@ -72,6 +111,8 @@ export interface PlaidProviderOptions {
   readonly apiUrl?: string;
   /** Where Plaid sends this deployment's item webhooks; null registers none. */
   readonly webhookBaseUrl: string | null;
+  /** The countries Plaid Link offers banks from; `PLAID_DEFAULT_COUNTRY_CODES` when absent. */
+  readonly countryCodes?: readonly PlaidCountryCode[];
   readonly fetch?: BankFeedFetch;
   readonly now?: () => Date;
 }
@@ -134,11 +175,41 @@ export class PlaidProvider implements BankFeedProvider {
     );
   }
 
+  /** The countries this deployment offers in Plaid Link. */
+  get countryCodes(): readonly PlaidCountryCode[] {
+    return this.options.countryCodes ?? PLAID_DEFAULT_COUNTRY_CODES;
+  }
+
+  /**
+   * The countries one connection's Link offers: the deployment's, or — when the person names some in
+   * `input.countryCodes` — those, each of which the deployment must offer. A reconnection keeps the
+   * countries its connection was made with.
+   */
+  private countriesFor(ctx: BankFeedConnectContext): readonly PlaidCountryCode[] {
+    const held = rec(ctx.reconnecting)["countryCodes"];
+    const asked = ctx.input["countryCodes"] ?? held;
+    if (asked === undefined || asked === null) return this.countryCodes;
+    if (
+      !Array.isArray(asked) ||
+      asked.length === 0 ||
+      asked.length > PLAID_COUNTRY_CODES.length ||
+      !asked.every((c) => isPlaidCountryCode(c) && this.countryCodes.includes(c))
+    ) {
+      throw new BankFeedError(
+        "rejected",
+        "bank_feed_source_invalid",
+        `countryCodes must be a non-empty list drawn from this deployment's Plaid countries (${this.countryCodes.join(", ")})`,
+      );
+    }
+    return [...new Set(asked as PlaidCountryCode[])];
+  }
+
   async start(ctx: BankFeedConnectContext): Promise<BankFeedConnectStart> {
     const reconnectToken = str(rec(ctx.reconnecting)["accessToken"]);
+    const countryCodes = this.countriesFor(ctx);
     const created = await this.call("/link/token/create", {
       client_name: "CrossEngin",
-      country_codes: ["GB"],
+      country_codes: countryCodes,
       language: "en",
       user: { client_user_id: ctx.connectionId },
       redirect_uri: ctx.returnUrl,
@@ -156,7 +227,10 @@ export class PlaidProvider implements BankFeedProvider {
     if (linkToken === null)
       throw new BankFeedError("rejected", "plaid_no_link_token", "Plaid returned no link token");
     return {
-      credentials: reconnectToken !== null ? { reconnecting: ctx.reconnecting } : {},
+      credentials:
+        reconnectToken !== null
+          ? { reconnecting: ctx.reconnecting, countryCodes }
+          : { countryCodes },
       lookupHandle: null,
       action: { kind: "plaid_link", linkToken },
     };
@@ -198,8 +272,13 @@ export class PlaidProvider implements BankFeedProvider {
       itemId = i;
     }
     const got = await this.call("/accounts/get", { access_token: accessToken });
+    const countryCodes = rec(pending)["countryCodes"];
     return {
-      credentials: { accessToken, itemId },
+      credentials: {
+        accessToken,
+        itemId,
+        ...(Array.isArray(countryCodes) ? { countryCodes } : {}),
+      },
       lookupHandle: itemId,
       consentExpiresAt: str(rec(got["item"])["consent_expiration_time"]),
     };
@@ -239,6 +318,7 @@ export class PlaidProvider implements BankFeedProvider {
     creds: CredentialHolder,
     account: BankFeedSyncAccount,
     state: string | null,
+    now: Date,
   ): Promise<BankFeedSyncPage> {
     const accessToken = this.tokenOf(creds);
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -287,9 +367,13 @@ export class PlaidProvider implements BankFeedProvider {
           more = body["has_more"] === true;
           if (!more) break;
         }
+        // Balances once the transactions are in hand, and only on the page that ends the sync.
+        const b = more
+          ? { balances: [] }
+          : await balancesOrProblem(() => this.balances(accessToken, account, now));
         return {
           transactions,
-          balances: [],
+          ...b,
           state: cursor,
           more,
           removedExternalIds: removed,
@@ -307,6 +391,58 @@ export class PlaidProvider implements BankFeedProvider {
       "plaid_sync_mutation",
       "Plaid's data kept changing during the sync",
     );
+  }
+
+  /**
+   * The account's balances (ADR-0619) from `/accounts/get`, which "retrieves cached information,
+   * rather than extracting fresh information from the institution" (https://plaid.com/docs/api/accounts/),
+   * so it costs no real-time balance call. `balances.current` is "the total amount of funds in or owed
+   * by the account" and `balances.available` "the amount of funds available to be withdrawn … as
+   * determined by the financial institution": an interim booked and an interim available balance.
+   * Only a `depository` account's are recorded, because for a credit or loan account `current` is what
+   * is **owed**, whose sign a bank statement would state the other way round. Plaid dates a cached
+   * balance for one institution only, so each is dated today.
+   */
+  private async balances(
+    accessToken: string,
+    account: BankFeedSyncAccount,
+    now: Date,
+  ): Promise<FeedBalance[]> {
+    const got = await this.call("/accounts/get", { access_token: accessToken });
+    const a = (Array.isArray(got["accounts"]) ? (got["accounts"] as unknown[]).map(rec) : []).find(
+      (x) => x["account_id"] === account.providerAccountId,
+    );
+    if (a === undefined || a["type"] !== "depository") return [];
+    const b = rec(a["balances"]);
+    const currency = (str(b["iso_currency_code"]) ?? account.currency).toUpperCase();
+    const date = todayOf(now);
+    const out: FeedBalance[] = [];
+    for (const [field, balanceType] of [
+      ["current", "interim_booked"],
+      ["available", "interim_available"],
+    ] as const) {
+      const amount = decimalOf(b[field]);
+      if (amount === null) continue;
+      out.push({
+        balanceType,
+        statementReference: `plaid:${balanceType}:${date}`,
+        closingDate: date,
+        closingBalance: amount,
+        currency,
+        fileFormat: "open_banking",
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Removes the item at Plaid (ADR-0619): `/item/remove`, after which the "access_token … is no longer
+   * valid and cannot be used to access any data that was associated with the Item"
+   * (https://plaid.com/docs/api/items/). Plaid notes that some OAuth institutions may still list the
+   * connection in their own permission manager; ending it there is the person's, at their bank.
+   */
+  async revoke(creds: CredentialHolder): Promise<void> {
+    await this.call("/item/remove", { access_token: this.tokenOf(creds) });
   }
 
   private async keyFor(kid: string): Promise<KeyObject | null> {

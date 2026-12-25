@@ -450,4 +450,36 @@ describe("a bank statement's stated balances", () => {
       ).error,
     ).toBe("bank_statement_fixed");
   });
+
+  it("is a closing balance unless it says otherwise, and keeps its type (ADR-0619)", async () => {
+    const h = await harness();
+    const acct = await h.ok("bankAccount.create", { body: { name: "Main", currency: "USD" } });
+    const base = {
+      bank_account_id: acct["id"],
+      file_format: "open_banking",
+      closing_date: "2026-06-14",
+      closing_balance: "100.00",
+      currency: "USD",
+    };
+    const closing = await h.ok("bankStatementBalance.create", {
+      body: { ...base, statement_reference: "S-1" },
+    });
+    expect(closing["balance_type"]).toBe("closing_booked");
+    const interim = await h.ok("bankStatementBalance.create", {
+      body: {
+        ...base,
+        statement_reference: "tl:interim_available:2026-06-14",
+        balance_type: "interim_available",
+      },
+    });
+    expect(interim["balance_type"]).toBe("interim_available");
+    expect(
+      (
+        await h.refused("bankStatementBalance.update", {
+          params: { id: String(interim["id"]) },
+          body: { balance_type: "closing_booked" },
+        })
+      ).error,
+    ).toBe("bank_statement_fixed");
+  });
 });

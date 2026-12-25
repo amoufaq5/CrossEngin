@@ -5,7 +5,12 @@ import {
   type BankFeedProvider,
   type BankFeedProviderName,
 } from "./bank-feed-model.js";
-import { PlaidProvider } from "./bank-feed-plaid.js";
+import {
+  PLAID_COUNTRY_CODES,
+  PlaidProvider,
+  isPlaidCountryCode,
+  type PlaidCountryCode,
+} from "./bank-feed-plaid.js";
 import { SftpProvider, type SftpConnect } from "./bank-feed-sftp.js";
 import { TinkProvider } from "./bank-feed-tink.js";
 import { TrueLayerProvider } from "./bank-feed-truelayer.js";
@@ -73,6 +78,28 @@ function environment(env: Env, name: string): "sandbox" | "production" {
   if (v !== "sandbox" && v !== "production")
     throw new BankFeedConfigRefused(`${name} must be sandbox or production`);
   return v;
+}
+
+/**
+ * `PLAID_COUNTRY_CODES` (ADR-0619): the countries Plaid Link offers banks from, comma- or
+ * space-separated, each one Plaid's `country_codes` accepts (https://plaid.com/docs/api/link/). Unset
+ * offers `GB`, as every deployment did before. A code Plaid does not accept refuses the boot, naming it.
+ */
+function plaidCountries(env: Env): readonly PlaidCountryCode[] | null {
+  const v = value(env, "PLAID_COUNTRY_CODES");
+  if (v === null) return null;
+  const codes = v
+    .split(/[\s,]+/)
+    .filter((c) => c.length > 0)
+    .map((c) => c.toUpperCase());
+  const unknown = codes.filter((c) => !isPlaidCountryCode(c));
+  if (codes.length === 0 || unknown.length > 0) {
+    throw new BankFeedConfigRefused(
+      `PLAID_COUNTRY_CODES must list Plaid country codes (${PLAID_COUNTRY_CODES.join(", ")})` +
+        (unknown.length > 0 ? `; not one: ${unknown.join(", ")}` : ""),
+    );
+  }
+  return [...new Set(codes as PlaidCountryCode[])];
 }
 
 function host(u: string): string {
@@ -158,16 +185,20 @@ export function resolveBankFeedWiring(input: {
   if (pPair !== null) {
     const apiUrl = url(env, "PLAID_API_URL");
     const webhookBaseUrl = url(env, "PLAID_WEBHOOK_BASE_URL");
+    const countryCodes = plaidCountries(env);
     plaid = new PlaidProvider({
       clientId: pPair.id,
       secret: pPair.secret,
       environment: environment(env, "PLAID_ENVIRONMENT"),
       webhookBaseUrl,
+      ...(countryCodes !== null ? { countryCodes } : {}),
       ...(apiUrl !== null ? { apiUrl } : {}),
     });
     providers.set("plaid", plaid);
     lines.push(
-      `plaid: ${plaid.environment}, ${host(plaid.baseUrl)}, ` +
+      `plaid: ${plaid.environment}, ${host(plaid.baseUrl)}, countries ${plaid.countryCodes.join(" ")}` +
+        (countryCodes === null ? " (PLAID_COUNTRY_CODES unset)" : "") +
+        ", " +
         (webhookBaseUrl !== null
           ? `webhooks to ${host(webhookBaseUrl)} verified (Plaid-Verification)`
           : "no PLAID_WEBHOOK_BASE_URL, so items register no webhook and sync on the schedule"),

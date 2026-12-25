@@ -897,6 +897,13 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
     link: "mirrors",
     ref: "@crossengin/operate-server:BANK_FEED_LINK_STATUSES",
   },
+  // Bank feed webhook replays (ADR-0619).
+  {
+    table: "bank_feed_webhook_deliveries",
+    column: "provider",
+    link: "mirrors",
+    ref: "@crossengin/operate-server:BANK_FEED_WEBHOOK_DEDUP_PROVIDERS",
+  },
   // Team chat (ADR-0566).
   {
     table: "chat_channels",

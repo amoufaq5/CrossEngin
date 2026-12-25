@@ -215,9 +215,24 @@ function cents(value: unknown): bigint | null {
   return moneyUnits(value);
 }
 
+/** How many of a bank account's newest interim readings the statement list returns. */
+const INTERIM_READINGS_SHOWN = 20;
+
 function str(r: Rec | null | undefined, field: string): string | null {
   const v = r?.[field];
   return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+/**
+ * Whether a recorded balance is a statement's closing balance rather than a reading a bank feed
+ * took during the day (ADR-0619). Absent is closing: every row written before the field existed,
+ * and every statement import, is one. Only a closing balance starts or ends a statement in the
+ * chain or is compared with the ledger; an interim reading is a different fact about a different
+ * moment and would read as a break or a gap.
+ */
+export function isClosingBalance(r: Rec): boolean {
+  const t = r["balance_type"];
+  return t === undefined || t === null || t === "closing_booked";
 }
 
 /** A refusal from a read the route made as the caller, passed back as it was answered. */
@@ -1169,12 +1184,14 @@ export function buildBankStatementRoutes(
 
     // The statement: the one named, or the latest closing balance on or before `asOf`.
     const statements =
-      (await listAllIfServed(
-        c,
-        "bankStatementBalance",
-        { bank_account_id: accountId },
-        "the account's statements",
-      )) ?? null;
+      (
+        await listAllIfServed(
+          c,
+          "bankStatementBalance",
+          { bank_account_id: accountId },
+          "the account's statements",
+        )
+      )?.filter(isClosingBalance) ?? null;
     let statement: Rec | null;
     if (typeof statementId === "string") {
       statement = (statements ?? []).find((st) => str(st, "id") === statementId) ?? null;
@@ -1510,10 +1527,28 @@ export function buildBankStatementRoutes(
       { bank_account_id: accountId },
       "the account's statements",
     );
-    const byId = new Map((rows ?? []).map((r) => [String(r["id"]), r] as const));
+    const closing = (rows ?? []).filter(isClosingBalance);
+    const byId = new Map(closing.map((r) => [String(r["id"]), r] as const));
     const chain: StatementChainEntry[] = statementChain(
-      (rows ?? []).map(statementLinkOf).filter((st): st is StatementLink => st !== null),
+      closing.map(statementLinkOf).filter((st): st is StatementLink => st !== null),
     );
+    // Readings a bank feed took during the day, newest first, kept apart from the chain.
+    const interim = (rows ?? [])
+      .filter((r) => !isClosingBalance(r))
+      .sort((a, b) => {
+        const d = (str(b, "closing_date") ?? "").localeCompare(str(a, "closing_date") ?? "");
+        return d !== 0 ? d : (str(b, "created_at") ?? "").localeCompare(str(a, "created_at") ?? "");
+      })
+      .slice(0, INTERIM_READINGS_SHOWN)
+      .map((r) => {
+        const units = cents(r["closing_balance"]);
+        return {
+          id: String(r["id"]),
+          balanceType: r["balance_type"],
+          date: str(r, "closing_date"),
+          balance: units === null ? null : render(units),
+        };
+      });
     return json(200, {
       bankAccount: { id: accountId, name: account["name"] ?? null, currency },
       served: rows !== null,
@@ -1537,6 +1572,7 @@ export function buildBankStatementRoutes(
           uncoveredTo: link.uncoveredTo,
         };
       }),
+      interimReadings: interim,
     });
   });
 

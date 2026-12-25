@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 import {
   BankFeedError,
+  balancesOrProblem,
   clip,
   decimalOf,
   defaultBankFeedFetch,
@@ -20,6 +21,7 @@ import {
   type BankFeedSyncPage,
   type CredentialHolder,
   type FeedAccount,
+  type FeedBalance,
   type FeedTransaction,
   type ProviderCredentials,
 } from "./bank-feed-model.js";
@@ -320,7 +322,85 @@ export class TrueLayerProvider implements BankFeedProvider {
         reference: clip(rec(t["meta"])["provider_reference"], 140),
       });
     }
-    // TrueLayer states a current balance, not a booked closing balance for a day, so none is recorded.
-    return { transactions, balances: [], state: to, more: false, consentExpiresAt };
+    const b = await balancesOrProblem(() => this.balances(creds, account, now));
+    return { transactions, ...b, state: to, more: false, consentExpiresAt };
+  }
+
+  /**
+   * The account's balance (ADR-0619), from `GET /data/v1/accounts/{account_id}/balance`
+   * (https://docs.truelayer.com/reference/getaccountbalance): `current` is "the amount of funds within
+   * the account. This does not include any pending transactions", which is an interim booked balance,
+   * and `available` "takes into account any pending transactions and includes any overdraft facility",
+   * an interim available one. Neither is what a day closed at, so neither is recorded as a closing
+   * balance; each is dated by its `update_timestamp`, or today when TrueLayer omits it.
+   */
+  private async balances(
+    creds: CredentialHolder,
+    account: BankFeedSyncAccount,
+    now: Date,
+  ): Promise<FeedBalance[]> {
+    const b = this.results(
+      await this.data(
+        creds,
+        `/data/v1/accounts/${encodeURIComponent(account.providerAccountId)}/balance`,
+      ),
+    )[0];
+    if (b === undefined) return [];
+    const date = isoDateOf(b["update_timestamp"]) ?? todayOf(now);
+    const currency = (str(b["currency"]) ?? account.currency).toUpperCase();
+    const out: FeedBalance[] = [];
+    for (const [field, balanceType] of [
+      ["current", "interim_booked"],
+      ["available", "interim_available"],
+    ] as const) {
+      const amount = decimalOf(b[field]);
+      if (amount === null) continue;
+      out.push({
+        balanceType,
+        statementReference: `tl:${balanceType}:${date}`,
+        closingDate: date,
+        closingBalance: amount,
+        currency,
+        fileFormat: "open_banking",
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Deletes the credential at TrueLayer (ADR-0619): `DELETE {auth}/api/delete` with the connection's
+   * access token, "Delete a connection to a user's accounts"
+   * (https://docs.truelayer.com/reference/deletecredential). The access token is refreshed first when
+   * it has lapsed, as for any call; a refresh TrueLayer refuses (`invalid_grant`) means it already holds
+   * no live consent, which reaches the caller as `consent_ended`.
+   */
+  async revoke(creds: CredentialHolder): Promise<void> {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const token = await this.accessToken(creds, attempt > 0);
+      const r = await requestJson(this.fetchFn, "TrueLayer", `${this.authUrl}/api/delete`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+      });
+      if (r.status >= 200 && r.status < 300) return;
+      if (r.status === 401 && attempt === 0) continue;
+      const error = str(rec(r.body)["error"]);
+      if (r.status === 403 || (error !== null && CONSENT_ENDED_ERRORS.has(error))) {
+        throw new BankFeedError(
+          "consent_ended",
+          `truelayer_${error ?? "forbidden"}`,
+          "TrueLayer holds no live consent for this connection",
+        );
+      }
+      throw new BankFeedError(
+        "rejected",
+        `truelayer_http_${r.status.toString()}`,
+        `TrueLayer refused the deletion (${r.status.toString()}${error !== null ? ` ${error}` : ""})`,
+      );
+    }
+    throw new BankFeedError(
+      "consent_ended",
+      "truelayer_unauthorised",
+      "TrueLayer refused a freshly refreshed access token",
+    );
   }
 }

@@ -2697,6 +2697,39 @@ describe("statement history, sources and picking a statement (ADR-0599)", () => 
     });
   });
 
+  it("keeps a bank feed's interim readings out of the chain and the comparison (ADR-0619)", async () => {
+    const h = await bank();
+    const closing = await statement(h, "S-1", "2026-12-01", "0.00", "2026-12-03", "100.00");
+    const interim = await h.seed("BankStatementBalance", {
+      bank_account_id: h.bankId,
+      statement_reference: "tl:interim_booked:2026-12-06",
+      file_format: "open_banking",
+      balance_type: "interim_booked",
+      closing_date: "2026-12-06",
+      closing_balance: "999.00",
+      currency: "EUR",
+    });
+    const list = await send(
+      h.server,
+      "GET",
+      `/v1/bank-statements/statements?bankAccountId=${h.bankId}`,
+      "key-admin",
+    );
+    expect(
+      (list.json["data"] as Record<string, unknown>[]).map((r) => [r["id"], r["continuity"]]),
+    ).toEqual([[closing["id"], "first"]]);
+    expect(list.json["interimReadings"]).toEqual([
+      { id: interim["id"], balanceType: "interim_booked", date: "2026-12-06", balance: "999.00" },
+    ]);
+    expect((await get(h, `bankAccountId=${h.bankId}`)).json).toMatchObject({
+      statement: { reference: "S-1" },
+      statementBalance: "100.00",
+    });
+    expect(
+      await get(h, `bankAccountId=${h.bankId}&statementId=${String(interim["id"])}`),
+    ).toMatchObject({ status: 404, json: { error: "bank_statement_unknown" } });
+  });
+
   it("names a break in the statement history as a cause, without adding it to what is explained", async () => {
     const h = await bank();
     await statement(h, "S-1", "2026-12-01", "0.00", "2026-12-03", "100.00");

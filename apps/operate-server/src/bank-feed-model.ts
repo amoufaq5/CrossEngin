@@ -48,6 +48,39 @@ export type BankFeedConnectionStatus = (typeof BANK_FEED_CONNECTION_STATUSES)[nu
 export const BANK_FEED_LINK_STATUSES = ["active", "stopped"] as const;
 export type BankFeedLinkStatus = (typeof BANK_FEED_LINK_STATUSES)[number];
 
+/**
+ * The providers whose webhook deliveries are remembered so a retry or a replay is not acted on twice
+ * (ADR-0619): Lean names each event by an `event_id` "to spot repeat deliveries", and a Tink delivery
+ * is named by its signed timestamp and body. Plaid's verification token already expires five minutes
+ * after it is issued, so a Plaid delivery is not remembered.
+ */
+export const BANK_FEED_WEBHOOK_DEDUP_PROVIDERS = ["lean", "tink"] as const;
+export type BankFeedWebhookDedupProvider = (typeof BANK_FEED_WEBHOOK_DEDUP_PROVIDERS)[number];
+
+/** The least and most time a link may ask between two scheduled syncs, in minutes (ADR-0619). */
+export const BANK_FEED_SYNC_INTERVAL_MIN_MINUTES = 60;
+export const BANK_FEED_SYNC_INTERVAL_MAX_MINUTES = 10080;
+/**
+ * Slack allowed when deciding whether a link's interval has passed. The job runs on a cron and its
+ * runs drift by seconds to minutes, so a link synced at 10:17:05 meets the next hourly run at
+ * 11:17:02; measured without slack that run would be skipped and the link would sync every two hours.
+ */
+export const BANK_FEED_SYNC_INTERVAL_SLACK_MINUTES = 10;
+
+/**
+ * Which balance a provider stated (ADR-0619), in ISO 20022's names (`ClosingBooked`, `InterimBooked`,
+ * `InterimAvailable`, as the open-banking standards and CAMT.053 spell them). Only a closing booked
+ * balance is a statement's closing balance and is reconciled against the ledger (ADR-0594); an interim
+ * one is what the account held at a moment of the day, booked lines only or including what is pending
+ * and any overdraft, and is recorded beside the statements without ever being compared as one.
+ */
+export const BANK_FEED_BALANCE_TYPES = [
+  "closing_booked",
+  "interim_booked",
+  "interim_available",
+] as const;
+export type BankFeedBalanceType = (typeof BANK_FEED_BALANCE_TYPES)[number];
+
 export const BANK_FEED_SECRET_VAR = "BANK_FEED_SECRET";
 
 /** How far back a newly linked account's first sync reads, in days. */
@@ -117,11 +150,14 @@ export interface FeedTransaction {
 }
 
 /**
- * A booked closing balance for a day (ADR-0594), which Lean, Yapily and a statement file state
- * as such. A current or available balance is not one: it is what the account holds now, not what a
- * day closed at, so the providers that state only that record none.
+ * A balance a provider stated. A booked closing balance for a day (ADR-0594) is what Lean, Yapily and
+ * a statement file state; a current or available balance (TrueLayer, Plaid, Tink) is what the account
+ * held at a moment, and is recorded with its `balanceType` so it is never read as a day's closing
+ * balance (ADR-0619). One interim reading of each type is kept per day: the first a sync records.
  */
 export interface FeedBalance {
+  /** Absent means a closing booked balance, which is all a feed stated before ADR-0619. */
+  readonly balanceType?: BankFeedBalanceType;
   readonly statementReference: string;
   readonly closingDate: string;
   readonly closingBalance: string;
@@ -189,11 +225,18 @@ export interface BankFeedSyncPage {
   readonly modifiedExternalIds?: readonly string[];
   readonly files?: readonly FeedFileOutcome[];
   readonly consentExpiresAt?: string | null;
+  /**
+   * Why the page's balances could not be read when its lines could (ADR-0619): a provider error on the
+   * balance call is recorded on the link's result and does not cost the page its lines.
+   */
+  readonly balanceProblem?: string;
   /** Run once the page's lines are written (an SFTP drop moves the file to `processed/`). */
   readonly afterWrite?: () => Promise<void>;
 }
 
 export interface BankFeedSyncAccount {
+  /** The connection this account is read through, for a provider that names its consent by it (Yapily). */
+  readonly connectionId: string;
   readonly providerAccountId: string;
   readonly currency: string;
   /** The bank account's own IBAN or number, which a statement file naming another account is refused against. */
@@ -223,6 +266,13 @@ export interface BankFeedProvider {
     state: string | null,
     now: Date,
   ): Promise<BankFeedSyncPage>;
+  /**
+   * Ends the consent at the provider (ADR-0619), where the provider documents a call for it: Lean
+   * deletes the entity, TrueLayer deletes the credential, Yapily deletes the consent, Plaid removes the
+   * item and Tink deletes the user it made for the connection. Absent where there is nothing to revoke
+   * (an SFTP drop). A `consent_ended` error means the provider already holds no live consent.
+   */
+  revoke?(creds: CredentialHolder, ctx: { readonly connectionId: string }): Promise<void>;
 }
 
 // ── Sealing ─────────────────────────────────────────────────────────────────────────────────────────
@@ -454,6 +504,22 @@ export async function requestJson(
     );
   }
   return { status: res.status, body };
+}
+
+/**
+ * A balance read that must not cost a page its lines (ADR-0619): a refused or failed balance call is
+ * answered as no balances plus the reason, while a consent that ended still stops the sync.
+ */
+export async function balancesOrProblem(
+  read: () => Promise<FeedBalance[]>,
+): Promise<{ readonly balances: FeedBalance[]; readonly balanceProblem?: string }> {
+  try {
+    return { balances: await read() };
+  } catch (err) {
+    if (err instanceof BankFeedError && err.kind !== "consent_ended")
+      return { balances: [], balanceProblem: `${err.code}: ${err.message}`.slice(0, 300) };
+    throw err;
+  }
 }
 
 export function rec(value: unknown): Readonly<Record<string, unknown>> {

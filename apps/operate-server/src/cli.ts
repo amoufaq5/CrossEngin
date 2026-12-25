@@ -5685,7 +5685,10 @@ Options:
                        BANK_FEED_SECRET; each provider's credentials come from the environment only
                        (LEAN_CLIENT_ID/SECRET, TRUELAYER_CLIENT_ID/SECRET, YAPILY_APPLICATION_KEY/
                        SECRET, PLAID_CLIENT_ID/PLAID_SECRET, TINK_CLIENT_ID/SECRET), and a redirect
-                       provider needs --console-url (ADR-0616)
+                       provider needs --console-url (ADR-0616). PLAID_COUNTRY_CODES lists the
+                       countries Plaid Link offers banks from (default GB); disconnecting revokes the
+                       consent at the provider, and Lean and Tink webhook repeats are dropped
+                       (ADR-0619)
   --bank-feed-admin-role <role>  May connect, link, sync and disconnect bank feeds, and is told when a
                        feed stops (repeatable; default erp_admin)
   --message-senders    A company's own sender: email from its verified domain in the platform's SES

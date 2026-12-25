@@ -16100,6 +16100,15 @@ export const META_BANK_FEED_ACCOUNTS: TableDefinition = {
     { name: "created_by", type: "TEXT", check: "char_length(created_by) BETWEEN 1 AND 200" },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // The least time between two scheduled syncs of this link, in minutes (ADR-0619); null syncs on
+    // every run of the job. A floor and not a schedule: the job's own cron still decides when a run
+    // happens, so an interval shorter than that cadence syncs on every run. The 60-minute minimum is
+    // the shipped job's own cadence (hourly).
+    {
+      name: "sync_interval_minutes",
+      type: "INTEGER",
+      check: "sync_interval_minutes BETWEEN 60 AND 10080",
+    },
   ],
   primaryKey: ["tenant_id", "link_id"],
   uniqueConstraints: [
@@ -16114,6 +16123,35 @@ export const META_BANK_FEED_ACCOUNTS: TableDefinition = {
     enabled: true,
     policies: [{ name: "bank_feed_accounts_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
+};
+
+/**
+ * Webhook deliveries already acted on (ADR-0619), so a provider's retry or a replayed delivery is
+ * answered and not acted on twice. Platform-wide, with no `tenant_id`: a delivery is recognised
+ * **before** it is routed to a company (a Lean event is routed by asking Lean which customer it
+ * names, which a replay must not cost), and a row holds nothing about any company — only a keyed
+ * digest of the provider's own delivery id (Lean's `event_id`, or a Tink delivery's signed timestamp
+ * and body), under a key derived from `BANK_FEED_SECRET`, and when it arrived.
+ *
+ * Rows are kept 24 hours and then swept by the receiver, longer than either provider's replay window
+ * (Lean retries for 180 minutes and an event older than four hours is refused; Tink's signed timestamp
+ * must be within five minutes), so a replay is refused either by this table or by its age.
+ */
+export const META_BANK_FEED_WEBHOOK_DELIVERIES: TableDefinition = {
+  schema: "meta",
+  name: "bank_feed_webhook_deliveries",
+  columns: [
+    { name: "provider", type: "TEXT", notNull: true, check: "provider IN ('lean', 'tink')" },
+    {
+      name: "delivery_digest",
+      type: "TEXT",
+      notNull: true,
+      check: "delivery_digest ~ '^[0-9a-f]{64}$'",
+    },
+    { name: "received_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["provider", "delivery_digest"],
+  indexes: [{ name: "idx_bank_feed_webhook_deliveries_received", columns: ["received_at"] }],
 };
 
 // ── Bank feeds ── end ───────────────────────────────────────────────────────────────────────────────
@@ -16301,6 +16339,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_TENANT_PAYMENT_GATEWAYS,
   META_BANK_FEED_CONNECTIONS,
   META_BANK_FEED_ACCOUNTS,
+  META_BANK_FEED_WEBHOOK_DELIVERIES,
 ];
 
 /**

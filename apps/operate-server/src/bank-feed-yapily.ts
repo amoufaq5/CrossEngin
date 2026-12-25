@@ -37,11 +37,35 @@ import {
  *
  * Yapily's webhooks are a private beta whose signed input is not documented, so a Yapily feed is
  * synced on the schedule and by "Sync now" only.
+ *
+ * The consent itself is a resource (ADR-0619): `POST /account-auth-requests` answers its `id`, and
+ * `GET /consents/{consentId}` states its `status`, its `expiresAt` ("when the authorisation will expire
+ * by. Reauthorisation will be needed to retain access") and, for a UK consent, `reconfirmBy` ("the time
+ * by which the consent should be reconfirmed to ensure continued access")
+ * (https://docs.yapily.com/api-reference/consents/get-consent,
+ * https://docs.yapily.com/data/financial-data-resources/financial-data-consents). The connection's
+ * expiry is the earlier of the two, so a consent ending by date is shown as needing a new consent
+ * before a call is refused. Disconnecting deletes it with `DELETE /consents/{consentId}`, which "by
+ * default … will attempt to delete the Consent both in the Yapily system and from the Institution"
+ * (https://docs.yapily.com/api-reference/consents/delete-consent).
  */
 
 export const YAPILY_DEFAULT_API_URL = "https://api.yapily.com";
 export const YAPILY_PAGE_LIMIT = 1000;
 export const YAPILY_MAX_PAGES = 20;
+/**
+ * Consent statuses after which the consent cannot read data until the person authorises again
+ * (Yapily's `AuthorisationStatus`, https://docs.yapily.com/api-reference/consents/get-consent).
+ */
+const YAPILY_CONSENT_ENDED_STATUSES = new Set([
+  "REVOKED",
+  "EXPIRED",
+  "REJECTED",
+  "FAILED",
+  "INVALID",
+  "AWAITING_RE_AUTHORIZATION",
+]);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface YapilyProviderOptions {
   readonly applicationKey: string;
@@ -125,8 +149,12 @@ export class YapilyProvider implements BankFeedProvider {
         "yapily_no_authorisation_url",
         "Yapily returned no authorisation URL",
       );
+    const consentId = str(rec(created["data"])["id"]);
     return {
-      credentials: { institutionId },
+      credentials: {
+        institutionId,
+        ...(consentId !== null && UUID_RE.test(consentId) ? { consentId } : {}),
+      },
       lookupHandle: null,
       action: { kind: "redirect", url },
     };
@@ -135,6 +163,7 @@ export class YapilyProvider implements BankFeedProvider {
   async complete(
     pending: ProviderCredentials,
     returned: Readonly<Record<string, string>>,
+    ctx: BankFeedConnectContext,
   ): Promise<BankFeedConnectComplete> {
     const consent = returned["consent"];
     if (consent === undefined || consent.length === 0) {
@@ -144,10 +173,118 @@ export class YapilyProvider implements BankFeedProvider {
         "the bank returned no consent token (the person may have cancelled)",
       );
     }
-    const credentials = { institutionId: rec(pending)["institutionId"] ?? null, consent };
     // The consent must open the accounts before it is kept.
     await this.call("GET", "/accounts", consent);
-    return { credentials, lookupHandle: null, consentExpiresAt: null };
+    let held: ProviderCredentials = {
+      institutionId: rec(pending)["institutionId"] ?? null,
+      consent,
+      ...(str(rec(pending)["consentId"]) !== null ? { consentId: rec(pending)["consentId"] } : {}),
+    };
+    const consentExpiresAt = await this.consentExpiryIfReadable(
+      { current: () => held, replace: (next) => Promise.resolve(void (held = next)) },
+      ctx.connectionId,
+    );
+    return { credentials: held, lookupHandle: null, consentExpiresAt: consentExpiresAt ?? null };
+  }
+
+  /**
+   * The consent's id: the one `POST /account-auth-requests` answered, or — for a connection made before
+   * that was kept — the consent among the application user's (`GET /consents?filter[applicationUserId]=`,
+   * https://docs.yapily.com/api-reference/consents/get-consents) whose token is this connection's, kept
+   * at once so it is asked once.
+   */
+  private async consentIdOf(creds: CredentialHolder, connectionId: string): Promise<string | null> {
+    const held = rec(creds.current());
+    const known = str(held["consentId"]);
+    if (known !== null) return known;
+    const qs = new URLSearchParams({ "filter[applicationUserId]": connectionId });
+    const body = rec(await this.call("GET", `/consents?${qs.toString()}`, null));
+    const list = Array.isArray(body["data"]) ? (body["data"] as unknown[]).map(rec) : [];
+    const mine = list.find((c) => c["consentToken"] === held["consent"]);
+    const id = str(mine?.["id"]);
+    if (id === null || !UUID_RE.test(id)) return null;
+    await creds.replace({ ...held, consentId: id });
+    return id;
+  }
+
+  /**
+   * The consent's expiry from its resource: the earlier of `expiresAt` and `reconfirmBy`, or a stop
+   * when its status says it can no longer read data. Null when Yapily states neither, or when the
+   * consent cannot be found among the user's (nothing then is known ahead of a refused call).
+   */
+  private async consentExpiry(
+    creds: CredentialHolder,
+    connectionId: string,
+  ): Promise<string | null> {
+    const consentId = await this.consentIdOf(creds, connectionId);
+    if (consentId === null) return null;
+    let body: unknown;
+    try {
+      body = await this.call("GET", `/consents/${encodeURIComponent(consentId)}`, null);
+    } catch (err) {
+      if (err instanceof BankFeedError && err.code === "yapily_http_404") {
+        throw new BankFeedError(
+          "consent_ended",
+          "yapily_consent_gone",
+          "Yapily no longer holds this connection's consent; reconnect the bank",
+        );
+      }
+      throw err;
+    }
+    const data = rec(rec(body)["data"]);
+    const status = str(data["status"]) ?? "";
+    if (YAPILY_CONSENT_ENDED_STATUSES.has(status)) {
+      throw new BankFeedError(
+        "consent_ended",
+        `yapily_consent_${status.toLowerCase()}`,
+        `the Yapily consent is ${status}; reconnect the bank`,
+      );
+    }
+    const instants = [data["expiresAt"], data["reconfirmBy"]]
+      .map((v) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : null))
+      .filter((v): v is string => v !== null)
+      .sort((a, b) => Date.parse(a) - Date.parse(b));
+    return instants[0] === undefined ? null : new Date(Date.parse(instants[0])).toISOString();
+  }
+
+  async revoke(creds: CredentialHolder, ctx: { readonly connectionId: string }): Promise<void> {
+    const consentId = await this.consentIdOf(creds, ctx.connectionId);
+    if (consentId === null) {
+      throw new BankFeedError(
+        "rejected",
+        "yapily_consent_not_found",
+        "Yapily lists no consent for this connection, so none could be deleted",
+      );
+    }
+    try {
+      await this.call(
+        "DELETE",
+        `/consents/${encodeURIComponent(consentId)}?forceDelete=true`,
+        null,
+      );
+    } catch (err) {
+      if (err instanceof BankFeedError && err.code === "yapily_http_404") {
+        throw new BankFeedError(
+          "consent_ended",
+          "yapily_consent_gone",
+          "Yapily no longer holds this connection's consent",
+        );
+      }
+      throw err;
+    }
+  }
+
+  /** The expiry, or undefined when the consent resource could not be read for a reason that is not its end. */
+  private async consentExpiryIfReadable(
+    creds: CredentialHolder,
+    connectionId: string,
+  ): Promise<string | null | undefined> {
+    try {
+      return await this.consentExpiry(creds, connectionId);
+    } catch (err) {
+      if (err instanceof BankFeedError && err.kind !== "consent_ended") return undefined;
+      throw err;
+    }
   }
 
   private consentOf(creds: CredentialHolder): string {
@@ -197,6 +334,8 @@ export class YapilyProvider implements BankFeedProvider {
     now: Date,
   ): Promise<BankFeedSyncPage> {
     const consent = this.consentOf(creds);
+    // Read first, so a consent the resource says has ended stops the sync before data is asked for.
+    const consentExpiresAt = await this.consentExpiryIfReadable(creds, account.connectionId);
     const from = windowStart(state, now);
     const to = todayOf(now);
     const path = `/accounts/${encodeURIComponent(account.providerAccountId)}`;
@@ -258,6 +397,12 @@ export class YapilyProvider implements BankFeedProvider {
         fileFormat: "open_banking",
       });
     }
-    return { transactions, balances, state: to, more: false };
+    return {
+      transactions,
+      balances,
+      state: to,
+      more: false,
+      ...(consentExpiresAt !== undefined ? { consentExpiresAt } : {}),
+    };
   }
 }

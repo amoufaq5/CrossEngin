@@ -14,6 +14,8 @@ import {
   PLAID_SESSION_KEY,
   reconnectBankFeed,
   resultSentence,
+  setBankFeedInterval,
+  BANK_FEED_SYNC_INTERVALS,
   completeBankFeed,
   syncBankFeed,
   unlinkBankFeed,
@@ -55,6 +57,12 @@ const STATUS_LABEL: Readonly<Record<BankFeedConnection["status"], string>> = {
   disabled: tr("bankFeeds.statusDisabled"),
 };
 
+/** A sync interval in words: hours below a week, the week itself as one. */
+function intervalLabel(minutes: number): string {
+  if (minutes === 10080) return tr("bankFeeds.intervalWeek");
+  return tr("bankFeeds.intervalHours", { count: Math.round(minutes / 60) });
+}
+
 function when(iso: string | null): string {
   return iso === null ? tr("bankFeeds.never") : new Date(iso).toLocaleString(uiIntlTag());
 }
@@ -93,6 +101,7 @@ export default function BankFeedsPage() {
   const [notServed, setNotServed] = useState(false);
   const [bankAccounts, setBankAccounts] = useState<readonly BankAccount[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [revocationNotice, setRevocationNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [provider, setProvider] = useState<BankFeedProviderName | "">("");
   const [institutionId, setInstitutionId] = useState("");
@@ -200,6 +209,7 @@ export default function BankFeedsPage() {
   const run = async (fn: () => Promise<unknown>): Promise<void> => {
     setBusy(true);
     setError(null);
+    setRevocationNotice(null);
     try {
       await fn();
       await refresh();
@@ -246,6 +256,11 @@ export default function BankFeedsPage() {
         {error !== null && (
           <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
             {error}
+          </div>
+        )}
+        {revocationNotice !== null && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            {revocationNotice}
           </div>
         )}
         {overview === null ? (
@@ -415,9 +430,14 @@ export default function BankFeedsPage() {
                   <div className="flex flex-wrap items-center gap-3 text-sm">
                     <span className="font-semibold text-ink">{PROVIDER_LABEL[c.provider]}</span>
                     <span className="text-ink-muted">{STATUS_LABEL[c.status]}</span>
-                    {c.consentExpiresAt !== null && c.status === "active" && (
+                    {c.consentExpiresAt !== null && c.status === "active" && !c.needsReconsent && (
                       <span className="text-xs text-ink-muted">
                         {tr("bankFeeds.consentUntil", { date: when(c.consentExpiresAt) })}
+                      </span>
+                    )}
+                    {c.status === "active" && c.needsReconsent && (
+                      <span className="text-xs font-semibold text-ink">
+                        {tr("bankFeeds.consentExpired")}
                       </span>
                     )}
                     {c.statusReason !== null && c.status !== "active" && (
@@ -444,7 +464,7 @@ export default function BankFeedsPage() {
                         {tr("bankFeeds.finishConnecting")}
                       </button>
                     )}
-                    {c.status === "consent_ended" && c.provider !== "sftp" && (
+                    {c.needsReconsent && c.provider !== "sftp" && (
                       <button
                         type="button"
                         className={button}
@@ -466,7 +486,13 @@ export default function BankFeedsPage() {
                         disabled={busy}
                         onClick={() => {
                           if (window.confirm(tr("bankFeeds.confirmDisconnect")))
-                            void run(() => disconnectBankFeed(c.connectionId));
+                            void run(async () => {
+                              const res = await disconnectBankFeed(c.connectionId);
+                              if (res.revocation.outcome === "failed")
+                                setRevocationNotice(
+                                  tr("bankFeeds.revocationFailed", { code: res.revocation.code }),
+                                );
+                            });
                         }}
                       >
                         {tr("bankFeeds.disconnect")}
@@ -576,7 +602,38 @@ export default function BankFeedsPage() {
                             <div className="text-xs text-ink-muted">{l.stopReason}</div>
                           )}
                         </td>
-                        <td className="py-2">{when(l.lastSyncedAt)}</td>
+                        <td className="py-2">
+                          {when(l.lastSyncedAt)}
+                          <label className="mt-1 block text-xs text-ink-muted">
+                            {tr("bankFeeds.interval")}{" "}
+                            <select
+                              className="rounded border border-line bg-white px-1 py-0.5 text-xs"
+                              disabled={busy || l.status !== "active"}
+                              value={
+                                l.syncIntervalMinutes === null ? "" : String(l.syncIntervalMinutes)
+                              }
+                              onChange={(ev) => {
+                                const v = ev.target.value;
+                                void run(() =>
+                                  setBankFeedInterval(l.linkId, v === "" ? null : Number(v)),
+                                );
+                              }}
+                            >
+                              <option value="">{tr("bankFeeds.intervalEvery")}</option>
+                              {BANK_FEED_SYNC_INTERVALS.map((m) => (
+                                <option key={m} value={String(m)}>
+                                  {intervalLabel(m)}
+                                </option>
+                              ))}
+                              {l.syncIntervalMinutes !== null &&
+                                !BANK_FEED_SYNC_INTERVALS.includes(l.syncIntervalMinutes) && (
+                                  <option value={String(l.syncIntervalMinutes)}>
+                                    {intervalLabel(l.syncIntervalMinutes)}
+                                  </option>
+                                )}
+                            </select>
+                          </label>
+                        </td>
                         <td className="py-2 text-ink-muted">{resultSentence(l.lastResult)}</td>
                         <td className="space-x-2 py-2 text-end">
                           <button

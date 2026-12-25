@@ -15,8 +15,18 @@ export interface BankFeedConnection {
   readonly status: "pending" | "active" | "consent_ended" | "disabled";
   readonly statusReason: string | null;
   readonly consentExpiresAt: string | null;
+  /** The bank's consent has ended or passed its expiry, so the person must give it again (ADR-0619). */
+  readonly needsReconsent: boolean;
   readonly createdAt: string;
 }
+
+/** What disconnecting asked the provider to do, as the server reports it (ADR-0619). */
+export type BankFeedRevocation =
+  | { readonly outcome: "revoked" | "already_ended" | "not_supported" | "nothing_held" }
+  | { readonly outcome: "failed"; readonly code: string; readonly detail: string };
+
+/** The least minutes between two scheduled syncs a link may ask for (ADR-0619). */
+export const BANK_FEED_SYNC_INTERVALS: readonly number[] = [60, 240, 720, 1440, 10080];
 
 export interface BankFeedLink {
   readonly linkId: string;
@@ -26,6 +36,7 @@ export interface BankFeedLink {
   readonly status: "active" | "stopped";
   readonly stopReason: string | null;
   readonly lastSyncedAt: string | null;
+  readonly syncIntervalMinutes: number | null;
   readonly lastResult: BankFeedSyncResult | null;
   readonly syncing: boolean;
 }
@@ -118,8 +129,15 @@ export function reconnectBankFeed(
 
 export function disconnectBankFeed(
   connectionId: string,
-): Promise<{ readonly connection: BankFeedConnection }> {
+): Promise<{ readonly connection: BankFeedConnection; readonly revocation: BankFeedRevocation }> {
   return call("POST", `${BASE}/connections/${encodeURIComponent(connectionId)}/disconnect`, {});
+}
+
+export function setBankFeedInterval(
+  linkId: string,
+  minutes: number | null,
+): Promise<{ readonly link: BankFeedLink }> {
+  return call("POST", `${BASE}/links/${encodeURIComponent(linkId)}/interval`, { minutes });
 }
 
 export function bankFeedAccounts(

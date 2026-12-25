@@ -91,6 +91,7 @@ class MemoryStore implements BankFeedStorePort {
       lastResult: null,
       createdAt: NOW.toISOString(),
       updatedAt: NOW.toISOString(),
+      syncIntervalMinutes: null,
     };
     this.links_.set(i.linkId, l);
     return l;
@@ -128,6 +129,17 @@ class MemoryStore implements BankFeedStorePort {
   }
   async renewLink(): Promise<boolean> {
     return true;
+  }
+  async setLinkSyncInterval(
+    _t: string,
+    id: string,
+    minutes: number | null,
+  ): Promise<BankFeedLink | null> {
+    const l = this.links_.get(id);
+    if (l === undefined) return null;
+    const next = { ...l, syncIntervalMinutes: minutes };
+    this.links_.set(id, next);
+    return next;
   }
   async releaseLink(_t: string, id: string, r: BankFeedLinkRelease): Promise<void> {
     const l = this.links_.get(id);
@@ -498,7 +510,9 @@ describe("BankFeedService", () => {
     const linkId = await connectedLink(s);
     const c = [...s.store.conns.values()][0]!;
     const out = await s.service.disconnect(TENANT, c.connectionId);
-    expect(out.status).toBe("disabled");
+    expect(out.connection.status).toBe("disabled");
+    // The scripted provider documents no revocation call, so there is nothing to revoke.
+    expect(out.revocation).toEqual({ outcome: "not_supported" });
     expect(s.store.links_.get(linkId)?.status).toBe("stopped");
     expect(s.store.conns.get(c.connectionId)?.lookupDigest).toBeNull();
     await expect(s.service.accounts(TENANT, c.connectionId)).rejects.toMatchObject({
@@ -598,5 +612,126 @@ describe("BankFeedService", () => {
     expect(s.bank.lines.map((l) => l["external_id"])).toContain("tl:w");
     await s.service.onProviderEvent(TENANT, "truelayer", "handle-1", "consent_ended", "revoked");
     expect(s.store.links_.get(linkId)?.status).toBe("stopped");
+  });
+
+  describe("ADR-0619", () => {
+    it("revokes at the provider on disconnect, then forgets the credentials", async () => {
+      const s = setup();
+      const revoked: string[] = [];
+      Object.assign(s.provider, {
+        revoke: async (c: CredentialHolder, ctx: { connectionId: string }) => {
+          revoked.push(`${String(c.current()["token"])}:${ctx.connectionId}`);
+        },
+      });
+      await connectedLink(s);
+      const c = [...s.store.conns.values()][0]!;
+      const out = await s.service.disconnect(TENANT, c.connectionId);
+      expect(out.revocation).toEqual({ outcome: "revoked" });
+      expect(revoked).toEqual([`t:${c.connectionId}`]);
+      expect(out.connection.statusReason).toBe("disconnected by a person");
+      // A second disconnect holds nothing to revoke and asks the provider nothing.
+      const again = await s.service.disconnect(TENANT, c.connectionId);
+      expect(again.revocation).toEqual({ outcome: "nothing_held" });
+      expect(revoked).toHaveLength(1);
+    });
+
+    it("reports a failed revocation and forgets the credentials anyway", async () => {
+      const s = setup();
+      Object.assign(s.provider, {
+        revoke: async () => {
+          throw new BankFeedError("retryable", "provider_unreachable", "down");
+        },
+      });
+      await connectedLink(s);
+      const c = [...s.store.conns.values()][0]!;
+      const out = await s.service.disconnect(TENANT, c.connectionId);
+      expect(out.revocation).toMatchObject({ outcome: "failed", code: "provider_unreachable" });
+      expect(out.connection.status).toBe("disabled");
+      expect(out.connection.statusReason).toContain("revocation failed (provider_unreachable)");
+      expect(s.store.conns.get(c.connectionId)?.lookupDigest).toBeNull();
+      await expect(s.service.accounts(TENANT, c.connectionId)).rejects.toMatchObject({
+        code: "bank_feed_connection_not_active",
+      });
+    });
+
+    it("calls a consent the provider no longer holds already ended", async () => {
+      const s = setup();
+      Object.assign(s.provider, {
+        revoke: async () => {
+          throw new BankFeedError("consent_ended", "gone", "gone");
+        },
+      });
+      await connectedLink(s);
+      const c = [...s.store.conns.values()][0]!;
+      expect((await s.service.disconnect(TENANT, c.connectionId)).revocation).toEqual({
+        outcome: "already_ended",
+      });
+    });
+
+    it("shows a connection whose stated expiry has passed as needing a new consent", async () => {
+      const s = setup();
+      await connectedLink(s);
+      const c = [...s.store.conns.values()][0]!;
+      expect((await s.service.overview(TENANT)).connections[0]?.needsReconsent).toBe(false);
+      await s.store.updateConnection(TENANT, c.connectionId, {
+        consentExpiresAt: "2026-12-19T00:00:00Z",
+      });
+      const view = (await s.service.overview(TENANT)).connections[0];
+      expect(view).toMatchObject({ status: "active", needsReconsent: true });
+    });
+
+    it("defers a scheduled sync until the link's own interval has passed, never Sync now", async () => {
+      const s = setup();
+      const linkId = await connectedLink(s);
+      await expect(s.service.setSyncInterval(TENANT, linkId, 30)).rejects.toMatchObject({
+        code: "bank_feed_source_invalid",
+      });
+      await expect(s.service.setSyncInterval(TENANT, "bfl_nope", 60)).rejects.toMatchObject({
+        code: "bank_feed_link_unknown",
+      });
+      expect((await s.service.setSyncInterval(TENANT, linkId, 360)).syncIntervalMinutes).toBe(360);
+      // Never synced: the first scheduled run reads it.
+      expect((await s.service.syncTenant(s.bank.access, "schedule")).deferredLinks).toBe(0);
+      // Synced at NOW: a scheduled run at NOW is deferred, Sync now is not.
+      expect(await s.service.syncTenant(s.bank.access, "schedule")).toMatchObject({
+        links: 1,
+        deferredLinks: 1,
+      });
+      expect((await s.service.syncNow(TENANT, linkId)).lastResult).toMatchObject({
+        reason: "sync_now",
+      });
+      await s.service.setSyncInterval(TENANT, linkId, null);
+      expect((await s.service.syncTenant(s.bank.access, "schedule")).deferredLinks).toBe(0);
+    });
+
+    it("writes an interim balance with its type and a closing one without", async () => {
+      const s = setup();
+      const linkId = await connectedLink(s);
+      s.provider.next = () => ({
+        transactions: [],
+        balances: [
+          {
+            statementReference: "tl:closing:2026-12-19",
+            closingDate: "2026-12-19",
+            closingBalance: "10.00",
+            currency: "GBP",
+          },
+          {
+            balanceType: "interim_available",
+            statementReference: "tl:interim_available:2026-12-20",
+            closingDate: "2026-12-20",
+            closingBalance: "12.50",
+            currency: "GBP",
+          },
+        ],
+        state: null,
+        more: false,
+        balanceProblem: "x: nope",
+      });
+      const view = await s.service.syncNow(TENANT, linkId);
+      expect(view.lastResult).toMatchObject({ balancesRecorded: 2, balanceSkipped: "x: nope" });
+      expect(s.bank.balances[0]).not.toHaveProperty("balance_type");
+      expect(s.bank.balances[1]).toMatchObject({ balance_type: "interim_available" });
+    });
   });
 });
