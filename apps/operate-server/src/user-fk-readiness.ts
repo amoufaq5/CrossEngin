@@ -88,6 +88,7 @@ export type PrincipalReadiness = (typeof PRINCIPAL_READINESS)[number];
  * that are *about* the user — their tenant membership and their notification preferences.
  */
 export const LIVE_USER_FK_WRITERS: readonly string[] = Object.freeze([
+  "notification_device_tokens",
   "notification_digests",
   "notification_preferences",
   "notification_push_subscriptions",

@@ -314,6 +314,33 @@ describe("recipient-resolver — construction", () => {
   });
 });
 
+describe("recipient-resolver — phone app reach (ADR-0624)", () => {
+  it("asks whether a person holds a token for this deployment's provider, bound and not interpolated", async () => {
+    const db = fakeRecipientDb();
+    seedDirectory(db);
+    const resolver = new PostgresRecipientResolver(db.conn, { pushDeviceProvider: "apns" });
+    await resolver.resolveAudience(TENANT_A, { kind: "tenant_admins", tenantId: TENANT_A });
+    const read = db.captured.find((c) => isRead(c));
+    const match = /notification_device_tokens d WHERE .*d\.provider = \$(\d+)\)/.exec(
+      read?.sql ?? "",
+    );
+    expect(match).not.toBeNull();
+    expect(read?.params[Number(match?.[1]) - 1]).toBe("apns");
+    expect(read?.sql).not.toContain("'apns'");
+    expect(read?.sql).toContain("AS push_subscribed");
+  });
+
+  it("reads no token table when the deployment sends no native push", async () => {
+    const db = fakeRecipientDb();
+    seedDirectory(db);
+    await new PostgresRecipientResolver(db.conn).resolveAudience(TENANT_A, {
+      kind: "tenant_admins",
+      tenantId: TENANT_A,
+    });
+    expect(db.captured.find((c) => isRead(c))?.sql).not.toContain("notification_device_tokens");
+  });
+});
+
 describe("recipient-resolver — tenant context", () => {
   it("resolves an audience inside withTenantContext with tenant_id also bound as $1", async () => {
     const db = fakeRecipientDb();

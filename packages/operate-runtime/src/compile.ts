@@ -2272,6 +2272,9 @@ export function compileOperateServer(
             ctx.segregationOfDuties === true,
           stateConditionedEntities: new Set(ctx.lifecycleStateFields?.keys() ?? []),
         },
+        // The handler opens a cursor only through a sealer, so the cursor refusals are reachable
+        // exactly when one is wired (ADR-0624).
+        cursorSealing: options.cursorSealer !== undefined,
       }),
     }),
   );

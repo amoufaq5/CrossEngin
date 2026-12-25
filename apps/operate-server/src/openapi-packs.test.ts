@@ -74,6 +74,7 @@ async function emitFor(pack: string): Promise<PackEmit> {
     tenantStatus: null,
     writeAudit: null,
     writeRefusals: { checks: false, stateConditionedEntities: new Set() },
+    cursorSealing: false,
     routeRefusals: new Map(),
     routeDescriptions: new Map(),
   });
@@ -218,6 +219,7 @@ describe("the collision refusal is empty today and reachable from a manifest", (
       tenantStatus: null,
       writeAudit: null,
       writeRefusals: { checks: false, stateConditionedEntities: new Set() },
+      cursorSealing: false,
       routeRefusals: new Map(),
       routeDescriptions: new Map(),
     });

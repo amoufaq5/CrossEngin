@@ -50,6 +50,13 @@ export interface ParsedStatementBalance {
   /** The bank's id for the statement (CAMT `Stmt/Id`, MT940 `:20:` and `:28C:`), or a fingerprint. */
   readonly statementReference: string;
   readonly openingDate: string | null;
+  /**
+   * How the file dated the opening balance (ADR-0624): `opening_day` for CAMT `OPBD` (the
+   * statement's own first day), `previous_closing` for CAMT `PRCD` (the previous statement's closing
+   * date); null when no opening balance was stated, and for MT940, whose `:60F:`/`:60M:` date banks
+   * fill both ways, so the continuity check keeps its one-day tolerance there.
+   */
+  readonly openingBasis: StatementOpeningBasis | null;
   /** Signed, at the currency's places: negative is an overdrawn account. */
   readonly openingBalance: string | null;
   readonly closingDate: string;
@@ -79,6 +86,10 @@ export interface ParsedStatement {
   /** Each statement's stated balances, in file order; empty when the format states none (CSV). */
   readonly balances: readonly ParsedStatementBalance[];
 }
+
+/** How a statement's opening balance is dated (ADR-0624); see `ParsedStatementBalance.openingBasis`. */
+export const STATEMENT_OPENING_BASES = ["opening_day", "previous_closing"] as const;
+export type StatementOpeningBasis = (typeof STATEMENT_OPENING_BASES)[number];
 
 /** Largest file read, and most lines imported from one file. */
 export const BANK_STATEMENT_MAX_BYTES = 5 * 1024 * 1024;
@@ -251,6 +262,7 @@ function statementBalance(
   reference: string | null,
   fallbackParts: readonly (string | null)[],
   opening: { readonly date: string; readonly units: bigint } | null,
+  openingBasis: StatementOpeningBasis | null,
   closing: { readonly date: string; readonly units: bigint },
   currency: string | null,
   linesNet: bigint,
@@ -262,6 +274,7 @@ function statementBalance(
   return {
     statementReference: ref.slice(0, 120),
     openingDate: opening?.date ?? null,
+    openingBasis: opening === null ? null : openingBasis,
     openingBalance: opening === null ? null : renderCents(opening.units),
     closingDate: closing.date,
     closingBalance: renderCents(closing.units),
@@ -366,6 +379,7 @@ export function parseCamt053(xml: string): ParsedStatement {
           stmtId,
           [stated.closing.date, stated.closing.units.toString(), stated.opening?.date ?? null],
           stated.opening,
+          stated.openingBasis,
           stated.closing,
           stated.currency ?? clean(text(acct, "Ccy"), 3),
           stmtNet,
@@ -395,7 +409,12 @@ interface StatedBalance {
 function camtBalances(
   stmt: string,
   where: string,
-): { opening: StatedBalance | null; closing: StatedBalance | null; currency: string | null } {
+): {
+  opening: StatedBalance | null;
+  openingBasis: StatementOpeningBasis;
+  closing: StatedBalance | null;
+  currency: string | null;
+} {
   let opening: StatedBalance | null = null;
   let openingRank = Number.POSITIVE_INFINITY;
   let closing: StatedBalance | null = null;
@@ -432,7 +451,14 @@ function camtBalances(
       openingRank = openingIndex;
     }
   });
-  return { opening, closing, currency };
+  // The rank of the opening read decides its basis: `OPBD` (rank 0) is dated on the statement's own
+  // first day, `PRCD` (rank 1) on the previous statement's closing date.
+  return {
+    opening,
+    openingBasis: openingRank === 0 ? "opening_day" : "previous_closing",
+    closing,
+    currency,
+  };
 }
 
 // ---- MT940 ----------------------------------------------------------------------------------------
@@ -494,6 +520,9 @@ export function parseMt940(input: string): ParsedStatement {
           reference,
           [closing.date, closing.units.toString(), block.opening?.date ?? null],
           block.opening,
+          // Not recorded: banks date MT940's `:60F:`/`:60M:` both on the previous statement's closing
+          // date and on this statement's own first day, and the field does not say which.
+          null,
           closing,
           closing.currency,
           block.net,

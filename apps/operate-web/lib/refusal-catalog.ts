@@ -236,6 +236,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Remove that filter, or ask a workspace designer to make the field filterable.",
   ),
   filter_operator_not_served: badInput("That kind of filter comparison is not supported."),
+  id_in_too_many_values: e(
+    "That request names more records by id than one list request takes.",
+    "Split the ids into requests of at most 200 each.",
+  ),
   filter_not_served_by_store: notServed(
     "This deployment's storage cannot filter on that field, so the filter was refused rather than ignored.",
   ),
@@ -931,6 +935,15 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   push_test_too_soon: e(
     "A test notification was sent a moment ago.",
     "Wait half a minute and send another.",
+  ),
+  // Push notifications to a phone app (ADR-0624).
+  push_provider_not_served: e(
+    "This server does not send notifications to that kind of phone app.",
+    "An operator sets NOTIFICATION_PUSH_PROVIDER to the push service your app uses (APNs, Expo or FCM).",
+  ),
+  device_token_invalid: e(
+    "Your app handed over a device token this server cannot use.",
+    "Sign out of the app and sign in again; if it keeps happening, reinstall the app.",
   ),
   self_not_permitted: e(
     "You cannot reset your own password from the administration page.",

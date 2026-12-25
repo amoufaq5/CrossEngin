@@ -71,7 +71,7 @@ function deps(
     tenantIds: async () => [T],
     accessFor: async () => ({ kind: "access", access: a }),
     actorRoles: ["erp_admin"],
-    standing: async () => "writable",
+    standing: async () => ({ kind: "writable" }),
     now: () => NOW,
   };
 }

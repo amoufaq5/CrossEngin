@@ -477,6 +477,12 @@ export function buildVonageVoice(ctx: ProviderBuildContext): ChannelSender | nul
     );
     return null;
   }
+  if (optional(env, "VONAGE_VOICE_EVENT_URL") === undefined) {
+    ctx.notes.push(
+      `${label}: no VONAGE_VOICE_EVENT_URL, so no call event can reach /v1/notifications/bounces/{tenant}/vonage_voice` +
+        " and a number that no longer exists is called again on every notice",
+    );
+  }
   return attempt(
     label,
     ctx.notes,

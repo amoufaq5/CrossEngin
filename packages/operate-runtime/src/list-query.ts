@@ -51,6 +51,7 @@ export const UNSERVED_LIST_REASONS = [
   "not_filterable",
   "not_searchable",
   "operator_not_served",
+  "too_many_values",
 ] as const;
 export type UnservedListReason = (typeof UNSERVED_LIST_REASONS)[number];
 
@@ -104,6 +105,16 @@ const RESERVED_PARAMS: ReadonlySet<string> = new Set(RESERVED_LIST_PARAMS);
  * filterable column keeps every operator, as it did before.
  */
 export const ID_FILTER_OPS = ["eq", "in"] as const satisfies readonly FilterOp[];
+
+/**
+ * The most ids one `?id[in]=` may name (ADR-0624, closing ADR-0599's open question). Past it the
+ * request is refused `400 id_in_too_many_values` rather than served: the list is one bound array per
+ * statement on both Postgres stores, a caller holding more ids pages them, and an unbounded list is a
+ * query whose cost the caller chooses. 200 is twice what the platform's own batching asks for (the
+ * bank reconciliation reads 100 per call) and four times `MAX_PAGE_SIZE`'s page, so no in-repo caller
+ * meets it.
+ */
+export const MAX_ID_IN_VALUES = 200;
 const ID_FILTER_OP_SET: ReadonlySet<string> = new Set(ID_FILTER_OPS);
 
 /**
@@ -471,6 +482,10 @@ export function parseListQuery(
         // field as `?k=`, ADR-0365), so it filters nothing; a caller asking for no records sends
         // no request.
         const values = inValues(value);
+        if (values.length > MAX_ID_IN_VALUES) {
+          unserved.push({ surface: "filter", reason: "too_many_values", field: "id" });
+          continue;
+        }
         if (values.length > 0) filters.push({ field: "id", op: "in", value: values });
         continue;
       }

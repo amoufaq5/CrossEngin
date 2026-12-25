@@ -20,6 +20,7 @@ import type { Entity, Trait } from "@crossengin/types/meta-schema";
 import { listQueryParameters, LIST_PARAMETER_COMPLEMENT_NOTE } from "./openapi-list-params.js";
 import { entityLifecycleShape, entitySchemas, type JsonSchema } from "./openapi-schema.js";
 import { entityCamel } from "./slugs.js";
+import { LIST_QUERY_REFUSAL_CODES } from "./handlers.js";
 import { isPathAliasRoute, slugAliasMap, type RouteAction, type RouteSpec } from "./operations.js";
 import type { WriteSurface } from "./write-surface.js";
 import {
@@ -138,6 +139,12 @@ export interface OpenApiEmitInput {
    * caller cannot leave a refusal undeclared by omission.
    */
   readonly writeRefusals: OpenApiWriteRefusalDeclaration;
+  /**
+   * Whether this server seals list cursors (ADR-0346, ADR-0612), which is when a list operation can
+   * answer the three cursor refusals; without a sealer the handler never opens a cursor and none is
+   * reachable (ADR-0624). Required for `writeRefusals`' reason.
+   */
+  readonly cursorSealing: boolean;
   /**
    * The refusals a deployment-injected route declares beside itself, keyed by operation id
    * (ADR-0485). Required, so a caller states which: an extra route has no `RouteSpec`, so its
@@ -1178,14 +1185,55 @@ const actionRefusalArm = (
  * false sentence on 287 of 338 operations — measured, a read with junk query parameters answers
  * **200**, a delete of a missing id **404**, a failed create **422**.
  */
-const LIST_QUERY_REFUSED_RESPONSE: Readonly<Record<string, unknown>> = {
+export const LIST_QUERY_REFUSED_RESPONSE = "ListQueryRefused";
+export const LIST_QUERY_REFUSAL_COMPONENT = "ListQueryRefusal";
+const LIST_QUERY_SEALED_SUFFIX = "SealedCursors";
+
+/**
+ * The 400's codes, per deployment (ADR-0624, closing ADR-0612's open question): every list operation
+ * of one server answers the same set, so the set is one component — two when the server seals
+ * cursors, because only then are the three cursor refusals reachable. The codes are an `enum` on the
+ * body's `error`, read off `LIST_QUERY_REFUSAL_CODES`, so a client can switch on them and the document
+ * cannot list a code the handler does not answer.
+ */
+const listQueryRefusalCodes = (cursorSealing: boolean): readonly string[] => [
+  ...LIST_QUERY_REFUSAL_CODES.unserved,
+  ...LIST_QUERY_REFUSAL_CODES.store,
+  ...LIST_QUERY_REFUSAL_CODES.addressing,
+  ...(cursorSealing ? LIST_QUERY_REFUSAL_CODES.cursor : []),
+];
+
+const listQueryRefusalSchema = (cursorSealing: boolean): JsonSchema => ({
+  type: "object",
   description:
-    "The request names a list surface this deployment does not serve — a filter on a field that " +
-    "is not filterable, an operator outside the eight, a search on an entity with no searchable " +
-    "field, a cursor not issued for this request, or a sort/filter naming a classified field " +
-    "while rows are being withheld.",
-  content: { "application/json": { schema: ref("HandlerError") } },
-};
+    "A list query refusal. `error` names which surface of the query this server does not serve; " +
+    "`field` names the field when there is one.",
+  properties: {
+    error: { type: "string", enum: [...listQueryRefusalCodes(cursorSealing)] },
+    detail: { type: "string" },
+    field: { type: "string" },
+  },
+  required: ["error", "detail"],
+});
+
+const listQueryRefusedArm = (cursorSealing: boolean): ResponseArm => ({
+  key: "",
+  sentence:
+    "The request names a list surface this deployment does not serve: a filter on a field that is " +
+    `not filterable, an operator outside the eight, or more ids than \`id[in]\` takes (${codeList(LIST_QUERY_REFUSAL_CODES.unserved)}); ` +
+    `a surface the view declares and this store cannot compare (${codeList(LIST_QUERY_REFUSAL_CODES.store)}); ` +
+    "a sort, filter or search naming a classified field while a record-level policy withholds rows " +
+    `(${codeList(LIST_QUERY_REFUSAL_CODES.addressing)})` +
+    (cursorSealing
+      ? `; or a page cursor this server will not open — not issued for this request, sealed under a retired key, or unsealed (${codeList(LIST_QUERY_REFUSAL_CODES.cursor)}). Each cursor refusal means start the walk again with no cursor.`
+      : ". This server does not seal cursors, so no cursor refusal is answered."),
+  problem: [],
+  json: [
+    cursorSealing
+      ? `${LIST_QUERY_REFUSAL_COMPONENT}${LIST_QUERY_SEALED_SUFFIX}`
+      : LIST_QUERY_REFUSAL_COMPONENT,
+  ],
+});
 
 /** The response body shape each action produces, so a page is not described as a record. */
 const listResponseSchema = (entityRef: string): JsonSchema => ({
@@ -1409,6 +1457,9 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
       [...declaredRefusalSchemas].map(([name, { schema }]) => [name, () => schema]),
     ),
     [VALIDATION_FAILED_COMPONENT]: () => validationFailedSchema,
+    [LIST_QUERY_REFUSAL_COMPONENT]: () => listQueryRefusalSchema(false),
+    [`${LIST_QUERY_REFUSAL_COMPONENT}${LIST_QUERY_SEALED_SUFFIX}`]: () =>
+      listQueryRefusalSchema(true),
     ...(tenantStatusDecl !== null
       ? {
           [TENANT_STATE_PROBLEM_COMPONENT]: () => tenantStateProblemSchema(tenantStatusDecl),
@@ -1551,7 +1602,12 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
       `${FORBIDDEN_RESPONSE}${forbiddenArms.map((a) => a.key).join("")}`,
       forbiddenArms,
     );
-    if (isList) responses["400"] = LIST_QUERY_REFUSED_RESPONSE;
+    if (isList) {
+      responses["400"] = useResponse(
+        `${LIST_QUERY_REFUSED_RESPONSE}${input.cursorSealing ? LIST_QUERY_SEALED_SUFFIX : ""}`,
+        [listQueryRefusedArm(input.cursorSealing)],
+      );
+    }
 
     if (spec !== undefined) {
       const refusals = ACTION_HANDLER_REFUSALS[spec.action];

@@ -5,6 +5,7 @@ import {
   DEFAULT_PAGE_SIZE,
   ID_FILTER_OPS,
   MAX_LIST_SORT_KEYS,
+  MAX_ID_IN_VALUES,
   MAX_PAGE_SIZE,
   listConfigForEntity,
   parseFields,
@@ -375,6 +376,18 @@ describe("parseListQuery — the record's own id (ADR-0599)", () => {
       expect(r.query.filters, op).toEqual([]);
     }
     expect(parseListQuery({ "id[regex]": "x" }, config).unserved).toHaveLength(1);
+  });
+
+  it("refuses an `id[in]` naming more ids than the cap, and serves one at the cap (ADR-0624)", () => {
+    const ids = (n: number): string =>
+      Array.from({ length: n }, (_, i) => `rec_${i.toString()}`).join(",");
+    const at = parseListQuery({ "id[in]": ids(MAX_ID_IN_VALUES) }, config);
+    expect(at.unserved).toEqual([]);
+    expect((at.query.filters[0]?.value as readonly string[]).length).toBe(MAX_ID_IN_VALUES);
+    const over = parseListQuery({ "id[in]": ids(MAX_ID_IN_VALUES + 1) }, config);
+    expect(over.unserved).toEqual([{ surface: "filter", reason: "too_many_values", field: "id" }]);
+    expect(over.query.filters).toEqual([]);
+    expect(MAX_ID_IN_VALUES).toBe(200);
   });
 
   it("treats an empty `id[in]` as nothing supplied, as on every other field", () => {

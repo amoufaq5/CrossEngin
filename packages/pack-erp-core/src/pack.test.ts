@@ -103,9 +103,9 @@ describe("buildErpCorePack — counts", () => {
     expect(Object.keys(buildErpCorePack().jobs ?? {})).toHaveLength(16);
   });
 
-  it("has 33 views", () => {
-    // ADR-0606 adds one list view per payroll entity.
-    expect(Object.keys(buildErpCorePack().views ?? {})).toHaveLength(33);
+  it("has 34 views", () => {
+    // ADR-0606 adds one list view per payroll entity; ADR-0624 one for bank statements.
+    expect(Object.keys(buildErpCorePack().views ?? {})).toHaveLength(34);
   });
 });
 

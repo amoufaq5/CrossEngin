@@ -2155,6 +2155,20 @@ class RefusingStore extends CapturingStore {
 }
 
 describe("operate handlers — an unserveable list surface is refused, not dropped", () => {
+  it("refuses an oversized `id[in]` by name before reading anything (ADR-0624)", async () => {
+    const store = await withRoster();
+    const ids = Array.from({ length: 201 }, (_, i) => `r${i.toString()}`).join(",");
+    const out = await hit(clinicCtx(store, evaluator("satisfied")), "roster.list", {
+      role: "clinician",
+      query: { "id[in]": ids },
+    });
+    expect(out.status).toBe(400);
+    expect(bodyOf(out)["error"]).toBe("id_in_too_many_values");
+    expect(bodyOf(out)["field"]).toBe("id");
+    expect(String(bodyOf(out)["detail"])).toContain("at most 200");
+    expect(store.pageCalls).toBe(0);
+  });
+
   it("refuses a filter the manifest does not expose, naming the field", async () => {
     // `notes` is a declared field of Roster and is not one of the view's columns, so it is in
     // `config.fields` and not in `filterableFields` — the exact pair the refusal turns on. Every

@@ -40,8 +40,9 @@ export interface ChannelCopyPolicyOptions {
   /**
    * The channels with a registered sender that can reach a recipient (`deliverableChannels` in
    * `delivery-senders-env.ts`): every registered channel, except that `push_mobile` counts only when
-   * its sender is Web Push (ADR-0579) — an FCM sender has no device-token table to address, so a push
-   * copy written for it could only be recorded unaddressable.
+   * its sender reaches a person — Web Push (ADR-0579) or a native client over the device-token table
+   * (ADR-0624); a bare native client has nothing to address, so a push copy for it could only be
+   * recorded unaddressable.
    */
   readonly registeredChannels: readonly NotificationChannel[];
   /** Whether a delivery drain runs in this process (`--notification-drain-ms`). */

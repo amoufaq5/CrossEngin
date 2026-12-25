@@ -425,6 +425,7 @@ describe("Twilio voice status callbacks", () => {
 
   it("is a declared source, alongside — not instead of — the two that existed", () => {
     expect(BOUNCE_WEBHOOK_SOURCES).toContain("twilio_voice");
+    expect(BOUNCE_WEBHOOK_SOURCES).toContain("vonage_voice");
     expect(BOUNCE_WEBHOOK_SOURCES).toContain("twilio");
     expect(BOUNCE_WEBHOOK_SOURCES).toContain("ses");
     // The slug is the ProviderKind of TwilioVoiceSender, so `applied_by` and the delivery

@@ -5,6 +5,7 @@ import {
   emitAddTableConstraint,
   emitAddTableConstraintIfEmpty,
   emitAddTableConstraintIfUnviolated,
+  type ConstraintPlanGate,
   emitAddUniqueConstraint,
   emitAlterColumnTypeIfEmpty,
   emitDropColumnDefault,
@@ -1024,8 +1025,8 @@ function planTableConstraints(
         table: table.name,
         target: constraint.name,
         sql: replacing
-          ? emitReplaceTableConstraintIfUnviolated(table, constraint, liveName)
-          : emitAddTableConstraintIfUnviolated(table, constraint),
+          ? emitReplaceTableConstraintIfUnviolated(table, constraint, decision.gate, liveName)
+          : emitAddTableConstraintIfUnviolated(table, constraint, decision.gate),
         guarded: true,
       });
       continue;
@@ -1131,11 +1132,15 @@ function planColumnChecks(
       kind: "add_column_check",
       table: table.name,
       target: missing.column,
-      sql: emitAddTableConstraintIfUnviolated(table, {
-        kind: "check",
-        name: missing.addName,
-        expression: missing.expression,
-      }),
+      sql: emitAddTableConstraintIfUnviolated(
+        table,
+        {
+          kind: "check",
+          name: missing.addName,
+          expression: missing.expression,
+        },
+        decision.gate,
+      ),
       guarded: true,
     });
   }
@@ -1182,6 +1187,7 @@ function planColumnChecks(
       sql: emitReplaceTableConstraintIfUnviolated(
         table,
         { kind: "check", name: addName, expression: delta.expression },
+        decision.gate,
         delta.liveName,
       ),
       guarded: true,
@@ -1219,7 +1225,8 @@ function planColumnChecks(
  * cannot see it*, the latter being true of every pattern CHECK and the catalog has 213 of those.
  */
 type CheckPlanDecision =
-  | { readonly plan: true }
+  /** Which sufficient gate let it through, which the apply-time guard's refusal names (ADR-0624). */
+  | { readonly plan: true; readonly gate: ConstraintPlanGate }
   | {
       readonly plan: false;
       readonly reason: Extract<
@@ -1250,9 +1257,11 @@ interface CheckPlanInput {
 }
 
 function decideCheckPlan(input: CheckPlanInput): CheckPlanDecision {
-  if (input.implication === "live_implies_declared") return { plan: true };
-  if (!input.confined && input.rowCount === 0) return { plan: true };
-  if (!input.confined && input.overColumnsThisPlanAdds) return { plan: true };
+  if (input.implication === "live_implies_declared")
+    return { plan: true, gate: "live_implies_declared" };
+  if (!input.confined && input.rowCount === 0) return { plan: true, gate: "table_empty" };
+  if (!input.confined && input.overColumnsThisPlanAdds)
+    return { plan: true, gate: "columns_this_plan_adds" };
   const proof = input.proof;
   if (proof === undefined) {
     return {

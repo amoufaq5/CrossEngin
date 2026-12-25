@@ -8,7 +8,9 @@ import {
   ApnsPushSender,
   ExpoPushSender,
   http2ApnsTransport,
+  isNativePushProvider,
   looksLikeApnsDeviceToken,
+  NATIVE_PUSH_PROVIDERS,
   looksLikeExpoPushToken,
   type ApnsHttpRequest,
   type ApnsHttpResponse,
@@ -265,5 +267,14 @@ describe("ExpoPushSender", () => {
     const invalid = await s.send(push({ recipientAddress: TOKEN }));
     expect(invalid.outcome).toBe("dropped");
     expect(invalid.errorMessage).not.toContain(TOKEN);
+  });
+});
+
+describe("the native push providers a device token can name (ADR-0624)", () => {
+  it("is exactly the three a phone app registers with, and nothing a browser does", () => {
+    expect([...NATIVE_PUSH_PROVIDERS]).toEqual(["apns", "expo", "fcm"]);
+    expect(isNativePushProvider("apns")).toBe(true);
+    expect(isNativePushProvider("web_push")).toBe(false);
+    expect(isNativePushProvider("APNS")).toBe(false);
   });
 });
