@@ -170,7 +170,7 @@ mean on a deduction, and this is the only reading under which they mean anything
 | EG irregular pay: annualising a one-off bonus overstates its tax. Decide on a separate bonus method, or a cumulative year-to-date method. | Payroll owner | 2027-03-31 |
 | GB directors: NICs on an annual or pro-rata earnings period. | Payroll owner | 2027-03-31 |
 | GB payment file (BACS Standard 18) and RTI FPS/EPS submission. | Payroll owner | _open_ |
-| What the contract's pay-line flags mean on a deduction. This ADR's reading should be written into `contract.ts` so that SA and AE agree. | Contract owner | 2027-01-31 |
+| What the contract's pay-line flags mean on a deduction. This ADR's reading should be written into `contract.ts` so that SA and AE agree. Closed by ADR-0617. | Contract owner | 2027-01-31 |
 | GB 2027-28 rule set once HMRC publishes PAYE specification v25. | Payroll owner | 2027-02-28 |
 
 ## References

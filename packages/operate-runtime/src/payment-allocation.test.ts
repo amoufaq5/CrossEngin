@@ -137,10 +137,16 @@ describe("paymentAllocationShape", () => {
     // `paid_at` is stamped by the application effect and nothing else, so the stamp list names the
     // entities one was built for — dropping a declared document from the effect loop fails here.
     // PayrollRun also carries a `paid_at`, stamped by the payroll pay effect (ADR-0606) when the
-    // run is marked paid; that is not a payment application, so it is left out by name.
+    // run is marked paid, and so does an end of service settlement (ADR-0617); neither is a payment
+    // application, so both are left out by name.
     for (const manifest of [core, withoutBill(), withoutBillReference()]) {
       const settled = defaultEffectStamps(manifest)
-        .filter((st) => st.field === "paid_at" && st.entity !== "PayrollRun")
+        .filter(
+          (st) =>
+            st.field === "paid_at" &&
+            st.entity !== "PayrollRun" &&
+            st.entity !== "GratuitySettlement",
+        )
         .map((st) => st.entity);
       expect(settled).toEqual(paymentSettlementDocuments(manifest).map((d) => d.entity));
     }

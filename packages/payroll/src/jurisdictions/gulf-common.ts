@@ -2,6 +2,7 @@ import type { z } from "zod";
 import {
   PayrollCalculationInputSchema,
   PayrollRefusal,
+  enteredBase,
   sumMinor,
   type CalculatedPayLine,
   type PayPeriod,
@@ -285,11 +286,14 @@ export function assembleResult(
   };
 }
 
-/** Sum of entered insurable earnings: the wage social insurance is computed on. */
+/**
+ * The entered insurable wage social insurance is computed on: insurable earnings less insurable
+ * deductions, never below zero (`PAY_LINE_FLAG_MEANINGS.insurable`). Until ADR-0617 a deduction's
+ * `insurable` flag was ignored here, while the UK and Egyptian modules took it off the wage, so one
+ * salary sacrifice entered once was charged differently by country.
+ */
 export function insurableEarnings(input: PayrollCalculationInput): number {
-  return sumMinor(
-    input.lines.filter((l) => l.kind === "earning" && l.insurable).map((l) => l.amountMinor),
-  );
+  return enteredBase(input.lines, "insurable");
 }
 
 /** ISO 13616 check: the IBAN's mod-97 remainder is 1. Shape is the caller's to check. */

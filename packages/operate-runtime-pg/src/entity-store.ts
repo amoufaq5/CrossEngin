@@ -22,6 +22,7 @@ import {
   aggregateOp,
   createOp,
   getLockedOp,
+  lockKeyOp,
   getOp,
   listOp,
   listPageOp,
@@ -173,6 +174,11 @@ class TxEntityStore implements EntityStore {
   ): Promise<EntityRecord | null> {
     this.assertTenant(tenantId);
     return getLockedOp(this.tx, this.table, tenantId, entity, id, lock);
+  }
+
+  lockKey(tenantId: string, key: string): Promise<void> {
+    this.assertTenant(tenantId);
+    return lockKeyOp(this.tx, tenantId, key);
   }
 }
 
@@ -347,6 +353,11 @@ export class PostgresEntityStore
     return withTenantContext(this.conn, tenantId, (tx) =>
       getLockedOp(tx, this.table, tenantId, entity, id, lock),
     );
+  }
+
+  /** Outside `withTransaction` the lock ends with this call's own transaction, as `getLocked`'s. */
+  lockKey(tenantId: string, key: string): Promise<void> {
+    return withTenantContext(this.conn, tenantId, (tx) => lockKeyOp(tx, tenantId, key));
   }
 
   /** Runs `fn` in one tenant-scoped transaction; every op on the supplied store shares it. */

@@ -333,6 +333,7 @@ import {
 } from "./object-storage-env.js";
 import { formatServingRoleSurvey, surveyServingRole } from "./serving-role-survey.js";
 import { userIdentityFromStore } from "./user-identity.js";
+import { payrollSignInsFromStore } from "./payroll-sign-ins.js";
 import {
   CREDENTIAL_HASH_ADMISSION_MAY_SERVE,
   credentialHashAdmissionRemedy,
@@ -2706,6 +2707,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             );
           },
         })
+      : undefined;
+  /**
+   * Where a payroll profile's `user_id` is checked against the employee's own sign-in (ADR-0617).
+   * Uncached on purpose: a membership revoked a moment ago must be refused at once, and a profile
+   * write is a person's act, not a request-path read.
+   */
+  const payrollSignIns =
+    conn !== undefined
+      ? payrollSignInsFromStore(new PostgresUserStore(conn, schemaOpt))
       : undefined;
   // Grouped so the evaluator, the keys it answers and the directory feeding it cannot be supplied
   // apart — see `BuildOperateHttpServerOptions.abac`.
@@ -8343,6 +8353,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // person's `userId` (which comes from the principal) and no name, which is what every console
     // rendered before these fields existed.
     ...(userIdentity !== undefined ? { userIdentity } : {}),
+    // Absent on `--store memory` for the same reason, where a payroll profile then cannot name a
+    // sign-in at all (ADR-0617).
+    ...(payrollSignIns !== undefined ? { payrollSignIns } : {}),
     // Unconditional, for `edgeTrust`'s reason one option over: this is the literal where the grant
     // was dropped for four phases, and `compileOperateServer` defaults it to `["erp_admin"]`, so a
     // drop here is invisible to `tsc` and produces a *working* deployment governed by a role name
@@ -10331,6 +10344,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // serves that same tenant's users, so a console on that path needs the identity exactly
           // as the boot one does.
           ...(userIdentity !== undefined ? { userIdentity } : {}),
+          // The same directory: a sign-in's membership is asked of the tenant being written.
+          ...(payrollSignIns !== undefined ? { payrollSignIns } : {}),
           // The deployment's grant, not the tenant's: `/v1/admin/settings` is mounted on a
           // per-tenant gateway too (`settingsStore` is passed one line up), so without this a
           // tenant serving its own activated manifest was governed by the hardcoded `erp_admin`

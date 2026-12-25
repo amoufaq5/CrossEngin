@@ -89,6 +89,18 @@ export function withEntityUnitOfWork<S extends EntityStore>(
     },
   };
 
+  // Forwarded only where the store has one, so a store with no key lock stays without one and the
+  // caller that needs it refuses (`EntityStore.lockKey`'s rule) instead of locking nothing.
+  if (typeof base.lockKey === "function") {
+    overrides.lockKey = (t, key) => {
+      const store = target(t);
+      if (typeof store.lockKey !== "function") {
+        return Promise.reject(new Error("the transaction store has no key lock"));
+      }
+      return store.lockKey(t, key);
+    };
+  }
+
   const unit: EntityUnitOfWork = {
     async run<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
       const outer = scope.getStore();

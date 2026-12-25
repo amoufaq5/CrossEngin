@@ -2725,6 +2725,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The component's end date is before its start date.",
     FIX_INPUT,
   ),
+  payroll_component_flags_invalid: e(
+    "A deduction cannot be part of basic wage.",
+    "Untick basic on this deduction; basic is set only on an earning.",
+  ),
   payroll_component_jurisdiction_mismatch: e(
     "This pay component belongs to another payroll country than the employee's.",
     "Choose a component for the employee's payroll country, or one with no country.",
@@ -2745,6 +2749,14 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   payroll_end_of_service_input_invalid: e(
     "The settlement is missing a figure the calculation needs.",
     FIX_INPUT,
+  ),
+  payroll_end_of_service_not_calculated: e(
+    "This settlement has no calculated award to post.",
+    "Calculate and approve the settlement first.",
+  ),
+  payroll_end_of_service_not_posted: e(
+    "This settlement has no posted entry.",
+    "Post the settlement first.",
   ),
   payroll_end_of_service_not_supported: e(
     "This payroll country's rules define no end-of-service award.",
@@ -2773,6 +2785,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   ),
   payroll_jurisdiction_not_implemented: e(
     "This payroll country's rules are not built yet.",
+    DEPLOYMENT,
+  ),
+  payroll_lock_unavailable: e(
+    "This store cannot lock the payroll check, so the write was refused rather than made unsafely.",
     DEPLOYMENT,
   ),
   payroll_negative_net_pay: e(
@@ -2831,6 +2847,20 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   payroll_run_not_calculated: e("This run has not been calculated.", "Calculate the run first."),
   payroll_run_not_posted: e("This run has no posted entry.", "Post the run first."),
   payroll_run_too_large: e("This run has more payslips than one file holds.", DEPLOYMENT),
+  payroll_user_linked: e(
+    "This sign-in is already linked to another payroll profile.",
+    "Link each employee's own sign-in once; remove it from the other profile first if it was wrong.",
+  ),
+  payroll_user_not_employee: e(
+    "This sign-in's email is not the employee's work or personal email.",
+    "Link the employee's own sign-in, or correct the employee's email.",
+  ),
+  payroll_user_not_member: e(
+    "This sign-in is not an active member of this workspace.",
+    "Invite the employee to the workspace, or restore their membership, then link the sign-in.",
+  ),
+  payroll_user_unknown: e("No sign-in has this id.", FIX_INPUT),
+  payroll_user_unverifiable: e("The sign-in could not be checked, so it was not linked.", RETRY),
   // ── end payroll ──
   pv_actor_unattributed: e(
     "The server could not tell which person made this change, so it cannot check that two different people handled the case.",

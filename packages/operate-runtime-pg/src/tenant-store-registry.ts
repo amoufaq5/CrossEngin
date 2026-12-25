@@ -672,6 +672,18 @@ export class TenantColumnStoreRouter implements TransactionalEntityStore, Entity
   }
 
   /**
+   * A key lock names no entity, so it goes to the tenant's own store (ADR-0617). Refused when that
+   * store has none, rather than answering as if locked (`EntityStore.lockKey`'s rule).
+   */
+  async lockKey(tenantId: string, key: string): Promise<void> {
+    const store = this.storeFor(tenantId);
+    if (typeof store.lockKey !== "function") {
+      throw new Error("the tenant's entity store has no key lock");
+    }
+    await store.lockKey(tenantId, key);
+  }
+
+  /**
    * Routes the atomic unit to the tenant's store. A fallback that cannot offer one
    * runs the callback against itself unwrapped — the same non-atomic behaviour it
    * would have given on its own — rather than failing the request; the repo's only
@@ -831,5 +843,10 @@ function guardPlaintextEntities(
       check(entity);
       return inner.getLocked(t, entity, id, lock);
     },
+    // A key lock reads and writes no record, so it is not an entity-bearing op to refuse; kept
+    // absent when the inner store has none, so the caller refuses rather than locking nothing.
+    ...(typeof inner.lockKey === "function"
+      ? { lockKey: (t: string, key: string) => inner.lockKey!(t, key) }
+      : {}),
   };
 }

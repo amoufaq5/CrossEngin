@@ -8,8 +8,11 @@ import { routeFromSpec } from "./operations.js";
 import {
   PAYROLL_EFFECT_STAMPS,
   PAYROLL_LIABILITY_SETTINGS,
+  endOfServiceEntryNumber,
   payrollPeriodFor,
   payrollWired,
+  type PayrollSignIn,
+  type PayrollSignInDirectory,
 } from "./payroll.js";
 import {
   PAYROLL_PAYMENT_FILE_OPERATION_ID,
@@ -41,6 +44,15 @@ const CODES: Record<string, [string, "asset" | "liability" | "expense"]> = {
   payrollEndOfServiceAccountCode: ["2470", "liability"],
   payrollSalaryExpenseAccountCode: ["6300", "expense"],
   payrollEmployerCostAccountCode: ["6310", "expense"],
+  payrollEndOfServiceExpenseAccountCode: ["6320", "expense"],
+};
+
+/** The sign-ins the harness's directory knows (ADR-0617): id → email and standing in TENANT. */
+const SIGN_INS: Record<string, PayrollSignIn> = {
+  [EMPLOYEE_USER]: { email: "E1@Example.test", membership: "active" },
+  [OFFICER_B]: { email: "officer.b@example.test", membership: "active" },
+  "00000000-0000-4000-8000-0000000000e4": { email: "e4@example.test", membership: "inactive" },
+  "00000000-0000-4000-8000-0000000000e5": { email: "e1@example.test", membership: "active" },
 };
 
 const SA_EMPLOYER = {
@@ -71,8 +83,11 @@ type Opts = {
   as?: string;
 };
 
-async function harness(functional: "GBP" | "SAR") {
-  const store = new InMemoryEntityStore();
+async function harness(
+  functional: "GBP" | "SAR",
+  options: { signIns?: PayrollSignInDirectory | null; store?: InMemoryEntityStore } = {},
+) {
+  const store = options.store ?? new InMemoryEntityStore();
   const settingsStore = new InMemorySettingsStore();
   const finance = Object.fromEntries(Object.entries(CODES).map(([k, [code]]) => [k, code]));
   await settingsStore.put(TENANT, {
@@ -85,6 +100,14 @@ async function harness(functional: "GBP" | "SAR") {
     clock: { now: () => new Date(NOW) },
     settingsStore,
     principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" }),
+    ...(options.signIns === null
+      ? {}
+      : {
+          payrollSignIns:
+            options.signIns ??
+            (async (tenantId: string, userId: string) =>
+              tenantId === TENANT ? (SIGN_INS[userId] ?? null) : null),
+        }),
   });
   for (const [code, type] of Object.values(CODES)) {
     await store.create(TENANT, "LedgerAccount", {
@@ -178,7 +201,25 @@ async function harness(functional: "GBP" | "SAR") {
     (await store.list(TENANT, "JournalLine")).filter((l) => l["journal_entry_id"] === entryId);
   const get = async (entity: string, id: string) => (await store.get(TENANT, entity, id))!;
   const list = (entity: string) => store.list(TENANT, entity);
-  return { call, ok, refused, employee, component, entryImbalance, lines, get, list, store };
+  const unsetSetting = async (key: string): Promise<void> => {
+    const current = await settingsStore.get(TENANT);
+    const nextFinance = { ...(current.finance ?? {}) } as Record<string, unknown>;
+    delete nextFinance[key];
+    await settingsStore.put(TENANT, { ...current, finance: nextFinance } as TenantSettings);
+  };
+  return {
+    call,
+    ok,
+    refused,
+    employee,
+    component,
+    entryImbalance,
+    lines,
+    get,
+    list,
+    store,
+    unsetSetting,
+  };
 }
 
 const GB_FACTS = { taxCode: "1257L", niCategory: "A" };
@@ -591,6 +632,53 @@ describe("an end-of-service settlement", () => {
     await h.ok("gratuitySettlement.approve", { params: { id }, as: OFFICER_B });
     expect((await h.get("GratuitySettlement", id))["approved_by"]).toBe(OFFICER_B);
 
+    // ADR-0617: posting recognises the award, paying settles it, both balanced.
+    const amount = Number((await h.get("GratuitySettlement", id))["amount"]);
+    await h.ok("gratuitySettlement.post", { params: { id }, as: OFFICER_B });
+    const posted = await h.get("GratuitySettlement", id);
+    expect(posted["status"]).toBe("posted");
+    const entryId = String(posted["journal_entry_id"]);
+    expect(await h.entryImbalance(entryId)).toBe(0);
+    expect(await h.get("JournalEntry", entryId)).toMatchObject({
+      state: "posted",
+      source: "payroll",
+      entry_number: endOfServiceEntryNumber(id, ""),
+      entry_date: "2026-12-31",
+    });
+    const accountOf = async (ledgerId: unknown) =>
+      String((await h.get("LedgerAccount", String(ledgerId)))["account_code"]);
+    const postedLines = await h.lines(entryId);
+    expect(postedLines).toHaveLength(2);
+    for (const l of postedLines) {
+      if (Number(l["debit"]) > 0) {
+        expect(await accountOf(l["ledger_account_id"])).toBe("6320");
+        expect(Number(l["debit"])).toBe(amount);
+      } else {
+        expect(await accountOf(l["ledger_account_id"])).toBe("2470");
+        expect(Number(l["credit"])).toBe(amount);
+      }
+    }
+    // Fixed once posted: only its transitions move it.
+    const edit = await h.refused("gratuitySettlement.update", {
+      params: { id },
+      body: { unpaid_leave_days: 3 },
+    });
+    expect(edit.error).toBe("payroll_end_of_service_fixed");
+    await h.ok("gratuitySettlement.pay", { params: { id }, as: OFFICER_B });
+    const paid = await h.get("GratuitySettlement", id);
+    expect(paid["status"]).toBe("paid");
+    expect(paid["paid_at"]).toBe(NOW);
+    const paymentId = String(paid["payment_entry_id"]);
+    expect(await h.entryImbalance(paymentId)).toBe(0);
+    for (const l of await h.lines(paymentId)) {
+      expect(await accountOf(l["ledger_account_id"])).toBe(
+        Number(l["debit"]) > 0 ? "2470" : "1000",
+      );
+    }
+    // A paid award is not reversed here (it is settled again as a new record).
+    expect((await h.call("gratuitySettlement.reverse", { params: { id } })).kind).toBe("json");
+    expect((await h.get("GratuitySettlement", id))["status"]).toBe("paid");
+
     const g = await harness("GBP");
     const gEmp = await g.employee(4);
     const gProfile = await g.ok("payrollProfile.create", {
@@ -616,5 +704,269 @@ describe("an end-of-service settlement", () => {
       params: { id: String(leaver["id"]) },
     });
     expect(none.error).toBe("payroll_end_of_service_not_supported");
+  });
+});
+
+describe("ADR-0617: one open run per period, under a lock", () => {
+  const RUN_BODY = {
+    jurisdiction: "GB",
+    pay_frequency: "monthly",
+    period_start: "2026-06-06",
+    period_end: "2026-07-05",
+    pay_date: "2026-06-25",
+  };
+
+  it("lets exactly one of many concurrent creates for one period through", async () => {
+    const h = await harness("GBP");
+    const outs = await Promise.all(
+      Array.from({ length: 8 }, () => h.call("payrollRun.create", { body: { ...RUN_BODY } })),
+    );
+    const statuses = outs.map((o) => (o.kind === "json" ? o.status : 0));
+    expect(statuses.filter((st) => st === 201)).toHaveLength(1);
+    expect(statuses.filter((st) => st === 409)).toHaveLength(7);
+    for (const o of outs) {
+      if (o.kind === "json" && o.status === 409) {
+        expect((o.body as Record<string, unknown>)["error"]).toBe("payroll_run_exists");
+      }
+    }
+    expect(await h.list("PayrollRun")).toHaveLength(1);
+  });
+
+  it("lets two concurrent creates for different frequencies or countries both through", async () => {
+    const h = await harness("GBP");
+    const outs = await Promise.all([
+      h.call("payrollRun.create", { body: { ...RUN_BODY } }),
+      h.call("payrollRun.create", { body: { ...RUN_BODY, pay_frequency: "weekly" } }),
+      h.call("payrollRun.create", {
+        body: {
+          jurisdiction: "SA",
+          pay_frequency: "monthly",
+          period_start: "2026-06-01",
+          period_end: "2026-06-30",
+          pay_date: "2026-06-28",
+        },
+      }),
+    ]);
+    expect(outs.map((o) => (o.kind === "json" ? o.status : 0))).toEqual([201, 201, 201]);
+  });
+
+  it("refuses rather than running unlocked on a store with no key lock", async () => {
+    const plain = new InMemoryEntityStore();
+    const noLock = Object.assign(Object.create(plain) as InMemoryEntityStore, {
+      lockKey: undefined,
+    });
+    const h = await harness("GBP", { store: noLock });
+    const out = await h.refused("payrollRun.create", { body: { ...RUN_BODY } });
+    expect(out).toMatchObject({ status: 503, error: "payroll_lock_unavailable" });
+  });
+});
+
+describe("ADR-0617: a profile's user_id is the employee's own sign-in", () => {
+  async function profileFor(
+    h: Awaited<ReturnType<typeof harness>>,
+    employeeId: string,
+    userId?: string,
+  ) {
+    return h.call("payrollProfile.create", {
+      body: {
+        employee_id: employeeId,
+        jurisdiction: "GB",
+        nationality: "GB",
+        hire_date: "2024-01-15",
+        jurisdiction_facts: GB_FACTS,
+        ...(userId !== undefined ? { user_id: userId } : {}),
+      },
+    });
+  }
+  const errorOf = (o: HandlerOutput): [number, string] =>
+    o.kind === "json"
+      ? [o.status, String((o.body as Record<string, unknown>)["error"] ?? "")]
+      : [0, o.kind];
+
+  it("accepts the employee's own sign-in, matching the email case-insensitively", async () => {
+    const h = await harness("GBP");
+    const out = await profileFor(h, await h.employee(1), EMPLOYEE_USER);
+    expect(errorOf(out)[0]).toBe(201);
+  });
+
+  it("refuses a sign-in that is unknown, not an active member, or another person's", async () => {
+    const h = await harness("GBP");
+    const emp = await h.employee(1);
+    expect(errorOf(await profileFor(h, emp, "00000000-0000-4000-8000-0000000000ff"))).toEqual([
+      422,
+      "payroll_user_unknown",
+    ]);
+    expect(errorOf(await profileFor(h, emp, "00000000-0000-4000-8000-0000000000e4"))).toEqual([
+      422,
+      "payroll_user_not_member",
+    ]);
+    expect(errorOf(await profileFor(h, emp, OFFICER_B))).toEqual([
+      422,
+      "payroll_user_not_employee",
+    ]);
+    expect(await h.list("PayrollProfile")).toHaveLength(0);
+  });
+
+  it("refuses a sign-in another profile already names", async () => {
+    const h = await harness("GBP");
+    expect(errorOf(await profileFor(h, await h.employee(1), EMPLOYEE_USER))[0]).toBe(201);
+    // A second employee record carrying the same address (a rehire, a duplicate).
+    const twin = String(
+      (
+        await h.store.create(TENANT, "Employee", {
+          employee_number: "E9",
+          given_name: "Twin",
+          family_name: "Record",
+          work_email: "e1@example.test",
+          hire_date: "2024-01-15",
+          employment_type: "full_time",
+          status: "active",
+        })
+      )["id"],
+    );
+    const out = await profileFor(h, twin, EMPLOYEE_USER);
+    expect(errorOf(out)).toEqual([409, "payroll_user_linked"]);
+  });
+
+  it("refuses to link anybody where no directory can be asked, or when it cannot be read", async () => {
+    const none = await harness("GBP", { signIns: null });
+    expect(errorOf(await profileFor(none, await none.employee(1), EMPLOYEE_USER))).toEqual([
+      503,
+      "payroll_user_unverifiable",
+    ]);
+    // A profile naming nobody is unaffected.
+    expect(errorOf(await profileFor(none, await none.employee(2)))[0]).toBe(201);
+    const down = await harness("GBP", {
+      signIns: () => Promise.reject(new Error("connection refused")),
+    });
+    const out = await profileFor(down, await down.employee(1), EMPLOYEE_USER);
+    expect(errorOf(out)).toEqual([503, "payroll_user_unverifiable"]);
+    expect(JSON.stringify(out)).not.toContain("connection refused");
+  });
+
+  it("does not re-ask the directory on an edit that leaves the sign-in and employee alone", async () => {
+    let asked = 0;
+    const h = await harness("GBP", {
+      signIns: async (_t, userId) => {
+        asked += 1;
+        return SIGN_INS[userId] ?? null;
+      },
+    });
+    const created = await profileFor(h, await h.employee(1), EMPLOYEE_USER);
+    const id = String((created.kind === "json" ? (created.body as EntityRecord) : {})["id"]);
+    expect(asked).toBe(1);
+    await h.ok("payrollProfile.update", { params: { id }, body: { nationality: "IE" } });
+    expect(asked).toBe(1);
+  });
+});
+
+describe("ADR-0617: a deduction is never part of basic wage", () => {
+  it("refuses a deduction component flagged basic, and accepts it otherwise", async () => {
+    const h = await harness("GBP");
+    const bad = await h.refused("payComponent.create", {
+      body: { code: "loan", label: "Loan", kind: "deduction", basic: true },
+    });
+    expect(bad).toMatchObject({ status: 422, error: "payroll_component_flags_invalid" });
+    await h.ok("payComponent.create", {
+      body: { code: "sacrifice", label: "Sacrifice", kind: "deduction", insurable: true },
+    });
+  });
+});
+
+describe("ADR-0617: reversing a posted end of service settlement", () => {
+  it("posts the mirror, refuses an unset expense account by name, and numbers a long id by digest", async () => {
+    const h = await harness("SAR");
+    const emp = await h.employee(7);
+    const profile = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "SA",
+        nationality: "SA",
+        hire_date: "2016-01-01",
+        jurisdiction_facts: {
+          gosiNumber: "123456789",
+          gosiRegistrationDate: "2016-01-01",
+          housingAllowanceInContributoryWage: true,
+          iqamaOrNationalId: "1012345678",
+        },
+      },
+    });
+    const eos = await h.ok("gratuitySettlement.create", {
+      body: {
+        profile_id: profile["id"],
+        termination_date: "2026-11-30",
+        reason: "end_of_fixed_term",
+        last_basic_monthly: "8000.000",
+        last_monthly_wage: "10000.000",
+        currency: "SAR",
+      },
+    });
+    const id = String(eos["id"]);
+    // Posting needs an approved award.
+    const early = await h.call("gratuitySettlement.post", { params: { id }, as: OFFICER_B });
+    expect(early.kind === "json" && early.status).toBeGreaterThanOrEqual(400);
+    await h.ok("gratuitySettlement.calculate", { params: { id } });
+    await h.ok("gratuitySettlement.approve", { params: { id }, as: OFFICER_B });
+    await h.ok("gratuitySettlement.post", { params: { id }, as: OFFICER_B });
+    await h.ok("gratuitySettlement.reverse", { params: { id }, as: OFFICER_B });
+    const reversed = await h.get("GratuitySettlement", id);
+    expect(reversed["status"]).toBe("reversed");
+    const original = await h.lines(String(reversed["journal_entry_id"]));
+    const mirror = await h.lines(String(reversed["reversal_entry_id"]));
+    expect(mirror).toHaveLength(original.length);
+    expect(await h.entryImbalance(String(reversed["reversal_entry_id"]))).toBe(0);
+    for (const m of mirror) {
+      const twin = original.find((o) => o["ledger_account_id"] === m["ledger_account_id"])!;
+      expect(m["debit"]).toBe(twin["credit"]);
+      expect(m["credit"]).toBe(twin["debit"]);
+    }
+    expect(await h.get("JournalEntry", String(reversed["journal_entry_id"]))).toMatchObject({
+      state: "reversed",
+    });
+    expect(
+      (await h.get("JournalEntry", String(reversed["reversal_entry_id"])))["entry_number"],
+    ).toBe(`${endOfServiceEntryNumber(id, "")}-REV`);
+
+    expect(endOfServiceEntryNumber("rec_1", "-PAID")).toBe("EOS-rec_1-PAID");
+    const long = endOfServiceEntryNumber("x".repeat(60), "-PAID");
+    expect(long).toMatch(/^EOS-[0-9a-f]{24}-PAID$/);
+    expect(long.length + 4).toBeLessThanOrEqual(50);
+  });
+
+  it("refuses to post when the end of service expense account is not set", async () => {
+    const h = await harness("SAR");
+    const emp = await h.employee(8);
+    const profile = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "SA",
+        nationality: "SA",
+        hire_date: "2016-01-01",
+        jurisdiction_facts: {
+          gosiNumber: "123456789",
+          gosiRegistrationDate: "2016-01-01",
+          housingAllowanceInContributoryWage: true,
+          iqamaOrNationalId: "1012345678",
+        },
+      },
+    });
+    const eos = await h.ok("gratuitySettlement.create", {
+      body: {
+        profile_id: profile["id"],
+        termination_date: "2026-11-30",
+        reason: "end_of_fixed_term",
+        last_basic_monthly: "8000.000",
+        last_monthly_wage: "10000.000",
+        currency: "SAR",
+      },
+    });
+    const id = String(eos["id"]);
+    await h.ok("gratuitySettlement.calculate", { params: { id } });
+    await h.ok("gratuitySettlement.approve", { params: { id }, as: OFFICER_B });
+    await h.unsetSetting("payrollEndOfServiceExpenseAccountCode");
+    const out = await h.refused("gratuitySettlement.post", { params: { id }, as: OFFICER_B });
+    expect(out).toMatchObject({ status: 422, error: "payroll_account_unset" });
+    expect((await h.get("GratuitySettlement", id))["status"]).toBe("approved");
+    expect(await h.list("JournalEntry")).toHaveLength(0);
   });
 });

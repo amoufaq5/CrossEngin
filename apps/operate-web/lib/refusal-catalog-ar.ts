@@ -2460,6 +2460,10 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     FIX_INPUT,
   ),
   payroll_component_dates_invalid: e("تاريخ انتهاء البند سابق لتاريخ بدايته.", FIX_INPUT),
+  payroll_component_flags_invalid: e(
+    "لا يمكن أن يكون الاستقطاع جزءًا من الأجر الأساسي.",
+    "ألغِ تحديد «من الأجر الأساسي» في هذا الاستقطاع؛ فهو يُحدَّد للاستحقاقات فقط.",
+  ),
   payroll_component_jurisdiction_mismatch: e(
     "بند الأجر هذا لدولة رواتب غير دولة الموظف.",
     "اختر بندًا لدولة رواتب الموظف، أو بندًا بلا دولة.",
@@ -2478,6 +2482,11 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     "أعد فتحها أولًا، أو سجّل تسوية جديدة.",
   ),
   payroll_end_of_service_input_invalid: e("ينقص التسوية رقم يحتاجه الاحتساب.", FIX_INPUT),
+  payroll_end_of_service_not_calculated: e(
+    "لا توجد في هذه التسوية مكافأة محتسبة لترحيلها.",
+    "احتسب التسوية واعتمدها أولًا.",
+  ),
+  payroll_end_of_service_not_posted: e("لا يوجد لهذه التسوية قيد مُرحَّل.", "رحّل التسوية أولًا."),
   payroll_end_of_service_not_supported: e(
     "قواعد دولة الرواتب هذه لا تنص على مكافأة نهاية خدمة.",
     "لا شيء للاحتساب: مكافأة نهاية الخدمة تنطبق في السعودية والإمارات.",
@@ -2501,6 +2510,10 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     FIX_INPUT,
   ),
   payroll_jurisdiction_not_implemented: e("قواعد رواتب هذه الدولة غير مبنية بعد.", DEPLOYMENT),
+  payroll_lock_unavailable: e(
+    "تعذّر على المخزن قفل تحقق الرواتب، فرُفضت العملية بدل تنفيذها دون أمان.",
+    DEPLOYMENT,
+  ),
   payroll_negative_net_pay: e(
     "الاستقطاعات أكبر من إجمالي الأجر.",
     "خفّض استقطاعات هذا الموظف ثم أعد الاحتساب.",
@@ -2557,6 +2570,20 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   payroll_run_not_calculated: e("لم يُحتسب هذا المسيّر.", "احتسب المسيّر أولًا."),
   payroll_run_not_posted: e("لا قيد مرحّل لهذا المسيّر.", "رحّل المسيّر أولًا."),
   payroll_run_too_large: e("في هذا المسيّر قسائم أكثر مما يحمله ملف واحد.", DEPLOYMENT),
+  payroll_user_linked: e(
+    "حساب الدخول هذا مرتبط بملف رواتب آخر.",
+    "اربط حساب كل موظف به مرة واحدة؛ وإن كان الربط الآخر خطأً فأزله أولًا.",
+  ),
+  payroll_user_not_employee: e(
+    "البريد الإلكتروني لحساب الدخول هذا ليس بريد العمل ولا البريد الشخصي للموظف.",
+    "اربط حساب الموظف نفسه، أو صحّح بريد الموظف.",
+  ),
+  payroll_user_not_member: e(
+    "حساب الدخول هذا ليس عضوًا نشطًا في مساحة العمل هذه.",
+    "ادعُ الموظف إلى مساحة العمل أو أعد عضويته، ثم اربط الحساب.",
+  ),
+  payroll_user_unknown: e("لا يوجد حساب دخول بهذا المعرّف.", FIX_INPUT),
+  payroll_user_unverifiable: e("تعذّر التحقق من حساب الدخول، فلم يُربط.", RETRY),
   // ── end payroll ──
   pv_actor_unattributed: e(
     "تعذّر على الخادم معرفة الشخص الذي أجرى هذا التغيير، فلا يمكنه التحقق من أن شخصين مختلفين تعاملا مع الحالة.",

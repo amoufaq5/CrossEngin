@@ -25,10 +25,16 @@ const ISO_DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 /**
  * A line a person enters on a payslip: basic salary, an allowance, a bonus, a voluntary deduction.
  *
- * On an **earning**, `taxable` / `insurable` / `pensionable` put the amount into that base. On a
- * **deduction** the same flags mean the deduction comes **off** that base before it is charged
- * (salary sacrifice, a pre-tax deduction); a plain post-tax deduction sets them all false. Every
- * module reads them this way.
+ * What each flag means is {@link PAY_LINE_FLAG_MEANINGS}: on an **earning** a flag puts the amount
+ * into that base, and on a **deduction** the same flag takes it **off** that base before anything is
+ * charged on it (salary sacrifice, a pre-tax deduction). A plain post-tax deduction sets them all
+ * false. `basic` is the exception: it means something on an earning only, and is false on a
+ * deduction.
+ *
+ * A base a jurisdiction does not have makes its flag inert there (Saudi Arabia and the UAE charge no
+ * income tax, so `taxable` changes nothing; only the UK has a pensionable-pay base of its own).
+ * Which bases each module reads is declared in `PAYROLL_FLAG_BASES` (`registry.ts`), and a test holds
+ * every module to it.
  */
 export const PayLineInputSchema = z
   .object({
@@ -47,6 +53,57 @@ export const PayLineInputSchema = z
   })
   .strict();
 export type PayLineInput = z.infer<typeof PayLineInputSchema>;
+
+/** The four flags a pay line carries. */
+export const PAY_LINE_FLAGS = ["taxable", "insurable", "pensionable", "basic"] as const;
+export type PayLineFlag = (typeof PAY_LINE_FLAGS)[number];
+
+/** The flags that name a base a deduction can come off. */
+export const PAY_LINE_BASE_FLAGS = ["taxable", "insurable", "pensionable"] as const;
+export type PayLineBaseFlag = (typeof PAY_LINE_BASE_FLAGS)[number];
+
+/**
+ * What a flag means on each kind of entered line (ADR-0607's open question, answered in ADR-0617).
+ * A total map, so a fifth flag is a compile error here until it says what it means on a deduction.
+ */
+export const PAY_LINE_FLAG_MEANINGS: Readonly<
+  Record<PayLineFlag, { readonly earning: string; readonly deduction: string }>
+> = Object.freeze({
+  taxable: {
+    earning: "added to the pay income tax is charged on",
+    deduction:
+      "taken off the pay income tax is charged on before it is charged (a pre-tax deduction); inert where there is no income tax",
+  },
+  insurable: {
+    earning:
+      "added to the social-insurance wage (NIC earnings, Egyptian insurable wage, GOSI or GPSSA wage)",
+    deduction:
+      "taken off the social-insurance wage before contributions are charged (a salary sacrifice); the wage never goes below zero",
+  },
+  pensionable: {
+    earning: "added to pensionable pay",
+    deduction:
+      "taken off pensionable pay before pension is charged; inert where the jurisdiction has no pensionable-pay base of its own",
+  },
+  basic: {
+    earning: "part of basic wage, which end of service and the salary transfer file read",
+    deduction: "nothing: basic wage is a sum of earnings, so a deduction carries basic false",
+  },
+});
+
+/**
+ * An entered base: the flagged earnings less the flagged deductions, never below zero. The one
+ * spelling of {@link PAY_LINE_FLAG_MEANINGS} for a module that does not clamp the base itself.
+ */
+export function enteredBase(lines: readonly PayLineInput[], flag: PayLineBaseFlag): number {
+  const earned = sumMinor(
+    lines.filter((l) => l.kind === "earning" && l[flag]).map((l) => l.amountMinor),
+  );
+  const taken = sumMinor(
+    lines.filter((l) => l.kind === "deduction" && l[flag]).map((l) => l.amountMinor),
+  );
+  return Math.max(0, earned - taken);
+}
 
 export const PayPeriodSchema = z
   .object({

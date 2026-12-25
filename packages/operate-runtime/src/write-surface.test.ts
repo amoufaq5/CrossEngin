@@ -185,6 +185,10 @@ describe("the write surface over resolved erp-core", () => {
       "GratuitySettlement.basis",
       "GratuitySettlement.calculated_at",
       "GratuitySettlement.calculated_by",
+      "GratuitySettlement.journal_entry_id",
+      "GratuitySettlement.paid_at",
+      "GratuitySettlement.payment_entry_id",
+      "GratuitySettlement.reversal_entry_id",
       "GratuitySettlement.rule_set_id",
       "GratuitySettlement.rule_set_verified",
       "InventoryOpeningBalance.currency",
@@ -672,6 +676,7 @@ describe("segregation of duties", () => {
       "Expense.approve",
       "Expense.reimburse",
       "GratuitySettlement.approve",
+      "GratuitySettlement.post",
       "Invoice.mark_paid",
       "JournalEntry.post",
       "LeaveRequest.approve",
@@ -738,7 +743,7 @@ describe("segregation of duties", () => {
     const off = formatSegregationOfDuties(CORE, false, true);
     expect(off).toMatch(/^\[sod\] segregation of duties: off/);
     expect(off).toContain("--segregation-of-duties");
-    expect(off).toContain("14 approve-class transition(s)");
+    expect(off).toContain("15 approve-class transition(s)");
     const on = formatSegregationOfDuties(CORE, true, true);
     expect(on).toMatch(/^\[sod\] segregation of duties: on/);
     expect(on).toContain("Payment.complete");
@@ -981,6 +986,7 @@ describe("segregation of duties", () => {
       "Expense.approve",
       "Expense.reimburse",
       "GratuitySettlement.approve",
+      "GratuitySettlement.post",
       "Invoice.mark_paid",
       "LeaveRequest.approve",
       "Payment.complete",

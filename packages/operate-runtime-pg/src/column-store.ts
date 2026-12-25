@@ -62,7 +62,7 @@ import {
   runAggregateSql,
   type AggregateFieldSqlAdapter,
 } from "./aggregate-sql.js";
-import { ROW_LOCK_CLAUSE } from "./entity-ops.js";
+import { lockKeyOp, ROW_LOCK_CLAUSE } from "./entity-ops.js";
 import { guardedTimestamptzCast, isDatetimeComparable } from "./temporal-sql.js";
 import {
   columnIndex,
@@ -1104,6 +1104,11 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
     return this.scoped(tenantId, (tx) => this.getOn(tx, tenantId, entity, id, lock));
   }
 
+  /** Outside `withTransaction` the lock ends with this call's own transaction, as `getLocked`'s. */
+  async lockKey(tenantId: string, key: string): Promise<void> {
+    await this.scoped(tenantId, (tx) => lockKeyOp(tx, tenantId, key));
+  }
+
   private async createOn(
     tx: PgConnection,
     tenantId: string,
@@ -1432,6 +1437,10 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
         getLocked: (t, entity, id, lock) => {
           assertTenant(t);
           return this.getOn(tx, t, entity, id, lock);
+        },
+        lockKey: (t, key) => {
+          assertTenant(t);
+          return lockKeyOp(tx, t, key);
         },
       };
       return fn(bound);
