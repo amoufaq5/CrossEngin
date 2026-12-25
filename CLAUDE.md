@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**92 packages + 3 apps, 182 meta-schema tables, 34,831 tests**, all green, no
+**92 packages + 3 apps, 185 meta-schema tables, 35,197 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (94 of the 95
@@ -17707,6 +17707,70 @@ and the erase run, anonymising the employee and storing an anchored `data_subjec
 `verify-chain` OK over that tenant; `meta.job_runs.due_at` present. Not verified here: bank feeds (off,
 local stand-ins only), the SA, AE and EG payroll rule sets, and Docker.
 
+**Payroll correctness and outputs, bank-feed hardening, report engines, erasure follow-ups and scale:
+eight ERP slices and two CRM slices (ERP ADR-0617 – ADR-0624, CRM ADR-0028 – ADR-0029).** Built in
+parallel worktrees from `f956666a` and merged by hand; each slice was verified live by its own agent.
+
+- **ADR-0617, payroll correctness.** A run takes a transaction key lock on country and frequency
+  before its overlap check (`EntityStore.lockKey`, an advisory xact lock on Postgres; a store without
+  one is `503 payroll_lock_unavailable`). A profile's `user_id` must be the employee's own sign-in
+  (five named refusals, `payroll_user_*`). End-of-service settlements post, pay and reverse through
+  the guarded posting (starter chart **6320**, chart `2026-12-5`; an upgraded deployment is refused
+  `payroll_account_unset` until the account is set). `PAY_LINE_FLAG_MEANINGS` says what a flag means
+  on a deduction, and SA/AE now take salary sacrifice out of the insurable base as GB and EG did.
+- **ADR-0618, UK and Egypt payroll outputs.** A Bacs Standard 18 file and an RTI FPS document for an
+  approved UK run (the FPS passes HMRC's 2026-27 XSD and business rules; nothing is submitted, no bank
+  has accepted the file), directors' NICs on the annual period (HMRC examples 5 and 6 to the penny),
+  and an opt-in difference method for Egyptian one-off bonuses. Egypt is still unverified.
+- **ADR-0619, bank feeds.** Disconnect revokes at the provider first and reports a failure; Yapily's
+  consent expiry is read; `PLAID_COUNTRY_CODES`; interim booked/available balances
+  (`BankStatementBalance.balance_type`) kept out of the statement chain; repeated Lean and Tink
+  webhooks dropped through `meta.bank_feed_webhook_deliveries`; a per-link sync interval. Stand-ins only.
+- **ADR-0620, reports.** Lists take up to three sort keys, a report's page and totals read one
+  `REPEATABLE READ READ ONLY` snapshot (the option was being dropped by two connection wrappers and
+  now reaches Postgres), group keys order the same on both paths, a declared report's schedule runs
+  as each active recipient, and a declared KPI's comparison, sparkline and threshold are computed in
+  the database. Pivot, funnel and cohort are still unbuilt.
+- **ADR-0621, person erasure.** Many-to-many links are followed (export `crossengin.subject-access.v3`),
+  a reference declared `erasure: "clear"` is nulled, the AI designer is taught the declaration, and a
+  retained record gets a scheduled deletion in `meta.subject_erasure_retentions`, swept hourly through
+  the entity's own delete (`--subject-erasure-retention-sweep-ms`). That table has no `DELETE` fence.
+- **ADR-0622, payments and carriers.** A Stripe refund refunds the ERP Payment once and never past
+  what Stripe refunded; a console re-sync (audited, backwards only); Adyen settlement-report and
+  FedEx/UPS tracking clients; the payment sync runs one at a time per company.
+- **ADR-0623, scale.** `meta.ce_tenants_with_due_work` (owner-defined, `work-probe.sql`, run by
+  `app-role.sql`) returns only tenants with due work, so idle tenants cost the workers nothing
+  (37,331 → ~186 commits/min at 2,000 tenants); workflow definitions published after boot reload by
+  digest; background passes open their own traces; an incoming `traceparent` starts a new trace unless
+  `--incoming-traceparent honour`; `--outbound-traceparent omit`. Raising `max_locks_per_transaction`
+  was measured unneeded.
+- **ADR-0624, small items.** `meta.notification_device_tokens` and `/v1/account/devices` let a phone
+  app receive APNs/Expo/FCM push; Vonage Voice events suppress a dead number; the statement list
+  pages; `id[in]` is capped at 200 (`id_in_too_many_values`); a CAMT opening balance records
+  `OPBD`/`PRCD`; and the schedule routes share the builder's `report_not_found`, which had broken
+  `GET /v1/meta/openapi` on the shipped compose.
+- **CRM**: absences follow-ups (0028: a kind can go to nobody, expense claims follow the calendar,
+  per-person time zones) and imports, notices and disclosure (0029: no-op imports flagged, notices in
+  the reader's language, settled disclosure years remembered, and the contract gate run against the
+  real ERP, which found and fixed two drifts).
+
+Merging needed hand resolution in the unit-of-work, both Postgres stores, the catalog and a dozen
+count pins (three branches each added a table, so the catalog is 185), and the statement list now
+pages and keeps interim readings out of the chain together (a page may come back short with a
+cursor, the list contract's own rule).
+
+**Verified after the merge**: the full sweep green (build, typecheck and **35,197** tests across 94
+members, none failing). Live on PG 16 in compose order, the API as `crossengin_app` with the shipped
+compose command plus `--subject-access-role erp_admin --subject-erasure`, 39 of 40 checks passed and
+the 40th is a correct named refusal: a GB run calculated to PAYE 390.20, approved by a second person
+and posted; an unknown sign-in and another member's sign-in refused on a payroll profile; **10
+concurrent runs for one period gave one 201 and nine 409**; the payment file answered
+`payroll_employer_facts_unset` (the slice downloaded both files with the facts set); a two-key sort;
+201 ids refused; the statement list paged with interim readings; the device list; the API
+description built; and an erasure ran end to end with an anchored proof and a clean `verify-chain`.
+The merged CRM passed 4,329 of 4,331 tests (the two SMTP timeouts). Not verified here: any real
+provider, bank, HMRC or Docker.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -17730,7 +17794,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 610 records; 531 Accepted, 79 Proposed (the
+title or status change cannot drift. 618 records; 539 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

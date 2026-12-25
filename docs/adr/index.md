@@ -1,10 +1,10 @@
 # ADR index
 
-610 records. Generated from the ADR files themselves — regenerate rather than
+618 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 531  **Proposed:** 79
+- **Accepted:** 539  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -622,3 +622,11 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0614](0614-erp-and-crm-on-one-vm.md) | The ERP and the pharma CRM run together on one VM, with local AI | — | Accepted | 2026-12-24 |
 | [0615](0615-one-persons-erasure.md) | One person's erasure inside a company | — | Accepted | 2026-12-24 |
 | [0616](0616-bank-feeds.md) | Bank statement lines arrive from bank feeds and SFTP drops, not only from uploaded files | — | Accepted | 2026-12-24 |
+| [0617](0617-payroll-correctness.md) | Payroll correctness — one open run under a lock, a checked employee sign-in, posted end of service, and what a flag means on a deduction | — | Accepted | 2026-12-25 |
+| [0618](0618-payroll-gb-bacs-rti-directors-and-eg-irregular-pay.md) | UK Bacs file, RTI FPS document, director NICs, and Egyptian irregular pay | — | Accepted | 2026-12-25 |
+| [0619](0619-bank-feed-hardening.md) | Bank feeds revoke at the provider, read Yapily's consent, record interim balances and drop repeated webhooks | — | Accepted | 2026-12-25 |
+| [0620](0620-report-engines-multi-key-sort-snapshot-kpi-declared-schedules.md) | Report engines — several sort keys, one snapshot, one group-key order, KPI periods and declared schedules | — | Accepted | 2026-12-25 |
+| [0621](0621-person-erasure-follow-ups.md) | One person's erasure follows links and references, and deletes what it kept when the obligation ends | — | Accepted | 2026-12-25 |
+| [0622](0622-gateway-refunds-resync-adyen-and-more-carriers.md) | Gateway refunds, re-sync from Settings, Adyen, and FedEx and UPS tracking | — | Accepted | 2026-12-25 |
+| [0623](0623-idle-tenants-cost-nothing-and-background-passes-are-traced.md) | Idle tenants cost the workflow workers nothing, a published definition is seen without a restart, and background passes are traced | — | Accepted | 2026-12-25 |
+| [0624](0624-phone-push-tokens-and-small-items.md) | A phone app registers its push token, and five small items close | — | Accepted | 2026-12-25 |
