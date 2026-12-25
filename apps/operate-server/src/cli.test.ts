@@ -4491,3 +4491,54 @@ describe("--scim (ADR-0575)", () => {
     ).toThrow(/without --scim/);
   });
 });
+
+describe("parseServeArgs — trace policies and definition reload (ADR-0623)", () => {
+  it("restarts an incoming trace and sends outbound headers by default", () => {
+    const opts = parseServeArgs(["--pack", "erp-core"]);
+    expect(opts.incomingTraceparent).toBe("restart");
+    expect(opts.outboundTraceparent).toBe("send");
+  });
+
+  it("takes honour and omit, and refuses anything else or a repeat", () => {
+    const opts = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--incoming-traceparent",
+      "honour",
+      "--outbound-traceparent=omit",
+    ]);
+    expect(opts.incomingTraceparent).toBe("honour");
+    expect(opts.outboundTraceparent).toBe("omit");
+    expect(() => parseServeArgs(["--pack", "erp-core", "--incoming-traceparent", "trust"])).toThrow(
+      /restart \| honour/,
+    );
+    expect(() => parseServeArgs(["--pack", "erp-core", "--outbound-traceparent", "never"])).toThrow(
+      /send \| omit/,
+    );
+    expect(() =>
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--outbound-traceparent",
+        "omit",
+        "--outbound-traceparent",
+        "send",
+      ]),
+    ).toThrow(/more than once/);
+  });
+
+  it("reloads definitions every minute by default, never on 0, and refuses under a second", () => {
+    expect(parseServeArgs(["--pack", "erp-core"]).workflowDefinitionReloadMs).toBe(60_000);
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--workflow-definition-reload-ms", "0"])
+        .workflowDefinitionReloadMs,
+    ).toBeNull();
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--workflow-definition-reload-ms", "5000"])
+        .workflowDefinitionReloadMs,
+    ).toBe(5000);
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--workflow-definition-reload-ms", "500"]),
+    ).toThrow(/1000\.\.86400000/);
+  });
+});

@@ -19,12 +19,15 @@ import {
 } from "./job-cancellation.js";
 import {
   claimDueJobsPerTenant,
-  listJobClaimTenants,
   releaseJobClaim,
   renewJobClaim,
   type JobClaimScope,
 } from "./job-claim.js";
-import type { TenantClaimFailure } from "./per-tenant-claim.js";
+import {
+  allClaimTenants,
+  type ClaimTenantSource,
+  type TenantClaimFailure,
+} from "./per-tenant-claim.js";
 import type { PostgresJobRunEngine } from "./job-engine.js";
 
 /** The engine surface a job processor needs — the log-driven, targeted execute. */
@@ -32,6 +35,13 @@ export type JobExecutingEngine = Pick<PostgresJobRunEngine, "executeJobRun">;
 
 export interface BuildJobClaimerOptions {
   readonly schema?: string;
+  /**
+   * Where each poll's tenant list comes from (ADR-0623). Absent, every non-deleted tenant is visited
+   * (`listClaimTenants`); `dueWorkTenantSource` narrows it to the tenants with due work, so an idle
+   * tenant costs a poll nothing. Must answer a superset of the tenants with claimable work, in
+   * `ORDER BY id`.
+   */
+  readonly tenantSource?: ClaimTenantSource;
   /**
    * Sweep cancel-requested runs whose lease is gone to terminal `cancelled` before each claim
    * (default: off — it reads the cancellation columns, so a deployment opts in once they exist).
@@ -78,10 +88,11 @@ export function buildJobClaimer(conn: PgConnection, opts: BuildJobClaimerOptions
   const servesOpt = opts.serves !== undefined ? { serves: opts.serves } : {};
   const limitsOpt = opts.limitsFor !== undefined ? { limitsFor: opts.limitsFor } : {};
   const reap = opts.reapCancellations === true;
-  let startIndex = 0;
+  const tenantSource = opts.tenantSource ?? allClaimTenants(conn, schemaOpt);
+  let startAfter: string | null = null;
   return {
     claim: async (o) => {
-      const tenantIds = await listJobClaimTenants(conn, schemaOpt);
+      const tenantIds = await tenantSource(o.now);
       const reaped: ReapedJobRun[] = [];
       // Tenants whose *first* visit failed: only that visit ran the reap, so only its reap was
       // rolled back. A pass-two failure leaves the first visit's committed reap standing.
@@ -92,7 +103,7 @@ export function buildJobClaimer(conn: PgConnection, opts: BuildJobClaimerOptions
         ...servesOpt,
         ...limitsOpt,
         tenantIds,
-        startIndex,
+        startAfter,
         onTenantClaimFailed: (failure) => {
           if (failure.firstVisit) reapRolledBack.add(failure.tenantId);
           opts.onTenantClaimFailed(failure);
@@ -112,7 +123,9 @@ export function buildJobClaimer(conn: PgConnection, opts: BuildJobClaimerOptions
             }
           : {}),
       });
-      startIndex = result.nextStartIndex;
+      // Rotated by id, not by position: a narrowed source answers a different list each poll, so an
+      // index into the last one would name a different tenant in this one.
+      if (result.lastVisitedTenant !== null) startAfter = result.lastVisitedTenant;
       // A reap inside a tenant whose claim then failed was rolled back with that tenant's transaction, so
       // reporting those runs as reaped would claim a terminal state the database does not hold.
       const committed = reaped.filter((run) => !reapRolledBack.has(run.tenantId));

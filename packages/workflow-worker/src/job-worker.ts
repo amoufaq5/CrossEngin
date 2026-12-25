@@ -28,6 +28,13 @@ export interface WorkflowJobWorkerOptions {
   /** Notified with each completed batch result (metrics / logging). */
   readonly onBatch?: (result: JobBatchResult) => void;
   /**
+   * Wraps each poll cycle the loop runs — claim, process and release — so a caller can run it inside
+   * a context of its own (the serving process opens one background trace per poll, ADR-0623). Must
+   * call `run` exactly once and return its result; a throw is reported through `onError` like a
+   * claim error. Not applied to a direct `runOnce()`.
+   */
+  readonly aroundPoll?: (run: () => Promise<JobBatchResult>) => Promise<JobBatchResult>;
+  /**
    * Consulted before each claimed run is started, so a cancellation recorded while the run sat in a
    * claimed batch is honoured before the handler is entered. Absent, the worker starts every run it
    * claims and cancellation is left entirely to the claim predicate and the processor.
@@ -65,6 +72,7 @@ export class WorkflowJobWorker {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly onError: ((err: unknown) => void) | undefined;
   private readonly onBatch: ((result: JobBatchResult) => void) | undefined;
+  private readonly aroundPoll: ((run: () => Promise<JobBatchResult>) => Promise<JobBatchResult>) | undefined;
   private readonly cancellation: JobCancellationWatcher | undefined;
   private readonly onSkipped: ((job: ClaimedJob, reason: JobSkipReason) => void) | undefined;
 
@@ -89,6 +97,7 @@ export class WorkflowJobWorker {
     this.sleep = opts.sleep ?? defaultSleep;
     this.onError = opts.onError;
     this.onBatch = opts.onBatch;
+    this.aroundPoll = opts.aroundPoll;
     this.cancellation = opts.cancellation;
     this.onSkipped = opts.onSkipped;
   }
@@ -126,7 +135,10 @@ export class WorkflowJobWorker {
       while (this.running) {
         let result: JobBatchResult | null = null;
         try {
-          result = await this.runOnce();
+          result =
+            this.aroundPoll !== undefined
+              ? await this.aroundPoll(() => this.runOnce())
+              : await this.runOnce();
           this.onBatch?.(result);
         } catch (err) {
           this.onError?.(err);

@@ -23,6 +23,14 @@ export interface ClaimAcrossTenantsOptions<T> {
   /** Where in `tenantIds` this poll starts; the caller carries `nextStartIndex` between polls. */
   readonly startIndex?: number;
   /**
+   * Starts at the first tenant whose id sorts after this one, wrapping — the rotation for a tenant
+   * list that changes between polls (ADR-0623's due-work probe answers a different subset each
+   * time, so an index into last poll's list names a different tenant in this one). Takes precedence
+   * over `startIndex`. The comparison is on the lowercase hex text, which orders exactly as
+   * Postgres orders `uuid` (byte order), so it agrees with `ORDER BY id`.
+   */
+  readonly startAfter?: string | null;
+  /**
    * Claims up to `cap` items for one tenant, inside a transaction whose tenant context is already
    * that tenant. A raise rolls that transaction back alone and is reported through
    * `onTenantClaimFailed`.
@@ -53,6 +61,11 @@ export interface ClaimAcrossTenantsResult<T> {
   readonly failedTenants: readonly string[];
   /** Where the next poll should start, so the head of the tenant list is not always served first. */
   readonly nextStartIndex: number;
+  /**
+   * The last tenant pass one asked, for `startAfter` — `null` when no tenant was asked. A list that
+   * changes between polls rotates by id rather than by position.
+   */
+  readonly lastVisitedTenant: string | null;
   /** How many tenants the first pass asked. */
   readonly tenantsVisited: number;
 }
@@ -94,8 +107,15 @@ export async function claimAcrossTenants<T>(
   const tenants = options.tenantIds;
   for (const t of tenants) assertScopeTenantId(t);
   const n = tenants.length;
-  if (n === 0) return { claimed: [], failedTenants: [], nextStartIndex: 0, tenantsVisited: 0 };
-  const start = (((options.startIndex ?? 0) % n) + n) % n;
+  if (n === 0)
+    return {
+      claimed: [],
+      failedTenants: [],
+      nextStartIndex: 0,
+      lastVisitedTenant: null,
+      tenantsVisited: 0,
+    };
+  const start = startPosition(tenants, options.startIndex, options.startAfter);
   const share = Math.max(1, Math.ceil(limit / n));
 
   const claimed: T[] = [];
@@ -103,6 +123,7 @@ export async function claimAcrossTenants<T>(
   const failed: string[] = [];
   let visited = 0;
   let nextStartIndex = start;
+  let lastVisitedTenant: string | null = null;
 
   const visit = async (tenantId: string, cap: number, first: boolean): Promise<number> => {
     if (options.admit !== undefined && !options.admit(tenantId, first)) {
@@ -130,13 +151,51 @@ export async function claimAcrossTenants<T>(
     const got = await visit(tenantId, cap, true);
     visited += 1;
     nextStartIndex = (index + 1) % n;
+    lastVisitedTenant = tenantId;
     if (got === cap) saturated.push(tenantId);
   }
   for (const tenantId of saturated) {
     if (claimed.length >= limit) break;
     await visit(tenantId, limit - claimed.length, false);
   }
-  return { claimed, failedTenants: failed, nextStartIndex, tenantsVisited: visited };
+  return {
+    claimed,
+    failedTenants: failed,
+    nextStartIndex,
+    lastVisitedTenant,
+    tenantsVisited: visited,
+  };
+}
+
+function startPosition(
+  tenants: readonly string[],
+  startIndex: number | undefined,
+  startAfter: string | null | undefined,
+): number {
+  const n = tenants.length;
+  if (startAfter !== undefined && startAfter !== null) {
+    const after = startAfter.toLowerCase();
+    const found = tenants.findIndex((t) => t.toLowerCase() > after);
+    return found === -1 ? 0 : found;
+  }
+  return (((startIndex ?? 0) % n) + n) % n;
+}
+
+/**
+ * Where a per-tenant claim gets the tenants it visits this poll. `now` is the poll's own clock, so a
+ * source that filters by due work (ADR-0623) asks about the same instant the claim does. The default
+ * is every non-deleted tenant (`listClaimTenants`); a narrower source must answer a **superset** of
+ * the tenants the claim would find work for, because a tenant left out is a tenant whose due work
+ * waits — and it must answer the list in `ORDER BY id`, which the rotation relies on.
+ */
+export type ClaimTenantSource = (now: string) => Promise<readonly string[]>;
+
+/** The default source: every tenant `listClaimTenants` reads, whatever the clock. */
+export function allClaimTenants(
+  conn: PgConnection,
+  options: { readonly schema?: string } = {},
+): ClaimTenantSource {
+  return () => listClaimTenants(conn, options);
 }
 
 /**

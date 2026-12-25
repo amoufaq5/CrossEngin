@@ -66,7 +66,7 @@ export function transactionalAppendUnit(
     assertScopeTenantId(tenantId);
     return conn.transaction(async (tx) => {
       await tx.query(SET_TENANT_CONTEXT_SQL, [tenantId]);
-      const instanceResolver = resolvers.instanceResolver.boundTo(tx);
+      const instanceResolver = resolvers.instanceResolver.boundTo(tx, tenantId);
       const definitionResolver = resolvers.definitionResolver.boundTo(tx);
       return work({
         inner: new PostgresEventLog({ conn: tx, instanceResolver, ambientTenantScope: false }),

@@ -10,6 +10,8 @@ import {
   RequestTracing,
   installTraceFetchPropagation,
   installTraceLogContext,
+  type IncomingTraceparentPolicy,
+  type OutboundTraceparentPolicy,
 } from "./trace-context.js";
 
 /**
@@ -26,6 +28,10 @@ export interface ServeTracing {
 
 export interface StartServeTracingInput {
   readonly otlpEndpoint: string | null;
+  /** `--incoming-traceparent` (ADR-0623). */
+  readonly incomingTraceparent: IncomingTraceparentPolicy;
+  /** `--outbound-traceparent` (ADR-0623). */
+  readonly outboundTraceparent: OutboundTraceparentPolicy;
   readonly serviceVersion: string;
   readonly env: Readonly<Record<string, string | undefined>>;
 }
@@ -73,12 +79,27 @@ export function startServeTracing(input: StartServeTracingInput): ServeTracing {
     lines.push({
       level: "info",
       text:
-        "[trace] W3C traceparent accepted and propagated (trace_id/span_id on request log lines," +
-        " traceresponse on every response, traceparent on outbound calls); no spans exported — set" +
-        " --otlp-endpoint to send them to a collector",
+        "[trace] trace context on request and background log lines, traceresponse on every" +
+        " response; no spans exported — set --otlp-endpoint to send them to a collector",
     });
   }
-  const tracing = new RequestTracing({ sink: exporter });
+  lines.push({
+    level: "info",
+    text:
+      (input.incomingTraceparent === "honour"
+        ? "[trace] an incoming traceparent is honoured: the caller's trace id and sampled flag are" +
+          " used (--incoming-traceparent honour; right only behind an edge that sets or vets it)"
+        : "[trace] an incoming traceparent starts a new trace and is kept as a span link; set" +
+          " --incoming-traceparent honour to join the caller's trace") +
+      (input.outboundTraceparent === "send"
+        ? "; outbound calls carry a traceparent"
+        : "; outbound calls carry no traceparent (--outbound-traceparent omit)"),
+  });
+  const tracing = new RequestTracing({
+    sink: exporter,
+    incoming: input.incomingTraceparent,
+    outbound: input.outboundTraceparent,
+  });
   const fetchHook = installTraceFetchPropagation(tracing);
   const restoreConsole = installTraceLogContext(tracing);
   return {

@@ -1999,7 +1999,15 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     refusedIn: "apps/operate-server/src/read-state-routes.ts",
     note: "The watermark half of the same method and the same refusal: a watermark read as absent would re-show every notice below it, which is the one answer worse than a 503.",
   },
-  /* --------------------------- throwing is the answer this read owes (6) */
+  /* -------------------------- throwing is the answer this read owes (11) */
+  {
+    file: "packages/workflow-runtime-pg/src/due-work-probe.ts",
+    scope: "readDefinitionFingerprints",
+    conversion: "<inline>",
+    reason: "page_is_indivisible",
+    consumedBy: "WorkflowDefinitionReloader.reloadOnce",
+    note: "Not a page of records but one digest per definition scope (ADR-0623), compared as a whole against the digests the reloader holds: a partial set would read every missing scope as unchanged or removed. A throw is caught by reloadOnce, reported through its required onError, and the held digests are kept, so the next poll asks again. tenant_id comes from a UUID column, so the scope assertion fails only if that column's type drifted.",
+  },
   {
     file: "apps/operate-server/src/team-chat-store.ts",
     scope: "indexUnindexed",

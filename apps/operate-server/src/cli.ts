@@ -2,6 +2,12 @@ import { isIP } from "node:net";
 
 import { DEFAULT_METRICS_HOST } from "./metrics-listener.js";
 import {
+  INCOMING_TRACEPARENT_POLICIES,
+  OUTBOUND_TRACEPARENT_POLICIES,
+  type IncomingTraceparentPolicy,
+  type OutboundTraceparentPolicy,
+} from "./trace-context.js";
+import {
   DEFAULT_REPORT_RUN_RETENTION_DAYS,
   MAX_REPORT_RUN_RETENTION_DAYS,
   MIN_REPORT_RUN_RETENTION_DAYS,
@@ -177,6 +183,13 @@ export interface ServeOptions {
    * (a collector token) come from `OTEL_EXPORTER_OTLP_HEADERS`, never argv.
    */
   readonly otlpEndpoint: string | null;
+  /**
+   * What an incoming `traceparent` is taken as (ADR-0623): `restart` (default) starts a new trace and
+   * keeps the caller's as a span link; `honour` joins the caller's trace and sampling decision.
+   */
+  readonly incomingTraceparent: IncomingTraceparentPolicy;
+  /** Whether outbound calls carry a `traceparent` (ADR-0623); `send` by default. */
+  readonly outboundTraceparent: OutboundTraceparentPolicy;
   readonly pack: string | null;
   readonly manifestPath: string | null;
   readonly store: StoreKind;
@@ -445,6 +458,12 @@ export interface ServeOptions {
    * inline. Only meaningful with `--workflow-workers`, and refused without it — see the refusal.
    */
   readonly workflowDeferActivities: boolean;
+  /**
+   * How often the workflow engine's definition map is refreshed from the database (ADR-0623), or
+   * `null` (`--workflow-definition-reload-ms 0`) for never — the pre-ADR-0623 behaviour, where a
+   * definition published after boot was not seen until a restart.
+   */
+  readonly workflowDefinitionReloadMs: number | null;
   /**
    * Enforce `meta.tenants.status` on the request path (ADR-0334): a `suspended` / `archived` /
    * `pending_deletion` tenant is read-only and a `deleted` one is refused outright.
@@ -1136,6 +1155,8 @@ export interface ServeOptions {
 export class CliUsageError extends Error {}
 
 const DEFAULT_PORT = 8787;
+/** ADR-0623: a definition published after boot is seen within a minute. */
+export const DEFAULT_WORKFLOW_DEFINITION_RELOAD_MS = 60_000;
 
 /** One of the `--access-request-*` integer bounds; out of range is refused, never clamped. */
 export function parseBoundedAccessRequestInt(
@@ -1189,6 +1210,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let metricsPort: number | null = null;
   let metricsHost: string | null = null;
   let otlpEndpoint: string | null = null;
+  let incomingTraceparent: IncomingTraceparentPolicy | null = null;
+  let outboundTraceparent: OutboundTraceparentPolicy | null = null;
   let pack: string | null = null;
   let manifestPath: string | null = null;
   let store: StoreKind = "memory";
@@ -1251,6 +1274,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let workflowWorkers = false;
   let workflowWorkerConfig: string | null = null;
   let workflowDeferActivities = false;
+  let workflowDefinitionReloadMs: number | null | undefined;
   const rateLimitPolicySpecs: string[] = [];
   let rateLimitDefaultPolicyId: string | null = null;
   let idempotencyStoreKind: string | null = null;
@@ -1479,6 +1503,26 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       if (otlpEndpoint !== null) throw new CliUsageError("--otlp-endpoint given more than once");
       otlpEndpoint = raw;
+      i += consumed();
+    } else if (arg === "--incoming-traceparent" || arg.startsWith("--incoming-traceparent=")) {
+      const raw = takeValue(arg, next, "--incoming-traceparent");
+      if (!(INCOMING_TRACEPARENT_POLICIES as readonly string[]).includes(raw))
+        throw new CliUsageError(
+          `invalid --incoming-traceparent: ${raw} (${INCOMING_TRACEPARENT_POLICIES.join(" | ")})`,
+        );
+      if (incomingTraceparent !== null)
+        throw new CliUsageError("--incoming-traceparent given more than once");
+      incomingTraceparent = raw as IncomingTraceparentPolicy;
+      i += consumed();
+    } else if (arg === "--outbound-traceparent" || arg.startsWith("--outbound-traceparent=")) {
+      const raw = takeValue(arg, next, "--outbound-traceparent");
+      if (!(OUTBOUND_TRACEPARENT_POLICIES as readonly string[]).includes(raw))
+        throw new CliUsageError(
+          `invalid --outbound-traceparent: ${raw} (${OUTBOUND_TRACEPARENT_POLICIES.join(" | ")})`,
+        );
+      if (outboundTraceparent !== null)
+        throw new CliUsageError("--outbound-traceparent given more than once");
+      outboundTraceparent = raw as OutboundTraceparentPolicy;
       i += consumed();
     } else if (arg === "--pack" || arg.startsWith("--pack=")) {
       pack = takeValue(arg, next, "--pack");
@@ -1862,6 +1906,19 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--workflow-defer-activities") {
       workflowDeferActivities = true;
+    } else if (
+      arg === "--workflow-definition-reload-ms" ||
+      arg.startsWith("--workflow-definition-reload-ms=")
+    ) {
+      const raw = takeValue(arg, next, "--workflow-definition-reload-ms");
+      if (workflowDefinitionReloadMs !== undefined)
+        throw new CliUsageError("--workflow-definition-reload-ms given more than once");
+      // 0 is the explicit "never"; anything else is a cadence of at least a second.
+      workflowDefinitionReloadMs =
+        raw.trim() === "0"
+          ? null
+          : parseBoundedAccessRequestInt("--workflow-definition-reload-ms", raw, 1_000, 86_400_000);
+      i += consumed();
     } else if (arg === "--rate-limit-policy" || arg.startsWith("--rate-limit-policy=")) {
       rateLimitPolicySpecs.push(takeValue(arg, next, "--rate-limit-policy"));
       i += consumed();
@@ -4081,6 +4138,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     metricsPort,
     metricsHost: metricsHost ?? DEFAULT_METRICS_HOST,
     otlpEndpoint,
+    incomingTraceparent: incomingTraceparent ?? "restart",
+    outboundTraceparent: outboundTraceparent ?? "send",
     pack,
     manifestPath,
     store,
@@ -4146,6 +4205,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     workflowWorkers,
     workflowWorkerConfig,
     workflowDeferActivities,
+    workflowDefinitionReloadMs:
+      workflowDefinitionReloadMs === undefined
+        ? DEFAULT_WORKFLOW_DEFINITION_RELOAD_MS
+        : workflowDefinitionReloadMs,
     rateLimitPolicies,
     pgIdempotencyStore,
     retention,
@@ -4817,6 +4880,15 @@ Options:
                        collector over OTLP/HTTP JSON (<url>/v1/traces). Off unless given; headers
                        (a collector token) come from OTEL_EXPORTER_OTLP_HEADERS, never argv. No
                        tenant, user, record, path or host appears in a span (ADR-0603)
+  --incoming-traceparent <restart|honour>
+                       What a request's W3C traceparent is taken as (ADR-0623). restart (default):
+                       every request starts a new trace and the caller's is kept as a span link,
+                       so a caller chooses neither the trace id nor whether it is sampled. honour:
+                       join the caller's trace — only behind an edge that sets or vets the header
+  --outbound-traceparent <send|omit>
+                       Whether outbound calls (AI providers, Stripe, mail, webhooks, ...) carry a
+                       traceparent (default send). omit keeps the exported client span and
+                       withholds the header from the third party (ADR-0623)
   --store <kind>       Entity store: memory | pg (JSONB) | pg-columns (typed
                        per-entity tables) (default memory)
   --allow-plaintext-phi
@@ -5070,6 +5142,10 @@ Options:
                        leaseMs (>=1000, default 30000), idlePollMs — the latency a due timer pays —
                        activePollMs, drainTimeoutMs, noticeIntervalMs (repeat-notice collapse
                        window). The renewal heartbeat is derived at leaseMs/3, not configured
+  --workflow-definition-reload-ms <ms>  How often the workflow engine re-reads published
+                       definitions (default 60000; 0 = never, the pre-ADR-0623 behaviour). With
+                       meta.ce_workflow_definition_fingerprints (app-role.sql) one statement per
+                       pass, and only the scopes that changed are re-read (ADR-0623)
   --workflow-defer-activities  Leave a scheduled activity at rest for the activity worker instead
                        of running its handler inline. REQUIRES --workflow-workers: with no worker
                        claiming, every instance stalls at its first activity and nothing says so

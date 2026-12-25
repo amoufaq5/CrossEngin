@@ -138,4 +138,44 @@ describe("WorkflowInstanceIdResolver — the ambient tenant scope (ADR-0611)", (
     await runInWorkflowTenant(TENANT, () => bound.resolve("wfi_inst0001"));
     expect(log).toEqual(["lookup"]);
   });
+
+  it("keys its cache by tenant scope: tenant B's lookup is not handed tenant A's row id (ADR-0623)", async () => {
+    const log: string[] = [];
+    const r = new WorkflowInstanceIdResolver(txConnection(log));
+    const other = "00000000-0000-4000-8000-0000000000bb";
+    await runInWorkflowTenant(TENANT, () => r.resolve("wfi_inst0001"));
+    log.length = 0;
+    await runInWorkflowTenant(TENANT, () => r.resolve("wfi_inst0001"));
+    expect(log).toEqual([]); // same tenant: a cache hit
+    await runInWorkflowTenant(other, () => r.resolve("wfi_inst0001"));
+    // Another tenant reads under its own context; the policy decides, not the cache.
+    expect(log).toEqual(["BEGIN", `ctx ${other}`, "lookup", "COMMIT"]);
+  });
+
+  it("a bound resolver registers under its transaction's tenant, which the ambient scope then hits", async () => {
+    const log: string[] = [];
+    const pool = new WorkflowInstanceIdResolver(txConnection(log));
+    pool
+      .boundTo(txConnection([]), TENANT)
+      .register("wfi_inst0002", "00000000-0000-4000-8000-000000000222");
+    expect(await runInWorkflowTenant(TENANT, () => pool.resolve("wfi_inst0002"))).toBe(
+      "00000000-0000-4000-8000-000000000222",
+    );
+    expect(log).toEqual([]);
+    // Unscoped, the entry is not reused: an unscoped read decides for itself.
+    await pool.resolve("wfi_inst0002");
+    expect(log).toEqual(["lookup"]);
+  });
+
+  it("invalidate forgets an id under every scope", async () => {
+    const log: string[] = [];
+    const pool = new WorkflowInstanceIdResolver(txConnection(log));
+    pool
+      .boundTo(txConnection([]), TENANT)
+      .register("wfi_inst0003", "00000000-0000-4000-8000-000000000333");
+    pool.register("wfi_inst0003", "00000000-0000-4000-8000-000000000333");
+    expect(pool.size()).toBe(2);
+    pool.invalidate("wfi_inst0003");
+    expect(pool.size()).toBe(0);
+  });
 });

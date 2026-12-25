@@ -137,6 +137,48 @@ describe("WorkflowTimerWorker loop", () => {
     expect(sleeps).toContain(1_000); // later empty polls → idle backoff
   });
 
+  it("runs each loop poll inside aroundPoll, and a direct runOnce() outside it (ADR-0623)", async () => {
+    const wrapped: string[] = [];
+    let inside = false;
+    const seenInside: boolean[] = [];
+    let ticks = 0;
+    let resolveDone!: () => void;
+    const done = new Promise<void>((r) => (resolveDone = r));
+    const worker = new WorkflowTimerWorker({
+      claimRenewer: null,
+      workerId: "w",
+      claimer: {
+        claim: async () => {
+          seenInside.push(inside);
+          return [];
+        },
+        release: async () => undefined,
+      },
+      processor: noopProcessor,
+      idlePollMs: 0,
+      now: () => new Date("2026-01-01T00:00:00.000Z"),
+      sleep: async () => {
+        if (++ticks === 2) resolveDone();
+      },
+      aroundPoll: async (run) => {
+        inside = true;
+        try {
+          wrapped.push("poll");
+          return await run();
+        } finally {
+          inside = false;
+        }
+      },
+    });
+    await worker.runOnce();
+    expect(seenInside).toEqual([false]);
+    worker.start();
+    await done;
+    await worker.stop();
+    expect(wrapped.length).toBeGreaterThanOrEqual(2);
+    expect(seenInside.slice(1).every((v) => v)).toBe(true);
+  });
+
   it("reports a claim error via onError and keeps polling", async () => {
     let call = 0;
     const errors: unknown[] = [];

@@ -27,6 +27,13 @@ export interface WorkflowTimerWorkerOptions {
   readonly onError?: (err: unknown) => void;
   /** Notified with each completed batch result (metrics / logging). */
   readonly onBatch?: (result: BatchResult) => void;
+  /**
+   * Wraps each poll cycle the loop runs — claim, process and release — so a caller can run it inside
+   * a context of its own (the serving process opens one background trace per poll, ADR-0623). Must
+   * call `run` exactly once and return its result; a throw is reported through `onError` like a
+   * claim error. Not applied to a direct `runOnce()`.
+   */
+  readonly aroundPoll?: (run: () => Promise<BatchResult>) => Promise<BatchResult>;
   /** Notified for each claimed timer handed back instead of fired (shutdown). */
   readonly onSkipped?: (timer: ClaimedTimer, reason: BatchSkipReason) => void;
 }
@@ -59,6 +66,7 @@ export class WorkflowTimerWorker {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly onError: ((err: unknown) => void) | undefined;
   private readonly onBatch: ((result: BatchResult) => void) | undefined;
+  private readonly aroundPoll: ((run: () => Promise<BatchResult>) => Promise<BatchResult>) | undefined;
   private readonly onSkipped: ((timer: ClaimedTimer, reason: BatchSkipReason) => void) | undefined;
 
   private running = false;
@@ -82,6 +90,7 @@ export class WorkflowTimerWorker {
     this.sleep = opts.sleep ?? defaultSleep;
     this.onError = opts.onError;
     this.onBatch = opts.onBatch;
+    this.aroundPoll = opts.aroundPoll;
     this.onSkipped = opts.onSkipped;
   }
 
@@ -117,7 +126,10 @@ export class WorkflowTimerWorker {
       while (this.running) {
         let result: BatchResult | null = null;
         try {
-          result = await this.runOnce();
+          result =
+            this.aroundPoll !== undefined
+              ? await this.aroundPoll(() => this.runOnce())
+              : await this.runOnce();
           this.onBatch?.(result);
         } catch (err) {
           this.onError?.(err);

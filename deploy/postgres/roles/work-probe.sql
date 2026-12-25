@@ -1,0 +1,72 @@
+-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623). Generated
+-- from packages/workflow-runtime-pg/src/due-work-probe.ts, which a test compares this file against
+-- byte for byte: edit the TypeScript and copy its WORK_PROBE_FUNCTIONS_SQL here, never this file
+-- alone. Included from app-role.sql, which runs it as the catalog owner on every `up`.
+--
+-- Each answers one fact per tenant and nothing about the rows behind it: which tenants have queued
+-- work due, and a digest of which workflow definitions each holds. The app role is confined by every
+-- tenant-isolation policy, so without these it can only ask one tenant at a time.
+CREATE OR REPLACE FUNCTION meta.ce_tenants_with_due_work(p_kind text, p_now timestamptz)
+RETURNS SETOF uuid
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $fn$
+BEGIN
+  IF p_kind = 'job' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT r.tenant_id FROM meta.job_runs r
+            WHERE r.status = 'pending'
+         AND r.due_at <= p_now
+         AND r.cancel_requested_at IS NULL
+         AND (r.claimed_by IS NULL OR r.claim_expires_at IS NULL OR r.claim_expires_at < p_now)
+           UNION
+           SELECT r.tenant_id FROM meta.job_runs r
+            WHERE r.status IN ('pending', 'running')
+         AND r.cancel_requested_at IS NOT NULL
+         AND (r.claimed_by IS NULL OR r.claim_expires_at IS NULL OR r.claim_expires_at <= p_now))
+       ORDER BY t.id;
+  ELSIF p_kind = 'timer' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT w.tenant_id FROM meta.workflow_timers w
+            WHERE w.status = 'scheduled'
+         AND w.fire_at <= p_now
+         AND (w.claimed_by IS NULL OR w.claim_expires_at IS NULL OR w.claim_expires_at < p_now))
+       ORDER BY t.id;
+  ELSIF p_kind = 'activity' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT a.tenant_id FROM meta.workflow_activities a
+            WHERE a.status = 'scheduled'
+         AND a.scheduled_at <= p_now
+         AND (a.claimed_by IS NULL OR a.claim_expires_at IS NULL OR a.claim_expires_at < p_now))
+       ORDER BY t.id;
+  ELSE
+    RAISE EXCEPTION 'unknown due-work kind %', p_kind USING ERRCODE = '22023';
+  END IF;
+END
+$fn$;
+
+REVOKE ALL ON FUNCTION meta.ce_tenants_with_due_work(text, timestamptz) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION meta.ce_workflow_definition_fingerprints()
+RETURNS TABLE (tenant_id uuid, fingerprint text)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $fn$
+  SELECT d.tenant_id,
+         encode(sha256(convert_to(
+           string_agg(d.definition_id || ':' || d.status || ':' || d.version, ',' ORDER BY d.definition_id),
+           'UTF8')), 'hex')
+    FROM meta.workflow_definitions d
+   GROUP BY d.tenant_id
+$fn$;
+
+REVOKE ALL ON FUNCTION meta.ce_workflow_definition_fingerprints() FROM PUBLIC;

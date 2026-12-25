@@ -82,7 +82,7 @@ describe("parseTraceparent", () => {
 describe("RequestTracing — requests", () => {
   it("continues an incoming trace as a child span and inherits its sampling decision", async () => {
     const s = sink();
-    const tracing = new RequestTracing({ sink: s, nowNs: () => 1_000n });
+    const tracing = new RequestTracing({ incoming: "honour", sink: s, nowNs: () => 1_000n });
     tracing.declareOperations(["invoice.list"]);
     const span = tracing.beginRequest(`00-${TRACE}-${PARENT}-01`);
     expect(span.context.traceId).toBe(TRACE);
@@ -132,12 +132,12 @@ describe("RequestTracing — requests", () => {
 
   it("exports nothing for an unsampled trace, and roots are unsampled when no exporter is configured", () => {
     const s = sink();
-    const exporting = new RequestTracing({ sink: s });
+    const exporting = new RequestTracing({ incoming: "honour", sink: s });
     const notSampled = exporting.beginRequest(`00-${TRACE}-${PARENT}-00`);
     notSampled.end("GET", 200);
     expect(s.spans).toHaveLength(0);
     expect(exporting.beginRequest(undefined).context.sampled).toBe(true);
-    const quiet = new RequestTracing({ sink: null });
+    const quiet = new RequestTracing({ incoming: "honour", sink: null });
     const root = quiet.beginRequest(undefined);
     expect(root.context.sampled).toBe(false);
     expect(root.responseHeader.endsWith("-00")).toBe(true);
@@ -174,7 +174,7 @@ describe("installTraceLogContext", () => {
       error: (...a: unknown[]) => lines.push(a),
       debug: (...a: unknown[]) => lines.push(a),
     } as unknown as Console;
-    const tracing = new RequestTracing({ sink: null });
+    const tracing = new RequestTracing({ incoming: "honour", sink: null });
     const restore = installTraceLogContext(tracing, target);
     expect(installTraceLogContext(tracing, target)()).toBeUndefined(); // a second install is a no-op
     target.info("[boot] outside");
@@ -210,7 +210,7 @@ describe("installTraceFetchPropagation", () => {
 
   it("sends a child traceparent inside a request and records a client span with no host", async () => {
     const s = sink();
-    const tracing = new RequestTracing({ sink: s });
+    const tracing = new RequestTracing({ incoming: "honour", sink: s });
     const t = target();
     const hook = installTraceFetchPropagation(tracing, t);
     const span = tracing.beginRequest(`00-${TRACE}-${PARENT}-01`);
@@ -291,7 +291,7 @@ describe("the listener with tracing", () => {
   it("answers traceresponse, names the span after the matched route, and continues the caller's trace", async () => {
     const tenant = "00000000-0000-4000-8000-000000000001";
     const s = sink();
-    const tracing = new RequestTracing({ sink: s });
+    const tracing = new RequestTracing({ incoming: "honour", sink: s });
     const manifest = await loadBuiltinPack("erp-retail");
     const { httpServer, gateway } = buildOperateHttpServer({
       edgeTrust: "untrusted",
@@ -373,5 +373,126 @@ describe("traceOutboundSender", () => {
     }));
     await refused({ url: new URL("https://hooks.example/x"), headers: {}, body: "{}" });
     expect(s.spans.at(-1)?.error).toBe(true);
+  });
+});
+
+describe("ADR-0623: an incoming traceparent restarts the trace by default", () => {
+  it("starts a new trace, keeps the caller's as a link, and samples by its own decision", async () => {
+    const s = sink();
+    const tracing = new RequestTracing({ sink: s });
+    expect(tracing.incomingPolicy).toBe("restart");
+    // The caller asks for its trace and for sampling it (`-01`); neither is taken.
+    const span = tracing.beginRequest(`00-${TRACE}-${PARENT}-01`);
+    expect(span.context.traceId).not.toBe(TRACE);
+    expect(span.context.parentSpanId).toBeNull();
+    expect(span.responseHeader.startsWith(`00-${span.context.traceId}-`)).toBe(true);
+    span.end("GET", 200);
+    expect(s.spans[0]).toMatchObject({
+      traceId: span.context.traceId,
+      parentSpanId: null,
+      links: [{ traceId: TRACE, spanId: PARENT }],
+    });
+  });
+
+  it("does not let a caller turn sampling on when no exporter is configured", () => {
+    const tracing = new RequestTracing({ sink: null });
+    const span = tracing.beginRequest(`00-${TRACE}-${PARENT}-01`);
+    expect(span.context.sampled).toBe(false);
+    expect(span.responseHeader.endsWith("-00")).toBe(true);
+  });
+
+  it("records no link for an invalid header", () => {
+    const s = sink();
+    const tracing = new RequestTracing({ sink: s });
+    tracing.beginRequest("not-a-traceparent").end("GET", 200);
+    expect(s.spans[0]?.links).toBeUndefined();
+  });
+});
+
+describe("ADR-0623: --outbound-traceparent omit", () => {
+  it("withholds the header from fetch and from the integrations sender, and keeps the client span", async () => {
+    const s = sink();
+    const tracing = new RequestTracing({ sink: s, outbound: "omit" });
+    const calls: Headers[] = [];
+    const t = {
+      fetch: (async (_input: string | URL | Request, init?: RequestInit) => {
+        calls.push(new Headers(init?.headers));
+        return new Response("ok", { status: 200 });
+      }) as typeof fetch,
+    };
+    installTraceFetchPropagation(tracing, t);
+    await t.fetch("https://vendor.example/a", { headers: { "x-a": "1" } });
+    expect(calls[0]!.get("traceparent")).toBeNull();
+    expect(calls[0]!.get("x-a")).toBe("1");
+    const seen: Record<string, string>[] = [];
+    const send = traceOutboundSender(tracing, async (req) => {
+      seen.push({ ...req.headers });
+      return { kind: "answered", status: 200, bodySha256: "0".repeat(64) };
+    });
+    await send({ url: new URL("https://hooks.example/x"), headers: {}, body: "{}" });
+    expect(seen[0]!["traceparent"]).toBeUndefined();
+    expect(s.spans.map((x) => x.name)).toEqual(["HTTP GET", "HTTP POST"]);
+  });
+});
+
+describe("ADR-0623: background passes open their own trace", () => {
+  it("puts a pass's log lines and outbound calls under one trace, and records the pass span when asked", async () => {
+    const s = sink();
+    const tracing = new RequestTracing({ sink: s });
+    const calls: Headers[] = [];
+    const t = {
+      fetch: (async (_input: string | URL | Request, init?: RequestInit) => {
+        calls.push(new Headers(init?.headers));
+        return new Response("ok", { status: 200 });
+      }) as typeof fetch,
+    };
+    installTraceFetchPropagation(tracing, t);
+    const lines: unknown[][] = [];
+    const fake = { log: (...a: unknown[]) => lines.push(a) } as unknown as Console;
+    const restore = installTraceLogContext(tracing, fake);
+    const out = await tracing.runBackgroundPass(
+      "notification_drain",
+      async () => {
+        fake.log("sending");
+        await t.fetch("https://a.example");
+        await t.fetch("https://b.example");
+        return 2;
+      },
+      (n) => n > 0,
+    );
+    restore();
+    expect(out).toBe(2);
+    const a = parseTraceparent(calls[0]!.get("traceparent"));
+    const b = parseTraceparent(calls[1]!.get("traceparent"));
+    expect(a?.traceId).toBe(b?.traceId);
+    const pass = s.spans.find((x) => x.name === "background.notification_drain");
+    expect(pass).toMatchObject({ kind: 1, parentSpanId: null, traceId: a?.traceId });
+    expect(s.spans.filter((x) => x.kind === 3).every((x) => x.parentSpanId === pass?.spanId)).toBe(
+      true,
+    );
+    expect(String(lines[0]?.at(-1))).toContain(`trace_id=${a?.traceId}`);
+  });
+
+  it("does not record an idle pass, records a failed one, and rethrows", async () => {
+    const s = sink();
+    const tracing = new RequestTracing({ sink: s });
+    await tracing.runBackgroundPass(
+      "job_poll",
+      async () => ({ claimed: 0 }),
+      (r) => r.claimed > 0,
+    );
+    expect(s.spans).toHaveLength(0);
+    await expect(
+      tracing.runBackgroundPass("job_poll", async () => {
+        throw new Error("db blip");
+      }),
+    ).rejects.toThrow("db blip");
+    expect(s.spans).toMatchObject([{ name: "background.job_poll", error: true }]);
+  });
+
+  it("exports nothing without an exporter, whatever the pass returns", async () => {
+    const tracing = new RequestTracing({ sink: null });
+    const bound = tracing.backgroundPass<number>("timer_poll");
+    expect(await bound(async () => 7)).toBe(7);
   });
 });

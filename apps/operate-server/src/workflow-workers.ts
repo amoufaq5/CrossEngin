@@ -14,6 +14,7 @@ import {
   type JobClaimScope,
   type JobExecutingEngine,
   type ReapedJobRun,
+  type ClaimTenantSource,
   type TimerFiringEngine,
 } from "@crossengin/workflow-runtime-pg";
 import {
@@ -36,6 +37,11 @@ const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
  */
 export const WORKFLOW_WORKER_KINDS = ["timer", "activity", "job"] as const;
 export type WorkflowWorkerKind = (typeof WORKFLOW_WORKER_KINDS)[number];
+
+/** The background trace each worker's poll opens (ADR-0623), a total map so a fourth worker must name one. */
+export const WORKER_POLL_PASS: Readonly<
+  Record<WorkflowWorkerKind, "timer_poll" | "activity_poll" | "job_poll">
+> = { timer: "timer_poll", activity: "activity_poll", job: "job_poll" };
 
 /**
  * Which workers cannot advance anything without a loaded workflow definition.
@@ -303,6 +309,20 @@ export interface WorkflowWorkerSupervisorInput {
   readonly config?: WorkflowWorkerConfig;
   readonly events?: WorkflowWorkerEvents;
   readonly now?: () => Date;
+  /**
+   * Where each worker's poll gets its tenants (ADR-0623) — `dueWorkTenantSource` for the kind when the
+   * due-work probe is available, so an idle tenant costs a poll nothing. Absent, every non-deleted
+   * tenant is visited on every poll, as before.
+   */
+  readonly claimTenantSource?: (kind: WorkflowWorkerKind) => ClaimTenantSource;
+  /**
+   * Wraps each loop poll (ADR-0623) — the serving process runs it inside a background trace. Must call
+   * `run` once and return its result.
+   */
+  readonly aroundPoll?: <R extends { readonly claimed: number }>(
+    kind: WorkflowWorkerKind,
+    run: () => Promise<R>,
+  ) => Promise<R>;
   /** The poll loops' cadence. A test drives iterations by resolving this immediately. */
   readonly sleep?: (ms: number) => Promise<void>;
   /**
@@ -451,6 +471,17 @@ export class WorkflowWorkerSupervisor {
       }
     }
 
+    const tenantSourceFor = (
+      kind: WorkflowWorkerKind,
+    ): { readonly tenantSource?: ClaimTenantSource } =>
+      input.claimTenantSource !== undefined ? { tenantSource: input.claimTenantSource(kind) } : {};
+    const aroundPollFor = <R extends { readonly claimed: number }>(
+      kind: WorkflowWorkerKind,
+    ): { readonly aroundPoll?: (run: () => Promise<R>) => Promise<R> } => {
+      const around = input.aroundPoll;
+      return around !== undefined ? { aroundPoll: (run) => around(kind, run) } : {};
+    };
+
     const notice = (): NoticeThrottle =>
       new NoticeThrottle(config.noticeIntervalMs, () => now().getTime());
 
@@ -479,6 +510,7 @@ export class WorkflowWorkerSupervisor {
           workerId: input.workerId,
           claimer: buildTimerClaimer(input.conn, {
             ...schemaOpt,
+            ...tenantSourceFor("timer"),
             onTenantClaimFailed: (failure) =>
               this.reportTenantClaimFailure("timer", failure.tenantId, failure.error),
           }),
@@ -496,6 +528,7 @@ export class WorkflowWorkerSupervisor {
           sleep,
           onError: (err) => this.reportClaimError("timer", err),
           onBatch: timerReport,
+          ...aroundPollFor("timer"),
           onSkipped: () => {
             timerEntry.released += 1;
           },
@@ -524,6 +557,7 @@ export class WorkflowWorkerSupervisor {
             workerId: input.workerId,
             claimer: buildActivityClaimer(input.conn, {
               ...schemaOpt,
+              ...tenantSourceFor("activity"),
               onTenantClaimFailed: (failure) =>
                 this.reportTenantClaimFailure("activity", failure.tenantId, failure.error),
             }),
@@ -547,6 +581,7 @@ export class WorkflowWorkerSupervisor {
             sleep,
             onError: (err) => this.reportClaimError("activity", err),
             onBatch: activityReport,
+            ...aroundPollFor("activity"),
             onSkipped: () => {
               activityEntry.released += 1;
             },
@@ -579,6 +614,7 @@ export class WorkflowWorkerSupervisor {
           workerId: input.workerId,
           claimer: buildJobClaimer(input.conn, {
             ...schemaOpt,
+            ...tenantSourceFor("job"),
             reapCancellations: cancelling,
             ...(input.jobServes !== undefined ? { serves: input.jobServes } : {}),
             ...(input.jobLimitsFor !== undefined ? { limitsFor: input.jobLimitsFor } : {}),
@@ -600,6 +636,7 @@ export class WorkflowWorkerSupervisor {
           sleep,
           onError: (err) => this.reportClaimError("job", err),
           onBatch: jobReport,
+          ...aroundPollFor("job"),
           ...(watcher !== undefined ? { cancellation: watcher } : {}),
           onSkipped: (_job, reason) => {
             if (reason === "worker_stopping") jobEntry.released += 1;

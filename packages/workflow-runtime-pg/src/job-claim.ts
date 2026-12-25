@@ -369,6 +369,8 @@ export interface ClaimDueJobsPerTenantOptions extends Omit<
   readonly tenantIds: readonly string[];
   /** Where in `tenantIds` this poll starts; the caller carries `nextStartIndex` between polls. */
   readonly startIndex?: number;
+  /** Starts after this tenant id instead — `claimAcrossTenants`' `startAfter`. */
+  readonly startAfter?: string | null;
   /**
    * Runs each tenant's visit before its claim, inside the same transaction and tenant context —
    * the cancellation reaper's per-tenant form, so it reaches the rows a confined session can see.
@@ -388,6 +390,8 @@ export interface ClaimDueJobsPerTenantResult {
   readonly failedTenants: readonly string[];
   /** Where the next poll should start, so the head of the tenant list is not always served first. */
   readonly nextStartIndex: number;
+  /** The last tenant pass one asked, for the next poll's `startAfter`. */
+  readonly lastVisitedTenant: string | null;
   /** How many tenants the first pass asked — the poll's cost is about four statements per tenant asked (`BEGIN`, the context, the claim, `COMMIT`). */
   readonly tenantsVisited: number;
 }
@@ -415,8 +419,15 @@ export async function claimDueJobsPerTenant(
   const limit = options.limit ?? DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1) throw new Error(`invalid limit: ${String(limit)}`);
   for (const t of options.tenantIds) assertScopeTenantId(t);
-  const { tenantIds, startIndex, beforeClaim, onTenantClaimFailed, limitsFor, ...claimOpts } =
-    options;
+  const {
+    tenantIds,
+    startIndex,
+    startAfter,
+    beforeClaim,
+    onTenantClaimFailed,
+    limitsFor,
+    ...claimOpts
+  } = options;
 
   const limitsByTenant = new Map<string, readonly JobClaimLimit[]>();
   const unresolved = new Map<string, unknown>();
@@ -436,6 +447,7 @@ export async function claimDueJobsPerTenant(
     tenantIds,
     limit,
     ...(startIndex !== undefined ? { startIndex } : {}),
+    ...(startAfter !== undefined ? { startAfter } : {}),
     onTenantClaimFailed,
     admit: (tenantId, first) => {
       if (!unresolved.has(tenantId)) return true;

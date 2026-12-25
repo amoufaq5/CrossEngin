@@ -524,6 +524,9 @@ describe("the confined job claim's boot line (ADR-0586)", () => {
     // ADR-0440's clause said "non-deleted tenant" after the claim's behaviour had moved on; the
     // sentence is now built from the claim's constants, so it cannot say it again.
     expect(line).not.toContain("non-deleted");
+    // ADR-0611 retired the savepoint-per-tenant claim; the line said so until ADR-0623.
+    expect(line).not.toContain("savepoint");
+    expect(line).toContain("each in its own transaction");
     expect(line).toContain("'crossengin_app'");
     expect(line).toContain("A suspended, archived or pending_deletion tenant is still claimed");
     expect(line).toContain("a deleted tenant is not visited");

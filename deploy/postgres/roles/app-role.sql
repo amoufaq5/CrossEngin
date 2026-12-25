@@ -101,6 +101,13 @@ SELECT format('DO $r$ BEGIN RAISE EXCEPTION %L; END $r$', refusal)
  WHERE refusal IS NOT NULL
 \gexec
 
+-- The background workers' two probe functions (ADR-0623): which tenants have queued work due, and a
+-- digest per tenant of its workflow definitions. SECURITY DEFINER and owned by this runner, which owns
+-- the tables, so they answer across tenants for a role the tenant-isolation policies confine; each
+-- returns a tenant id (and a digest) and nothing of the rows. Created before the opt-out below because
+-- the owner uses them too, and replaced on every run so a deployment's copy follows the binary.
+\ir work-probe.sql
+
 -- The opt-out. Naming the owner keeps the API connecting as it, which is the pre-split behaviour:
 -- correct answers, every policy inert. Said here and by the API's own boot line on every start,
 -- which is the record that the choice was made; nothing is created or granted.
@@ -145,6 +152,8 @@ SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'app_us
 SELECT format('GRANT USAGE ON SCHEMA meta, public TO %I', :'app_user') \gexec
 SELECT format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA meta TO %I', :'app_user') \gexec
 SELECT format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA meta TO %I', :'app_user') \gexec
+SELECT format('GRANT EXECUTE ON FUNCTION meta.ce_tenants_with_due_work(text, timestamptz) TO %I', :'app_user') \gexec
+SELECT format('GRANT EXECUTE ON FUNCTION meta.ce_workflow_definition_fingerprints() TO %I', :'app_user') \gexec
 -- The applier's own bookkeeping is not the API's: a role that could write it could make the next
 -- `apply` skip a statement it believes already ran. Not a catalogued table, so the grant above is
 -- the only thing that reached it.
