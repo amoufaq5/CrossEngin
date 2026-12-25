@@ -622,6 +622,11 @@ import {
   describeVerifyReport,
   formatWorkflowEngineReach,
   listClaimTenants,
+  probeWorkProbeFunctions,
+  formatWorkProbeAvailability,
+  dueWorkTenantSource,
+  WorkflowDefinitionReloader,
+  type WorkProbeAvailability,
   probeJobQueueVisibility,
   requestJobCancellation,
   runInWorkflowTenant,
@@ -905,6 +910,8 @@ import {
   buildWorkflowWorkerSupervisor,
   consoleWorkflowWorkerEvents,
   parseWorkflowWorkerConfig,
+  WORKER_POLL_PASS,
+  type WorkflowWorkerKind,
   type WorkflowWorkerSupervisor,
 } from "./workflow-workers.js";
 import { PostgresAuditReadStore } from "./audit-read-store.js";
@@ -1930,6 +1937,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // the global when it is constructed, so anything built before this line would send no traceparent.
   const serveTracing = startServeTracing({
     otlpEndpoint: options.otlpEndpoint,
+    incomingTraceparent: options.incomingTraceparent,
+    outboundTraceparent: options.outboundTraceparent,
     serviceVersion: OPERATE_SERVER_VERSION,
     env: process.env,
   });
@@ -5407,6 +5416,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // activity policy, so a cancellation and a timer fire could disagree about the same instance.
   let workflowEngine: PersistentEngineBundle | null = null;
   let workflowDefinitionCount = 0;
+  let workProbe: WorkProbeAvailability = { dueWork: "absent", fingerprints: "absent" };
+  let definitionReloader: WorkflowDefinitionReloader | null = null;
   if (options.workflowCancelRoles.length > 0 || options.workflowWorkers) {
     if (conn === undefined) {
       console.warn("[workflow] the workflow engine requires a Postgres store; skipping");
@@ -5425,6 +5436,18 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // tenant-scoped instance went quiet; a session Postgres exempts gets the same map either way,
       // because each read is a subset of the whole and the merge keys by id.
       const definitionStore = new PostgresWorkflowDefinitionStore(conn, schemaOpt);
+      // ADR-0623: the two owner-provisioned probe functions, asked once. They live in `meta` and are
+      // not used under any other --schema, whose tables they do not read.
+      workProbe =
+        options.schema === null || options.schema === "meta"
+          ? await probeWorkProbeFunctions(conn)
+          : { dueWork: "absent", fingerprints: "absent" };
+      {
+        const line = formatWorkProbeAvailability(workProbe);
+        if (workProbe.dueWork === "available" && workProbe.fingerprints === "available")
+          console.log(line);
+        else console.warn(line);
+      }
       const onUnreadableDefinition = (row: {
         readonly identity: string | null;
         readonly detail: string;
@@ -5447,6 +5470,30 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         string,
         EngineDefinitions extends ReadonlyMap<string, infer D> ? D : never
       >();
+      // The reloader's baseline is taken before the load, so a definition published in between is in
+      // the map and also moves its scope's digest (read again once, harmlessly) — see `baseline`.
+      definitionReloader =
+        options.workflowDefinitionReloadMs === null
+          ? null
+          : new WorkflowDefinitionReloader({
+              conn,
+              store: definitionStore,
+              target: loadedDefinitions,
+              fingerprints: workProbe.fingerprints === "available",
+              ...schemaOpt,
+              onUnreadable: onUnreadableDefinition,
+              onReloaded: (r) =>
+                console.log(
+                  `[workflow] definitions reloaded (${r.mode}): ${r.added.length.toString()} added,` +
+                    ` ${r.replaced.length.toString()} replaced, ${r.size.toString()} in the map`,
+                ),
+              onError: (err) =>
+                console.error(
+                  "[workflow] definition reload failed; the map is unchanged and the next pass retries",
+                  err,
+                ),
+            });
+      await definitionReloader?.baseline();
       const definitionTenants: readonly (string | null)[] = [
         null,
         ...(await listClaimTenants(conn, schemaOpt)),
@@ -5487,6 +5534,21 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       });
       workflowEngine = bundle;
       workflowDefinitionCount = definitions.size;
+      if (definitionReloader !== null && options.workflowDefinitionReloadMs !== null) {
+        console.log(
+          `[workflow] definitions published after boot are picked up every` +
+            ` ${options.workflowDefinitionReloadMs.toString()} ms (--workflow-definition-reload-ms)` +
+            (definitions.size === 0
+              ? "; the timer and activity workers refuse to start with none at boot, so a first" +
+                " definition published later needs a restart to start them"
+              : ""),
+        );
+      } else {
+        console.log(
+          "[workflow] definitions are read once at boot (--workflow-definition-reload-ms 0): one" +
+            " published later is not seen until a restart",
+        );
+      }
       // A mounted engine reads as a working one unless the boot says what can reach it (H-17).
       for (const { level, line } of formatWorkflowEngineReach({
         cancellationRoute: options.workflowCancelRoles.length > 0,
@@ -8942,6 +9004,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // distributed worker fleet runs them. Enabled by --schedule-ms + --schedule-tenant over a pg store;
   // idempotent enqueue makes running it on every replica safe.
   let jobScheduler: JobScheduler | null = null;
+  let definitionReloadHandle: ReturnType<typeof setInterval> | null = null;
   if (options.scheduleMs !== null && conn !== undefined) {
     // The tenant registry (meta.tenants) is always in `meta` — independent of the entity `--schema`.
     const tenants: TenantSource = options.scheduleAllTenants
@@ -8949,6 +9012,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       : new StaticTenantSource(options.scheduleTenants);
     jobScheduler = new JobScheduler({
       conn,
+      aroundPass: serveTracing.tracing.backgroundPass("job_schedule"),
       // Per company (ADR-0541): the jobs its own served manifest declares and this binary runs.
       jobs: jobsRunningFor,
       tenants,
@@ -9072,6 +9136,23 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ...schemaOpt,
       ...(workerConfig !== undefined ? { config: workerConfig } : {}),
       events: consoleWorkflowWorkerEvents(),
+      // ADR-0623: with the due-work probe each poll visits only the tenants with work due, in one
+      // statement; a probe that fails falls back to every tenant for that poll and says so.
+      ...(workProbe.dueWork === "available"
+        ? {
+            claimTenantSource: (kind: WorkflowWorkerKind) =>
+              dueWorkTenantSource(conn, kind, {
+                ...schemaOpt,
+                onProbeFailed: (err) =>
+                  console.warn(
+                    `[workflow] ${kind} due-work probe failed; this poll visited every tenant`,
+                    err,
+                  ),
+              }),
+          }
+        : {}),
+      aroundPoll: (kind, run) =>
+        serveTracing.tracing.runBackgroundPass(WORKER_POLL_PASS[kind], run, (r) => r.claimed > 0),
     });
     // `meta.job_runs` carries one `ALL`-scope tenant-isolation policy and no platform arm, so the job
     // worker claims **per tenant** — the tenant list from `meta.tenants` (no RLS), then each tenant's
@@ -9862,6 +9943,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const deliveryStore = new PostgresDeliveryStore(conn, schemaOpt);
     const digestStore = new PostgresDigestStore(conn, schemaOpt);
     deliveryScheduler = new DeliveryScheduler({
+      // ADR-0623: one trace per sweep, recorded when the sweep had dispatches to handle.
+      aroundPass: serveTracing.tracing.backgroundPass(
+        "notification_drain",
+        (report) => report !== null && report.dispatches > 0,
+      ),
       // A pooled digest becomes one summary dispatch when its window closes, and the notices it
       // stands for have their pending retries retired — otherwise the recipient would get the
       // digest AND every notice it was meant to replace.
@@ -11327,6 +11413,20 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   poller?.start();
   manifestPoller?.start();
   jobScheduler?.start();
+  if (definitionReloader !== null && options.workflowDefinitionReloadMs !== null) {
+    const reloader = definitionReloader;
+    const reloadMs = options.workflowDefinitionReloadMs;
+    definitionReloadHandle = setInterval(
+      () =>
+        void serveTracing.tracing.runBackgroundPass(
+          "definition_reload",
+          () => reloader.reloadOnce(),
+          (r) => r !== null && (r.added.length > 0 || r.replaced.length > 0),
+        ),
+      reloadMs,
+    );
+    definitionReloadHandle.unref();
+  }
   workflowWorkers?.start();
   pruneScheduler?.start();
   automationNotices?.start();
@@ -11456,6 +11556,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         accessRequestSweeper?.stop();
         manifestPoller?.stop();
         jobScheduler?.stop();
+        if (definitionReloadHandle !== null) clearInterval(definitionReloadHandle);
         pruneScheduler?.stop();
         automationNotices?.stop();
         packTenancyRevisit?.stop();

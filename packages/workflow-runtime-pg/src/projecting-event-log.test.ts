@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PostgresActivityStore } from "./activity-store.js";
 import { WorkflowDefinitionIdResolver, WorkflowInstanceIdResolver } from "./id-mapping.js";
+import { runInWorkflowTenant } from "./workflow-tenant-scope.js";
 import { PostgresInstanceStore } from "./instance-store.js";
 import { PostgresSignalStore } from "./signal-store.js";
 import { PostgresTimerStore } from "./timer-store.js";
@@ -506,9 +507,18 @@ describe("transactionalAppendUnit", () => {
     expect(tx.some((c) => c.sql.includes("INSERT INTO meta.workflow_events"))).toBe(true);
     // Nothing the unit wrote went to the pool, where it would have committed on its own.
     expect(pool).toEqual([]);
-    // The id the transaction registered is in the pool resolver's map: one cache, two connections.
-    expect(await stores.instanceResolver.resolve("wfi_inst0001")).toBe(INSTANCE_UUID);
+    // The id the transaction registered is in the pool resolver's map under the event's tenant: one
+    // cache, two connections. A lookup under that tenant's scope reuses it without a read.
+    expect(
+      await runInWorkflowTenant(TENANT, () => stores.instanceResolver.resolve("wfi_inst0001")),
+    ).toBe(INSTANCE_UUID);
     expect(pool).toEqual([]);
+    expect(transactions()).toBe(1);
+    // A lookup under another tenant's scope is not handed that tenant's row id: it reads, under its
+    // own context, and the read (answering no row here) decides (ADR-0623).
+    const other = "00000000-0000-4000-8000-0000000000ee";
+    await runInWorkflowTenant(other, () => stores.instanceResolver.resolve("wfi_inst0001"));
+    expect(transactions()).toBe(2);
   });
 
   it("lets a failure inside the unit escape, so the transaction rolls the event back with it", async () => {

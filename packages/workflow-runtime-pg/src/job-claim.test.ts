@@ -356,6 +356,7 @@ describe("claimDueJobsPerTenant", () => {
     expect(result).toEqual({
       claimed: [],
       failedTenants: [],
+      lastVisitedTenant: null,
       nextStartIndex: 0,
       tenantsVisited: 0,
     });

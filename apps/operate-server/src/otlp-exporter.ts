@@ -36,6 +36,11 @@ export interface SpanRecord {
   readonly endNs: bigint;
   readonly attributes: readonly SpanAttribute[];
   readonly error: boolean;
+  /**
+   * Spans this one is related to without being their child — an incoming `traceparent` the request
+   * did not join (ADR-0623). Ids only; no attributes.
+   */
+  readonly links?: readonly { readonly traceId: string; readonly spanId: string }[];
 }
 
 export interface SpanSink {
@@ -80,6 +85,9 @@ export function encodeOtlpTraces(spans: readonly SpanRecord[], resource: OtlpRes
               startTimeUnixNano: s.startNs.toString(),
               endTimeUnixNano: (s.endNs < s.startNs ? s.startNs : s.endNs).toString(),
               attributes: s.attributes.map(attribute),
+              ...(s.links !== undefined && s.links.length > 0
+                ? { links: s.links.map((l) => ({ traceId: l.traceId, spanId: l.spanId })) }
+                : {}),
               // STATUS_CODE_ERROR is 2; an ordinary span leaves the status unset (0), per semconv for
               // a server span whose status is below 500.
               status: s.error ? { code: 2 } : {},

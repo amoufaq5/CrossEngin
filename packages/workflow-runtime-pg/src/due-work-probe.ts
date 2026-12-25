@@ -1,0 +1,304 @@
+import { assertScopeTenantId, type PgConnection } from "@crossengin/kernel-pg";
+
+import { listClaimTenants, type ClaimTenantSource } from "./per-tenant-claim.js";
+
+/**
+ * Which tenants have work due, asked in **one** statement for the whole deployment (ADR-0623).
+ *
+ * The per-tenant claims (ADR-0611) visit every non-deleted tenant on every poll — a transaction, a
+ * context statement and a claim per tenant, for each of the three workers — because the queue tables
+ * carry one tenant-isolation policy each, so a cross-tenant read by the confined serving role matches
+ * zero rows. At 2,000 tenants that is tens of thousands of statements a second for a fleet with
+ * nothing to do. The probe answers *which tenants to visit* instead, and the claim then visits only
+ * those, each still under its own context, so nothing about what a claim may touch changes.
+ *
+ * **Why a `SECURITY DEFINER` function, and why only this one.** RLS is row-level: a platform `SELECT`
+ * arm on a GUC would hand any session able to call `set_config` every column of every tenant's queued
+ * work (ADR-0409's reason a grant buys a predicate and not a column list). A definer function owned by
+ * the catalog owner answers exactly one fact per tenant — its id, which `meta.tenants` (no row
+ * security) already discloses to this role — and nothing about the work itself: not a job id, not a
+ * count, not a payload. ADR-0603 refused a definer count function because it was not needed; here the
+ * alternative is a poll whose cost grows with tenants that have no work. Its `search_path` is pinned,
+ * every name in it is schema-qualified, and it takes no text it interpolates.
+ *
+ * **Superset, never subset.** Each predicate is the claim's own `due` predicate with the job filters
+ * the claim adds afterwards (served ids, claim limits) left out, plus the cancellation reaper's
+ * predicate for jobs. A tenant listed with nothing claimable costs one visit; a tenant left out would
+ * leave due work waiting, which is the direction this must not fail in. The predicates are pinned
+ * against the claim SQL by `due-work-probe.test.ts`.
+ *
+ * **Provisioned by the owner, verified by the binary.** The function is created by
+ * `deploy/postgres/roles/work-probe.sql` (run from `app-role.sql` on every `up`), whose text must equal
+ * `WORK_PROBE_FUNCTIONS_SQL` (a deployment test reads the file). At boot the binary asks whether it
+ * exists, is executable, and carries the body this binary expects; anything else is reported and the
+ * workers visit every tenant, as they did before. A probe that fails at runtime falls back to every
+ * tenant for that poll and says so — an unanswered probe is never read as *no work*.
+ */
+
+export const DUE_WORK_KINDS = ["job", "timer", "activity"] as const;
+export type DueWorkKind = (typeof DUE_WORK_KINDS)[number];
+
+/** The probe function, schema-qualified, with its argument signature for `to_regprocedure`. */
+export const DUE_WORK_FUNCTION = "meta.ce_tenants_with_due_work";
+export const DUE_WORK_FUNCTION_SIGNATURE = `${DUE_WORK_FUNCTION}(text,timestamp with time zone)`;
+/** The definition fingerprint function the definition reloader polls (ADR-0623). */
+export const DEFINITION_FINGERPRINT_FUNCTION = "meta.ce_workflow_definition_fingerprints";
+export const DEFINITION_FINGERPRINT_FUNCTION_SIGNATURE = `${DEFINITION_FINGERPRINT_FUNCTION}()`;
+
+/**
+ * The job claim's `due` predicate (`claimDueJobs`), with `$1` as `p_now` and the per-poll filters
+ * (served ids, claim limits, tenant) dropped — which only widens it.
+ */
+const JOB_DUE_PREDICATE = `r.status = 'pending'
+         AND r.due_at <= p_now
+         AND r.cancel_requested_at IS NULL
+         AND (r.claimed_by IS NULL OR r.claim_expires_at IS NULL OR r.claim_expires_at < p_now)`;
+/** The cancellation reaper's predicate (`reapCancelledJobRuns`), which runs on a job tenant's first visit. */
+const JOB_REAP_PREDICATE = `r.status IN ('pending', 'running')
+         AND r.cancel_requested_at IS NOT NULL
+         AND (r.claimed_by IS NULL OR r.claim_expires_at IS NULL OR r.claim_expires_at <= p_now)`;
+/** `claimDueTimers`' predicate. */
+const TIMER_DUE_PREDICATE = `w.status = 'scheduled'
+         AND w.fire_at <= p_now
+         AND (w.claimed_by IS NULL OR w.claim_expires_at IS NULL OR w.claim_expires_at < p_now)`;
+/** `claimDueActivities`' predicate. */
+const ACTIVITY_DUE_PREDICATE = `a.status = 'scheduled'
+         AND a.scheduled_at <= p_now
+         AND (a.claimed_by IS NULL OR a.claim_expires_at IS NULL OR a.claim_expires_at < p_now)`;
+
+/** The predicates, exported for the test that pins them against the claim SQL. */
+export const DUE_WORK_PREDICATES: Readonly<Record<DueWorkKind | "job_reap", string>> = {
+  job: JOB_DUE_PREDICATE,
+  job_reap: JOB_REAP_PREDICATE,
+  timer: TIMER_DUE_PREDICATE,
+  activity: ACTIVITY_DUE_PREDICATE,
+};
+
+const DUE_WORK_BODY = `
+BEGIN
+  IF p_kind = 'job' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT r.tenant_id FROM meta.job_runs r
+            WHERE ${JOB_DUE_PREDICATE}
+           UNION
+           SELECT r.tenant_id FROM meta.job_runs r
+            WHERE ${JOB_REAP_PREDICATE})
+       ORDER BY t.id;
+  ELSIF p_kind = 'timer' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT w.tenant_id FROM meta.workflow_timers w
+            WHERE ${TIMER_DUE_PREDICATE})
+       ORDER BY t.id;
+  ELSIF p_kind = 'activity' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT a.tenant_id FROM meta.workflow_activities a
+            WHERE ${ACTIVITY_DUE_PREDICATE})
+       ORDER BY t.id;
+  ELSE
+    RAISE EXCEPTION 'unknown due-work kind %', p_kind USING ERRCODE = '22023';
+  END IF;
+END
+`;
+
+/**
+ * One row per scope that holds at least one definition — `NULL` for the platform-wide rows — with a
+ * digest of every `(definition_id, status, version)` in it. A published version is immutable and a
+ * draft is never run (`startInstance` refuses one), so a change the engine can observe moves one of
+ * those three columns. The digest is a change detector and nothing else: it is a SHA-256 of ids and
+ * statuses, carries no definition content, and is compared only against this process's last answer.
+ */
+const FINGERPRINT_BODY = `
+  SELECT d.tenant_id,
+         encode(sha256(convert_to(
+           string_agg(d.definition_id || ':' || d.status || ':' || d.version, ',' ORDER BY d.definition_id),
+           'UTF8')), 'hex')
+    FROM meta.workflow_definitions d
+   GROUP BY d.tenant_id
+`;
+
+/**
+ * The SQL `deploy/postgres/roles/work-probe.sql` holds, byte for byte. Run by the catalog owner;
+ * `app-role.sql` grants `EXECUTE` on both functions to the app role afterwards. `CREATE OR REPLACE`
+ * is safe here (nothing is built from a function's output, unlike `ce_unaccent`'s indexes), and it is
+ * what keeps a deployment's function in step with the binary on the next `up`.
+ */
+export const WORK_PROBE_FUNCTIONS_SQL = `-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623). Generated
+-- from packages/workflow-runtime-pg/src/due-work-probe.ts, which a test compares this file against
+-- byte for byte: edit the TypeScript and copy its WORK_PROBE_FUNCTIONS_SQL here, never this file
+-- alone. Included from app-role.sql, which runs it as the catalog owner on every \`up\`.
+--
+-- Each answers one fact per tenant and nothing about the rows behind it: which tenants have queued
+-- work due, and a digest of which workflow definitions each holds. The app role is confined by every
+-- tenant-isolation policy, so without these it can only ask one tenant at a time.
+CREATE OR REPLACE FUNCTION ${DUE_WORK_FUNCTION}(p_kind text, p_now timestamptz)
+RETURNS SETOF uuid
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $fn$${DUE_WORK_BODY}$fn$;
+
+REVOKE ALL ON FUNCTION ${DUE_WORK_FUNCTION}(text, timestamptz) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION ${DEFINITION_FINGERPRINT_FUNCTION}()
+RETURNS TABLE (tenant_id uuid, fingerprint text)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $fn$${FINGERPRINT_BODY}$fn$;
+
+REVOKE ALL ON FUNCTION ${DEFINITION_FINGERPRINT_FUNCTION}() FROM PUBLIC;
+`;
+
+/** What the boot found for one function. */
+export const WORK_PROBE_STATES = [
+  /** Present, executable by this role, and carrying the body this binary expects. */
+  "available",
+  /** Not in the catalog — `app-role.sql` has not been run since this binary shipped. */
+  "absent",
+  /** Present and this role may not execute it — the grant in `app-role.sql` did not reach it. */
+  "not_executable",
+  /**
+   * Present with a body this binary does not recognise — an older or newer predicate. Not used,
+   * because a predicate narrower than the claim's would leave due work waiting.
+   */
+  "stale",
+  /** The catalog could not be read. */
+  "unreadable",
+] as const;
+export type WorkProbeState = (typeof WORK_PROBE_STATES)[number];
+
+export interface WorkProbeAvailability {
+  readonly dueWork: WorkProbeState;
+  readonly fingerprints: WorkProbeState;
+}
+
+/** The function bodies as Postgres stores them (`pg_proc.prosrc` — what sits between the `$fn$`s). */
+export const EXPECTED_PROBE_BODIES: Readonly<Record<"dueWork" | "fingerprints", string>> = {
+  dueWork: DUE_WORK_BODY,
+  fingerprints: FINGERPRINT_BODY,
+};
+
+const AVAILABILITY_SQL = `
+  SELECT f.which,
+         p.oid IS NOT NULL AS present,
+         CASE WHEN p.oid IS NULL THEN NULL ELSE has_function_privilege(p.oid, 'EXECUTE') END AS executable,
+         p.prosrc AS body
+    FROM (VALUES ('dueWork', to_regprocedure($1)), ('fingerprints', to_regprocedure($2))) AS f(which, fn)
+    LEFT JOIN pg_catalog.pg_proc p ON p.oid = f.fn`;
+
+/** Asks the catalog about both functions. Never throws: an unreadable catalog is a state. */
+export async function probeWorkProbeFunctions(conn: PgConnection): Promise<WorkProbeAvailability> {
+  try {
+    const res = await conn.query<{
+      which: unknown;
+      present: unknown;
+      executable: unknown;
+      body: unknown;
+    }>(AVAILABILITY_SQL, [DUE_WORK_FUNCTION_SIGNATURE, DEFINITION_FINGERPRINT_FUNCTION_SIGNATURE]);
+    const state = (which: "dueWork" | "fingerprints"): WorkProbeState => {
+      const row = res.rows.find((r) => r.which === which);
+      if (row === undefined) return "unreadable";
+      if (row.present !== true) return "absent";
+      if (row.executable !== true) return "not_executable";
+      return row.body === EXPECTED_PROBE_BODIES[which] ? "available" : "stale";
+    };
+    return { dueWork: state("dueWork"), fingerprints: state("fingerprints") };
+  } catch {
+    return { dueWork: "unreadable", fingerprints: "unreadable" };
+  }
+}
+
+const STATE_SENTENCE: Readonly<Record<WorkProbeState, string>> = {
+  available: "available",
+  absent: "absent (run deploy/postgres/roles/app-role.sql as the catalog owner)",
+  not_executable:
+    "present and not executable by this role (re-run app-role.sql, which grants EXECUTE)",
+  stale:
+    "present with a body this binary does not recognise (re-run app-role.sql to replace it); not used",
+  unreadable: "could not be read",
+};
+
+/** The boot line for the due-work probe. */
+export function formatWorkProbeAvailability(availability: WorkProbeAvailability): string {
+  const due =
+    availability.dueWork === "available"
+      ? "the workers visit only tenants with due work (one statement per poll)"
+      : `due-work probe ${STATE_SENTENCE[availability.dueWork]}: the workers visit every tenant on every poll`;
+  const defs =
+    availability.fingerprints === "available"
+      ? "definition changes are detected in one statement"
+      : `definition fingerprints ${STATE_SENTENCE[availability.fingerprints]}: a reload re-reads every tenant's definitions`;
+  return `[workflow] ${due}; ${defs}`;
+}
+
+/** Reads the tenants with `kind` work due at `now`, in `ORDER BY id`. Throws on any failure. */
+export async function listTenantsWithDueWork(
+  conn: PgConnection,
+  kind: DueWorkKind,
+  now: string,
+): Promise<readonly string[]> {
+  const res = await conn.query<{ t: unknown }>(
+    `SELECT t FROM ${DUE_WORK_FUNCTION}($1, $2::timestamptz) AS t`,
+    [kind, now],
+  );
+  const ids = res.rows.map((r) => (typeof r.t === "string" ? r.t : String(r.t ?? "")));
+  for (const id of ids) assertScopeTenantId(id);
+  return ids;
+}
+
+export interface DueWorkTenantSourceOptions {
+  readonly schema?: string;
+  /**
+   * Told when a poll's probe failed and that poll visited every tenant instead. **Required**: the
+   * fallback is correct and slow, and a deployment silently paying the slow path for every poll
+   * would never know why.
+   */
+  readonly onProbeFailed: (error: unknown) => void;
+}
+
+/**
+ * A `ClaimTenantSource` that asks the probe and falls back to every tenant when the probe fails, so a
+ * failure costs a slow poll and never a skipped one.
+ */
+export function dueWorkTenantSource(
+  conn: PgConnection,
+  kind: DueWorkKind,
+  options: DueWorkTenantSourceOptions,
+): ClaimTenantSource {
+  const schemaOpt = options.schema !== undefined ? { schema: options.schema } : {};
+  return async (now) => {
+    try {
+      return await listTenantsWithDueWork(conn, kind, now);
+    } catch (error) {
+      options.onProbeFailed(error);
+      return listClaimTenants(conn, schemaOpt);
+    }
+  };
+}
+
+/** One scope's definition fingerprint; `tenantId` is `null` for the platform-wide rows. */
+export interface DefinitionFingerprint {
+  readonly tenantId: string | null;
+  readonly fingerprint: string;
+}
+
+/** Reads every scope's definition fingerprint. Throws on any failure. */
+export async function readDefinitionFingerprints(
+  conn: PgConnection,
+): Promise<readonly DefinitionFingerprint[]> {
+  const res = await conn.query<{ tenant_id: unknown; fingerprint: unknown }>(
+    `SELECT tenant_id, fingerprint FROM ${DEFINITION_FINGERPRINT_FUNCTION}()`,
+  );
+  return res.rows.map((r) => {
+    const tenantId = r.tenant_id === null ? null : String(r.tenant_id);
+    if (tenantId !== null) assertScopeTenantId(tenantId);
+    return { tenantId, fingerprint: String(r.fingerprint) };
+  });
+}

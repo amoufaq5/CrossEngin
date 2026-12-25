@@ -28,6 +28,13 @@ export interface WorkflowActivityWorkerOptions {
   readonly onError?: (err: unknown) => void;
   /** Notified with each completed batch result (metrics / logging). */
   readonly onBatch?: (result: ActivityBatchResult) => void;
+  /**
+   * Wraps each poll cycle the loop runs — claim, process and release — so a caller can run it inside
+   * a context of its own (the serving process opens one background trace per poll, ADR-0623). Must
+   * call `run` exactly once and return its result; a throw is reported through `onError` like a
+   * claim error. Not applied to a direct `runOnce()`.
+   */
+  readonly aroundPoll?: (run: () => Promise<ActivityBatchResult>) => Promise<ActivityBatchResult>;
   /** Notified for each claimed activity handed back instead of executed (shutdown). */
   readonly onSkipped?: (activity: ClaimedActivity, reason: BatchSkipReason) => void;
 }
@@ -60,6 +67,7 @@ export class WorkflowActivityWorker {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly onError: ((err: unknown) => void) | undefined;
   private readonly onBatch: ((result: ActivityBatchResult) => void) | undefined;
+  private readonly aroundPoll: ((run: () => Promise<ActivityBatchResult>) => Promise<ActivityBatchResult>) | undefined;
   private readonly onSkipped:
     | ((activity: ClaimedActivity, reason: BatchSkipReason) => void)
     | undefined;
@@ -85,6 +93,7 @@ export class WorkflowActivityWorker {
     this.sleep = opts.sleep ?? defaultSleep;
     this.onError = opts.onError;
     this.onBatch = opts.onBatch;
+    this.aroundPoll = opts.aroundPoll;
     this.onSkipped = opts.onSkipped;
   }
 
@@ -120,7 +129,10 @@ export class WorkflowActivityWorker {
       while (this.running) {
         let result: ActivityBatchResult | null = null;
         try {
-          result = await this.runOnce();
+          result =
+            this.aroundPoll !== undefined
+              ? await this.aroundPoll(() => this.runOnce())
+              : await this.runOnce();
           this.onBatch?.(result);
         } catch (err) {
           this.onError?.(err);

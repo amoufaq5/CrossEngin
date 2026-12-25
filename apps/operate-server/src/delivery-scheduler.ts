@@ -23,6 +23,13 @@ const DEFAULT_SCHEDULER: IntervalScheduler = {
 };
 
 export interface DeliverySchedulerOptions {
+  /**
+   * Wraps each sweep (ADR-0623) — the serving process runs it inside a background trace, so the
+   * sweep's log lines and outbound sends share one trace id. Must call `run` once and return its result.
+   */
+  readonly aroundPass?: (
+    run: () => Promise<MultiTenantDrainReport | null>,
+  ) => Promise<MultiTenantDrainReport | null>;
   readonly drain: DeliveryDrainOptions;
   readonly tenantSource: TenantSource;
   readonly intervalMs: number;
@@ -61,6 +68,12 @@ export class DeliveryScheduler {
 
   async drainOnce(): Promise<MultiTenantDrainReport | null> {
     // A slow sweep must not overlap itself: two concurrent drains would race the same claim.
+    if (this.running) return null;
+    const around = this.opts.aroundPass;
+    return around !== undefined ? around(() => this.sweep()) : this.sweep();
+  }
+
+  private async sweep(): Promise<MultiTenantDrainReport | null> {
     if (this.running) return null;
     this.running = true;
     try {

@@ -402,6 +402,42 @@ describe("WorkflowWorkerSupervisor mounting", () => {
   });
 });
 
+describe("WorkflowWorkerSupervisor tenant source and poll wrapper (ADR-0623)", () => {
+  it("asks the supplied tenant source per kind and wraps each poll, listing no tenants itself", async () => {
+    const { conn, calls } = fakeConn(() => []);
+    const { engine } = fakeEngine();
+    const asked: string[] = [];
+    const wrapped: string[] = [];
+    let polled!: () => void;
+    const bothPolled = new Promise<void>((resolve) => (polled = resolve));
+    const supervisor = buildWorkflowWorkerSupervisor({
+      ...BASE,
+      conn,
+      engine,
+      claimTenantSource: (kind) => async () => {
+        asked.push(kind);
+        return [];
+      },
+      aroundPoll: async (kind, run) => {
+        const result = await run();
+        wrapped.push(kind);
+        if (wrapped.includes("timer") && wrapped.includes("activity")) polled();
+        return result;
+      },
+    });
+    supervisor.start();
+    await bothPolled;
+    supervisor.stop();
+    await supervisor.drain();
+    expect(new Set(asked)).toEqual(new Set(["timer", "activity"]));
+    expect(new Set(wrapped)).toEqual(new Set(["timer", "activity"]));
+    // An idle tenant costs the poll nothing: no tenant list and no claim statement was issued.
+    expect(calls.filter((c) => /tenants|workflow_timers|workflow_activities/.test(c.sql))).toEqual(
+      [],
+    );
+  });
+});
+
 describe("WorkflowWorkerSupervisor.pollOnce (timer)", () => {
   it("claims due timers with the worker id and lease, and advances each claimed instance", async () => {
     const { conn, calls } = fakeConn((sql) =>

@@ -10,7 +10,11 @@ import {
 } from "@crossengin/workflow-worker";
 
 import { claimDueTimersPerTenant, releaseTimerClaim, renewTimerClaim } from "./timer-claim.js";
-import { listClaimTenants, type TenantClaimFailure } from "./per-tenant-claim.js";
+import {
+  allClaimTenants,
+  type ClaimTenantSource,
+  type TenantClaimFailure,
+} from "./per-tenant-claim.js";
 import { runInWorkflowTenant } from "./workflow-tenant-scope.js";
 
 /** The engine surface a timer processor needs — the log-driven, targeted fire from ADR-0177. */
@@ -19,6 +23,13 @@ export type TimerFiringEngine = Pick<WorkflowEngine, "fireDueTimersForInstance">
 /** Adapts the Postgres `claimDueTimers` / `releaseTimerClaim` SQL to the worker's `TimerClaimer`. */
 export interface BuildTimerClaimerOptions {
   readonly schema?: string;
+  /**
+   * Where each poll's tenant list comes from (ADR-0623). Absent, every non-deleted tenant is visited
+   * (`listClaimTenants`); `dueWorkTenantSource` narrows it to the tenants with due work, so an idle
+   * tenant costs a poll nothing. Must answer a superset of the tenants with claimable work, in
+   * `ORDER BY id`.
+   */
+  readonly tenantSource?: ClaimTenantSource;
   /**
    * A tenant whose claim raised. Required: the claim rolls that tenant's transaction back and goes
    * on to the next one, so the failure is otherwise invisible — the poll still returns the other
@@ -41,18 +52,21 @@ export function buildTimerClaimer(
   opts: BuildTimerClaimerOptions,
 ): TimerClaimer {
   const schemaOpt = opts.schema !== undefined ? { schema: opts.schema } : {};
-  let startIndex = 0;
+  const tenantSource = opts.tenantSource ?? allClaimTenants(conn, schemaOpt);
+  let startAfter: string | null = null;
   return {
     claim: async (o) => {
-      const tenantIds = await listClaimTenants(conn, schemaOpt);
+      const tenantIds = await tenantSource(o.now);
       const result = await claimDueTimersPerTenant(conn, {
         ...o,
         ...schemaOpt,
         tenantIds,
-        startIndex,
+        startAfter,
         onTenantClaimFailed: opts.onTenantClaimFailed,
       });
-      startIndex = result.nextStartIndex;
+      // Rotated by id, not by position: a narrowed source answers a different list each poll, so an
+      // index into the last one would name a different tenant in this one.
+      if (result.lastVisitedTenant !== null) startAfter = result.lastVisitedTenant;
       return result.claimed;
     },
     release: (o) => releaseTimerClaim(conn, { ...o, ...schemaOpt }),

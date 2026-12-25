@@ -609,7 +609,7 @@ export class WorkflowReplayer {
       reports.push(
         await this.conn.transaction(async (tx) => {
           await tx.query(SET_TENANT_CONTEXT_SQL, [tenantId]);
-          return this.verifyInstanceIn(tx, instanceId, true);
+          return this.verifyInstanceIn(tx, instanceId, true, tenantId);
         }, SNAPSHOT_READ_ONLY),
       );
     }
@@ -620,8 +620,9 @@ export class WorkflowReplayer {
     db: PgConnection,
     instanceId: string,
     verifiable: boolean,
+    tenantId: string | null = null,
   ): Promise<VerifyReport> {
-    const resolver = this.instanceResolver.boundTo(db);
+    const resolver = this.instanceResolver.boundTo(db, tenantId);
     const eventLog = new PostgresEventLog({
       conn: db,
       instanceResolver: resolver,

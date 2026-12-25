@@ -206,6 +206,8 @@ export interface ClaimDueTimersPerTenantOptions extends Omit<ClaimDueTimersOptio
   readonly tenantIds: readonly string[];
   /** Where in `tenantIds` this poll starts; the caller carries `nextStartIndex` between polls. */
   readonly startIndex?: number;
+  /** Starts after this tenant id instead — `claimAcrossTenants`' `startAfter`. */
+  readonly startAfter?: string | null;
   /** Told about each tenant whose visit failed and was rolled back. Required, for the job claim's reason. */
   readonly onTenantClaimFailed: (failure: TenantClaimFailure) => void;
 }
@@ -224,11 +226,12 @@ export async function claimDueTimersPerTenant(
   conn: PgConnection,
   options: ClaimDueTimersPerTenantOptions,
 ): Promise<ClaimAcrossTenantsResult<ClaimedTimer>> {
-  const { tenantIds, startIndex, onTenantClaimFailed, ...claimOpts } = options;
+  const { tenantIds, startIndex, startAfter, onTenantClaimFailed, ...claimOpts } = options;
   return claimAcrossTenants<ClaimedTimer>(conn, {
     tenantIds,
     limit: options.limit ?? DEFAULT_LIMIT,
     ...(startIndex !== undefined ? { startIndex } : {}),
+    ...(startAfter !== undefined ? { startAfter } : {}),
     onTenantClaimFailed,
     claimFor: (tx, tenantId, cap) => claimDueTimers(tx, { ...claimOpts, limit: cap, tenantId }),
   });

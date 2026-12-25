@@ -663,8 +663,9 @@ export function formatConfinedJobClaimLine(role: string): string {
       : `${claimedInactive.slice(0, -1).join(", ")} or ${claimedInactive[claimedInactive.length - 1]!}`;
   return (
     `[jobs] row-level security confines '${role}' on meta.job_runs, so the job worker claims one tenant` +
-    " at a time under each tenant's own context, each inside its own savepoint in one transaction per" +
-    " poll; a tenant whose claim raises is rolled back and named, and the others are still claimed." +
+    " at a time under each tenant's own context, each in its own transaction (ADR-0611), and visits only" +
+    " the tenants the due-work probe names when it is installed (ADR-0623); a tenant whose claim raises" +
+    " is rolled back and named, and the others are still claimed." +
     (claimedInactive.length > 0
       ? ` A ${list} tenant is still claimed, and its runs are refused by the writer, not left pending;`
       : "") +

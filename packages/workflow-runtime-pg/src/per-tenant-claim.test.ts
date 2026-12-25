@@ -186,6 +186,7 @@ describe("claimAcrossTenants", () => {
     expect(result).toEqual({
       claimed: [],
       failedTenants: [],
+      lastVisitedTenant: null,
       nextStartIndex: 0,
       tenantsVisited: 0,
     });
@@ -239,5 +240,52 @@ describe("listClaimTenants", () => {
     await expect(listClaimTenants(conn, { schema: "meta; DROP" })).rejects.toThrow(
       /invalid schema/,
     );
+  });
+});
+
+describe("claimAcrossTenants — rotation by id (ADR-0623)", () => {
+  it("starts after the last tenant visited, so a list that changes between polls still rotates", async () => {
+    const log: string[] = [];
+    const first = await claimAcrossTenants(txConnection(log), {
+      tenantIds: [T(1), T(2), T(3), T(4)],
+      limit: 2,
+      claimFor: async (_tx, tenantId) => [tenantId],
+      onTenantClaimFailed: neverFails,
+    });
+    expect(first.claimed).toEqual([T(1), T(2)]);
+    expect(first.lastVisitedTenant).toBe(T(2));
+    // The next poll's list lost T(1) and T(3) (no due work there now): it starts at the first id after
+    // T(2), not at index 2 of the new list, which would skip T(4).
+    const second = await claimAcrossTenants(txConnection(log), {
+      tenantIds: [T(2), T(4), T(5)],
+      limit: 1,
+      startAfter: first.lastVisitedTenant,
+      claimFor: async (_tx, tenantId) => [tenantId],
+      onTenantClaimFailed: neverFails,
+    });
+    expect(second.claimed).toEqual([T(4)]);
+  });
+
+  it("wraps to the head when no tenant sorts after the cursor", async () => {
+    const result = await claimAcrossTenants(txConnection([]), {
+      tenantIds: [T(1), T(2)],
+      limit: 1,
+      startAfter: T(9),
+      claimFor: async (_tx, tenantId) => [tenantId],
+      onTenantClaimFailed: neverFails,
+    });
+    expect(result.claimed).toEqual([T(1)]);
+  });
+
+  it("takes startAfter over startIndex", async () => {
+    const result = await claimAcrossTenants(txConnection([]), {
+      tenantIds: [T(1), T(2), T(3)],
+      limit: 1,
+      startIndex: 0,
+      startAfter: T(2),
+      claimFor: async (_tx, tenantId) => [tenantId],
+      onTenantClaimFailed: neverFails,
+    });
+    expect(result.claimed).toEqual([T(3)]);
   });
 });

@@ -11,8 +11,9 @@ import { SPAN_KIND } from "./otlp-exporter.js";
 /**
  * W3C Trace Context for the serving process (ADR-0603).
  *
- * Every request gets a trace context: the caller's `traceparent` when it sent a valid one (this
- * process becomes a child span of it), otherwise a fresh trace. The context lives in an
+ * Every request gets a trace context: by default a fresh trace, with a valid incoming `traceparent`
+ * kept as a span link; under `--incoming-traceparent honour`, the caller's trace (this process becomes
+ * a child span of it). See `IncomingTraceparentPolicy` for why restarting is the default (ADR-0623). The context lives in an
  * `AsyncLocalStorage` slot for the length of the request, which is what lets three things read it
  * without any of the ~thousands of call sites being edited:
  *
@@ -107,17 +108,64 @@ export interface TraceContext {
   readonly traceId: string;
   /** This process's server span for the request. */
   readonly spanId: string;
-  /** The caller's span, when it sent a valid `traceparent`. */
+  /** The caller's span, when it sent a valid `traceparent` and the policy honours it. */
   readonly parentSpanId: string | null;
   readonly sampled: boolean;
   operation: string | null;
 }
+
+/**
+ * What an incoming `traceparent` is taken as (ADR-0623).
+ *
+ * - `restart` (the default): a new trace is started for every request, and a valid incoming
+ *   `traceparent` is recorded on the exported server span as a **link** — the W3C-sanctioned way to
+ *   say "related to that trace" without joining it — so a collector can still find the caller's trace
+ *   while the ids and the sampling decision stay this process's.
+ * - `honour`: this process becomes a child span of the caller's (ADR-0603's behaviour), inheriting its
+ *   trace id and its sampled flag. Right only behind an edge that sets or vets the header itself.
+ *
+ * Why restart is the default. The API is reachable by anyone, and an honoured header hands the caller
+ * two levers: the **trace id**, so a caller can make its own request's log lines and spans file under
+ * a trace an operator is investigating (or under one id for every request, collapsing a collector's
+ * index); and the **sampled flag**, so a caller can set `01` on every request and have every one
+ * exported — the export volume, and its cost at a hosted collector, becomes the caller's to choose.
+ * Neither costs a caller anything to try. `traceresponse` already gives a caller the id to quote back,
+ * which is what honouring was mostly for.
+ */
+export const INCOMING_TRACEPARENT_POLICIES = ["restart", "honour"] as const;
+export type IncomingTraceparentPolicy = (typeof INCOMING_TRACEPARENT_POLICIES)[number];
+
+/**
+ * Whether outbound calls carry a `traceparent` (ADR-0623). `omit` keeps recording the client span when
+ * exporting, so the local trace is unchanged; only the header to the third party is withheld, for a
+ * deployment that does not want vendors to see trace ids.
+ */
+export const OUTBOUND_TRACEPARENT_POLICIES = ["send", "omit"] as const;
+export type OutboundTraceparentPolicy = (typeof OUTBOUND_TRACEPARENT_POLICIES)[number];
+
+/**
+ * The background passes that open a trace of their own (ADR-0623), a closed vocabulary because each
+ * becomes a span name: a bounded label, like every other span name here, and never tenant data.
+ */
+export const BACKGROUND_PASSES = [
+  "notification_drain",
+  "job_schedule",
+  "job_poll",
+  "timer_poll",
+  "activity_poll",
+  "definition_reload",
+] as const;
+export type BackgroundPass = (typeof BACKGROUND_PASSES)[number];
 
 export interface RequestTracingOptions {
   /** Where finished, sampled spans go; `null` when no exporter is configured. */
   readonly sink: SpanSink | null;
   /** Epoch nanoseconds now; injectable for tests. */
   readonly nowNs?: () => bigint;
+  /** What an incoming `traceparent` is taken as; default `restart`. */
+  readonly incoming?: IncomingTraceparentPolicy;
+  /** Whether outbound calls carry a `traceparent`; default `send`. */
+  readonly outbound?: OutboundTraceparentPolicy;
 }
 
 /** Epoch nanoseconds with sub-millisecond resolution from the monotonic clock. */
@@ -172,6 +220,15 @@ export class RequestTracing {
     return this.opts.sink !== null;
   }
 
+  get incomingPolicy(): IncomingTraceparentPolicy {
+    return this.opts.incoming ?? "restart";
+  }
+
+  /** Whether outbound calls carry a `traceparent`. */
+  get sendsOutbound(): boolean {
+    return (this.opts.outbound ?? "send") === "send";
+  }
+
   /** The operationIds a span may be named after: the same declared set the metrics surface uses. */
   declareOperations(ids: Iterable<string>): void {
     this.declared = new Set(ids);
@@ -187,7 +244,9 @@ export class RequestTracing {
    * exactly when an exporter is configured, so `traceresponse` never claims a recording nobody made.
    */
   beginRequest(traceparent: string | readonly string[] | undefined): RequestSpan {
-    const parent = parseTraceparent(traceparent);
+    const incoming = parseTraceparent(traceparent);
+    const parent = this.incomingPolicy === "honour" ? incoming : null;
+    const link = this.incomingPolicy === "restart" ? incoming : null;
     const context: TraceContext = {
       traceId: parent?.traceId ?? newTraceId(),
       spanId: newSpanId(),
@@ -218,9 +277,74 @@ export class RequestTracing {
             ["http.response.status_code", status],
           ],
           error: status >= 500,
+          ...(link !== null
+            ? { links: [{ traceId: link.traceId, spanId: link.parentSpanId }] }
+            : {}),
         });
       },
     };
+  }
+
+  /**
+   * Runs one background pass — a drain, a poll, a scheduler tick — inside a root trace of its own
+   * (ADR-0623), so its log lines carry one trace id and every outbound call it makes is a client span
+   * of that trace, where each call used to start a separate root and one pass read as several traces.
+   *
+   * The pass's own span (kind internal, named `background.<pass>`) is exported only when
+   * `recordWhen(result)` answers true, or the pass threw: a worker polls every second and an idle poll
+   * recorded as a span would be most of what a collector receives. Never changes what `fn` returns or
+   * throws.
+   */
+  async runBackgroundPass<T>(
+    pass: BackgroundPass,
+    fn: () => Promise<T>,
+    recordWhen?: (result: T) => boolean,
+  ): Promise<T> {
+    const context: TraceContext = {
+      traceId: newTraceId(),
+      spanId: newSpanId(),
+      parentSpanId: null,
+      sampled: this.exporting,
+      operation: null,
+    };
+    const startNs = this.nowNs();
+    const finish = (error: boolean): void => {
+      if (!context.sampled || this.opts.sink === null) return;
+      this.emit({
+        traceId: context.traceId,
+        spanId: context.spanId,
+        parentSpanId: null,
+        name: `background.${pass}`,
+        kind: SPAN_KIND.internal,
+        startNs,
+        endNs: this.nowNs(),
+        attributes: [],
+        error,
+      });
+    };
+    let result: T;
+    try {
+      result = await this.slot.run(context, fn);
+    } catch (err) {
+      finish(true);
+      throw err;
+    }
+    let record = true;
+    try {
+      record = recordWhen === undefined ? true : recordWhen(result);
+    } catch {
+      record = true;
+    }
+    if (record) finish(false);
+    return result;
+  }
+
+  /** `runBackgroundPass` bound to one pass, in the shape a scheduler's `aroundPass` option takes. */
+  backgroundPass<T>(
+    pass: BackgroundPass,
+    recordWhen?: (result: T) => boolean,
+  ): (run: () => Promise<T>) => Promise<T> {
+    return (run) => this.runBackgroundPass(pass, run, recordWhen);
   }
 
   /** The gateway's execution sink: names the current request's operation. Never throws. */
@@ -343,6 +467,17 @@ export function installTraceFetchPropagation(
       init?.method ??
       (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET");
     const call = tracing.beginClientCall(method);
+    if (!tracing.sendsOutbound) {
+      // ADR-0623: the client span is still recorded; only the header to the third party is withheld.
+      try {
+        const res = await original(input, init);
+        call.end(res.status);
+        return res;
+      } catch (err) {
+        call.end(null);
+        throw err;
+      }
+    }
     headers.set(TRACEPARENT_HEADER, call.header);
     try {
       const res = await original(input, { ...init, headers });
@@ -373,10 +508,11 @@ export function traceOutboundSender(tracing: RequestTracing, send: OutboundSende
     if (Object.keys(req.headers).some((k) => k.toLowerCase() === TRACEPARENT_HEADER))
       return send(req);
     const call = tracing.beginClientCall("POST");
-    const result = await send({
-      ...req,
-      headers: { ...req.headers, [TRACEPARENT_HEADER]: call.header },
-    });
+    const result = await send(
+      tracing.sendsOutbound
+        ? { ...req, headers: { ...req.headers, [TRACEPARENT_HEADER]: call.header } }
+        : req,
+    );
     call.end(result.kind === "answered" ? result.status : null);
     return result;
   };

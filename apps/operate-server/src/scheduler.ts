@@ -86,6 +86,11 @@ export interface SchedulerTickResult {
 }
 
 export interface JobSchedulerOptions {
+  /**
+   * Wraps each tick (ADR-0623) — the serving process runs it inside a background trace. Must call
+   * `run` once and return its result.
+   */
+  readonly aroundPass?: (run: () => Promise<void>) => Promise<void>;
   readonly conn: PgConnection;
   /**
    * The job declarations to enqueue; only `scheduled`-trigger jobs are enqueued (the rest ignored).
@@ -134,6 +139,11 @@ export class JobScheduler {
   }
 
   async tick(): Promise<void> {
+    const around = this.opts.aroundPass;
+    return around !== undefined ? around(() => this.tickOnce()) : this.tickOnce();
+  }
+
+  private async tickOnce(): Promise<void> {
     const now = (this.opts.now ?? (() => new Date()))().toISOString();
     const schemaOpt = this.opts.schema !== undefined ? { schema: this.opts.schema } : {};
     let tenantIds: readonly string[];
