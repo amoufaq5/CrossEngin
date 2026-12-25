@@ -1,3 +1,4 @@
+import { cronExpressionCanEverMatch, isResolvableTimeZone } from "@crossengin/jobs";
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import {
@@ -11,6 +12,12 @@ import {
   type ReportDateBucket,
   type ReportDefinition,
 } from "./report-builder-model.js";
+import {
+  KPI_COMPARISON_PERIOD,
+  KPI_SPARKLINE_BUCKETS,
+  type KpiPeriod,
+  type KpiSparklineBucket,
+} from "./report-kpi.js";
 
 /**
  * A manifest's own `reports` section, run by the report builder's engine (ADR-0598, register P1.12).
@@ -38,8 +45,10 @@ import {
  *    serve the grant with its qualifier removed. Every run is still bounded by the entity's own list
  *    grant, so the report grant can only narrow who may run it.
  *
- * A KPI runs as its one total; its comparison period, sparkline and threshold are presentation the
- * engine does not compute, and the entry names each one it leaves out rather than claiming them.
+ * A KPI runs as its one total, and since ADR-0620 its comparison period and sparkline are computed in
+ * the database over the sparkline's time field and its threshold is judged on the total; a part this
+ * engine cannot compute (a comparison with no time field, a sparkline cut by week or quarter) is named
+ * in `omitted` with its reason rather than claimed.
  */
 
 type ReportDeclaration = NonNullable<Manifest["reports"]>[string];
@@ -70,12 +79,87 @@ export interface DeclaredReportBase {
   readonly roles: readonly string[] | null;
 }
 
+/**
+ * What a runnable KPI computes beside its one total (ADR-0620), each part present only when the
+ * declaration has it and this engine computes it. A part it cannot compute is named in `omitted` with
+ * the reason in `omittedReasons`, never approximated.
+ */
+export interface DeclaredKpi {
+  /** The total's key in the report's answer. */
+  readonly measureKey: string;
+  /** The field each window and bucket bounds: the sparkline's time field. */
+  readonly timeField: string | null;
+  readonly comparison: {
+    readonly declared: string;
+    readonly period: KpiPeriod;
+    readonly showAsPercent: boolean;
+  } | null;
+  readonly sparkline: {
+    readonly bucket: KpiSparklineBucket;
+    readonly points: number;
+  } | null;
+  readonly threshold: {
+    readonly warning?: number;
+    readonly critical?: number;
+    readonly direction: "higher_is_better" | "lower_is_better";
+  } | null;
+}
+
+/**
+ * A declared report's schedule as this engine runs it (ADR-0620). A declared report has no owner, so
+ * there is no person whose authority a run carries; the rule is that **each recipient is the owner of
+ * their own run**. Only an `email` delivery names people, and only an address that belongs to an
+ * active person of the company is a recipient: that person's report is run as them, with their own
+ * roles at the moment it runs, and they are sent a notice to open it — never the rows, never to an
+ * address that is nobody here. An R2 bucket or a webhook would send the rows to something that is not
+ * a person and holds no grant, so they are listed as not served rather than run as anyone.
+ */
+export interface DeclaredSchedule {
+  readonly cron: string;
+  readonly timezone: string;
+  readonly suppressIfEmpty: boolean;
+  /** Every address an `email` delivery names, lower-cased and de-duplicated. */
+  readonly recipients: readonly string[];
+  /** Delivery channels this engine does not run, by kind (`r2`, `webhook`). */
+  readonly channelsNotServed: readonly string[];
+}
+
+/** Why a declared report's schedule does not run. */
+export const DECLARED_SCHEDULE_NOT_RUN_REASONS = [
+  "schedule_disabled",
+  "cron_never_matches",
+  "timezone_unresolvable",
+  "no_person_recipient",
+  "too_many_recipients",
+  "report_id_not_addressable",
+] as const;
+export type DeclaredScheduleNotRunReason = (typeof DECLARED_SCHEDULE_NOT_RUN_REASONS)[number];
+
+export interface DeclaredScheduleNotRun {
+  readonly reason: DeclaredScheduleNotRunReason;
+  readonly detail: string;
+}
+
+/** Recipients one declared schedule may name; past it the schedule is not run. */
+export const DECLARED_SCHEDULE_MAX_RECIPIENTS = 25;
+
+/** The ids a notice can carry and the console can address. */
+const ADDRESSABLE_REPORT_ID = /^[A-Za-z0-9_-]{1,100}$/;
+
 export type DeclaredReport =
   | (DeclaredReportBase & {
       readonly runnable: true;
+      /** The schedule this engine runs, or null when the report declares none or it does not run. */
+      readonly schedule: DeclaredSchedule | null;
+      /** Why a declared schedule does not run, when one is declared and does not. */
+      readonly scheduleNotRun: DeclaredScheduleNotRun | null;
       readonly definition: ReportDefinition;
       /** Parts of the declaration this engine does not compute, named rather than claimed. */
       readonly omitted: readonly string[];
+      /** Why each omitted part is not computed, by part (ADR-0620). */
+      readonly omittedReasons: Readonly<Record<string, string>>;
+      /** A KPI's comparison, sparkline and threshold (ADR-0620); null for every other kind. */
+      readonly kpi: DeclaredKpi | null;
     })
   | (DeclaredReportBase & {
       readonly runnable: false;
@@ -207,9 +291,20 @@ const RUNNABLE_BUCKETS = new Set<string>(["day", "month", "year", "hour", "minut
 function translate(
   id: string,
   r: ReportDeclaration,
-): { definition: ReportDefinition; omitted: string[] } {
+): {
+  definition: ReportDefinition;
+  omitted: string[];
+  omittedReasons: Record<string, string>;
+  kpi: DeclaredKpi | null;
+} {
   const filters = filtersOf(id, r.filters ?? []);
   const omitted: string[] = [];
+  const omittedReasons: Record<string, string> = {};
+  const omit = (part: string, why: string): void => {
+    omitted.push(part);
+    omittedReasons[part] = why;
+  };
+  let kpi: DeclaredKpi | null = null;
   let definition: ReportDefinition;
   switch (r.kind) {
     case "tabular": {
@@ -286,15 +381,69 @@ function translate(
       break;
     }
     case "kpi": {
-      if (r.comparison !== undefined) omitted.push("comparison");
-      if (r.sparkline !== undefined) omitted.push("sparkline");
-      if (r.threshold !== undefined) omitted.push("threshold");
+      const aggregates = aggregatesOf(id, [r.measure]);
+      const measure = aggregates[0]!;
+      // The comparison's windows and the sparkline's buckets bound one time field, and a KPI
+      // declares one only on its sparkline (ADR-0620).
+      const timeField = r.sparkline?.timeField ?? null;
+      const pathless = timeField !== null && !timeField.includes(".");
+      let comparison: DeclaredKpi["comparison"] = null;
+      if (r.comparison !== undefined) {
+        const period = KPI_COMPARISON_PERIOD[r.comparison.period];
+        if (timeField === null) {
+          omit(
+            "comparison",
+            "a comparison bounds a time field, and this KPI declares none (a sparkline's timeField is that field)",
+          );
+        } else if (!pathless) {
+          omit("comparison", `the time field ${timeField} is read through a reference`);
+        } else if (period === undefined) {
+          omit("comparison", `the period ${r.comparison.period} is not one this engine compares`);
+        } else {
+          comparison = {
+            declared: r.comparison.period,
+            period,
+            showAsPercent: r.comparison.showAsPercent,
+          };
+        }
+      }
+      let sparkline: DeclaredKpi["sparkline"] = null;
+      if (r.sparkline !== undefined) {
+        if (!pathless) {
+          omit("sparkline", `the time field ${r.sparkline.timeField} is read through a reference`);
+        } else if (!(KPI_SPARKLINE_BUCKETS as readonly string[]).includes(r.sparkline.bucket)) {
+          omit(
+            "sparkline",
+            `a sparkline is cut by day, month or year, and this one by ${r.sparkline.bucket}`,
+          );
+        } else {
+          sparkline = {
+            bucket: r.sparkline.bucket as KpiSparklineBucket,
+            points: r.sparkline.points,
+          };
+        }
+      }
+      const threshold: DeclaredKpi["threshold"] =
+        r.threshold === undefined
+          ? null
+          : {
+              ...(r.threshold.warning !== undefined ? { warning: r.threshold.warning } : {}),
+              ...(r.threshold.critical !== undefined ? { critical: r.threshold.critical } : {}),
+              direction: r.threshold.direction,
+            };
+      kpi = {
+        measureKey: aggregateKey(measure.fn, measure.field),
+        timeField: comparison !== null || sparkline !== null ? timeField : null,
+        comparison,
+        sparkline,
+        threshold,
+      };
       definition = {
         entity: r.entity,
         columns: [],
         filters,
         groupBy: [],
-        aggregates: aggregatesOf(id, [r.measure]),
+        aggregates,
         sort: [],
         limit: 1,
       };
@@ -317,7 +466,81 @@ function translate(
       `${id} does not translate into a report: ${issue?.path.join(".") ?? "definition"}: ${issue?.message ?? "invalid"}`,
     );
   }
-  return { definition: parsed.data, omitted };
+  return { definition: parsed.data, omitted, omittedReasons, kpi };
+}
+
+/** A declared schedule as this engine runs it, or why it does not. Pure. */
+export function declaredScheduleOf(
+  id: string,
+  schedule: ReportDeclaration["schedule"],
+): {
+  readonly schedule: DeclaredSchedule | null;
+  readonly scheduleNotRun: DeclaredScheduleNotRun | null;
+} {
+  if (schedule === undefined) return { schedule: null, scheduleNotRun: null };
+  const notRun = (reason: DeclaredScheduleNotRunReason, detail: string) => ({
+    schedule: null,
+    scheduleNotRun: { reason, detail },
+  });
+  if (!schedule.enabled) return notRun("schedule_disabled", `${id}'s schedule is disabled`);
+  if (!ADDRESSABLE_REPORT_ID.test(id)) {
+    return notRun(
+      "report_id_not_addressable",
+      `${id} holds characters a notice cannot carry; a scheduled report's id is letters, digits, _ and -`,
+    );
+  }
+  if (!isResolvableTimeZone(schedule.timezone)) {
+    return notRun(
+      "timezone_unresolvable",
+      `${id}'s schedule names the time zone ${schedule.timezone}, which this runtime cannot resolve`,
+    );
+  }
+  let matches = false;
+  try {
+    matches = cronExpressionCanEverMatch(schedule.cron);
+  } catch {
+    matches = false;
+  }
+  if (!matches) {
+    return notRun(
+      "cron_never_matches",
+      `${id}'s schedule ${schedule.cron} is not one this runtime can ever fire`,
+    );
+  }
+  const recipients: string[] = [];
+  const channelsNotServed: string[] = [];
+  for (const d of schedule.deliverTo) {
+    if (d.kind === "email") {
+      for (const r of d.recipients) {
+        const email = r.trim().toLowerCase();
+        if (!recipients.includes(email)) recipients.push(email);
+      }
+    } else if (!channelsNotServed.includes(d.kind)) {
+      channelsNotServed.push(d.kind);
+    }
+  }
+  if (recipients.length === 0) {
+    return notRun(
+      "no_person_recipient",
+      `${id}'s schedule delivers to ${channelsNotServed.join(" and ")} only; a scheduled report is sent to people of the company, each run as them`,
+    );
+  }
+  if (recipients.length > DECLARED_SCHEDULE_MAX_RECIPIENTS) {
+    return notRun(
+      "too_many_recipients",
+      `${id}'s schedule names ${recipients.length.toString()} addresses; a schedule sends to at most ${DECLARED_SCHEDULE_MAX_RECIPIENTS.toString()}`,
+    );
+  }
+  return {
+    schedule: {
+      cron: schedule.cron,
+      timezone: schedule.timezone,
+      suppressIfEmpty: schedule.suppressIfEmpty,
+      recipients,
+      channelsNotServed,
+    },
+    scheduleNotRun: null,
+  };
 }
 
 /** Every report the manifest declares, in id order, each runnable with its definition or not with its reason. */
@@ -344,8 +567,16 @@ export function declaredReports(manifest: Manifest): readonly DeclaredReport[] {
       continue;
     }
     try {
-      const { definition, omitted } = translate(id, r);
-      out.push({ ...base, runnable: true, definition, omitted });
+      const { definition, omitted, omittedReasons, kpi } = translate(id, r);
+      out.push({
+        ...base,
+        runnable: true,
+        definition,
+        omitted,
+        omittedReasons,
+        kpi,
+        ...declaredScheduleOf(id, r.schedule),
+      });
     } catch (err) {
       if (!(err instanceof NotRunnable)) throw err;
       out.push({ ...base, runnable: false, reason: err.reason, detail: err.detail });

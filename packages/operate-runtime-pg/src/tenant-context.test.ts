@@ -1,4 +1,4 @@
-import type { PgConnection } from "@crossengin/kernel-pg";
+import { SNAPSHOT_READ_ONLY, type PgConnection } from "@crossengin/kernel-pg";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -145,5 +145,23 @@ describe("withTenantContext — extra transaction-local settings", () => {
       ),
     ).rejects.toThrow(/invalid tenantId/);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("withTenantContext — the transaction it opens (ADR-0620)", () => {
+  it("passes no option when none is asked, and the snapshot option when it is", async () => {
+    const seen: unknown[] = [];
+    const conn: PgConnection = {
+      query: (async () => ({ rows: [], rowCount: 0 })) as PgConnection["query"],
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>, ...rest: unknown[]) => {
+        seen.push(rest.length === 0 ? "none" : rest[0]);
+        return fn(conn);
+      }) as PgConnection["transaction"],
+      withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
+      close: vi.fn() as PgConnection["close"],
+    };
+    await withTenantContext(conn, TENANT, async () => 1);
+    await withTenantContext(conn, TENANT, async () => 1, undefined, SNAPSHOT_READ_ONLY);
+    expect(seen).toEqual(["none", { mode: "snapshot_read_only" }]);
   });
 });

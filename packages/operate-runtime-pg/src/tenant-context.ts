@@ -1,4 +1,4 @@
-import type { PgConnection } from "@crossengin/kernel-pg";
+import type { PgConnection, PgTransactionOptions } from "@crossengin/kernel-pg";
 
 /**
  * Sets `app.current_tenant_id` for the *current transaction only*
@@ -79,9 +79,10 @@ export async function withTenantContext<T>(
   tenantId: string,
   fn: (tx: PgConnection) => Promise<T>,
   settings?: ReadonlyMap<string, string>,
+  transactionOptions?: PgTransactionOptions,
 ): Promise<T> {
   assertTenantIdShape(tenantId);
-  return conn.transaction(async (tx) => {
+  const body = async (tx: PgConnection): Promise<T> => {
     await setTenantContextWithin(tx, tenantId);
     if (settings !== undefined) {
       for (const [name, value] of settings) {
@@ -89,5 +90,10 @@ export async function withTenantContext<T>(
       }
     }
     return fn(tx);
-  });
+  };
+  // Passed only when asked for, so every existing caller issues exactly the call it always has — a
+  // fake connection's `transaction` is not handed an argument it never received before.
+  return transactionOptions === undefined
+    ? conn.transaction(body)
+    : conn.transaction(body, transactionOptions);
 }

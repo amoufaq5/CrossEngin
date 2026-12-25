@@ -317,16 +317,24 @@ describe("sort/order and q are omitted where the config has no field for them", 
     expect(listQueryParameters(config).map((p) => p.name)).not.toContain("q");
   });
 
-  it("never emits a sort whose enum is empty, which would validate nothing", () => {
+  it("never emits a sort that admits nothing, and admits exactly the keys the list honours (ADR-0620)", () => {
     for (const [entity, config] of CONFIGS) {
       const sort = listQueryParameters(config).find((p) => p.name === "sort");
       if (config.sortableFields.length === 0) {
         expect(sort, entity).toBeUndefined();
         continue;
       }
-      const schema = sort!.schema as { enum?: readonly string[] };
-      expect(schema.enum, entity).toEqual([...config.sortableFields]);
-      expect(schema.enum!.length, entity).toBeGreaterThan(0);
+      const pattern = new RegExp((sort!.schema as { pattern: string }).pattern);
+      for (const f of config.sortableFields) expect(pattern.test(f), entity).toBe(true);
+      const three = [...config.sortableFields, ...config.sortableFields].slice(0, 3).join(",");
+      expect(pattern.test(three), entity).toBe(true);
+      expect(pattern.test(`${three},${config.sortableFields[0]!}`), entity).toBe(false);
+      expect(pattern.test("not_a_field_anywhere"), entity).toBe(false);
+      const order = listQueryParameters(config).find((p) => p.name === "order");
+      const op = new RegExp((order!.schema as { pattern: string }).pattern);
+      expect(op.test("desc"), entity).toBe(true);
+      expect(op.test("asc,desc,asc"), entity).toBe(true);
+      expect(op.test("up"), entity).toBe(false);
     }
   });
 

@@ -6,7 +6,9 @@ import {
   isAssociationReader,
   isAssociationWriter,
   isEntityAggregator,
+  isReadSnapshotStore,
   isTransactional,
+  ReadSnapshotUnavailable,
   type ConditionalRemove,
   type ConditionalUpdate,
   type EntityAggregateQuery,
@@ -16,6 +18,7 @@ import {
   type EntityStore,
   type ListPage,
   type ListQuery,
+  type ReadSnapshotStore,
   type TransactionalEntityStore,
   type RowLock,
   type UpdatePrecondition,
@@ -558,7 +561,9 @@ export interface TenantColumnStoreRouterOptions {
   readonly encryptedEntities?: ReadonlySet<string>;
 }
 
-export class TenantColumnStoreRouter implements TransactionalEntityStore, EntityAggregator {
+export class TenantColumnStoreRouter
+  implements TransactionalEntityStore, EntityAggregator, ReadSnapshotStore
+{
   private readonly registry: TenantColumnStoreRegistry;
   private readonly fallback: EntityStore | null;
   private readonly encryptedEntities: ReadonlySet<string>;
@@ -702,6 +707,34 @@ export class TenantColumnStoreRouter implements TransactionalEntityStore, Entity
     return isTransactional(store)
       ? store.withTransaction(tenantId, (tx) => fn(guard(tx)))
       : fn(guard(store));
+  }
+
+  /**
+   * One read snapshot on the store this tenant is routed to (ADR-0620), guarded as `withTransaction`
+   * is when that store is the plaintext fallback — the aggregate included, which the bound store
+   * carries and the CRUD guard does not. A routed store that cannot open one throws
+   * `ReadSnapshotUnavailable` before `fn` runs, and the caller reads as before.
+   */
+  async withReadSnapshot<T>(
+    tenantId: string,
+    fn: (tx: EntityStore & EntityAggregator) => Promise<T>,
+  ): Promise<T> {
+    const store = this.storeFor(tenantId);
+    if (!isReadSnapshotStore(store)) throw new ReadSnapshotUnavailable(tenantId);
+    const guarded = store === this.fallback && this.encryptedEntities.size > 0;
+    return store.withReadSnapshot(tenantId, (tx) => {
+      if (!guarded) return fn(tx);
+      const crud = guardPlaintextEntities(tx, tenantId, this.encryptedEntities);
+      return fn(
+        Object.assign(crud, {
+          aggregateRecords: (t: string, entity: string, query: EntityAggregateQuery) => {
+            if (this.encryptedEntities.has(entity))
+              throw new PlaintextFallbackRefused(tenantId, entity);
+            return tx.aggregateRecords(t, entity, query);
+          },
+        }),
+      );
+    });
   }
 
   // ----- many_to_many associations ------------------------------------------

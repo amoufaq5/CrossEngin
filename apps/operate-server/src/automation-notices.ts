@@ -49,6 +49,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   activityDue: "automation.activity_due",
   reportDelivered: "automation.report_delivered",
   reportRunRefused: "automation.report_run_refused",
+  declaredReportReady: "automation.declared_report_ready",
   packTenancyLapsed: "automation.pack_tenancy_lapsed",
   packReminder: "automation.pack_reminder",
   subjectAccessDeadline: "automation.subject_access_deadline",
@@ -730,6 +731,49 @@ export function buildReportDeliveredDispatch(
   });
 }
 
+const DECLARED_REPORT_ID = /^[A-Za-z0-9_-]{1,100}$/;
+/** A schedule's slot in a notice: `YYYYMMDDTHHMMZ`, which holds no `:`. */
+const SLOT = /^\d{8}T\d{4}Z$/;
+const ROWS = /^(0|[1-9][0-9]{0,6})$/;
+
+/** A slot instant as a notice carries it. */
+export function declaredReportSlotText(slot: Date): string {
+  const iso = slot.toISOString();
+  return `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}T${iso.slice(11, 13)}${iso.slice(14, 16)}Z`;
+}
+
+/**
+ * A declared report's scheduled run (ADR-0620), told to one recipient: the report ran as them at the
+ * slot, and how many rows it had then. The rows themselves are never in the notice; the recipient
+ * opens the report and it runs as them again. Once per recipient per report per slot, so replicas
+ * running the same slot, and a restart re-running it, record one notice.
+ */
+export function buildDeclaredReportReadyDispatch(
+  tenantId: string,
+  notice: {
+    readonly reportId: string;
+    readonly slot: Date;
+    readonly recipientId: string;
+    readonly rowsTotal: number;
+  },
+  now: string,
+): DispatchInput {
+  if (!DECLARED_REPORT_ID.test(notice.reportId) || !RUN_ID.test(notice.recipientId)) {
+    throw new Error("a declared report notice needs an addressable report id and a person's id");
+  }
+  const slot = declaredReportSlotText(notice.slot);
+  const rows = Math.max(0, Math.min(9_999_999, Math.trunc(notice.rowsTotal))).toString();
+  return baseDispatch({
+    tenantId,
+    templateId: AUTOMATION_NOTICE_TEMPLATES.declaredReportReady,
+    idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.declaredReportReady}:${notice.recipientId}:${notice.reportId}:${slot}`,
+    correlationId: `${notice.reportId}:${slot}:${rows}`,
+    audience: { kind: "specific_user", userId: notice.recipientId },
+    priority: "normal",
+    queuedAt: now,
+  });
+}
+
 /** A scheduled run its owner's authority did not carry, or that failed: told to the owner only. */
 export function buildReportRunRefusedDispatch(
   tenantId: string,
@@ -1059,6 +1103,17 @@ export function automationNoticeContent(
             "A saved report you receive on a schedule has run. Open it to see the result as your own access allowed when it ran; it is kept for a limited time.",
           href,
         };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.declaredReportReady) {
+    if (parts.length !== 3) return null;
+    const [reportId, slot, rows] = parts as [string, string, string];
+    if (!DECLARED_REPORT_ID.test(reportId) || !SLOT.test(slot) || !ROWS.test(rows)) return null;
+    const when = `${slot.slice(0, 4)}-${slot.slice(4, 6)}-${slot.slice(6, 8)} ${slot.slice(9, 11)}:${slot.slice(11, 13)} UTC`;
+    return {
+      title: "A scheduled report is ready",
+      detail: `A report your company's system declares ran on its schedule (${when}) as you, with ${rows} row(s) you may see. Open it to run it again as you now.`,
+      href: `/reports/builder/declared/${reportId}`,
+    };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.reportRunRefused) {
     if (parts.length !== 3) return null;

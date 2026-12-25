@@ -22,9 +22,11 @@ import {
   AggregateDeclined,
   keepingUnreadableStoredValues,
   operationId,
+  ReadSnapshotUnavailable,
   type EntityAggregator,
   type ExtraGatewayRoute,
   type OpenApiRouteRefusal,
+  type ReadSnapshotRunner,
   type RecordQuerySurface,
 } from "@crossengin/operate-runtime";
 import { z } from "zod";
@@ -39,6 +41,8 @@ import {
   computeReport,
   planReport,
   reportCsv,
+  reportFields,
+  type AggregateValue,
   type ComputedReport,
   type CsvHeadings,
   type HopAnswer,
@@ -51,12 +55,27 @@ import {
   type SavedReport,
   type SavedReportStorePort,
 } from "./report-builder-store.js";
-import { declaredReportAdmits, declaredReports, type DeclaredReport } from "./report-declared.js";
+import {
+  declaredReportAdmits,
+  declaredReports,
+  type DeclaredKpi,
+  type DeclaredReport,
+  type DeclaredSchedule,
+} from "./report-declared.js";
+import {
+  comparisonWindows,
+  kpiChanges,
+  kpiThresholdStatus,
+  sparklineBuckets,
+  type KpiWindow,
+} from "./report-kpi.js";
 import {
   detailFromAggregate,
+  listSortParams,
   memoryReasonForDecline,
   pushdownFor,
   reportFromAggregate,
+  totalsOfGroup,
   type PushdownPlan,
   type ReportAggregation,
   type ReportMemoryReason,
@@ -152,6 +171,12 @@ export interface ReportBuilderGatewayFacts {
   readonly recordQuery: RecordQuerySurface;
   /** The gateway store's aggregate (ADR-0591), or null when it offers none. */
   readonly aggregator: EntityAggregator | null;
+  /**
+   * One read-only snapshot over the gateway's store (ADR-0620), so a database run's statements — a
+   * detail report's totals and its list pages, a cut grouped report's groups and totals — read one
+   * moment. Absent or null reads them separately, and the answer says so.
+   */
+  readonly readSnapshot?: ReadSnapshotRunner | null;
 }
 
 export interface ReportBuilderWiring {
@@ -401,7 +426,35 @@ export interface ReportBuilderRunner {
   shownNow(principal: ResolvedPrincipal, saved: SavedReport): ReportShownNow;
   /** The roles the deployment's principal wiring reads off a principal. */
   rolesOf(principal: ResolvedPrincipal): ReadonlySet<string>;
+  /** The manifest's declared reports whose schedule this engine runs (ADR-0620). */
+  declaredSchedules(): readonly DeclaredScheduleEntry[];
+  /**
+   * Runs a declared report as this principal (ADR-0620), refused exactly as its run route would
+   * refuse them — the report's grant, the entity's list grant, the plan — and answering how many rows
+   * it has, which is all a scheduled notice carries.
+   */
+  runDeclaredForDelivery(
+    principal: ResolvedPrincipal,
+    reportId: string,
+    requestId: string,
+  ): Promise<DeclaredDeliveryRun>;
 }
+
+/** A declared report with a schedule this engine runs. */
+export interface DeclaredScheduleEntry {
+  readonly reportId: string;
+  readonly schedule: DeclaredSchedule;
+}
+
+export type DeclaredDeliveryRun =
+  | { readonly kind: "ran"; readonly rowsTotal: number }
+  | {
+      readonly kind: "refused";
+      readonly status: number;
+      readonly code: string;
+      readonly detail: string;
+    }
+  | { readonly kind: "unavailable"; readonly detail: string };
 
 /**
  * The keys a plan shows its reader: the columns and totals not withheld from them, each group, and a
@@ -575,6 +628,7 @@ export function buildReportBuilder(
     p: ReportPlan,
     sort: PushdownPlan["listSort"],
   ): Promise<Rec[]> => {
+    const sortParams = sort === null || sort.length === 0 ? {} : listSortParams(sort);
     const entry = c.facts.recordQuery.catalog.get(p.entity);
     const pageSize = Math.max(1, Math.min(500, entry?.listConfig.maxLimit ?? 100));
     const rows: Rec[] = [];
@@ -587,7 +641,7 @@ export function buildReportBuilder(
         {},
         {
           ...p.listQuery,
-          ...(sort !== null ? { sort: sort.field, order: sort.direction } : {}),
+          ...sortParams,
           limit: String(want),
           ...(cursor !== null ? { cursor } : {}),
         },
@@ -644,25 +698,55 @@ export function buildReportBuilder(
       { ...p.listQuery, limit: "1" },
     );
     if (probe.kind !== "json" || probe.status >= 400) throw new Answered(probe);
-    try {
+    const compute = async (agg: EntityAggregator, snapshot: boolean) => {
       if (p.mode === "detail") {
         // The totals first: the store declines there when it cannot order a page by the sort field.
-        const totals = await aggregator.aggregateRecords(c.tenantId, p.entity, decision.query);
-        return detailFromAggregate(p, decision, totals, await listRows(c, p, decision.listSort));
+        const totals = await agg.aggregateRecords(c.tenantId, p.entity, decision.query);
+        return detailFromAggregate(
+          p,
+          decision,
+          totals,
+          await listRows(c, p, decision.listSort),
+          snapshot,
+        );
       }
-      const result = await aggregator.aggregateRecords(c.tenantId, p.entity, decision.query);
+      const result = await agg.aggregateRecords(c.tenantId, p.entity, decision.query);
       const totals =
         result.groupCount > result.groups.length && decision.query.groups.length > 0
-          ? await aggregator.aggregateRecords(c.tenantId, p.entity, {
+          ? await agg.aggregateRecords(c.tenantId, p.entity, {
               ...decision.query,
               groups: [],
               order: [],
             })
           : null;
-      return reportFromAggregate(p, decision, result, totals);
+      return reportFromAggregate(p, decision, result, totals, snapshot);
+    };
+    try {
+      return await inOneSnapshot(c, aggregator, compute);
     } catch (err) {
       if (err instanceof AggregateDeclined)
         return { memory: memoryReasonForDecline(err.reason), field: err.field };
+      throw err;
+    }
+  };
+
+  /**
+   * Runs `compute` with every read it makes in one read-only snapshot when the gateway's store offers
+   * one (ADR-0620), so a database run's statements describe one moment; otherwise on the gateway's
+   * own aggregator, with `snapshot` false so the answer does not claim it. A store routed per tenant
+   * that cannot open one for this tenant says so before anything is read.
+   */
+  const inOneSnapshot = async <T>(
+    c: Caller,
+    aggregator: EntityAggregator,
+    compute: (agg: EntityAggregator, snapshot: boolean) => Promise<T>,
+  ): Promise<T> => {
+    const snap = c.facts.readSnapshot ?? null;
+    if (snap === null) return compute(aggregator, false);
+    try {
+      return await snap(c.tenantId, (agg) => compute(agg, true));
+    } catch (err) {
+      if (err instanceof ReadSnapshotUnavailable) return compute(aggregator, false);
       throw err;
     }
   };
@@ -845,7 +929,23 @@ export function buildReportBuilder(
     canEdit: false,
     runnable: r.runnable,
     ...(r.runnable
-      ? { definition: r.definition, omitted: r.omitted }
+      ? {
+          definition: r.definition,
+          omitted: r.omitted,
+          omittedReasons: r.omittedReasons,
+          // When and to how many people it is sent, never who (ADR-0620): the addresses are the
+          // company's people, and one reader of the report need not learn who else receives it.
+          schedule:
+            r.schedule === null
+              ? null
+              : {
+                  cron: r.schedule.cron,
+                  timezone: r.schedule.timezone,
+                  recipients: r.schedule.recipients.length,
+                  channelsNotServed: r.schedule.channelsNotServed,
+                },
+          scheduleNotRun: r.scheduleNotRun,
+        }
       : { reason: r.reason, detail: r.detail }),
   });
 
@@ -862,6 +962,146 @@ export function buildReportBuilder(
         json(409, { error: "report_not_runnable", detail: r.detail, reason: r.reason }),
       );
     return r;
+  };
+
+  /**
+   * A declared KPI's comparison period, sparkline and threshold (ADR-0620). Every window and every
+   * sparkline bucket is the report's own aggregate statement with the time field bounded, computed in
+   * the database in one snapshot, as the viewer: the plan already withheld what they may not read, the
+   * report already ran their list once, and a time field they may not read is not bounded at all,
+   * since the figures a window returns would disclose it. A part that cannot be computed here — the
+   * store does not aggregate, the list drops rows per record, the measure is withheld — says why
+   * rather than showing a figure computed some other way.
+   */
+  const kpiOf = async (
+    c: Caller,
+    p: ReportPlan,
+    kpi: DeclaredKpi,
+    totals: Readonly<Record<string, AggregateValue>>,
+  ): Promise<Record<string, unknown>> => {
+    const value = totals[kpi.measureKey] ?? null;
+    const out: Record<string, unknown> = { measureKey: kpi.measureKey, value };
+    if (kpi.threshold !== null) {
+      out["threshold"] = {
+        ...kpi.threshold,
+        ...(value === null
+          ? { computed: false, reason: "measure_withheld" }
+          : kpiThresholdStatus(value, kpi.threshold)),
+      };
+    }
+    if (kpi.comparison === null && kpi.sparkline === null) return out;
+    const notComputed = (reason: string, detail: string): void => {
+      if (kpi.comparison !== null)
+        out["comparison"] = { computed: false, declared: kpi.comparison.declared, reason, detail };
+      if (kpi.sparkline !== null) out["sparkline"] = { computed: false, reason, detail };
+    };
+    const timeField = kpi.timeField!;
+    const measure = p.aggregates.find((a) => a.key === kpi.measureKey);
+    if (measure === undefined || measure.withheld !== null) {
+      notComputed(
+        "measure_withheld",
+        "the total is not shown to you, so neither is its comparison",
+      );
+      return out;
+    }
+    if (wiring.pushdown === false) {
+      notComputed(
+        "pushdown_disabled",
+        "this deployment computes reports record by record, and a KPI's periods are computed in the database",
+      );
+      return out;
+    }
+    const info = reportFields(manifest, p.entity)?.get(timeField);
+    if (info === undefined || (info.use !== "date" && info.use !== "datetime")) {
+      notComputed(
+        "time_field_not_temporal",
+        `${timeField} is not a date or an instant of ${p.entity}`,
+      );
+      return out;
+    }
+    if (withheldOn(c, p.entity, "list").has(timeField)) {
+      notComputed(
+        "time_field_withheld",
+        `you may not read ${timeField}, and a period bounded by it would disclose it`,
+      );
+      return out;
+    }
+    const entry = c.facts.recordQuery.catalog.get(p.entity);
+    const decision = entry === undefined ? null : pushdownFor(p, manifest, entry.listConfig);
+    const aggregator = c.facts.aggregator;
+    if (decision === null || decision.kind === "memory" || aggregator === null) {
+      notComputed(
+        decision?.kind === "memory" ? decision.reason : "store_does_not_aggregate",
+        "this report's figures are not computed by the database here",
+      );
+      return out;
+    }
+    if (c.facts.recordQuery.listDropsRowsFor(c.principal, p.entity)) {
+      notComputed("row_policy", "your list of this entity drops rows one at a time");
+      return out;
+    }
+    const kind = info.use;
+    const bounded = (w: KpiWindow) => [
+      ...decision.query.filters,
+      { field: timeField, op: "gte" as const, value: w.from },
+      { field: timeField, op: "lt" as const, value: w.to },
+    ];
+    const at = now();
+    try {
+      await inOneSnapshot(c, aggregator, async (agg, snapshot) => {
+        if (kpi.comparison !== null) {
+          const windows = comparisonWindows(at, kpi.comparison.period, kind);
+          const read = async (w: KpiWindow) => {
+            const r = await agg.aggregateRecords(c.tenantId, p.entity, {
+              ...decision.query,
+              filters: bounded(w),
+            });
+            return totalsOfGroup(p, decision, r.groups[0])[kpi.measureKey]!;
+          };
+          const current = await read(windows.current);
+          const previous = await read(windows.previous);
+          out["comparison"] = {
+            computed: true,
+            declared: kpi.comparison.declared,
+            period: kpi.comparison.period,
+            showAsPercent: kpi.comparison.showAsPercent,
+            timeField,
+            current: { ...windows.current, value: current },
+            previous: { ...windows.previous, value: previous },
+            changes: kpiChanges(current, previous),
+          };
+        }
+        if (kpi.sparkline !== null) {
+          const b = sparklineBuckets(at, kpi.sparkline.bucket, kpi.sparkline.points, kind);
+          const r = await agg.aggregateRecords(c.tenantId, p.entity, {
+            ...decision.query,
+            filters: bounded(b.window),
+            groups: [{ field: timeField, kind, bucket: kpi.sparkline.bucket }],
+            order: [],
+            groupCeiling: kpi.sparkline.points,
+          });
+          const byKey = new Map(r.groups.map((g) => [g.keys[0] ?? null, g] as const));
+          out["sparkline"] = {
+            computed: true,
+            timeField,
+            bucket: kpi.sparkline.bucket,
+            ...b.window,
+            points: b.keys.map((key) => ({
+              bucket: key,
+              value: totalsOfGroup(p, decision, byKey.get(key))[kpi.measureKey]!,
+            })),
+          };
+        }
+        out["snapshot"] = snapshot;
+      });
+    } catch (err) {
+      if (!(err instanceof AggregateDeclined)) throw err;
+      notComputed(
+        memoryReasonForDecline(err.reason),
+        "the store declined to compute these figures",
+      );
+    }
+    return out;
   };
 
   // ---- handlers ----------------------------------------------------------------------------------
@@ -895,7 +1135,8 @@ export function buildReportBuilder(
     const p = plan(c, r.definition);
     if ("kind" in p) return p;
     const { body } = await run(c, p);
-    return json(200, { ...body, report: declaredView(r) });
+    const kpi = r.kpi === null ? null : await kpiOf(c, p, r.kpi, body.totals);
+    return json(200, { ...body, report: declaredView(r), ...(kpi !== null ? { kpi } : {}) });
   });
 
   const exportDeclared: Handler = guarded(async (input) => {
@@ -1163,6 +1404,24 @@ export function buildReportBuilder(
     rolesOf: (principal) => {
       const r = wiring.principalRoles(principal);
       return new Set<string>([r.primaryRole, ...(r.secondaryRoles ?? [])]);
+    },
+    declaredSchedules: () =>
+      declared.flatMap((r) =>
+        r.runnable && r.schedule !== null ? [{ reportId: r.id, schedule: r.schedule }] : [],
+      ),
+    runDeclaredForDelivery: async (principal, reportId, requestId) => {
+      const c = backgroundCaller(principal, requestId);
+      if (c === null) return { kind: "unavailable", detail: "this gateway is not ready to answer" };
+      try {
+        const r = runnableDeclared(c, reportId);
+        const p = plan(c, r.definition);
+        if ("kind" in p) return { kind: "refused", ...refusalOf(p) };
+        const result = await run(c, p);
+        return { kind: "ran", rowsTotal: result.computed.rowsTotal };
+      } catch (err) {
+        if (err instanceof Answered) return { kind: "refused", ...refusalOf(err.output) };
+        throw err;
+      }
     },
   };
 

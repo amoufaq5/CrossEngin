@@ -983,7 +983,9 @@ import {
   ReportPeopleDirectory,
   ReportScheduleScheduler,
   type ReportRunAuditEvent,
+  type ReportRunnerResolution,
 } from "./report-schedule-runner.js";
+import { DeclaredReportScheduleRunner } from "./report-declared-schedule.js";
 import { chatNoticeContent } from "./team-chat-model.js";
 import { finalizeOuterResponse, pathOfUrl, payloadTooLargeResponse } from "./outer-response.js";
 import { ServingMetrics, type RequestObserver } from "./metrics.js";
@@ -8563,31 +8565,49 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   let reportScheduleScheduler: ReportScheduleScheduler | null = null;
   if (options.reportSchedules && reportBuilder?.schedules !== undefined && conn !== undefined) {
     const bootRunner = httpServer.reportBuilderRunner;
+    const runnerFor = async (tenantId: string): Promise<ReportRunnerResolution> => {
+      const cache = gatewayCache;
+      if (cache !== null) {
+        const served = await cache.serverFor(tenantId);
+        if (served.kind === "server") {
+          const runner = served.server.reportBuilderRunner;
+          return runner === null
+            ? { kind: "unavailable", reason: "this tenant's gateway has no report builder" }
+            : { kind: "runner", runner };
+        }
+        if (served.kind !== "none") {
+          return {
+            kind: "unavailable",
+            reason: `this tenant's own activated manifest cannot be served (${served.reason})`,
+          };
+        }
+      }
+      return bootRunner === null
+        ? { kind: "unavailable", reason: "the gateway has no report builder" }
+        : { kind: "runner", runner: bootRunner };
+    };
+    // A manifest's declared reports run on their own schedules on the same tick (ADR-0620): each
+    // recipient that is an active person here is run as themselves and sent a notice, never the rows.
+    const declaredSchedules = bootRunner?.declaredSchedules() ?? [];
+    console.log(
+      `[report-schedules] the manifest declares ${declaredSchedules.length.toString()} report schedule(s) run here` +
+        (declaredSchedules.length === 0
+          ? ""
+          : ` (${declaredSchedules.map((d) => `${d.reportId} "${d.schedule.cron}" ${d.schedule.timezone}`).join(", ")}); each recipient that is an active person of the company is run as themselves and sent a notice`),
+    );
     reportScheduleScheduler = new ReportScheduleScheduler({
-      deps: {
-        ...reportBuilder.schedules.run,
-        runnerFor: async (tenantId) => {
-          const cache = gatewayCache;
-          if (cache !== null) {
-            const served = await cache.serverFor(tenantId);
-            if (served.kind === "server") {
-              const runner = served.server.reportBuilderRunner;
-              return runner === null
-                ? { kind: "unavailable", reason: "this tenant's gateway has no report builder" }
-                : { kind: "runner", runner };
-            }
-            if (served.kind !== "none") {
-              return {
-                kind: "unavailable",
-                reason: `this tenant's own activated manifest cannot be served (${served.reason})`,
-              };
-            }
-          }
-          return bootRunner === null
-            ? { kind: "unavailable", reason: "the gateway has no report builder" }
-            : { kind: "runner", runner: bootRunner };
-        },
-      },
+      deps: { ...reportBuilder.schedules.run, runnerFor },
+      declared: new DeclaredReportScheduleRunner({
+        runnerFor,
+        people: reportBuilder.schedules.run.people,
+        notices: reportBuilder.schedules.run.notices,
+      }),
+      onDeclaredRun: (r) =>
+        console.log(
+          `[report-schedules] declared report ${r.reportId} (tenant ${r.tenantId}) slot ${r.slot}: ` +
+            `${r.notified.toString()} notified, ${r.alreadyNotified.toString()} already notified for this slot, ${r.suppressed.toString()} empty and suppressed, ` +
+            `${r.notPeople.toString()} address(es) that are no active person here, ${r.refused.toString()} not run for the person`,
+        ),
       tenants: new PostgresTenantSource(conn, schemaOpt),
       ...(options.reportScheduleTickMs !== null
         ? { intervalMs: options.reportScheduleTickMs }

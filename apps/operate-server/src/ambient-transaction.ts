@@ -29,7 +29,12 @@ export class AmbientTransactions {
     const storage = this.storage;
     return {
       query: (sql, params) => conn.query(sql, params),
-      transaction: (fn) => conn.transaction((tx) => storage.run(tx, () => fn(tx))),
+      // The options are forwarded: a read-only snapshot (ADR-0612, ADR-0620) asked of the wrapper must
+      // reach the `BEGIN`, and dropping them here ran every snapshot as an ordinary transaction.
+      transaction: (fn, options) =>
+        options === undefined
+          ? conn.transaction((tx) => storage.run(tx, () => fn(tx)))
+          : conn.transaction((tx) => storage.run(tx, () => fn(tx)), options),
       withAdvisoryLock: (key, fn) => conn.withAdvisoryLock(key, fn),
       close: () => conn.close(),
     };

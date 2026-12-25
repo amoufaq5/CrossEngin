@@ -1,4 +1,8 @@
 import type { ListConfig } from "@crossengin/operate-runtime";
+import {
+  MAX_SQL_NUMERIC_TEXT_LENGTH,
+  SQL_NUMERIC_TEXT_PATTERN,
+} from "@crossengin/operate-runtime-pg";
 import { describe, expect, it } from "vitest";
 
 import { loadBuiltinPack } from "./manifest-source.js";
@@ -7,8 +11,11 @@ import {
   attachHops,
   averageUnits,
   bucketValue,
+  compareGroupKeys,
   computeReport,
   csvCell,
+  GROUP_KEY_NUMERAL_MAX_LENGTH,
+  GROUP_KEY_NUMERAL_PATTERN,
   planReport,
   renderUnits,
   reportCsv,
@@ -423,5 +430,77 @@ describe("arithmetic and CSV", () => {
     expect(reportCsv(detail, attachHops(detail, d, { answers: new Map() }), d.totals, heads)).toBe(
       "invoice_number\r\n'=1+1",
     );
+  });
+});
+
+describe("group-key order, one rule on both paths (ADR-0620)", () => {
+  it("reads a numeral by the same pattern and length bound as the database", () => {
+    expect(GROUP_KEY_NUMERAL_PATTERN).toBe(SQL_NUMERIC_TEXT_PATTERN);
+    expect(GROUP_KEY_NUMERAL_MAX_LENGTH).toBe(MAX_SQL_NUMERIC_TEXT_LENGTH);
+  });
+
+  it("puts every numeral before every other key, numerals by value, the rest by byte order, none last", () => {
+    const keys = ["abc", "10", null, "B", "9", "-2.5", "1e1", "10.0", "Ä", "_x", " 7", "+3"];
+    expect([...keys].sort(compareGroupKeys)).toEqual([
+      "-2.5",
+      "9",
+      "10",
+      "10.0",
+      "1e1",
+      " 7",
+      "+3",
+      "B",
+      "_x",
+      "abc",
+      "Ä",
+      null,
+    ]);
+  });
+
+  it("is a total order: antisymmetric and transitive over a mixed column", () => {
+    const keys = ["9", "10", "B", "abc", "1.5", "-1", "1e3", "0.0", "a10", "", null, "zz"];
+    for (const a of keys)
+      for (const b of keys) {
+        expect(Math.sign(compareGroupKeys(a, b)) + Math.sign(compareGroupKeys(b, a))).toBe(0);
+        for (const c of keys) {
+          if (compareGroupKeys(a, b) <= 0 && compareGroupKeys(b, c) <= 0)
+            expect(compareGroupKeys(a, c)).toBeLessThanOrEqual(0);
+        }
+      }
+  });
+
+  it("reads numbers and booleans by their text", () => {
+    expect(compareGroupKeys(2, "10")).toBeLessThan(0);
+    expect(compareGroupKeys(true, "false")).toBeGreaterThan(0);
+  });
+
+  it("orders a grouped report the same way on a column mixing numerals and text", async () => {
+    const rows = ["B", "10", "9", "abc", "10", "B"].map((invoice_number, i) => ({
+      id: `r${i.toString()}`,
+      invoice_number,
+    }));
+    const desc = await okPlan({
+      groupBy: [{ field: "invoice_number" }],
+      aggregates: [{ fn: "count" }],
+      sort: [{ key: "invoice_number", direction: "desc" }],
+    });
+    expect(computeReport(desc, rows).groupedRows.map((g) => g.keys["invoice_number"])).toEqual([
+      "abc",
+      "B",
+      "10",
+      "9",
+    ]);
+    // With no group-key sort, the tie-break is every key ascending — the database's order too.
+    const byCount = await okPlan({
+      groupBy: [{ field: "invoice_number" }],
+      aggregates: [{ fn: "count" }],
+      sort: [{ key: "count", direction: "desc" }],
+    });
+    expect(computeReport(byCount, rows).groupedRows.map((g) => g.keys["invoice_number"])).toEqual([
+      "10",
+      "B",
+      "9",
+      "abc",
+    ]);
   });
 });

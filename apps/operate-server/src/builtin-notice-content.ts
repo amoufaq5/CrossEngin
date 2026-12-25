@@ -109,6 +109,7 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   AUTOMATION_NOTICE_TEMPLATES.activityDue,
   AUTOMATION_NOTICE_TEMPLATES.reportDelivered,
   AUTOMATION_NOTICE_TEMPLATES.reportRunRefused,
+  AUTOMATION_NOTICE_TEMPLATES.declaredReportReady,
   AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed,
   AUTOMATION_NOTICE_TEMPLATES.packReminder,
   AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline,
@@ -654,6 +655,31 @@ const REPORT_DELIVERED_KIND: BuiltinNoticeKind = {
   },
 };
 
+/**
+ * A declared report's scheduled run (ADR-0620), told to each recipient it ran as: email and in-app,
+ * no push, for `REPORT_DELIVERED_KIND`'s reason. The notice carries a row count, never a row.
+ */
+const DECLARED_REPORT_READY_KIND: BuiltinNoticeKind = {
+  producer: "scheduled_report",
+  reader: MEMBER,
+  copies: { email: true, sms: false, push_mobile: false },
+  read: (correlationId, language, ctx) => {
+    const en = automationEnglish(
+      AUTOMATION_NOTICE_TEMPLATES.declaredReportReady,
+      correlationId,
+      ctx,
+    );
+    if (en === null || language === "en") return en;
+    const [, slot = "", rows = ""] = parts(correlationId);
+    const when = `${slot.slice(0, 4)}-${slot.slice(4, 6)}-${slot.slice(6, 8)} ${slot.slice(9, 11)}:${slot.slice(11, 13)} UTC`;
+    return {
+      title: "تقرير مجدول جاهز",
+      detail: `شُغّل تقرير يعرّفه نظام شركتك وفق جدوله (${when}) بصلاحياتك، وفيه ${rows} صفًا يحق لك رؤيتها. افتحه لتشغيله من جديد بصلاحياتك الحالية.`,
+      href: en.href,
+    };
+  },
+};
+
 /** A scheduled run that did not deliver, told to its owner (ADR-0582): it asks them to act, so it is pushed. */
 const REPORT_RUN_REFUSED_KIND: BuiltinNoticeKind = {
   producer: "scheduled_report",
@@ -1002,6 +1028,7 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [AUTOMATION_NOTICE_TEMPLATES.activityDue]: ACTIVITY_DUE_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.reportDelivered]: REPORT_DELIVERED_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.reportRunRefused]: REPORT_RUN_REFUSED_KIND,
+  [AUTOMATION_NOTICE_TEMPLATES.declaredReportReady]: DECLARED_REPORT_READY_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed]: PACK_TENANCY_LAPSED_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.packReminder]: PACK_REMINDER_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline]: SUBJECT_ACCESS_DEADLINE_KIND,

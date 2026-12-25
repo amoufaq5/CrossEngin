@@ -414,6 +414,18 @@ export async function ineligibleRecipients(
 
 // ── The scheduler ────────────────────────────────────────────────────────────────────────────────
 
+/** What a declared schedule's run reports to the scheduler's caller (ADR-0620). */
+export interface DeclaredScheduleRunLike {
+  readonly tenantId: string;
+  readonly reportId: string;
+  readonly slot: string;
+  readonly notified: number;
+  readonly alreadyNotified: number;
+  readonly suppressed: number;
+  readonly notPeople: number;
+  readonly refused: number;
+}
+
 export const REPORT_SCHEDULE_TICK_MS = 60_000;
 /** Due schedules started per tenant per tick; the rest start on the next tick. */
 export const REPORT_SCHEDULE_BATCH = 20;
@@ -430,6 +442,12 @@ export interface ReportScheduleSchedulerOptions {
     readonly outcome: ReportRunBeginOutcome;
   }) => void;
   readonly onSweep?: (event: { readonly tenantId: string; readonly removed: number }) => void;
+  /**
+   * The manifest's declared reports, run on their own schedules on the same tick (ADR-0620), or
+   * absent when none is run here.
+   */
+  readonly declared?: { runTenant(tenantId: string): Promise<readonly DeclaredScheduleRunLike[]> };
+  readonly onDeclaredRun?: (run: DeclaredScheduleRunLike) => void;
   /** Required: a scheduler that fails in silence is a report nobody receives and nobody is told about. */
   readonly onError: (
     err: unknown,
@@ -506,6 +524,14 @@ export class ReportScheduleScheduler {
         await this.runDue(tenantId, schedule, now);
       } catch (err) {
         this.opts.onError(err, { tenantId, reportId: schedule.reportId });
+      }
+    }
+    if (this.opts.declared !== undefined) {
+      try {
+        for (const run of await this.opts.declared.runTenant(tenantId))
+          this.opts.onDeclaredRun?.(run);
+      } catch (err) {
+        this.opts.onError(err, { tenantId, reportId: null });
       }
     }
   }

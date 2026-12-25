@@ -1,5 +1,10 @@
 import type { JsonSchema } from "./openapi-schema.js";
-import { ID_FILTER_OPS, RESERVED_LIST_PARAMS, type ListConfig } from "./list-query.js";
+import {
+  ID_FILTER_OPS,
+  MAX_LIST_SORT_KEYS,
+  RESERVED_LIST_PARAMS,
+  type ListConfig,
+} from "./list-query.js";
 import { FILTER_OPS, type FilterOp } from "./store.js";
 import { listValueTypeFor } from "./list-value-types.js";
 
@@ -32,8 +37,13 @@ const FIXED_PARAM_PROSE: Readonly<Record<(typeof RESERVED_LIST_PARAMS)[number], 
     "cursor secret, and a sealing deployment refuses one it did not seal or no longer holds the key " +
     "for, answering 400 — start the walk again. Terminate a walk on `nextCursor === null` and " +
     "nothing else — a page may be short or empty while the cursor is still non-null.",
-  sort: "Field to order by.",
-  order: "Order direction.",
+  sort:
+    "Field to order by, or up to three comma-separated fields, ordered by the first, then the " +
+    "next; the sort is honoured only whole — a field this list does not sort by, or one named " +
+    "twice, falls back to the default order.",
+  order:
+    "Order direction: one for every sort field, or one per sort field in the same order, " +
+    "comma-separated.",
   fields:
     "Comma-separated projection: the response carries only these fields. Also accepted on the " +
     "single-record read.",
@@ -124,8 +134,16 @@ export const listQueryParameters = (
   fixed("cursor", { type: "string" });
 
   if (config.sortableFields.length > 0) {
-    fixed("sort", { type: "string", enum: [...config.sortableFields] });
-    fixed("order", { type: "string", enum: ["asc", "desc"] });
+    // A pattern rather than an enum since one request may name several keys (ADR-0620); field
+    // names are snake_case, so they need no escaping inside it.
+    const one = `(${config.sortableFields.join("|")})`;
+    const more = (MAX_LIST_SORT_KEYS - 1).toString();
+    fixed(
+      "sort",
+      { type: "string", pattern: `^${one}(,${one}){0,${more}}$` },
+      `One or more of: ${config.sortableFields.join(", ")}.`,
+    );
+    fixed("order", { type: "string", pattern: `^(asc|desc)(,(asc|desc)){0,${more}}$` });
   }
   if (config.searchableFields.length > 0) {
     fixed(

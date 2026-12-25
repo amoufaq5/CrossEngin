@@ -12,6 +12,7 @@ import {
   buildPackTenancyLapsedDispatch,
   buildPackReminderDispatches,
   buildBankFeedDispatches,
+  buildDeclaredReportReadyDispatch,
   buildPvDeadlineDispatches,
   buildReportDeliveredDispatch,
   buildReportRunRefusedDispatch,
@@ -194,6 +195,16 @@ function samples(): Record<string, DispatchInput> {
     [AUTOMATION_NOTICE_TEMPLATES.reportDelivered]: buildReportDeliveredDispatch(
       TENANT,
       { reportId: REPORT, deliveryId: DELIVERY, recipientId: USER, state: "delivered" },
+      NOW,
+    ),
+    [AUTOMATION_NOTICE_TEMPLATES.declaredReportReady]: buildDeclaredReportReadyDispatch(
+      TENANT,
+      {
+        reportId: "monthly_sales",
+        slot: new Date("2026-12-21T06:00:00.000Z"),
+        recipientId: USER,
+        rowsTotal: 42,
+      },
       NOW,
     ),
     [AUTOMATION_NOTICE_TEMPLATES.reportRunRefused]: buildReportRunRefusedDispatch(
