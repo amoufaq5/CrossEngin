@@ -1411,6 +1411,22 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     "أرسل معاملات المسار التي يأخذها الإجراء بالضبط، مثل معرّف السجل.",
   ),
   // Bank feeds (ADR-0616).
+  payment_gateway_not_connected: e(
+    "لا يوجد لهذه المساحة اتصال ببوابة الدفع هذه.",
+    "يربطها مشغّل المنصة من سطر الأوامر (operate-server payment-gateway connect).",
+  ),
+  payment_gateway_disabled: e(
+    "الاتصال ببوابة الدفع هذه متوقف.",
+    "اطلب من مشغّل المنصة ربطها من جديد، ثم أعد المزامنة.",
+  ),
+  payment_gateway_resync_forward: e(
+    "إعادة المزامنة تقرأ فترة من جديد، لذا يجب أن تبدأ عند الموضع الذي بلغته المزامنة أو قبله.",
+    "اختر تاريخًا أبكر، أو دفعة تسوية أبكر.",
+  ),
+  payment_gateway_resync_too_old: e(
+    "لا تعود إعادة المزامنة إلى أبعد من سنة.",
+    "اختر تاريخًا خلال السنة الماضية.",
+  ),
   bank_feeds_unavailable: e("الربط المصرفي غير مفعّل في هذا النشر.", DEPLOYMENT),
   bank_feed_provider_unknown: e(
     "مزوّد الربط المصرفي هذا غير مُعدّ في هذا النشر.",

@@ -567,6 +567,28 @@ export interface PackJobCoverage {
   /** The declarations the pack adds over the deployment's manifest. */
   readonly added: readonly string[];
   readonly survey: ManifestJobSurvey;
+  /**
+   * The pack's unservable jobs this binary declines on purpose, with the reason (ADR-0622). The
+   * survey's own verdict for such a job is `handler_missing`, whose detail ("registering a handler is
+   * the whole remedy") is false for a job that needs an outside client or connection — the three
+   * pharma track-and-trace reporting jobs are done by `--track-trace`, not by a handler — so the boot
+   * line says the binary's reason instead.
+   */
+  readonly declined: ReadonlyMap<string, string>;
+}
+
+/**
+ * The line for one unservable job finding (ADR-0622): the binary's own reason when it declines the
+ * job on purpose, else the survey's verdict and detail.
+ */
+export function formatUnservableJobFinding(
+  finding: { readonly jobId: string; readonly verdict: string; readonly detail: string },
+  declined: ReadonlyMap<string, string>,
+): string {
+  const reason = declined.get(finding.jobId);
+  return reason !== undefined
+    ? `${finding.jobId} (declined by this binary, not a missing handler): ${reason}`
+    : `${finding.jobId} (${finding.verdict}): ${finding.detail}`;
 }
 
 /**
@@ -581,6 +603,8 @@ export function surveySellablePackJobs(input: {
   readonly producibleEventNames: (manifest: Manifest) => Iterable<string>;
   readonly mountedProducers: readonly JobProducer[];
   readonly servedOnlyProducers: readonly JobProducer[];
+  /** This binary's own reason for declining a job under a manifest, or null (ADR-0622). */
+  readonly declinedFor?: (manifest: Manifest, jobId: string) => string | null;
 }): readonly PackJobCoverage[] {
   const deploymentJobs = input.catalog.deploymentManifest.jobs ?? {};
   const out: PackJobCoverage[] = [];
@@ -592,8 +616,15 @@ export function surveySellablePackJobs(input: {
     );
     if (added.length === 0) continue;
     const handled = input.handledFor(pack.manifest);
+    const declined = new Map<string, string>();
+    for (const j of added) {
+      if (handled.has(j.id)) continue;
+      const reason = input.declinedFor?.(pack.manifest, j.id) ?? null;
+      if (reason !== null) declined.set(j.id, reason);
+    }
     out.push({
       alias: pack.alias,
+      declined,
       added: added.map((j) => j.id),
       survey: surveyManifestJobs({
         jobs: added,

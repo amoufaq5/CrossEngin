@@ -2,6 +2,13 @@ import { requireIsoInstant, type PgConnection } from "@crossengin/kernel-pg";
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 
 import {
+  decodeAdyenCredentials,
+  type AdyenCredentials,
+  type AdyenReportReader,
+  type AdyenSettlementBatch,
+} from "./payment-gateway-adyen.js";
+import {
+  GatewayKeyUnopenable,
   openGatewayKey,
   PAYMENT_GATEWAY_ENVIRONMENTS,
   PAYMENT_GATEWAY_PROVIDERS,
@@ -11,6 +18,7 @@ import {
   type PaymentGatewayStatus,
   type StripeCharge,
   type StripeChargeReader,
+  type StripeRefundEvent,
 } from "./payment-gateway.js";
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]{0,62}$/;
@@ -24,6 +32,10 @@ export interface PaymentGatewayConnection {
   readonly keyHint: string;
   readonly status: PaymentGatewayStatus;
   readonly syncedThrough: string | null;
+  /** Stripe: the creation time of the latest `charge.refunded` event examined (ADR-0622). */
+  readonly refundsSyncedThrough: string | null;
+  /** Adyen: the latest settlement batch read in full (ADR-0622). */
+  readonly settledBatchThrough: number | null;
   readonly lastSyncedAt: string | null;
   readonly lastSyncError: string | null;
   readonly createdBy: string | null;
@@ -39,6 +51,8 @@ interface PaymentGatewayRow {
   readonly key_hint: unknown;
   readonly status: unknown;
   readonly synced_through: unknown;
+  readonly refunds_synced_through: unknown;
+  readonly settled_batch_through: unknown;
   readonly last_synced_at: unknown;
   readonly last_sync_error: unknown;
   readonly created_by: unknown;
@@ -68,6 +82,14 @@ function optionalInstant(value: unknown, field: string): string | null {
   return value === null || value === undefined ? null : requireIsoInstant(value, field);
 }
 
+/** An INTEGER column; node-postgres answers a number, and a string is accepted for safety. */
+function optionalBatch(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const n = typeof value === "string" ? Number(value) : value;
+  if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) return n;
+  throw new PaymentGatewayRowUnreadable("settled_batch_through");
+}
+
 function rowToConnection(row: PaymentGatewayRow): PaymentGatewayConnection {
   return {
     tenantId: text("tenant_id", row.tenant_id),
@@ -77,6 +99,8 @@ function rowToConnection(row: PaymentGatewayRow): PaymentGatewayConnection {
     keyHint: text("key_hint", row.key_hint),
     status: member("status", PAYMENT_GATEWAY_STATUSES, row.status),
     syncedThrough: optionalInstant(row.synced_through, "synced_through"),
+    refundsSyncedThrough: optionalInstant(row.refunds_synced_through, "refunds_synced_through"),
+    settledBatchThrough: optionalBatch(row.settled_batch_through),
     lastSyncedAt: optionalInstant(row.last_synced_at, "last_synced_at"),
     lastSyncError: typeof row.last_sync_error === "string" ? row.last_sync_error : null,
     createdBy: typeof row.created_by === "string" ? row.created_by : null,
@@ -86,7 +110,7 @@ function rowToConnection(row: PaymentGatewayRow): PaymentGatewayConnection {
 }
 
 const COLUMNS =
-  "tenant_id, provider, environment, key_sealed, key_hint, status, synced_through, last_synced_at, last_sync_error, created_by, created_at, updated_at";
+  "tenant_id, provider, environment, key_sealed, key_hint, status, synced_through, refunds_synced_through, settled_batch_through, last_synced_at, last_sync_error, created_by, created_at, updated_at";
 
 /** What connecting writes. A reconnection replaces the key and keeps the watermark unless one is given. */
 export interface PaymentGatewayUpsert {
@@ -97,15 +121,29 @@ export interface PaymentGatewayUpsert {
   readonly keyHint: string;
   /** Where the first sync starts; null keeps a reconnected row's watermark (and starts a new one now). */
   readonly syncedThrough: string | null;
+  /** Adyen: the last batch already accounted for, so the first sync reads the one after; null keeps it. */
+  readonly settledBatchThrough?: number | null;
   readonly createdBy: string | null;
 }
 
-/** What one sync learned: the new watermark, and a refusal sentence or null when it went through. */
+/**
+ * One watermark a run moves, with the value it read when it started. The move lands only if the
+ * stored value is still the one read (ADR-0622): a person who re-synced from the console while the
+ * run was under way has moved it back, and the run's later answer must not undo that.
+ */
+export interface WatermarkMove<T> {
+  readonly to: T | null;
+  readonly readFrom: T | null;
+}
+
+/** What one sync learned: the watermarks it moved, and a refusal sentence or null when it went through. */
 export interface PaymentGatewaySyncRecord {
   readonly tenantId: string;
   readonly provider: PaymentGatewayProvider;
-  readonly syncedThrough: string | null;
   readonly lastSyncError: string | null;
+  readonly syncedThrough?: WatermarkMove<string>;
+  readonly refundsSyncedThrough?: WatermarkMove<string>;
+  readonly settledBatchThrough?: WatermarkMove<number>;
 }
 
 /**
@@ -129,12 +167,17 @@ export class PostgresPaymentGatewayStore {
     return withTenantContext(this.conn, input.tenantId, async (tx) => {
       const r = await tx.query<PaymentGatewayRow>(
         `INSERT INTO ${this.table} AS g
-           (tenant_id, provider, environment, key_sealed, key_hint, status, synced_through, created_by)
-         VALUES ($1, $2, $3, $4, $5, 'active', COALESCE($6::timestamptz, now()), $7)
+           (tenant_id, provider, environment, key_sealed, key_hint, status, synced_through,
+          refunds_synced_through, settled_batch_through, created_by)
+         VALUES ($1, $2, $3, $4, $5, 'active', COALESCE($6::timestamptz, now()),
+                 COALESCE($6::timestamptz, now()), $8::integer, $7)
          ON CONFLICT (tenant_id, provider) DO UPDATE SET
            environment = EXCLUDED.environment, key_sealed = EXCLUDED.key_sealed, key_hint = EXCLUDED.key_hint,
            status = 'active', last_sync_error = NULL,
-           synced_through = COALESCE($6::timestamptz, g.synced_through), updated_at = now()
+           synced_through = COALESCE($6::timestamptz, g.synced_through),
+           refunds_synced_through = COALESCE($6::timestamptz, g.refunds_synced_through),
+           settled_batch_through = COALESCE($8::integer, g.settled_batch_through),
+           updated_at = now()
          RETURNING ${COLUMNS}`,
         [
           input.tenantId,
@@ -144,6 +187,7 @@ export class PostgresPaymentGatewayStore {
           input.keyHint,
           input.syncedThrough,
           input.createdBy,
+          input.settledBatchThrough ?? null,
         ],
       );
       const row = r.rows[0];
@@ -182,39 +226,147 @@ export class PostgresPaymentGatewayStore {
   }
 
   /**
-   * Records a run's outcome. The watermark only moves forward (`GREATEST`), so a slow run finishing after
-   * a faster later one cannot pull it back and re-read a window twice for nothing.
+   * Every provider this company has connected, for the console (ADR-0622): one row per provider at
+   * most, so this asks each provider in turn rather than reading a page — a row the contract refuses
+   * then fails the request naming it, never a shorter list that reads as "not connected".
+   */
+  async list(tenantId: string): Promise<readonly PaymentGatewayConnection[]> {
+    const found: PaymentGatewayConnection[] = [];
+    for (const provider of PAYMENT_GATEWAY_PROVIDERS) {
+      const c = await this.get(tenantId, provider);
+      if (c !== null) found.push(c);
+    }
+    return found;
+  }
+
+  /**
+   * Records a run's outcome. Each watermark moves forward only (`GREATEST`), and only if it still holds
+   * the value the run read when it started — so a slow run finishing after a faster later one cannot
+   * pull it back, and a run finishing after a person re-synced from the console cannot undo the
+   * re-sync (ADR-0622). A watermark the run did not move is left as it is.
    */
   async recordSync(input: PaymentGatewaySyncRecord): Promise<void> {
+    const t = input.syncedThrough;
+    const r = input.refundsSyncedThrough;
+    const b = input.settledBatchThrough;
     await withTenantContext(this.conn, input.tenantId, async (tx) => {
       await tx.query(
         `UPDATE ${this.table}
-            SET synced_through = GREATEST(synced_through, $3::timestamptz), last_synced_at = now(),
-                last_sync_error = $4, updated_at = now()
+            SET synced_through = CASE WHEN $4::boolean AND synced_through IS NOT DISTINCT FROM $6::timestamptz
+                                      THEN GREATEST(synced_through, $5::timestamptz) ELSE synced_through END,
+                refunds_synced_through = CASE WHEN $7::boolean AND refunds_synced_through IS NOT DISTINCT FROM $9::timestamptz
+                                      THEN GREATEST(refunds_synced_through, $8::timestamptz) ELSE refunds_synced_through END,
+                settled_batch_through = CASE WHEN $10::boolean AND settled_batch_through IS NOT DISTINCT FROM $12::integer
+                                      THEN GREATEST(settled_batch_through, $11::integer) ELSE settled_batch_through END,
+                last_synced_at = now(), last_sync_error = $3, updated_at = now()
           WHERE tenant_id = $1 AND provider = $2`,
-        [input.tenantId, input.provider, input.syncedThrough, input.lastSyncError],
+        [
+          input.tenantId,
+          input.provider,
+          input.lastSyncError,
+          t !== undefined,
+          t?.to ?? null,
+          t?.readFrom ?? null,
+          r !== undefined,
+          r?.to ?? null,
+          r?.readFrom ?? null,
+          b !== undefined,
+          b?.to ?? null,
+          b?.readFrom ?? null,
+        ],
       );
+    });
+  }
+
+  /**
+   * Moves a company's watermark **back** so the next run re-reads a window (ADR-0622): Stripe's charge
+   * and refund watermarks to `since`, Adyen's batch cursor to the batch before `fromBatch`. The last
+   * sync's refusal sentence is cleared, because the re-read is what answers it. Returns the row as it
+   * now stands, or null when the company has no such connection.
+   */
+  async rewind(
+    tenantId: string,
+    provider: PaymentGatewayProvider,
+    to: { readonly since: string } | { readonly fromBatch: number },
+  ): Promise<PaymentGatewayConnection | null> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      let r: { readonly rows: readonly PaymentGatewayRow[] };
+      if ("since" in to) {
+        const back = { syncedThrough: to.since, refundsSyncedThrough: to.since };
+        r = await tx.query<PaymentGatewayRow>(
+          `UPDATE ${this.table}
+              SET synced_through = $3::timestamptz, refunds_synced_through = $4::timestamptz,
+                  last_sync_error = NULL, updated_at = now()
+            WHERE tenant_id = $1 AND provider = $2
+            RETURNING ${COLUMNS}`,
+          [tenantId, provider, back.syncedThrough, back.refundsSyncedThrough],
+        );
+      } else {
+        const back = { settledBatchThrough: to.fromBatch - 1 };
+        r = await tx.query<PaymentGatewayRow>(
+          `UPDATE ${this.table}
+              SET settled_batch_through = $3::integer, last_sync_error = NULL, updated_at = now()
+            WHERE tenant_id = $1 AND provider = $2
+            RETURNING ${COLUMNS}`,
+          [tenantId, provider, back.settledBatchThrough],
+        );
+      }
+      const row = r.rows[0];
+      return row === undefined ? null : rowToConnection(row);
     });
   }
 }
 
 // ── What the sync job reads ───────────────────────────────────────────────────────────────────────
 
-/** A company's open connection, ready to be read with: the key opened, the watermark as stored. */
+/** A company's open Stripe connection, ready to be read with: the key opened, the watermarks as stored. */
 export interface OpenedPaymentGateway {
   readonly key: string;
   readonly environment: PaymentGatewayEnvironment;
   readonly syncedThrough: string | null;
+  /** Null on a row connected before ADR-0622; the refund pass then starts at `syncedThrough`. */
+  readonly refundsSyncedThrough?: string | null;
 }
 
-/** The sync job's view of the gateway layer (ADR-0604), so its tests can hold it in memory. */
+/** A company's open Adyen connection (ADR-0622). */
+export interface OpenedAdyenGateway {
+  readonly credentials: AdyenCredentials;
+  readonly environment: PaymentGatewayEnvironment;
+  /** The last batch read in full; null when none was named at connect, and nothing can be read. */
+  readonly settledBatchThrough: number | null;
+}
+
+/** What one Stripe run records: the new watermarks, as {@link PaymentGatewaySyncRecord} describes. */
+export interface StripeSyncOutcome {
+  readonly lastSyncError: string | null;
+  readonly syncedThrough?: WatermarkMove<string>;
+  readonly refundsSyncedThrough?: WatermarkMove<string>;
+}
+
+/** The sync job's view of the gateway layer (ADR-0604, ADR-0622), so its tests can hold it in memory. */
 export interface PaymentGatewaySource {
   /** The company's active Stripe connection with its key opened, or null when none is connected or it is disabled. */
   open(tenantId: string): Promise<OpenedPaymentGateway | null>;
   charges(key: string, createdGte: number): Promise<readonly StripeCharge[]>;
+  refundEvents(key: string, createdGte: number): Promise<readonly StripeRefundEvent[]>;
+  record(tenantId: string, outcome: StripeSyncOutcome): Promise<void>;
+  /** Adyen, or null where the deployment reads Stripe alone. */
+  readonly adyen: AdyenGatewaySource | null;
+}
+
+export interface AdyenGatewaySource {
+  open(tenantId: string): Promise<OpenedAdyenGateway | null>;
+  batch(
+    credentials: AdyenCredentials,
+    environment: PaymentGatewayEnvironment,
+    batch: number,
+  ): Promise<AdyenSettlementBatch | null>;
   record(
     tenantId: string,
-    outcome: { readonly syncedThrough: string | null; readonly lastSyncError: string | null },
+    outcome: {
+      readonly lastSyncError: string | null;
+      readonly settledBatchThrough?: WatermarkMove<number>;
+    },
   ): Promise<void>;
 }
 
@@ -222,7 +374,9 @@ export function buildPaymentGatewaySource(input: {
   readonly store: Pick<PostgresPaymentGatewayStore, "get" | "recordSync">;
   readonly secret: Uint8Array;
   readonly reader: StripeChargeReader;
+  readonly adyenReader?: AdyenReportReader | null;
 }): PaymentGatewaySource {
+  const adyenReader = input.adyenReader ?? null;
   return {
     async open(tenantId) {
       const c = await input.store.get(tenantId, "stripe");
@@ -231,10 +385,34 @@ export function buildPaymentGatewaySource(input: {
         key: openGatewayKey(input.secret, tenantId, "stripe", c.keySealed),
         environment: c.environment,
         syncedThrough: c.syncedThrough,
+        refundsSyncedThrough: c.refundsSyncedThrough,
       };
     },
     charges: (key, createdGte) => input.reader.chargesSince(key, createdGte),
+    refundEvents: (key, createdGte) => input.reader.refundEventsSince(key, createdGte),
     record: (tenantId, outcome) =>
       input.store.recordSync({ tenantId, provider: "stripe", ...outcome }),
+    adyen:
+      adyenReader === null
+        ? null
+        : {
+            async open(tenantId) {
+              const c = await input.store.get(tenantId, "adyen");
+              if (c === null || c.status !== "active") return null;
+              const credentials = decodeAdyenCredentials(
+                openGatewayKey(input.secret, tenantId, "adyen", c.keySealed),
+              );
+              if (credentials === null) throw new GatewayKeyUnopenable("adyen");
+              return {
+                credentials,
+                environment: c.environment,
+                settledBatchThrough: c.settledBatchThrough,
+              };
+            },
+            batch: (credentials, environment, batch) =>
+              adyenReader.batch(credentials, environment, batch),
+            record: (tenantId, outcome) =>
+              input.store.recordSync({ tenantId, provider: "adyen", ...outcome }),
+          },
   };
 }

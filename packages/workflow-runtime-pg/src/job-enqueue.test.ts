@@ -6,6 +6,7 @@ import type { UserInvocation } from "@crossengin/jobs";
 
 import {
   deterministicRunId,
+  enqueueJobRunNow,
   enqueueJobsForEvent,
   enqueueScheduledJobs,
   enqueueUserInvokedJob,
@@ -389,5 +390,69 @@ describe("the tenant RLS context every producer writes inside", () => {
       }),
     ).rejects.toThrow(/invalid tenantId for RLS context/);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("enqueueJobRunNow (ADR-0622)", () => {
+  const sync = job("erp-core-payment-gateway-sync", {
+    trigger: { kind: "scheduled", cron: "*/15 * * * *" },
+  });
+
+  it("inserts one pending run due now, under the tenant's context, as the declaration's own kind", async () => {
+    const calls: Call[] = [];
+    const result = await enqueueJobRunNow(mockConn({ calls }), {
+      job: sync,
+      tenantId: TENANT,
+      now: NOW,
+      requestKey: "req-1",
+    });
+    expect(result).toEqual({
+      jobId: "erp-core-payment-gateway-sync",
+      runId: deterministicRunId(`now::${TENANT}::erp-core-payment-gateway-sync::req-1`),
+      inserted: true,
+    });
+    expect(contexts(calls)).toHaveLength(1);
+    expect(calls.indexOf(contexts(calls)[0]!)).toBeLessThan(calls.indexOf(inserts(calls)[0]!));
+    const { sql, params } = inserts(calls)[0]!;
+    expect(sql).toContain("ON CONFLICT (tenant_id, run_id) DO NOTHING");
+    expect(params?.[2]).toBe("scheduled");
+    expect(params?.[5]).toBe(NOW);
+    expect(params?.[4]).toContain(`"fireAt":"${NOW}"`);
+    expect(params?.[4]).toContain('"cron":"*/15 * * * *"');
+  });
+
+  it("is idempotent per request key, and distinct across keys", async () => {
+    const a = await enqueueJobRunNow(mockConn({}), {
+      job: sync,
+      tenantId: TENANT,
+      now: NOW,
+      requestKey: "req-1",
+    });
+    const again = await enqueueJobRunNow(mockConn({ insertRowCount: 0 }), {
+      job: sync,
+      tenantId: TENANT,
+      now: NOW,
+      requestKey: "req-1",
+    });
+    const other = await enqueueJobRunNow(mockConn({}), {
+      job: sync,
+      tenantId: TENANT,
+      now: NOW,
+      requestKey: "req-2",
+    });
+    expect(again).toEqual({ ...a, inserted: false });
+    expect(other.runId).not.toBe(a.runId);
+  });
+
+  it("refuses a schema identifier it cannot quote", async () => {
+    await expect(
+      enqueueJobRunNow(mockConn({}), {
+        job: sync,
+        tenantId: TENANT,
+        now: NOW,
+        requestKey: "req-1",
+        schema: "meta; drop",
+      }),
+    ).rejects.toThrow(/invalid schema identifier/);
   });
 });

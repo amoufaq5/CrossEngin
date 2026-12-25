@@ -15939,9 +15939,10 @@ export const META_TENANT_MESSAGE_SENDERS: TableDefinition = {
 };
 
 /**
- * A company's connection to its own payment gateway (ADR-0604): today a Stripe account, read by
- * `erp-core-payment-gateway-sync` to record the company's settled card payments against the invoices
- * they name. One row per company and provider.
+ * A company's connection to its own payment gateway (ADR-0604, ADR-0622): a Stripe account or an
+ * Adyen merchant account, read by `erp-core-payment-gateway-sync` to record the company's settled
+ * card payments against the invoices they name, and the refunds made on them. One row per company
+ * and provider.
  *
  * `key_sealed` is a Stripe **restricted** key sealed under the deployment's `PAYMENT_GATEWAY_SECRET`
  * with a key derived per tenant; `key_hint` is its last four characters, so a person can tell which key
@@ -15954,12 +15955,20 @@ export const META_TENANT_PAYMENT_GATEWAYS: TableDefinition = {
   name: "tenant_payment_gateways",
   columns: [
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "provider", type: "TEXT", notNull: true, check: "provider IN ('stripe')" },
+    { name: "provider", type: "TEXT", notNull: true, check: "provider IN ('stripe', 'adyen')" },
     { name: "environment", type: "TEXT", notNull: true, check: "environment IN ('test', 'live')" },
     { name: "key_sealed", type: "TEXT", notNull: true, check: "key_sealed ~ '^[A-Za-z0-9_-]+$'" },
     { name: "key_hint", type: "TEXT", notNull: true, check: "key_hint ~ '^[A-Za-z0-9]{4}$'" },
     { name: "status", type: "TEXT", notNull: true, check: "status IN ('active', 'disabled')" },
     { name: "synced_through", type: "TIMESTAMPTZ" },
+    // ADR-0622: Stripe's refund watermark (the creation time of the latest `charge.refunded` event
+    // examined), and Adyen's cursor (the latest settlement batch read in full).
+    { name: "refunds_synced_through", type: "TIMESTAMPTZ" },
+    {
+      name: "settled_batch_through",
+      type: "INTEGER",
+      check: "settled_batch_through >= 0",
+    },
     { name: "last_synced_at", type: "TIMESTAMPTZ" },
     {
       name: "last_sync_error",

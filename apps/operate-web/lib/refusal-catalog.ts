@@ -1624,6 +1624,23 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The request names the wrong record parameters for that action.",
     "Send exactly the path parameters the action takes, such as the record's id.",
   ),
+  // Payment gateway re-sync (ADR-0622).
+  payment_gateway_not_connected: e(
+    "This workspace has no connection to that payment gateway.",
+    "A platform operator connects it from the command line (operate-server payment-gateway connect).",
+  ),
+  payment_gateway_disabled: e(
+    "The connection to that payment gateway is switched off.",
+    "Ask a platform operator to connect it again, then re-sync.",
+  ),
+  payment_gateway_resync_forward: e(
+    "A re-sync reads a window again, so it must start at or before where the sync stands.",
+    "Choose an earlier date, or an earlier settlement batch.",
+  ),
+  payment_gateway_resync_too_old: e(
+    "A re-sync reaches back at most a year.",
+    "Choose a date within the last year.",
+  ),
   // Bank feeds (ADR-0616).
   bank_feeds_unavailable: e("Bank feeds are not switched on for this deployment.", DEPLOYMENT),
   bank_feed_provider_unknown: e(

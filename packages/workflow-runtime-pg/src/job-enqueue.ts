@@ -7,6 +7,7 @@ import {
   scheduledJobsDue,
   type DomainEvent,
   type JobDeclaration,
+  type JobKind,
   type PlannedJobRun,
   type UserInvocation,
 } from "@crossengin/jobs";
@@ -257,4 +258,74 @@ async function insertDueScheduledRuns(
   }
 
   return results;
+}
+
+export interface EnqueueJobRunNowOptions {
+  readonly job: JobDeclaration;
+  readonly tenantId: string;
+  /** The enqueue time; the run's `due_at`, so it is claimable at once. */
+  readonly now: string;
+  /**
+   * What makes this run distinct, e.g. a console re-sync's own id (ADR-0622): the run id is derived
+   * from it, so a retried request enqueues the same run rather than a second one.
+   */
+  readonly requestKey: string;
+  readonly schema?: string;
+}
+
+/**
+ * Enqueues one run of a declared job, due now, on a person's request rather than its schedule
+ * (ADR-0622: "re-sync now" for the payment-gateway sync). The row is exactly the scheduled producer's —
+ * `job_kind` and the trigger are the declaration's own kind with `fireAt` = `now` — so the worker
+ * claims it under the job's own concurrency and rate limits (ADR-0554) and the handler cannot tell it
+ * from a tick. Idempotent by the deterministic run id over `(tenant, job, requestKey)`.
+ */
+/** The one row a requested run inserts, named as its columns are (ADR-0622). */
+interface RequestedJobRun {
+  readonly jobId: string;
+  readonly jobKind: JobKind;
+  readonly runId: string;
+  readonly dueAt: string;
+}
+
+export async function enqueueJobRunNow(
+  conn: PgConnection,
+  options: EnqueueJobRunNowOptions,
+): Promise<EnqueuedJobRun> {
+  const schema = options.schema ?? DEFAULT_SCHEMA;
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  const job = options.job;
+  const run: RequestedJobRun = {
+    jobId: job.id,
+    jobKind: job.trigger.kind,
+    runId: deterministicRunId(`now::${options.tenantId}::${job.id}::${options.requestKey}`),
+    dueAt: options.now,
+  };
+  const trigger =
+    job.trigger.kind === "scheduled"
+      ? { kind: "scheduled", cron: job.trigger.cron, fireAt: options.now }
+      : { kind: job.trigger.kind, fireAt: options.now };
+  return withTenantContext(conn, options.tenantId, async (tx) => {
+    const result = await tx.query<{ run_id: unknown }>(
+      `INSERT INTO ${schema}.job_runs
+         (tenant_id, job_id, job_kind, run_id, trigger, due_at, status,
+          input_redacted, input_data_class, output_data_class, attempts)
+       VALUES ($1::uuid, $2, $3, $4::uuid, $5::jsonb, $6::timestamptz, 'pending',
+               '{}'::jsonb, $7, $8, 1)
+       ON CONFLICT (tenant_id, run_id) DO NOTHING
+       RETURNING run_id`,
+      [
+        options.tenantId,
+        run.jobId,
+        run.jobKind,
+        run.runId,
+        JSON.stringify(trigger),
+        run.dueAt,
+        job.inputDataClass,
+        job.outputDataClass,
+      ],
+    );
+    return { jobId: run.jobId, runId: run.runId, inserted: (result.rowCount ?? 0) > 0 };
+  });
 }

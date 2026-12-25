@@ -58,7 +58,10 @@ export const PAYMENT_GATEWAY_SYNC_JOB = job(
   "Payment gateway reconciliation",
   "Polls the payment gateway (Stripe/Adyen) for settled transactions and reconciles them against open invoices and payments.",
   scheduled("*/15 * * * *"),
-  { concurrencyLimit: 5, inputDataClass: "commercial_sensitive", alertChannel: "finance-ops" },
+  // One run per company at a time (ADR-0622): a run records payments and refund replacements by
+  // gateway reference, and two at once — a scheduled tick beside a re-sync a person asked for — could
+  // both find a reference unrecorded and record it twice.
+  { concurrencyLimit: 1, inputDataClass: "commercial_sensitive", alertChannel: "finance-ops" },
 );
 
 export const BANK_STATEMENT_IMPORT_JOB = job(

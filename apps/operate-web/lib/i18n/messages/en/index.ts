@@ -78,6 +78,7 @@ import { payroll } from "./payroll";
 import { careers } from "./careers";
 import { adminScim } from "./adminScim";
 import { adminMessageSender } from "./adminMessageSender";
+import { adminPaymentGateway } from "./adminPaymentGateway";
 import { subjectAccess } from "./subjectAccess";
 import { bankFeeds } from "./bankFeeds";
 import { reportBuilder } from "./reportBuilder";
@@ -99,6 +100,7 @@ export const EN = {
   ...careers,
   ...adminScim,
   ...adminMessageSender,
+  ...adminPaymentGateway,
   ...subjectAccess,
   ...bankFeeds,
   ...reportBuilder,
@@ -262,6 +264,7 @@ export const EN_AREAS = {
   webPush,
   receivedEinvoice,
   adminMessageSender,
+  adminPaymentGateway,
   subjectAccess,
   bankFeeds,
 } as const;
