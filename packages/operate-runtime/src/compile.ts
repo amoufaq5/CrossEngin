@@ -254,6 +254,8 @@ import { withEntitlement, withRecordLimit, type EntitlementResolver } from "./en
 import type { SettingsStore, TenantSettings } from "./settings.js";
 import { transactionSettingsScope, type TransactionSettingsScope } from "./settings-snapshot.js";
 import { withEntityUnitOfWork, type EntityUnitOfWork } from "./unit-of-work.js";
+import type { ReadSnapshotRunner } from "./read-snapshot.js";
+import { entityAggregatorFor, type EntityAggregator } from "./entity-aggregate.js";
 import type { TaxDeterminationConfig } from "./tax-determination.js";
 import {
   TAX_RETURN_REMITTANCE_FIELDS,
@@ -1871,6 +1873,13 @@ export interface CompiledOperateServer {
    * once, before the transaction opens, for the reason `settings-snapshot.ts` gives.
    */
   readonly atomically: (<T>(tenantId: string, fn: () => Promise<T>) => Promise<T>) | null;
+  /**
+   * Runs `fn` with every entity read it makes for the tenant — handler list pages and record reads,
+   * and the aggregates of the aggregator it is handed (the manifest's comparison types attached) —
+   * inside one read-only snapshot (ADR-0620), or `null` when the store cannot open one. A store
+   * routed per tenant may still throw `ReadSnapshotUnavailable` for one tenant, before `fn` runs.
+   */
+  readonly readSnapshot: ReadSnapshotRunner | null;
 }
 
 /** One mounted report route, as built. See {@link CompiledOperateServer.reportSurfaces}. */
@@ -2852,6 +2861,7 @@ export function compileOperateServer(
     taxRemittance: taxRemittanceWiring(manifest),
     unusualEntriesScan,
     atomically: atomicallyOver(units.unit, settingsScope),
+    readSnapshot: readSnapshotOver(units.readSnapshot, settingsScope, manifest),
     // The same permission map, roles, principal-role reader and ABAC layer the list handler's
     // `rbacCheck` is built from, so an entity is offered exactly when its list would serve.
     recordQuery: buildRecordQuerySurface({
@@ -2864,6 +2874,22 @@ export function compileOperateServer(
         ? { abacBatchEvaluator: options.abacBatchEvaluator }
         : {}),
     }),
+  };
+}
+
+function readSnapshotOver(
+  readSnapshot: ReturnType<typeof withEntityUnitOfWork>["readSnapshot"],
+  settingsScope: TransactionSettingsScope | undefined,
+  manifest: Manifest,
+): ReadSnapshotRunner | null {
+  if (readSnapshot === null) return null;
+  return <T>(tenantId: string, fn: (aggregator: EntityAggregator) => Promise<T>): Promise<T> => {
+    // The snapshot's own aggregator, so the aggregates read the moment the list pages read; the
+    // comparison types attached exactly as `entityAggregatorFor` attaches them to every other door.
+    const run = (): Promise<T> =>
+      readSnapshot(tenantId, (tx) => fn(entityAggregatorFor(tx, manifest) ?? tx));
+    // Settings read once, before the snapshot opens, as `atomically` reads them (ADR-0422).
+    return settingsScope !== undefined ? settingsScope.run(tenantId, run) : run();
   };
 }
 

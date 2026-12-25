@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import type { EntityAggregator } from "./entity-aggregate.js";
+import { isReadSnapshotStore } from "./read-snapshot.js";
 import { isTransactional, type EntityStore, type TransactionalEntityStore } from "./store.js";
 
 /**
@@ -55,8 +57,21 @@ interface HeldUnit {
  */
 export function withEntityUnitOfWork<S extends EntityStore>(
   store: S,
-): { readonly store: S; readonly unit: EntityUnitOfWork | null } {
-  if (!isTransactional(store)) return { store, unit: null };
+): {
+  readonly store: S;
+  readonly unit: EntityUnitOfWork | null;
+  /**
+   * Runs `fn` with every operation for the tenant joined to one **read-only snapshot** (ADR-0620),
+   * the way a unit joins one transaction: the handlers' list pages and record reads, and the
+   * aggregates of the store-bound aggregator `fn` is handed, all read the same moment. `null` when the
+   * store cannot open one. It throws `ReadSnapshotUnavailable` (from the store, before `fn` runs)
+   * when the store serving this tenant cannot, and refuses to open inside a unit or another snapshot.
+   */
+  readonly readSnapshot:
+    | (<T>(tenantId: string, fn: (aggregator: EntityAggregator) => Promise<T>) => Promise<T>)
+    | null;
+} {
+  if (!isTransactional(store)) return { store, unit: null, readSnapshot: null };
   const base: TransactionalEntityStore = store;
   const scope = new AsyncLocalStorage<HeldUnit>();
   const target = (tenantId: string): EntityStore => {
@@ -107,5 +122,26 @@ export function withEntityUnitOfWork<S extends EntityStore>(
     },
   };
 
-  return { store: Object.assign(Object.create(store) as S, overrides), unit };
+  const snapshotBase = isReadSnapshotStore(store) ? store : null;
+  const readSnapshot =
+    snapshotBase === null
+      ? null
+      : async <T>(
+          tenantId: string,
+          fn: (aggregator: EntityAggregator) => Promise<T>,
+        ): Promise<T> => {
+          if (scope.getStore() !== undefined) {
+            // A snapshot inside a unit would read a different moment from the unit's own writes, and
+            // one inside another would hold a second connection; neither is a snapshot of anything.
+            throw new Error(
+              "a read snapshot cannot open inside a unit of work or another snapshot",
+            );
+          }
+          return snapshotBase.withReadSnapshot(tenantId, (tx) => {
+            const held: HeldUnit = { tenantId, tx, poisoned: null };
+            return scope.run(held, () => fn(tx));
+          });
+        };
+
+  return { store: Object.assign(Object.create(store) as S, overrides), unit, readSnapshot };
 }

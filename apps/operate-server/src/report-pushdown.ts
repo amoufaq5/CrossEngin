@@ -1,5 +1,6 @@
 import type { Manifest } from "@crossengin/kernel/manifest";
 import {
+  MAX_LIST_SORT_KEYS,
   parseListQuery,
   RESERVED_LIST_PARAMS,
   type AggregateDeclineReason,
@@ -21,6 +22,7 @@ import {
   newAcc,
   reportFields,
   scaledUnits,
+  type AggregateValue,
   type ComputedReport,
   type PlannedGroup,
   type ReportAcc,
@@ -92,8 +94,28 @@ export type ReportAggregation =
       readonly groupCount: number;
       readonly groupCeiling: number;
       readonly groupsComplete: boolean;
+      /**
+       * True when every statement of the run read one snapshot (ADR-0620) — a run of one statement,
+       * or several inside the store's read-only snapshot — so the rows, the row count and the totals
+       * describe one moment. False when they were separate reads and a write between them can show.
+       */
+      readonly snapshot: boolean;
     }
   | { readonly path: "memory"; readonly reason: ReportMemoryReason; readonly field: string | null };
+
+/** One key of a detail report's order as the list is asked for it. */
+export interface ListSortKey {
+  readonly field: string;
+  readonly direction: "asc" | "desc";
+}
+
+/** The list's own `?sort=` and `?order=` for a detail report's order (ADR-0620). */
+export function listSortParams(sort: readonly ListSortKey[]): Record<string, string> {
+  return {
+    sort: sort.map((s) => s.field).join(","),
+    order: sort.map((s) => s.direction).join(","),
+  };
+}
 
 /** A group key's field kind read as the record path reads it: a number, a boolean, or text. */
 type KeyRead = "number" | "boolean" | "text";
@@ -120,10 +142,11 @@ export interface PushdownPlan {
    */
   readonly query: EntityAggregateQuery;
   /**
-   * A detail report's order as the list's own `?sort=&order=` (ADR-0598), or null for a report with
-   * no sort on an entity whose list orders by id alone. Null on every other mode.
+   * A detail report's order as the list's own `?sort=&order=` (ADR-0598) — one key or several, which
+   * the list honours together since ADR-0620 — or null for a report with no sort on an entity whose
+   * list orders by id alone. Null on every other mode.
    */
-  readonly listSort: { readonly field: string; readonly direction: "asc" | "desc" } | null;
+  readonly listSort: readonly ListSortKey[] | null;
   /** The measure each aggregate reads, by field. */
   readonly measureOf: ReadonlyMap<string, number>;
   readonly keyRead: readonly KeyRead[];
@@ -162,20 +185,23 @@ export function pushdownFor(
   if (reserved !== undefined)
     return memory("filter_not_expressible", reserved.replace(/\[.*$/, ""));
 
-  // A detail report's rows are the list's own page, so its order must be one the list serves: one
-  // sortable field (the list appends the id tie-break the record path also uses), or none on a list
-  // whose default order is that tie-break alone. Anything else is ordered by the record path.
-  let listSort: { readonly field: string; readonly direction: "asc" | "desc" } | null = null;
+  // A detail report's rows are the list's own page, so its order must be one the list serves: every
+  // key one of its sortable fields (the list appends the id tie-break the record path also uses, and
+  // honours several keys together since ADR-0620), or none on a list whose default order is that
+  // tie-break alone. Anything else is ordered by the record path.
+  let listSort: readonly ListSortKey[] | null = null;
   if (plan.mode === "detail") {
-    if (plan.sort.length > 1) return memory("sort_not_expressible", plan.sort[1]!.key);
-    const only = plan.sort[0];
-    if (only === undefined) {
+    if (plan.sort.length === 0) {
       if (listConfig.defaultSort.length > 0)
         return memory("sort_not_expressible", listConfig.defaultSort[0]!.field);
     } else {
-      if (!listConfig.sortableFields.includes(only.key))
-        return memory("sort_not_expressible", only.key);
-      listSort = { field: only.key, direction: only.direction };
+      if (plan.sort.length > MAX_LIST_SORT_KEYS)
+        return memory("sort_not_expressible", plan.sort[MAX_LIST_SORT_KEYS]!.key);
+      const unsortable = plan.sort.find((s) => !listConfig.sortableFields.includes(s.key));
+      if (unsortable !== undefined) return memory("sort_not_expressible", unsortable.key);
+      if (new Set(plan.sort.map((s) => s.key)).size !== plan.sort.length)
+        return memory("sort_not_expressible", plan.sort[plan.sort.length - 1]!.key);
+      listSort = plan.sort.map((s) => ({ field: s.key, direction: s.direction }));
     }
   }
 
@@ -248,7 +274,7 @@ export function pushdownFor(
       ...(order.length > 0 ? { order } : {}),
       // The store declines when it cannot order a list page by the field — a ciphertext column —
       // so a detail report never shows rows in an order the list silently dropped (ADR-0598).
-      ...(listSort !== null ? { orderableFields: [listSort.field] } : {}),
+      ...(listSort !== null ? { orderableFields: listSort.map((s) => s.field) } : {}),
     },
     listSort,
     measureOf,
@@ -345,6 +371,23 @@ function accsOf(
   return { accs, unreadable, records };
 }
 
+/**
+ * The finished totals of one group of an aggregate result — or of no group, for a window or a bucket
+ * that held no record — computed exactly as a report of totals finishes them (ADR-0620).
+ */
+export function totalsOfGroup(
+  plan: ReportPlan,
+  pushed: PushdownPlan,
+  group: EntityAggregateGroup | undefined,
+): Readonly<Record<string, AggregateValue>> {
+  if (group === undefined) {
+    return finishTotalsReport(plan, new Map(plan.aggregates.map((x) => [x.key, newAcc()])), 0, 0)
+      .totals;
+  }
+  const a = accsOf(plan, pushed, group);
+  return finishTotalsReport(plan, a.accs, a.unreadable, a.records).totals;
+}
+
 export interface PushedReport {
   readonly computed: ComputedReport;
   readonly recordsRead: number;
@@ -361,6 +404,7 @@ export function reportFromAggregate(
   pushed: PushdownPlan,
   result: EntityAggregateResult,
   totals: EntityAggregateResult | null,
+  snapshot = false,
 ): PushedReport {
   let unreadable = 0;
   let records = 0;
@@ -408,6 +452,8 @@ export function reportFromAggregate(
       groupCount: result.groupCount,
       groupCeiling: pushed.query.groupCeiling,
       groupsComplete,
+      // One statement is one snapshot; a cut that needed the totals separately is two.
+      snapshot: snapshot || totals === null,
     },
   };
 }
@@ -422,6 +468,7 @@ export function detailFromAggregate(
   pushed: PushdownPlan,
   totals: EntityAggregateResult,
   rows: readonly Readonly<Record<string, unknown>>[],
+  snapshot = false,
 ): PushedReport {
   const whole = totals.groups[0];
   const folded = whole === undefined ? null : accsOf(plan, pushed, whole);
@@ -436,6 +483,7 @@ export function detailFromAggregate(
       groupCount: 0,
       groupCeiling: pushed.query.groupCeiling,
       groupsComplete: true,
+      snapshot,
     },
   };
 }

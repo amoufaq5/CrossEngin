@@ -908,3 +908,39 @@ describe("PostgresEntityStore.listPage — declared datetime fields", () => {
     expect(cap.last.sql).toContain("ORDER BY document ->> 'day' ASC NULLS LAST");
   });
 });
+
+describe("PostgresEntityStore.withReadSnapshot (ADR-0620)", () => {
+  it("opens the read-only snapshot, and its list page and aggregate run on that one transaction", async () => {
+    const { conn, calls } = fakePg();
+    const opened: unknown[] = [];
+    const inner = conn.transaction.bind(conn);
+    conn.transaction = (async <T>(
+      fn: (tx: PgConnection) => Promise<T>,
+      options?: unknown,
+    ): Promise<T> => {
+      opened.push(options ?? "read_write");
+      return inner(fn);
+    }) as PgConnection["transaction"];
+    const store = new PostgresEntityStore(conn);
+    await store.create(TENANT, "Product", PRODUCT);
+    calls.length = 0;
+    opened.length = 0;
+    await store.withReadSnapshot(TENANT, async (tx) => {
+      await tx.listPage(TENANT, "Product", { limit: 5, cursor: null, sort: [], filters: [] });
+      await tx.aggregateRecords(TENANT, "Product", {
+        filters: [],
+        groups: [],
+        measures: [],
+        currencyField: null,
+        groupCeiling: 1,
+      });
+      expect(() =>
+        tx.listPage(OTHER_TENANT, "Product", { limit: 5, cursor: null, sort: [], filters: [] }),
+      ).toThrow("cross-tenant");
+    });
+    // One transaction, opened as the snapshot; the tenant context first, then both reads.
+    expect(opened).toEqual([{ mode: "snapshot_read_only" }]);
+    expect(calls[0]).toContain("set_config");
+    expect(calls.some((s) => s.includes("WITH src AS MATERIALIZED"))).toBe(true);
+  });
+});

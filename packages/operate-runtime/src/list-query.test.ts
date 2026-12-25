@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_PAGE_SIZE,
   ID_FILTER_OPS,
+  MAX_LIST_SORT_KEYS,
   MAX_PAGE_SIZE,
   listConfigForEntity,
   parseFields,
@@ -119,6 +120,50 @@ describe("parseListQuery", () => {
     expect(parseListQuery({ sort: "status", order: "desc" }, config).query.sort).toEqual([
       { field: "status", direction: "desc" },
     ]);
+  });
+
+  describe("several sort keys (ADR-0620)", () => {
+    it("honours a comma-separated sort with one direction per key", () => {
+      expect(parseListQuery({ sort: "status,name", order: "desc,asc" }, config).query.sort).toEqual(
+        [
+          { field: "status", direction: "desc" },
+          { field: "name", direction: "asc" },
+        ],
+      );
+    });
+
+    it("applies a single direction to every key, and ascending when none is named", () => {
+      expect(parseListQuery({ sort: "status,name", order: "desc" }, config).query.sort).toEqual([
+        { field: "status", direction: "desc" },
+        { field: "name", direction: "desc" },
+      ]);
+      expect(parseListQuery({ sort: "status,name" }, config).query.sort).toEqual([
+        { field: "status", direction: "asc" },
+        { field: "name", direction: "asc" },
+      ]);
+    });
+
+    it("honours the sort only whole: an unsortable or repeated key, or a mismatched order, keeps the default", () => {
+      const queries: readonly Readonly<Record<string, string>>[] = [
+        { sort: "status,secret" },
+        { sort: "name,name" },
+        { sort: "status,name", order: "desc,asc,desc" },
+        { sort: "status,name,status,name" },
+      ];
+      for (const q of queries) {
+        expect(parseListQuery(q, config).query.sort, JSON.stringify(q)).toEqual(config.defaultSort);
+      }
+    });
+
+    it("reads one key exactly as before: only order=desc is descending", () => {
+      expect(parseListQuery({ sort: "status", order: "desc,asc" }, config).query.sort).toEqual([
+        { field: "status", direction: "asc" },
+      ]);
+    });
+
+    it("caps a list request at MAX_LIST_SORT_KEYS keys", () => {
+      expect(MAX_LIST_SORT_KEYS).toBe(3);
+    });
   });
 
   it("ignores a non-sortable sort field (keeps the default)", () => {

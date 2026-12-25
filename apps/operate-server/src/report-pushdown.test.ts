@@ -1,4 +1,4 @@
-import type { Manifest } from "@crossengin/kernel/manifest";
+import { ManifestSchema, type Manifest } from "@crossengin/kernel/manifest";
 import {
   AggregateDeclined,
   InMemoryEntityStore,
@@ -8,6 +8,7 @@ import {
   type EntityAggregateResult,
   type EntityAggregator,
   type EntityRecord,
+  type EntityStore,
 } from "@crossengin/operate-runtime";
 import { describe, expect, it } from "vitest";
 
@@ -258,9 +259,25 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
   }
 }
 
-async function harness(opts: { readonly manifest?: Manifest } = {}) {
+/**
+ * The reference store with a read snapshot (ADR-0620): one in-memory store is already one consistent
+ * state, so a snapshot is the store itself, counted so a test can see how many a request opened.
+ */
+class SnapshotReferenceStore extends ReferenceAggregatingStore {
+  snapshots = 0;
+  async withReadSnapshot<T>(
+    _tenantId: string,
+    fn: (tx: EntityStore & EntityAggregator) => Promise<T>,
+  ): Promise<T> {
+    this.snapshots += 1;
+    return fn(this);
+  }
+}
+
+async function harness(opts: { readonly manifest?: Manifest; readonly snapshots?: boolean } = {}) {
   const manifest = opts.manifest ?? (await loadBuiltinPack("erp-core"));
-  const store = new ReferenceAggregatingStore();
+  const store =
+    opts.snapshots === true ? new SnapshotReferenceStore() : new ReferenceAggregatingStore();
   const reports = new InMemorySavedReportStore(() => NOW);
   const apiKeys = [
     parseApiKeySpec(`key-admin:erp_admin:${TENANT}:${ADMIN}`),
@@ -579,23 +596,45 @@ describe("what the database path does not decide", () => {
     }
   });
 
-  it("orders a detail report by more than one key record by record, because the list sorts by one", async () => {
+  it("orders a detail report by two keys through the list, and agrees with the record path (ADR-0620)", async () => {
+    const { database, memory, store, seed } = await harness();
+    await seedInvoices(seed);
+    const definition = {
+      ...BASE,
+      columns: [{ field: "invoice_number" }, { field: "currency" }, { field: "total" }],
+      aggregates: [{ fn: "count" }],
+      sort: [
+        { key: "currency", direction: "asc" },
+        { key: "total", direction: "desc" },
+      ],
+    };
+    const viaDatabase = await send(database, "key-acct", { definition });
+    const viaMemory = await send(memory, "key-acct", { definition });
+    expect(viaDatabase.json["aggregation"]).toMatchObject({ path: "database" });
+    expect(store.calls.at(-1)?.orderableFields).toEqual(["currency", "total"]);
+    const order = (json: Record<string, unknown>) =>
+      (json["rows"] as { cells: Record<string, unknown> }[]).map((r) => r.cells["invoice_number"]);
+    expect(order(viaDatabase.json)).toEqual(order(viaMemory.json));
+    expect(figures(viaDatabase.json)).toEqual(figures(viaMemory.json));
+  });
+
+  it("reads records for a two-key detail report when one key is not one the list sorts by", async () => {
     const { database, seed } = await harness();
     await seedInvoices(seed);
     const res = await send(database, "key-acct", {
       definition: {
         ...BASE,
-        columns: [{ field: "invoice_number" }, { field: "currency" }, { field: "total" }],
+        columns: [{ field: "invoice_number" }, { field: "currency" }, { field: "issue_date" }],
         sort: [
           { key: "currency", direction: "asc" },
-          { key: "total", direction: "desc" },
+          { key: "issue_date", direction: "desc" },
         ],
       },
     });
     expect(res.json["aggregation"]).toEqual({
       path: "memory",
       reason: "sort_not_expressible",
-      field: "total",
+      field: "issue_date",
     });
   });
 
@@ -1015,6 +1054,7 @@ describe("the group ceiling", () => {
     expect(res.json["aggregation"]).toEqual({
       path: "database",
       groupsRead: 3,
+      snapshot: false,
       groupCount: 5,
       groupCeiling: REPORT_GROUP_CEILING,
       groupsComplete: false,
@@ -1098,5 +1138,177 @@ describe("which groups a cut keeps (ADR-0598)", () => {
       ),
     ).toEqual(["INV-B", "INV-D", "INV-E"]);
     expect(res.json["aggregation"]).toMatchObject({ groupsComplete: false, groupCount: 5 });
+  });
+});
+
+describe("a column mixing numerals and text orders the same on both paths (ADR-0620)", () => {
+  for (const direction of ["asc", "desc"] as const) {
+    it(`grouped by it, ${direction}`, async () => {
+      const { database, memory, seed } = await harness();
+      const { acme } = await seedInvoices(seed);
+      for (const n of ["10", "9", "B", "abc", "1e1", "-2"]) {
+        await seed("Invoice", {
+          account_id: acme.id,
+          invoice_number: n,
+          state: "sent",
+          document_type: "invoice",
+          currency: "USD",
+          subtotal: "1.000",
+          tax_total: "0.000",
+          total: "1.000",
+          issue_date: "2026-12-02",
+          due_date: "2026-12-31",
+        });
+      }
+      const definition = {
+        ...BASE,
+        groupBy: [{ field: "invoice_number" }],
+        aggregates: [{ fn: "count" }],
+        sort: [{ key: "invoice_number", direction }],
+      };
+      const viaDatabase = await send(database, "key-acct", { definition });
+      const viaMemory = await send(memory, "key-acct", { definition });
+      expect(viaDatabase.json["aggregation"]).toMatchObject({ path: "database" });
+      const order = (json: Record<string, unknown>) =>
+        (json["rows"] as { keys: Record<string, unknown> }[]).map((r) => r.keys["invoice_number"]);
+      const asc = ["-2", "9", "10", "1e1", "B", "INV-1", "INV-2", "INV-3", "INV-4", "INV-5", "abc"];
+      expect(order(viaMemory.json)).toEqual(direction === "asc" ? asc : [...asc].reverse());
+      expect(order(viaDatabase.json)).toEqual(order(viaMemory.json));
+    });
+  }
+});
+
+describe("a declared KPI's comparison and sparkline, computed by the database (ADR-0620)", () => {
+  async function kpiHarness(kpi: Record<string, unknown>) {
+    const core = await loadBuiltinPack("erp-core");
+    const manifest = ManifestSchema.parse({ ...core, reports: { invoicesKpi: kpi } });
+    const h = await harness({ manifest });
+    await seedInvoices(h.seed);
+    const run = async (server: OperateHttpServer) => {
+      const res = await server.dispatch(
+        {
+          method: "GET",
+          url: "/v1/report-builder/declared/invoicesKpi/run",
+          headers: { "x-api-key": "key-acct", host: "api.example.com" },
+          remoteAddress: "203.0.113.1",
+        },
+        null,
+      );
+      const text = res.body === null ? "" : new TextDecoder().decode(res.body);
+      return { status: res.status, json: JSON.parse(text) as Record<string, unknown> };
+    };
+    return { ...h, run };
+  }
+
+  it("compares this month with last month like for like, and draws the last three months", async () => {
+    const { database, run } = await kpiHarness({
+      kind: "kpi",
+      entity: "Invoice",
+      measure: { name: "invoices", kind: "count" },
+      comparison: { period: "prev_month" },
+      sparkline: { timeField: "issue_date", bucket: "month", points: 3 },
+      threshold: { warning: 5, direction: "higher_is_better" },
+    });
+    const res = await run(database);
+    expect(res.status).toBe(200);
+    const kpi = res.json["kpi"] as Record<string, unknown>;
+    // NOW is 23 December: 1–23 December against 1–23 November, on a calendar date.
+    expect(kpi["comparison"]).toMatchObject({
+      computed: true,
+      period: "month",
+      current: { from: "2026-12-01", to: "2026-12-24", value: { count: 3 } },
+      previous: { from: "2026-11-01", to: "2026-11-24", value: { count: 1 } },
+      changes: [{ currency: null, current: 3, previous: 1, absolute: 2, percent: 200 }],
+    });
+    expect(kpi["sparkline"]).toMatchObject({
+      computed: true,
+      bucket: "month",
+      points: [
+        { bucket: "2026-10", value: { count: 0 } },
+        { bucket: "2026-11", value: { count: 1 } },
+        { bucket: "2026-12", value: { count: 3 } },
+      ],
+    });
+    expect(kpi["threshold"]).toMatchObject({ computed: true, status: "ok", figure: 5 });
+  });
+
+  it("compares money per currency", async () => {
+    const { database, run } = await kpiHarness({
+      kind: "kpi",
+      entity: "Invoice",
+      measure: { name: "billed", kind: "sum", field: "total" },
+      comparison: { period: "prev_month" },
+      sparkline: { timeField: "issue_date", bucket: "month", points: 2 },
+    });
+    const kpi = (await run(database)).json["kpi"] as Record<string, unknown>;
+    expect((kpi["comparison"] as Record<string, unknown>)["changes"]).toEqual([
+      { currency: "EUR", current: "10.250", previous: null, absolute: null, percent: null },
+      {
+        currency: "USD",
+        current: "47.167",
+        previous: "100.000",
+        absolute: "-52.833",
+        percent: -52.8,
+      },
+    ]);
+  });
+
+  it("says why it does not compute the periods when reports are computed record by record", async () => {
+    const { memory, run } = await kpiHarness({
+      kind: "kpi",
+      entity: "Invoice",
+      measure: { name: "invoices", kind: "count" },
+      comparison: { period: "prev_month" },
+      sparkline: { timeField: "issue_date", bucket: "month", points: 3 },
+    });
+    const kpi = (await run(memory)).json["kpi"] as Record<string, unknown>;
+    expect(kpi["comparison"]).toMatchObject({ computed: false, reason: "pushdown_disabled" });
+    expect(kpi["sparkline"]).toMatchObject({ computed: false, reason: "pushdown_disabled" });
+    expect(kpi["value"]).toEqual({ count: 5 });
+  });
+
+  it("omits a comparison it cannot bound, naming why, and still runs the total", async () => {
+    const { database, run } = await kpiHarness({
+      kind: "kpi",
+      entity: "Invoice",
+      measure: { name: "invoices", kind: "count" },
+      comparison: { period: "prev_month" },
+    });
+    const res = await run(database);
+    const report = res.json["report"] as Record<string, unknown>;
+    expect(report["omitted"]).toEqual(["comparison"]);
+    expect(Object.keys(report["omittedReasons"] as object)).toEqual(["comparison"]);
+    expect(res.json["kpi"]).toEqual({ measureKey: "count", value: { count: 5 } });
+  });
+});
+
+describe("a database report's figures come from one snapshot (ADR-0620)", () => {
+  it("reads a detail report's count, totals and rows in one read snapshot when the store has one", async () => {
+    const { database, store, seed } = await harness({ snapshots: true });
+    await seedInvoices(seed);
+    const res = await send(database, "key-acct", {
+      definition: {
+        ...BASE,
+        columns: [{ field: "invoice_number" }, { field: "total" }],
+        aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }],
+        sort: [{ key: "total", direction: "desc" }],
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(res.json["aggregation"]).toMatchObject({ path: "database", snapshot: true });
+    expect((store as SnapshotReferenceStore).snapshots).toBe(1);
+  });
+
+  it("says when it could not, on a store with no snapshot", async () => {
+    const { database, seed } = await harness();
+    await seedInvoices(seed);
+    const res = await send(database, "key-acct", {
+      definition: {
+        ...BASE,
+        columns: [{ field: "invoice_number" }],
+        aggregates: [{ fn: "count" }],
+      },
+    });
+    expect(res.json["aggregation"]).toMatchObject({ path: "database", snapshot: false });
   });
 });

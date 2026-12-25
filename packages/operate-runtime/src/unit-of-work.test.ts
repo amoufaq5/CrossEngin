@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { EntityAggregateResult, EntityAggregator } from "./entity-aggregate.js";
 import { transactionSettingsScope } from "./settings-snapshot.js";
 import { InMemorySettingsStore } from "./settings.js";
 import { InMemoryEntityStore, type EntityStore, type TransactionalEntityStore } from "./store.js";
@@ -126,5 +127,81 @@ describe("transactionSettingsScope inside a unit (ADR-0511)", () => {
     expect(reads).toBe(1);
     await scope.run(T, () => scope.run(OTHER, async () => undefined));
     expect(reads).toBe(3);
+  });
+});
+
+describe("readSnapshot (ADR-0620)", () => {
+  /** A transactional store whose snapshot is a copy of the rows taken when it opens. */
+  function snapshotting() {
+    const base = new InMemoryEntityStore();
+    let opened = 0;
+    const store = Object.assign(Object.create(base) as InMemoryEntityStore, {
+      async withReadSnapshot<T>(
+        tenantId: string,
+        fn: (tx: EntityStore & EntityAggregator) => Promise<T>,
+      ): Promise<T> {
+        opened += 1;
+        const frozen = new InMemoryEntityStore();
+        for (const r of await base.list(tenantId, "A")) await frozen.create(tenantId, "A", r);
+        const tx = Object.assign(frozen, {
+          aggregateRecords: async (): Promise<EntityAggregateResult> => ({
+            groups: [
+              {
+                keys: [],
+                parts: [
+                  {
+                    currency: null,
+                    count: (await frozen.list(tenantId, "A")).length,
+                    measures: [],
+                    bucketUnreadable: [],
+                  },
+                ],
+              },
+            ],
+            groupCount: 1,
+          }),
+        });
+        return fn(tx);
+      },
+    });
+    return { base, store, opened: () => opened };
+  }
+
+  it("is offered only over a store that can open one", () => {
+    expect(withEntityUnitOfWork(new InMemoryEntityStore()).readSnapshot).toBeNull();
+    expect(withEntityUnitOfWork(snapshotting().store).readSnapshot).not.toBeNull();
+  });
+
+  it("joins every read for the tenant to the snapshot, so a write made meanwhile is not seen", async () => {
+    const s = snapshotting();
+    await s.base.create(T, "A", { id: "a1" });
+    const { store, readSnapshot } = withEntityUnitOfWork(s.store);
+    const seen = await readSnapshot!(T, async (agg) => {
+      // A write by somebody else, after the snapshot opened, straight to the store.
+      await s.base.create(T, "A", { id: "a2" });
+      const count = (
+        await agg.aggregateRecords(T, "A", {
+          filters: [],
+          groups: [],
+          measures: [],
+          currencyField: null,
+          groupCeiling: 1,
+        })
+      ).groups[0]!.parts[0]!.count;
+      const page = await store.listPage(T, "A", { limit: 10, cursor: null, sort: [], filters: [] });
+      return { count, rows: page.records.map((r) => r["id"]) };
+    });
+    expect(seen).toEqual({ count: 1, rows: ["a1"] });
+    expect(s.opened()).toBe(1);
+    // Outside it, the store reads the moment it is asked.
+    expect((await store.list(T, "A")).length).toBe(2);
+  });
+
+  it("refuses to open inside a unit of work", async () => {
+    const s = snapshotting();
+    const { unit, readSnapshot } = withEntityUnitOfWork(s.store);
+    await expect(unit!.run(T, () => readSnapshot!(T, async () => 1))).rejects.toThrow(
+      "cannot open inside a unit of work",
+    );
   });
 });

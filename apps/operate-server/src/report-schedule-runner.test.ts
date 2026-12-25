@@ -82,6 +82,8 @@ function fakeRunner(opts: {
     },
     shownNow: (): ReportShownNow => ({ kind: "shown", keys: new Set(["invoice_number", "total"]) }),
     rolesOf: (p) => new Set(p.grantedScopes),
+    declaredSchedules: () => [],
+    runDeclaredForDelivery: async () => ({ kind: "unavailable", detail: "not exercised here" }),
   };
 }
 

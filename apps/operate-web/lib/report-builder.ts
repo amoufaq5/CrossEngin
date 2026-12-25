@@ -109,6 +109,8 @@ export interface ReportResult {
         readonly groupCount: number;
         readonly groupCeiling: number;
         readonly groupsComplete: boolean;
+        /** Whether the rows, the row count and the totals were read in one snapshot (ADR-0620). */
+        readonly snapshot?: boolean;
       }
     | { readonly path: "memory"; readonly reason: string; readonly field: string | null };
   readonly hops: { readonly unread: number; readonly ceiling: number };

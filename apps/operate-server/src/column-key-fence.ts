@@ -27,7 +27,7 @@
  */
 import { DATA_KEY_SHARED_LOCK_SQL, type PostgresDataKeyStore } from "@crossengin/crypto-pg";
 import { dataKeyToColumnKey } from "@crossengin/crypto";
-import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
+import type { PgConnection, PgQueryResult, PgTransactionOptions } from "@crossengin/kernel-pg";
 import { COLUMN_ENCRYPTION_KEY_SETTING } from "@crossengin/operate-runtime-pg";
 
 import type { ColumnKeyLedger } from "./data-key-envelope.js";
@@ -112,8 +112,15 @@ export function fenceColumnKeyGeneration(
 ): PgConnection {
   return {
     query: conn.query.bind(conn) as PgConnection["query"],
-    transaction: ((fn: (tx: PgConnection) => Promise<unknown>) =>
-      conn.transaction((tx) => fn(fenceTransaction(tx, options)))) as PgConnection["transaction"],
+    // The transaction options are forwarded (ADR-0620): a read-only snapshot asked of the column store
+    // must reach the `BEGIN`, and dropping them ran every snapshot as an ordinary transaction.
+    transaction: ((fn: (tx: PgConnection) => Promise<unknown>, txOptions?: PgTransactionOptions) =>
+      txOptions === undefined
+        ? conn.transaction((tx) => fn(fenceTransaction(tx, options)))
+        : conn.transaction(
+            (tx) => fn(fenceTransaction(tx, options)),
+            txOptions,
+          )) as PgConnection["transaction"],
     withAdvisoryLock: conn.withAdvisoryLock.bind(conn) as PgConnection["withAdvisoryLock"],
     close: conn.close.bind(conn) as PgConnection["close"],
   };

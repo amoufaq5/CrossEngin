@@ -853,6 +853,81 @@ function compareScalar(a: Scalar, b: Scalar): number {
   return sa < sb ? -1 : sa > sb ? 1 : 0;
 }
 
+/**
+ * The pattern the database's group-key order reads a numeral by — `SQL_NUMERIC_TEXT_PATTERN` in
+ * `@crossengin/operate-runtime-pg`'s list SQL, spelled here as the same regular expression so this
+ * module stays pure. `report-builder-model.test.ts` holds the two equal.
+ */
+export const GROUP_KEY_NUMERAL_PATTERN =
+  "^ *[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]{1,4})? *$";
+const GROUP_KEY_NUMERAL_RE = new RegExp(GROUP_KEY_NUMERAL_PATTERN);
+/** `MAX_SQL_NUMERIC_TEXT_LENGTH`: a longer key is never read as a numeral, on either path. */
+export const GROUP_KEY_NUMERAL_MAX_LENGTH = 1000;
+
+/** A numeral's exact value as a mantissa and a power of ten, or null when the text is not one. */
+function groupKeyNumeral(text: string): { readonly m: bigint; readonly e: number } | null {
+  if (
+    !/^-?[0-9]/.test(text) ||
+    text.length > GROUP_KEY_NUMERAL_MAX_LENGTH ||
+    !GROUP_KEY_NUMERAL_RE.test(text)
+  )
+    return null;
+  const t = text.trim();
+  const neg = t.startsWith("-");
+  const body = t.replace(/^[+-]/, "");
+  const [mant, expPart] = body.split(/[eE]/) as [string, string | undefined];
+  const [whole, frac = ""] = mant.split(".") as [string, string | undefined];
+  const digits = `${whole}${frac}`.replace(/^0+(?=\d)/, "");
+  const m = BigInt(digits.length === 0 ? "0" : digits);
+  const e = (expPart === undefined ? 0 : Number.parseInt(expPart, 10)) - frac.length;
+  return { m: neg ? -m : m, e };
+}
+
+function compareNumerals(
+  a: { readonly m: bigint; readonly e: number },
+  b: { readonly m: bigint; readonly e: number },
+): number {
+  // Align the powers of ten exactly; exponents are at most four digits, so the shift is bounded.
+  const shift = a.e - b.e;
+  const ua = shift > 0 ? a.m * 10n ** BigInt(shift) : a.m;
+  const ub = shift < 0 ? b.m * 10n ** BigInt(-shift) : b.m;
+  return ua < ub ? -1 : ua > ub ? 1 : 0;
+}
+
+/** Byte order of the UTF-8 text, which is Postgres's `COLLATE "C"` (code-point order, not UTF-16's). */
+function compareBytes(a: string, b: string): number {
+  return Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
+}
+
+function groupKeyText(v: Exclude<Scalar, null>): string {
+  return typeof v === "string" ? v : typeof v === "boolean" ? (v ? "true" : "false") : String(v);
+}
+
+/**
+ * The order of two group keys, ascending, as the database orders them (ADR-0620): every numeral
+ * before every other key, numerals by exact value, everything else by byte order, a tie in value
+ * broken by byte order, and no value last. One total order on both paths, so a column mixing numerals
+ * and text (`9`, `10`, `B`, `abc`) is shown in one order whichever path computed the report — where
+ * the record path used to compare pairs (numbers if both read as numbers, text otherwise), which is
+ * not even transitive on such a column. Descending is the exact reverse, as SQL's `DESC` is.
+ */
+export function compareGroupKeys(a: Scalar, b: Scalar): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  const ta = groupKeyText(a);
+  const tb = groupKeyText(b);
+  const na = groupKeyNumeral(ta);
+  const nb = groupKeyNumeral(tb);
+  if (na !== null && nb === null) return -1;
+  if (na === null && nb !== null) return 1;
+  if (na !== null && nb !== null) {
+    const c = compareNumerals(na, nb);
+    if (c !== 0) return c;
+  }
+  return compareBytes(ta, tb);
+}
+
 function compareAggregate(a: AggregateValue | undefined, b: AggregateValue | undefined): number {
   if (a === undefined || b === undefined) return 0;
   if ("count" in a && "count" in b) return a.count - b.count;
@@ -921,14 +996,16 @@ export function finishGroupedReport(
     for (const s of order) {
       const isGroup = plan.groups.some((g) => g.key === s.key);
       const c = isGroup
-        ? compareScalar(x.keys[s.key] ?? null, y.keys[s.key] ?? null)
+        ? compareGroupKeys(x.keys[s.key] ?? null, y.keys[s.key] ?? null)
         : compareAggregate(x.values[s.key], y.values[s.key]);
       if (c !== 0) return s.direction === "asc" ? c : -c;
     }
-    return compareScalar(
-      JSON.stringify(plan.groups.map((g) => x.keys[g.key])),
-      JSON.stringify(plan.groups.map((g) => y.keys[g.key])),
-    );
+    // Every key ascending, as the database breaks the same tie (ADR-0620), so the order is total.
+    for (const g of plan.groups) {
+      const c = compareGroupKeys(x.keys[g.key] ?? null, y.keys[g.key] ?? null);
+      if (c !== 0) return c;
+    }
+    return 0;
   });
   const shown = rows.slice(0, plan.limit);
   for (const row of shown) {

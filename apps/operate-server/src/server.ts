@@ -1331,6 +1331,8 @@ export function buildOperateHttpServer(
     // The store this gateway serves from, so a tenant's own manifest and its own schema are what a
     // database-computed report totals (ADR-0591).
     aggregator: entityAggregatorFor(options.store, options.manifest),
+    // One read-only snapshot over the same store, so a run's statements read one moment (ADR-0620).
+    readSnapshot: gateway.readSnapshot,
   };
   if (options.tenantStatusGate !== undefined) {
     tenantStatusDeclaration = tenantStatusOpenApiDeclaration(

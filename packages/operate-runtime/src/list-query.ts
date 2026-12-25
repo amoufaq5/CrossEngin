@@ -364,6 +364,35 @@ function clampLimit(raw: string | undefined, config: ListConfig): number {
   return Math.min(n, config.maxLimit);
 }
 
+/** Sort keys one list request may name (ADR-0620), the report builder's own `REPORT_MAX_SORTS`. */
+export const MAX_LIST_SORT_KEYS = 3;
+
+/**
+ * The sort a request names, or null when it names none this list honours whole (ADR-0620). One key
+ * reads as it always has: `order=desc` is descending, anything else ascending.
+ */
+function requestedSort(
+  sortRaw: string | undefined,
+  orderRaw: string | undefined,
+  config: ListConfig,
+): readonly ListSort[] | null {
+  if (sortRaw === undefined) return null;
+  const fields = sortRaw.split(",");
+  if (fields.length > MAX_LIST_SORT_KEYS) return null;
+  if (new Set(fields).size !== fields.length) return null;
+  if (!fields.every((f) => config.sortableFields.includes(f))) return null;
+  // One key reads exactly as before this surface took several: only `order=desc` is descending.
+  if (fields.length === 1)
+    return [{ field: fields[0]!, direction: orderRaw === "desc" ? "desc" : "asc" }];
+  const orders = orderRaw === undefined ? [] : orderRaw.split(",");
+  if (orders.length > 1 && orders.length !== fields.length) return null;
+  const dir = (o: string | undefined): "asc" | "desc" => (o === "desc" ? "desc" : "asc");
+  return fields.map((field, i) => ({
+    field,
+    direction: dir(orders.length > 1 ? orders[i] : orders[0]),
+  }));
+}
+
 /**
  * Parses a request query into a resolved `ListQuery`, honoring the entity's `ListConfig`:
  * `?limit` (clamped to the view's max), `?cursor` (opaque), `?sort=<field>&order=asc|desc`, and
@@ -393,7 +422,6 @@ export function parseListQuery(
 
   const sortField = firstValue(query["sort"]);
   const orderRaw = firstValue(query["order"]);
-  const direction: "asc" | "desc" = orderRaw === "desc" ? "desc" : "asc";
   // An unsortable `?sort` still falls back to the view's default, and that is a deliberate
   // asymmetry with the filter below rather than an oversight.
   //
@@ -409,10 +437,15 @@ export function parseListQuery(
   // never wrong. ADR-0338's rule is to refuse where nothing worked before and to leave alone what
   // did. The sharper half of this surface — a sortable field whose *value* rides out in the cursor
   // — is ADR-0357's survey and is reported at boot rather than per request.
-  const sortAsked = sortField !== undefined && config.sortableFields.includes(sortField);
-  const sort: readonly ListSort[] = sortAsked
-    ? [{ field: sortField, direction }]
-    : config.defaultSort;
+  //
+  // Several keys are one surface (ADR-0620): `?sort=a,b&order=asc,desc`. A field name cannot hold a
+  // comma, so the split is unambiguous, and the one-key spelling reads exactly as it always has. The
+  // sort is honoured only whole — every key sortable, none named twice, at most
+  // `MAX_LIST_SORT_KEYS`, and `order` naming one direction for every key or one per key — and is
+  // otherwise unhonoured like any unsortable `?sort`, for the reason above: honouring a prefix would
+  // be an order nobody asked for under the caller's own name.
+  const sort: readonly ListSort[] =
+    requestedSort(sortField, orderRaw, config) ?? config.defaultSort;
 
   const fields = new Set(config.fields);
   const filterable = new Set(config.filterableFields);

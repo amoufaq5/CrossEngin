@@ -6,7 +6,13 @@ import type { RawHttpRequest } from "./http.js";
 import { loadBuiltinPack } from "./manifest-source.js";
 import { parseApiKeySpec } from "./principals.js";
 import { InMemorySavedReportStore } from "./report-builder-store.js";
-import { declaredReportAdmits, declaredReports, type DeclaredReport } from "./report-declared.js";
+import {
+  DECLARED_SCHEDULE_MAX_RECIPIENTS,
+  declaredReportAdmits,
+  declaredReports,
+  declaredScheduleOf,
+  type DeclaredReport,
+} from "./report-declared.js";
 import { buildOperateHttpServer, type OperateHttpServer } from "./server.js";
 
 const TENANT = "00000000-0000-4000-8000-0000000000a1";
@@ -327,5 +333,129 @@ describe("the declared reports' routes (ADR-0598)", () => {
     expect(res.status).toBe(200);
     expect(res.text.split("\n")[0]).toContain("Invoice Number");
     expect(res.text).toContain("INV-1");
+  });
+});
+
+describe("a declared KPI's parts (ADR-0620)", () => {
+  it("computes a comparison and a sparkline over the sparkline's time field, and a threshold", async () => {
+    const r = find(
+      declaredReports(
+        await withReports({
+          k: {
+            kind: "kpi",
+            entity: "Invoice",
+            measure: { name: "billed", kind: "sum", field: "total" },
+            comparison: { period: "prev_quarter", showAsPercent: false },
+            sparkline: { timeField: "issue_date", bucket: "month", points: 6 },
+            threshold: { critical: 10, direction: "lower_is_better" },
+          },
+        }),
+      ),
+      "k",
+    );
+    if (!r.runnable) throw new Error(r.detail);
+    expect(r.omitted).toEqual([]);
+    expect(r.kpi).toEqual({
+      measureKey: "sum:total",
+      timeField: "issue_date",
+      comparison: { declared: "prev_quarter", period: "quarter", showAsPercent: false },
+      sparkline: { bucket: "month", points: 6 },
+      threshold: { critical: 10, direction: "lower_is_better" },
+    });
+  });
+
+  it("omits a sparkline cut by a bucket the database does not cut, and its comparison with it", async () => {
+    const r = find(
+      declaredReports(
+        await withReports({
+          k: {
+            kind: "kpi",
+            entity: "Invoice",
+            measure: { name: "n", kind: "count" },
+            comparison: { period: "prev_week" },
+            sparkline: { timeField: "issue_date", bucket: "week", points: 4 },
+          },
+        }),
+      ),
+      "k",
+    );
+    if (!r.runnable) throw new Error(r.detail);
+    expect(r.omitted).toEqual(["sparkline"]);
+    expect(r.omittedReasons["sparkline"]).toMatch(/day, month or year/);
+    // The comparison still bounds the declared time field; only the sparkline's buckets are refused.
+    expect(r.kpi?.comparison).toEqual({
+      declared: "prev_week",
+      period: "week",
+      showAsPercent: true,
+    });
+    expect(r.kpi?.sparkline).toBeNull();
+  });
+
+  it("omits a comparison and a sparkline read through a reference", async () => {
+    const r = find(
+      declaredReports(
+        await withReports({
+          k: {
+            kind: "kpi",
+            entity: "Invoice",
+            measure: { name: "n", kind: "count" },
+            comparison: { period: "prev_month" },
+            sparkline: { timeField: "account_id.created_at", bucket: "day", points: 7 },
+          },
+        }),
+      ),
+      "k",
+    );
+    if (!r.runnable) throw new Error(r.detail);
+    expect(r.omitted).toEqual(["comparison", "sparkline"]);
+    expect(r.kpi?.timeField).toBeNull();
+  });
+});
+
+describe("a declared report's schedule (ADR-0620)", () => {
+  const base = { cron: "0 6 * * 1", timezone: "Asia/Dubai", enabled: true, suppressIfEmpty: false };
+
+  it("runs for the people an email delivery names, and lists the channels it does not serve", () => {
+    expect(
+      declaredScheduleOf("weekly", {
+        ...base,
+        deliverTo: [
+          { kind: "email", recipients: ["Boss@Acme.example", "ops@acme.example"] },
+          { kind: "webhook", url: "https://hooks.example.com/r" },
+        ],
+      } as never),
+    ).toEqual({
+      schedule: {
+        cron: "0 6 * * 1",
+        timezone: "Asia/Dubai",
+        suppressIfEmpty: false,
+        recipients: ["boss@acme.example", "ops@acme.example"],
+        channelsNotServed: ["webhook"],
+      },
+      scheduleNotRun: null,
+    });
+  });
+
+  it("refuses by name what it cannot run safely", () => {
+    const reason = (id: string, s: Record<string, unknown>) =>
+      declaredScheduleOf(id, { ...base, ...s } as never).scheduleNotRun?.reason;
+    const email = [{ kind: "email", recipients: ["a@acme.example"] }];
+    expect(reason("r", { enabled: false, deliverTo: email })).toBe("schedule_disabled");
+    expect(reason("r", { timezone: "Mars/Olympus", deliverTo: email })).toBe(
+      "timezone_unresolvable",
+    );
+    expect(reason("r", { cron: "0 0 30 2 *", deliverTo: email })).toBe("cron_never_matches");
+    expect(reason("r", { deliverTo: [{ kind: "r2", bucket: "exports" }] })).toBe(
+      "no_person_recipient",
+    );
+    expect(reason("has space", { deliverTo: email })).toBe("report_id_not_addressable");
+    const many = Array.from(
+      { length: DECLARED_SCHEDULE_MAX_RECIPIENTS + 1 },
+      (_, i) => `p${i.toString()}@acme.example`,
+    );
+    expect(reason("r", { deliverTo: [{ kind: "email", recipients: many }] })).toBe(
+      "too_many_recipients",
+    );
+    expect(declaredScheduleOf("r", undefined)).toEqual({ schedule: null, scheduleNotRun: null });
   });
 });

@@ -8,10 +8,12 @@ import {
   pgpSymDecryptExpr,
   pgpSymEncryptExpr,
   readRowsWithUnreadable,
+  SNAPSHOT_READ_ONLY,
   textIdentity,
   type ApplyStatementStop,
   type PgConnection,
   type PgQueryResult,
+  type PgTransactionOptions,
 } from "@crossengin/kernel-pg";
 import {
   encodeKeyset,
@@ -39,6 +41,7 @@ import {
   type ListSort,
   type ListValueType,
   type RowLock,
+  type ReadSnapshotStore,
   type TransactionalEntityStore,
   type UpdatePrecondition,
 } from "@crossengin/operate-runtime";
@@ -473,7 +476,9 @@ export interface ColumnMappedEntityStoreOptions {
  * by SQL reference; encrypted columns are excluded from sort/filter (you can't
  * meaningfully order ciphertext).
  */
-export class ColumnMappedEntityStore implements TransactionalEntityStore, EntityAggregator {
+export class ColumnMappedEntityStore
+  implements TransactionalEntityStore, EntityAggregator, ReadSnapshotStore
+{
   private readonly conn: PgConnection;
   private readonly plans: ReadonlyMap<string, EntityTablePlan>;
   private readonly indexes: Map<string, ReadonlyMap<string, ColumnMapping>> = new Map();
@@ -545,9 +550,13 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
    * extra statement — the overwhelming majority of manifests, which must not pay
    * a round trip for a column they do not have.
    */
-  private async scoped<T>(tenantId: string, fn: (tx: PgConnection) => Promise<T>): Promise<T> {
+  private async scoped<T>(
+    tenantId: string,
+    fn: (tx: PgConnection) => Promise<T>,
+    transactionOptions?: PgTransactionOptions,
+  ): Promise<T> {
     if (!this.encryptsAtRest || this.encryptionKey === null) {
-      return withTenantContext(this.conn, tenantId, fn);
+      return withTenantContext(this.conn, tenantId, fn, undefined, transactionOptions);
     }
     const key = await this.encryptionKey(tenantId);
     // Measured on PG 16, and the reason this is a refusal rather than a pass-through:
@@ -566,6 +575,7 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
       tenantId,
       fn,
       new Map([[COLUMN_ENCRYPTION_KEY_SETTING, key]]),
+      transactionOptions,
     );
   }
 
@@ -1053,6 +1063,16 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
     entity: string,
     query: EntityAggregateQuery,
   ): Promise<EntityAggregateResult> {
+    return this.scoped(tenantId, (tx) => this.aggregateOn(tx, tenantId, entity, query));
+  }
+
+  /** `aggregateRecords` on a transaction the caller already holds under the tenant's context. */
+  private aggregateOn(
+    tx: PgConnection,
+    tenantId: string,
+    entity: string,
+    query: EntityAggregateQuery,
+  ): Promise<EntityAggregateResult> {
     const plan = this.planFor(entity);
     const idx = this.indexFor(entity);
     const built = buildAggregateSql(
@@ -1063,7 +1083,7 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
       [`${quoteIdent("tenant_id")} = $1`],
       [tenantId],
     );
-    return this.scoped(tenantId, (tx) => runAggregateSql(tx, query, built));
+    return runAggregateSql(tx, query, built);
   }
 
   async listPage(tenantId: string, entity: string, query: ListQuery): Promise<ListPage> {
@@ -1386,12 +1406,33 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
    * or rolls back atomically). A cross-tenant call inside is rejected.
    */
   withTransaction<T>(tenantId: string, fn: (tx: EntityStore) => Promise<T>): Promise<T> {
-    return this.scoped(tenantId, (tx) => {
+    return this.scoped(tenantId, (tx) => fn(this.boundTo(tx, tenantId)));
+  }
+
+  /**
+   * Runs `fn` in one tenant-scoped `REPEATABLE READ READ ONLY` transaction (ADR-0620), carrying the
+   * column key as every op does: its list pages, records and aggregates all read one snapshot, and a
+   * write inside it is refused.
+   */
+  withReadSnapshot<T>(
+    tenantId: string,
+    fn: (tx: EntityStore & EntityAggregator) => Promise<T>,
+  ): Promise<T> {
+    return this.scoped(tenantId, (tx) => fn(this.boundTo(tx, tenantId)), SNAPSHOT_READ_ONLY);
+  }
+
+  /** A store whose every op runs on `tx`; a cross-tenant call is rejected. */
+  private boundTo(tx: PgConnection, tenantId: string): EntityStore & EntityAggregator {
+    {
       const assertTenant = (t: string): void => {
         if (t !== tenantId)
           throw new Error("cross-tenant access inside a transaction is not allowed");
       };
-      const bound: EntityStore = {
+      const bound: EntityStore & EntityAggregator = {
+        aggregateRecords: (t, entity, query) => {
+          assertTenant(t);
+          return this.aggregateOn(tx, t, entity, query);
+        },
         list: (t, entity) => {
           assertTenant(t);
           return this.listPageOn(tx, t, entity, {
@@ -1434,8 +1475,8 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
           return this.getOn(tx, t, entity, id, lock);
         },
       };
-      return fn(bound);
-    });
+      return bound;
+    }
   }
 
   // ----- many_to_many association links -------------------------------------

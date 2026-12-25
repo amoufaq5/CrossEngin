@@ -1,5 +1,5 @@
 import type { Manifest } from "@crossengin/kernel/manifest";
-import type { PgConnection } from "@crossengin/kernel-pg";
+import { SNAPSHOT_READ_ONLY, type PgConnection } from "@crossengin/kernel-pg";
 import {
   type AssociationCounter,
   type AssociationReader,
@@ -13,6 +13,7 @@ import {
   type EntityStore,
   type ListPage,
   type ListQuery,
+  type ReadSnapshotStore,
   type RowLock,
   type TransactionalEntityStore,
   type UpdatePrecondition,
@@ -95,7 +96,7 @@ export interface PostgresEntityStoreOptions {
  * write → effect sequence commit (or roll back) as one unit. A call for a
  * different tenant than the bound one is rejected (RLS would deny it anyway).
  */
-class TxEntityStore implements EntityStore {
+class TxEntityStore implements EntityStore, EntityAggregator {
   constructor(
     private readonly tx: PgConnection,
     private readonly table: string,
@@ -174,6 +175,16 @@ class TxEntityStore implements EntityStore {
     this.assertTenant(tenantId);
     return getLockedOp(this.tx, this.table, tenantId, entity, id, lock);
   }
+
+  /** The aggregate over this transaction's snapshot (ADR-0620), as the store's own reads it. */
+  aggregateRecords(
+    tenantId: string,
+    entity: string,
+    query: EntityAggregateQuery,
+  ): Promise<EntityAggregateResult> {
+    this.assertTenant(tenantId);
+    return aggregateOp(this.tx, this.table, tenantId, entity, query);
+  }
 }
 
 /**
@@ -191,7 +202,8 @@ export class PostgresEntityStore
     AssociationReader,
     AssociationWriter,
     AssociationCounter,
-    EntityAggregator
+    EntityAggregator,
+    ReadSnapshotStore
 {
   private readonly conn: PgConnection;
   private readonly table: string;
@@ -353,6 +365,23 @@ export class PostgresEntityStore
   withTransaction<T>(tenantId: string, fn: (tx: EntityStore) => Promise<T>): Promise<T> {
     return withTenantContext(this.conn, tenantId, (tx) =>
       fn(new TxEntityStore(tx, this.table, tenantId, this.integrity)),
+    );
+  }
+
+  /**
+   * Runs `fn` in one tenant-scoped `REPEATABLE READ READ ONLY` transaction (ADR-0620): its list
+   * pages, records and aggregates all read one snapshot, and a write inside it is refused.
+   */
+  withReadSnapshot<T>(
+    tenantId: string,
+    fn: (tx: EntityStore & EntityAggregator) => Promise<T>,
+  ): Promise<T> {
+    return withTenantContext(
+      this.conn,
+      tenantId,
+      (tx) => fn(new TxEntityStore(tx, this.table, tenantId, this.integrity)),
+      undefined,
+      SNAPSHOT_READ_ONLY,
     );
   }
 
