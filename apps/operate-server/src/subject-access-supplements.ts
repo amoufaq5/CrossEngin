@@ -57,7 +57,7 @@ export function ownRecordIds(
 ): ReadonlyMap<string, readonly string[]> {
   const out = new Map<string, string[]>();
   for (const section of sections) {
-    if (section.relation === "references") continue;
+    if (section.relation !== "subject" && section.relation !== "owned") continue;
     for (const record of section.records) {
       const id = record["id"];
       if (typeof id !== "string" || id === "") continue;

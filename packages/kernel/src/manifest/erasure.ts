@@ -1,4 +1,9 @@
-import type { Entity, EntityErasure, Field } from "@crossengin/types/meta-schema";
+import type {
+  Entity,
+  EntityErasure,
+  ErasureRetentionObligation,
+  Field,
+} from "@crossengin/types/meta-schema";
 import { resolvedFields } from "../ddl/resolution.js";
 import { dataSubjectEdges, dataSubjectIdentifiers } from "./data-subject.js";
 import { ManifestValidationError } from "./errors.js";
@@ -128,11 +133,69 @@ export function erasureCascadeConflicts(manifest: Manifest): readonly ErasureCas
 }
 
 /**
+ * How many years each retention obligation keeps a record (ADR-0621), or `null` when the obligation
+ * states no fixed period. A record a person's erasure keeps under an obligation with a period is
+ * scheduled for deletion when the period ends; one kept under `pharmacovigilance_records` (as long as
+ * the medicine's marketing authorisation, and after) is kept until a person decides.
+ *
+ * Each figure is the obligation's own name, read as the law it names states it (see
+ * `RETENTION_OBLIGATIONS` in `@crossengin/tenant-lifecycle` for the citations). A total map, so a new
+ * obligation is a compile error here until somebody says how long it keeps a record.
+ */
+export const ERASURE_RETENTION_PERIOD_YEARS: Readonly<
+  Record<ErasureRetentionObligation, number | null>
+> = Object.freeze({
+  tax_records_7y: 7,
+  medical_records_10y: 10,
+  audit_logs_3y: 3,
+  financial_transactions_7y: 7,
+  anti_money_laundering_5y: 5,
+  ksa_vat_einvoices_6y: 6,
+  uae_tax_records_5y: 5,
+  egy_tax_records_5y: 5,
+  pharmacovigilance_records: null,
+});
+
+/**
+ * The extra year a scheduled deletion waits beyond the obligation's own period (ADR-0621).
+ *
+ * The period is counted from the erasure, which is the latest moment the platform can vouch for: it
+ * does not know when a record's tax period, financial year or last treatment ended. Most obligations
+ * run from the end of such a period, and a period that contains the erasure can end up to a year
+ * after it (an annual tax year, a financial year). Counting from the erasure plus one year therefore
+ * never deletes a record before the law allows for any period of a year or less; it may keep a record
+ * for up to two years longer than strictly required, which is the safe direction.
+ */
+export const ERASURE_RETENTION_MARGIN_YEARS = 1;
+
+/**
+ * When a record kept under `obligation` by an erasure at `executedAt` may be deleted, or `null` when
+ * the obligation has no fixed period. Calendar years in UTC: 29 February rolls to 1 March.
+ */
+export function erasureRetentionEndsAt(
+  obligation: ErasureRetentionObligation,
+  executedAt: string,
+): string | null {
+  const years = ERASURE_RETENTION_PERIOD_YEARS[obligation];
+  if (years === null) return null;
+  const at = new Date(executedAt);
+  if (Number.isNaN(at.getTime())) throw new Error(`erasure time is not an instant: ${executedAt}`);
+  const end = new Date(at.getTime());
+  end.setUTCFullYear(end.getUTCFullYear() + years + ERASURE_RETENTION_MARGIN_YEARS);
+  return end.toISOString();
+}
+
+/**
  * Every declaration's shape against the entity it sits on. Throws the first problem, as every other
  * rule in `validateManifest` does.
  */
 export function validateErasureDeclarations(manifest: Manifest): void {
   const traits = manifest.traits ?? [];
+  for (const [t, trait] of traits.entries()) {
+    for (const [j, field] of trait.fields.entries()) {
+      checkFieldErasure(`traits[${t}].fields[${j}].erasure`, `trait ${trait.name}`, field);
+    }
+  }
   const identifierFields = new Map<string, Set<string>>();
   for (const id of dataSubjectIdentifiers(manifest)) {
     const set = identifierFields.get(id.entity) ?? new Set<string>();
@@ -140,6 +203,9 @@ export function validateErasureDeclarations(manifest: Manifest): void {
     identifierFields.set(id.entity, set);
   }
   for (const [i, entity] of (manifest.entities ?? []).entries()) {
+    for (const [j, field] of entity.fields.entries()) {
+      checkFieldErasure(`entities[${i}].fields[${j}].erasure`, entity.name, field);
+    }
     const erasure = entity.erasure;
     if (erasure === undefined) continue;
     const path = `entities[${i}].erasure`;
@@ -182,6 +248,23 @@ export function validateErasureDeclarations(manifest: Manifest): void {
       `entity '${conflict.child}' erasure: declares ${conflict.childAction}, but it is owned by '${conflict.parent}'` +
         ` over a cascade (${conflict.child}.${conflict.field}) and '${conflict.parent}' declares delete, so its` +
         ` records go with their parent; declare delete, or change the parent's declaration`,
+    );
+  }
+}
+
+/** A field's `erasure: "clear"` must sit on an optional reference, which is what clearing can empty. */
+function checkFieldErasure(path: string, owner: string, field: Field): void {
+  if (field.erasure === undefined) return;
+  if (field.type.kind !== "reference") {
+    throw new ManifestValidationError(
+      path,
+      `field '${owner}.${field.name}' erasure: clear empties a reference to an erased person's record, and this field is a '${field.type.kind}', not a reference`,
+    );
+  }
+  if (field.required === true) {
+    throw new ManifestValidationError(
+      path,
+      `field '${owner}.${field.name}' erasure: clear sets the reference to null, which a required field cannot hold; make it optional or remove the declaration`,
     );
   }
 }

@@ -1443,7 +1443,29 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
           return lockKeyOp(tx, t, key);
         },
       };
-      return fn(bound);
+      // The association calls too (ADR-0621), so a link removed inside a unit of work commits or
+      // rolls back with the rest of it. Kept off `EntityStore`'s type: a reader asks for them by
+      // shape, as it does of the store itself.
+      const withLinks = Object.assign(bound, {
+        link: (t: string, l: string, r: string, li: string, ri: string): Promise<void> => {
+          assertTenant(t);
+          return this.linkOn(tx, t, l, r, li, ri);
+        },
+        unlink: (t: string, l: string, r: string, li: string, ri: string): Promise<boolean> => {
+          assertTenant(t);
+          return this.unlinkOn(tx, t, l, r, li, ri);
+        },
+        listLinks: (
+          t: string,
+          l: string,
+          r: string,
+          opts: { readonly leftId?: string; readonly rightId?: string } = {},
+        ): Promise<ReadonlyArray<{ leftId: string; rightId: string }>> => {
+          assertTenant(t);
+          return this.listLinksOn(tx, t, l, r, opts);
+        },
+      });
+      return fn(withLinks);
     });
   }
 
@@ -1469,15 +1491,27 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
     leftId: string,
     rightId: string,
   ): Promise<void> {
+    await this.scoped(tenantId, (tx) =>
+      this.linkOn(tx, tenantId, leftEntity, rightEntity, leftId, rightId),
+    );
+  }
+
+  /** The link statement on an open connection, shared with the transaction-bound store (ADR-0621). */
+  private async linkOn(
+    tx: PgConnection,
+    tenantId: string,
+    leftEntity: string,
+    rightEntity: string,
+    leftId: string,
+    rightId: string,
+  ): Promise<void> {
     const plan = this.joinPlanFor(leftEntity, rightEntity);
     const qualified = qualifyTable(plan.schema, plan.table);
-    await this.scoped(tenantId, async (tx) => {
-      await tx.query(
-        `INSERT INTO ${qualified} (${quoteIdent("tenant_id")}, ${quoteIdent(plan.leftColumn)}, ${quoteIdent(plan.rightColumn)})
-         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-        [tenantId, leftId, rightId],
-      );
-    });
+    await tx.query(
+      `INSERT INTO ${qualified} (${quoteIdent("tenant_id")}, ${quoteIdent(plan.leftColumn)}, ${quoteIdent(plan.rightColumn)})
+       VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+      [tenantId, leftId, rightId],
+    );
   }
 
   /** Removes an association link; returns whether a link existed. */
@@ -1488,16 +1522,27 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
     leftId: string,
     rightId: string,
   ): Promise<boolean> {
+    return this.scoped(tenantId, (tx) =>
+      this.unlinkOn(tx, tenantId, leftEntity, rightEntity, leftId, rightId),
+    );
+  }
+
+  private async unlinkOn(
+    tx: PgConnection,
+    tenantId: string,
+    leftEntity: string,
+    rightEntity: string,
+    leftId: string,
+    rightId: string,
+  ): Promise<boolean> {
     const plan = this.joinPlanFor(leftEntity, rightEntity);
     const qualified = qualifyTable(plan.schema, plan.table);
-    return this.scoped(tenantId, async (tx) => {
-      const res = await tx.query(
-        `DELETE FROM ${qualified}
-          WHERE ${quoteIdent("tenant_id")} = $1 AND ${quoteIdent(plan.leftColumn)} = $2 AND ${quoteIdent(plan.rightColumn)} = $3`,
-        [tenantId, leftId, rightId],
-      );
-      return res.rowCount > 0;
-    });
+    const res = await tx.query(
+      `DELETE FROM ${qualified}
+        WHERE ${quoteIdent("tenant_id")} = $1 AND ${quoteIdent(plan.leftColumn)} = $2 AND ${quoteIdent(plan.rightColumn)} = $3`,
+      [tenantId, leftId, rightId],
+    );
+    return res.rowCount > 0;
   }
 
   /** Reports whether two rows are linked across the relation. */
@@ -1532,31 +1577,41 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
     rightEntity: string,
     opts: { readonly leftId?: string; readonly rightId?: string } = {},
   ): Promise<ReadonlyArray<{ leftId: string; rightId: string }>> {
+    return this.scoped(tenantId, (tx) =>
+      this.listLinksOn(tx, tenantId, leftEntity, rightEntity, opts),
+    );
+  }
+
+  private async listLinksOn(
+    tx: PgConnection,
+    tenantId: string,
+    leftEntity: string,
+    rightEntity: string,
+    opts: { readonly leftId?: string; readonly rightId?: string },
+  ): Promise<ReadonlyArray<{ leftId: string; rightId: string }>> {
     const plan = this.joinPlanFor(leftEntity, rightEntity);
     const qualified = qualifyTable(plan.schema, plan.table);
-    return this.scoped(tenantId, async (tx) => {
-      const params: unknown[] = [tenantId];
-      const where = [`${quoteIdent("tenant_id")} = $1`];
-      if (opts.leftId !== undefined) {
-        params.push(opts.leftId);
-        where.push(`${quoteIdent(plan.leftColumn)} = $${params.length.toString()}`);
-      }
-      if (opts.rightId !== undefined) {
-        params.push(opts.rightId);
-        where.push(`${quoteIdent(plan.rightColumn)} = $${params.length.toString()}`);
-      }
-      const res = await tx.query<Record<string, unknown>>(
-        `SELECT ${quoteIdent(plan.leftColumn)} AS left_id, ${quoteIdent(plan.rightColumn)} AS right_id
-           FROM ${qualified}
-          WHERE ${where.join(" AND ")}
-          ORDER BY ${quoteIdent("created_at")}, left_id, right_id`,
-        params,
-      );
-      return res.rows.map((r) => ({
-        leftId: String(r["left_id"]),
-        rightId: String(r["right_id"]),
-      }));
-    });
+    const params: unknown[] = [tenantId];
+    const where = [`${quoteIdent("tenant_id")} = $1`];
+    if (opts.leftId !== undefined) {
+      params.push(opts.leftId);
+      where.push(`${quoteIdent(plan.leftColumn)} = $${params.length.toString()}`);
+    }
+    if (opts.rightId !== undefined) {
+      params.push(opts.rightId);
+      where.push(`${quoteIdent(plan.rightColumn)} = $${params.length.toString()}`);
+    }
+    const res = await tx.query<Record<string, unknown>>(
+      `SELECT ${quoteIdent(plan.leftColumn)} AS left_id, ${quoteIdent(plan.rightColumn)} AS right_id
+         FROM ${qualified}
+        WHERE ${where.join(" AND ")}
+        ORDER BY ${quoteIdent("created_at")}, left_id, right_id`,
+      params,
+    );
+    return res.rows.map((r) => ({
+      leftId: String(r["left_id"]),
+      rightId: String(r["right_id"]),
+    }));
   }
 
   /**

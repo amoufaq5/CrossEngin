@@ -342,6 +342,7 @@ function fakeAccess(rates: EntityRecord[]): {
     },
     update: async () => ({ kind: "written", status: 200, record: null }),
     transition: async () => ({ kind: "written", status: 200, record: null }),
+    delete: async () => ({ kind: "written", status: 204, record: null }),
     read: async () => null,
     async readAll(entity, query) {
       if (entity !== "ExchangeRate") return [];

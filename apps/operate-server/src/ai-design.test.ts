@@ -19,6 +19,7 @@ import { stripComments } from "@crossengin/testing/strategy";
 
 import {
   DESIGN_EXAMPLE_MANIFEST,
+  designErasureIssues,
   designJobIssues,
   designJobSpecLines,
   moneyMarkerIssues,
@@ -393,7 +394,11 @@ describe("buildDesignSystemPrompt", () => {
     // labels — three spec lines and the example's Arabic bundle and role labels — cost 2,387 more
     // with the 51-name parent and erp-core's jobs (12,950 → 15,337, measured on the built prompt;
     // standalone 13,035, the 51-name parent alone 14,790), about 680 tokens per attempt at the
-    // estimator's 3.5 chars/token: the price of a design whose own records read in Arabic.
+    // estimator's 3.5 chars/token: the price of a design whose own records read in Arabic. ADR-0621's
+    // erasure line — `dataSubject`, the three actions, the obligation list and a reference clear — and
+    // the example's declaration on Customer cost 1,084 more (15,337 → 16,421 with the 51-name parent and
+    // erp-core's jobs; standalone 14,119, measured on the built prompt), about 310 tokens per attempt:
+    // the price of a design a person's erasure can act on.
     const core = buildErpCorePack();
     const runnable = [
       "erp-core-overdue-invoice-reminder",
@@ -410,9 +415,9 @@ describe("buildDesignSystemPrompt", () => {
         labels: NO_PARENT_LABELS,
       },
     });
-    expect(buildDesignSystemPrompt({ parentPack: null }).length).toBeLessThan(15_750);
-    expect(withParent.length).toBeLessThan(15_750);
-    expect(withJobs.length).toBeLessThan(15_750);
+    expect(buildDesignSystemPrompt({ parentPack: null }).length).toBeLessThan(16_750);
+    expect(withParent.length).toBeLessThan(16_750);
+    expect(withJobs.length).toBeLessThan(16_750);
     expect(withParent.length).toBeGreaterThan(buildDesignSystemPrompt({ parentPack: null }).length);
   });
 });
@@ -2931,5 +2936,58 @@ describe("a design labels what it declares in Arabic (ADR-0558)", () => {
     expect(r.failure).toBe("revision_base_too_large");
     expect(r.issues[0]).toContain("tokens of JSON");
     expect(requests).toHaveLength(0);
+  });
+});
+
+// ADR-0621: the designer is taught the erasure declaration, shows it in the worked example, and sends
+// a design back when an entity holding a person's data declares none.
+describe("the erasure declaration in a design (ADR-0621)", () => {
+  type Raw = Record<string, unknown> & {
+    entities: Array<Record<string, unknown> & { name: string }>;
+  };
+  const raw = (): Raw => JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as Raw;
+
+  it("teaches dataSubject, the three actions, the obligations and a reference clear", () => {
+    const prompt = buildDesignSystemPrompt({ parentPack: null });
+    expect(prompt).toContain('"dataSubject": true');
+    expect(prompt).toContain('"erasure": { "action": "delete" | "anonymise" | "retain"');
+    expect(prompt).toContain("medical_records_10y");
+    expect(prompt).toContain('"erasure": "clear"');
+  });
+
+  it("declares an erasure on the worked example's person, which is valid and asks for nothing", () => {
+    const parsed = ManifestSchema.parse(DESIGN_EXAMPLE_MANIFEST);
+    expect(parsed.entities?.find((e) => e.name === "Customer")?.erasure?.action).toBe("anonymise");
+    expect(tryValidateManifest(parsed).ok).toBe(true);
+    expect(designErasureIssues(parsed)).toEqual([]);
+  });
+
+  it("names an entity holding a person's data that declares no erasure", () => {
+    const m = raw();
+    const customer = m.entities.find((e) => e.name === "Customer");
+    if (customer === undefined) throw new Error("no Customer");
+    delete customer["erasure"];
+    const issues = designErasureIssues(ManifestSchema.parse(m));
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain("Customer holds a person's data");
+  });
+
+  it("retries a design that forgot the declaration, with the issue as feedback", async () => {
+    const broken = raw();
+    delete broken.entities.find((e) => e.name === "Customer")?.["erasure"];
+    const { provider, requests } = scriptedProvider([
+      textTurn(JSON.stringify(broken)),
+      textTurn(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)),
+    ]);
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
+    expect(result.ok).toBe(true);
+    expect(result.attempts).toBe(2);
+    expect(result.diagnosis[0]?.failure).toBe("cross_validation_failed");
+    expect(requests[1]?.messages.at(-1)?.content ?? "").toContain('declares no "erasure"');
   });
 });

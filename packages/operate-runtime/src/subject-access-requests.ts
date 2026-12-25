@@ -38,6 +38,7 @@ import {
   applySubjectErasure,
   erasureAuditKeep,
   planSubjectErasure,
+  scheduledDeletionsOf,
   SubjectErasureWriteRefused,
   type SubjectErasureEntityOps,
   type SubjectErasurePlan,
@@ -1347,7 +1348,20 @@ function buildErasurePlanHandler(ctx: SubjectAccessRequestContext): Handler {
       facts: { planSha256: planned.plan.planSha256, ...erasureCounts(planned.plan) },
     });
     if (refused !== null) return refused;
-    return ok(ctx, 200, a.request, { plan: planned.plan });
+    // When each retained record would be deleted were the plan executed now (ADR-0621). Outside the
+    // plan's digest, because the date moves with the clock; the erase computes it again from its own
+    // instant and stores exactly that.
+    const scheduledDeletionsIfErasedNow = scheduledDeletionsOf(
+      planned.plan,
+      now(ctx).toISOString(),
+      planned.order,
+    ).map((d) => ({
+      entity: d.entity,
+      recordId: d.recordId,
+      obligation: d.obligation,
+      retainUntil: d.retainUntil,
+    }));
+    return ok(ctx, 200, a.request, { plan: planned.plan, scheduledDeletionsIfErasedNow });
   };
 }
 
@@ -1419,6 +1433,12 @@ function buildEraseHandler(ctx: SubjectAccessRequestContext): Handler {
     if (planned.plan.planSha256 !== expected) return planChanged(planned.plan.planSha256);
     const plan = planned.plan;
     const executedAt = now(ctx).toISOString();
+    // The retained records whose obligation ends: scheduled from this erasure's own instant, so the
+    // proof, the act's record and the stored schedule all name the same date (ADR-0621).
+    const scheduled = scheduledDeletionsOf(plan, executedAt, planned.order);
+    const retainUntilByKey = new Map(
+      scheduled.map((d) => [`${d.entity}:${d.recordId}`, d.retainUntil] as const),
+    );
     const proof: SubjectErasureProofInput = {
       tenantId: a.tenantId,
       requestId: a.request.id,
@@ -1437,12 +1457,19 @@ function buildEraseHandler(ctx: SubjectAccessRequestContext): Handler {
         outcome: e.outcome,
         ...(e.fields !== undefined ? { fields: e.fields } : {}),
         ...(e.obligation !== undefined ? { obligation: e.obligation } : {}),
+        ...(retainUntilByKey.has(`${e.entity}:${e.recordId}`)
+          ? { retainUntil: retainUntilByKey.get(`${e.entity}:${e.recordId}`) as string }
+          : {}),
       })),
       referencing: plan.referencing.map((r) => ({
         entity: r.entity,
         recordId: r.recordId,
         via: r.via,
+        ...(r.afterErasure !== "unchanged" ? { afterErasure: r.afterErasure } : {}),
       })),
+      linksRemoved: plan.linked
+        .filter((l) => l.afterErasure === "link_removed")
+        .map((l) => ({ association: l.association, leftId: l.leftId, rightId: l.rightId })),
     };
     const described = a.wiring.describe(proof);
     const event: SubjectAccessRequestActEvent = {
@@ -1464,6 +1491,7 @@ function buildEraseHandler(ctx: SubjectAccessRequestContext): Handler {
         manifest: canonicalJson({
           entries: proof.entries,
           referencing: proof.referencing,
+          linksRemoved: proof.linksRemoved,
           identifiers: proof.subject.identifiers,
         }),
       },
@@ -1499,6 +1527,7 @@ function buildEraseHandler(ctx: SubjectAccessRequestContext): Handler {
           );
           const done = await a.wiring.finishWithin({
             proof,
+            scheduled,
             from: ["verified"],
             completedAt: executedAt,
             completedBy: a.actorUserId,
@@ -1520,6 +1549,12 @@ function buildEraseHandler(ctx: SubjectAccessRequestContext): Handler {
         manifestSha256: described.manifestSha256,
         chainSequenceNumber: finished.chainSequenceNumber,
         plan,
+        scheduledDeletions: scheduled.map((d) => ({
+          entity: d.entity,
+          recordId: d.recordId,
+          obligation: d.obligation,
+          retainUntil: d.retainUntil,
+        })),
       },
     });
   };
@@ -1656,11 +1691,17 @@ const RIGHT_MISMATCH: OpenApiRouteRefusal = {
     "The request's right is answered the other way: an export by fulfil, an erasure by erase. `right` names it.",
   properties: { right: { type: ["string", "null"] } },
 };
+// One sentence per code, whatever the status (ADR-0621): the API description has one component per
+// code, so two declarations of one code with different sentences refused the whole document on every
+// deployment that mounts the erasure routes.
+const ERASURE_NOT_SERVED_SENTENCE =
+  "This deployment does not run per-person erasures (--subject-erasure, a Postgres store and an audit chain), or does not serve a write the erasure needs.";
+const IDENTIFIER_UNVERIFIABLE_SENTENCE =
+  "The key the identifier is digested under is not held by this deployment, so the identifier cannot be digested or checked. Nothing was read.";
 const ERASURE_NOT_SERVED: OpenApiRouteRefusal = {
   status: "503",
   code: "subject_erasure_not_served",
-  sentence:
-    "This deployment does not run per-person erasures (--subject-erasure, a Postgres store and an audit chain).",
+  sentence: ERASURE_NOT_SERVED_SENTENCE,
 };
 const IDENTIFIER_MISMATCH: OpenApiRouteRefusal = {
   status: "422",
@@ -1671,8 +1712,7 @@ const IDENTIFIER_MISMATCH: OpenApiRouteRefusal = {
 const IDENTIFIER_UNVERIFIABLE_409: OpenApiRouteRefusal = {
   status: "409",
   code: "subject_identifier_unverifiable",
-  sentence:
-    "The key the request's identifier was digested under is no longer held, so the value cannot be checked.",
+  sentence: IDENTIFIER_UNVERIFIABLE_SENTENCE,
 };
 const ERASURE_REFUSALS: readonly OpenApiRouteRefusal[] = [
   {
@@ -1735,15 +1775,9 @@ export const SUBJECT_ACCESS_REQUEST_REFUSALS: Readonly<
     {
       status: "503",
       code: "subject_identifier_unverifiable",
-      sentence:
-        "The identifier digest key is not held, so the identifier cannot be digested or checked.",
+      sentence: IDENTIFIER_UNVERIFIABLE_SENTENCE,
     },
-    {
-      status: "422",
-      code: "subject_erasure_not_served",
-      sentence:
-        "An erasure request was submitted to a deployment that does not run per-person erasures.",
-    },
+    { status: "422", code: "subject_erasure_not_served", sentence: ERASURE_NOT_SERVED_SENTENCE },
   ],
   verify: [
     ...LOADED,

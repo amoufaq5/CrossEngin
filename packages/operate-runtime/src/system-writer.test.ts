@@ -391,6 +391,29 @@ describe("buildSystemEntityAccess — a background write runs the request pipeli
     expect(audited[0]).toMatchObject({ actorUserId: null, origin });
   });
 
+  it("deletes through the entity's delete handler under the retention origin (ADR-0621)", async () => {
+    const { compiled, audited, store } = setup();
+    const id = await ledger(compiled.systemEntityAccess.forTenant(TENANT, ACTOR), "9000", "expense");
+    const origin = {
+      kind: "retention",
+      operation: "scheduled_deletion",
+      requestId: "sar_follow00001",
+      scheduleId: "0190a4d2-0000-7000-8000-000000000001",
+    } as const;
+    const access = compiled.systemEntityAccess.forTenant(TENANT, {
+      roles: ["erp_admin"],
+      origin,
+      standing: NO_TENANT_REGISTRY_STANDING,
+    });
+    expect(compiled.systemEntityAccess.serves("LedgerAccount", "delete")).toBe(true);
+    expect((await access.delete("LedgerAccount", id)).kind).toBe("written");
+    expect(await store.get(TENANT, "LedgerAccount", id)).toBeNull();
+    expect(audited.at(-1)).toMatchObject({ action: "delete", actorUserId: null, origin });
+    expect(systemRequestId(origin, 1)).toMatch(/^req_ret_/);
+    const gone = await access.delete("LedgerAccount", id);
+    expect(gone).toMatchObject({ kind: "refused", status: 404, error: "not_found" });
+  });
+
   it("refuses an actor with no role, since no grant could name it", () => {
     const { compiled } = setup();
     expect(() => compiled.systemEntityAccess.forTenant(TENANT, { ...ACTOR, roles: [] })).toThrow(

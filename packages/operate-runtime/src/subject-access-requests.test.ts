@@ -582,4 +582,18 @@ describe("the API description", () => {
       expect(SUBJECT_ACCESS_REQUEST_DESCRIPTIONS[route]).toBeDefined();
     }
   });
+
+  // The document has one component per code, so a code declared twice must say one thing; two
+  // sentences for one code refused the whole document on a deployment mounting the erasure routes
+  // (found live by ADR-0621).
+  it("declares each refusal code with one body across every route", () => {
+    const seen = new Map<string, string>();
+    for (const refusals of Object.values(SUBJECT_ACCESS_REQUEST_REFUSALS)) {
+      for (const r of refusals) {
+        const body = JSON.stringify({ sentence: r.sentence, properties: r.properties ?? null });
+        expect(seen.get(r.code) ?? body, r.code).toBe(body);
+        seen.set(r.code, body);
+      }
+    }
+  });
 });

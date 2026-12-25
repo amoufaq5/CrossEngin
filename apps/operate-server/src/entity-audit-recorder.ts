@@ -53,7 +53,8 @@ const DEFAULT_MAX_PENDING_SUPERSEDES = 4096;
  * even when the write rolls back, and would take a second pooled connection while the first is held
  * (ADR-0422's measured deadlock). An event with `inTransaction: false` — a link or unlink, whose store
  * call has already committed — is written in its own transaction, and a failure is reported to the
- * handler, which answers 503 saying the write stands and its record does not.
+ * handler, which answers 503 saying the write stands and its record does not; unless the link was
+ * made inside an enclosing transaction (a unit of work, ADR-0621), whose transaction it then joins.
  *
  * **One anchor per write, not two.** The request-level observer appends an `audit_event` chain entry
  * for every completed request it samples, carrying the request id, the operation and the status. For
@@ -78,9 +79,16 @@ export class EntityAuditRecorder implements EntityWriteAuditor {
       occurredAt: (this.opts.now ?? (() => new Date()))().toISOString(),
     });
     try {
+      const tx = this.opts.currentTransaction();
       if (event.inTransaction) {
-        const tx = this.opts.currentTransaction();
         if (tx === undefined) throw new NoAmbientTransaction();
+        await this.opts.sink.emitWithin(tx, entry);
+      } else if (tx !== undefined) {
+        // A link or unlink made inside an enclosing transaction — a unit of work (ADR-0621: a
+        // person's erasure unlinks inside its unit, and the store joins the unlink to it). Its row
+        // goes in that transaction too: on a second connection it would wait for the tenant's chain
+        // lock the enclosing transaction already holds, which is ADR-0422's deadlock, and it would
+        // commit even when the unit rolls back.
         await this.opts.sink.emitWithin(tx, entry);
       } else {
         await this.opts.sink.emit(entry);
@@ -212,6 +220,8 @@ function originReason(origin: SystemWriteOrigin): string {
       return `intake:${origin.operation} id:${origin.intakeId}`;
     case "bank_feed":
       return `bank_feed:${origin.operation} sync:${origin.syncId}`;
+    case "retention":
+      return `retention:${origin.operation} request:${origin.requestId} schedule:${origin.scheduleId}`;
   }
 }
 

@@ -2,6 +2,7 @@ import type { PgConnection } from "@crossengin/kernel-pg";
 import type {
   SubjectAccessRequestChange,
   SubjectErasureProofInput,
+  SubjectErasureScheduledDeletion,
 } from "@crossengin/operate-runtime";
 import {
   TombstoneRecordSchema,
@@ -36,7 +37,10 @@ const PROOF: SubjectErasureProofInput = {
     },
   ],
   referencing: [{ entity: "Claim", recordId: "k1", via: "staff_id -> Staff" }],
+  linksRemoved: [],
 };
+
+const NO_RETENTIONS = { scheduleWithin: async () => undefined };
 
 const TX = { query: async () => ({ rows: [], rowCount: 0 }) } as unknown as PgConnection;
 
@@ -44,7 +48,13 @@ describe("buildSubjectErasureWiring (ADR-0615)", () => {
   it("writes the proof and completes the request in the erasure's own transaction", async () => {
     const written: { tx: PgConnection; record: TombstoneRecord }[] = [];
     const moved: { tx: PgConnection; change: SubjectAccessRequestChange }[] = [];
+    const scheduled: { tx: PgConnection; rows: readonly SubjectErasureScheduledDeletion[] }[] = [];
     const wiring = buildSubjectErasureWiring({
+      retentions: {
+        scheduleWithin: async (tx, _t, _r, rows) => {
+          scheduled.push({ tx, rows });
+        },
+      },
       tombstones: {
         writeWithin: async (tx, record) => {
           written.push({ tx, record });
@@ -60,8 +70,18 @@ describe("buildSubjectErasureWiring (ADR-0615)", () => {
       currentTransaction: () => TX,
     });
     const described = wiring.describe(PROOF);
+    const rows: readonly SubjectErasureScheduledDeletion[] = [
+      {
+        entity: "Patient",
+        recordId: "p1",
+        obligation: "medical_records_10y",
+        retainUntil: "2037-03-02T10:00:00.000Z",
+        depth: 0,
+      },
+    ];
     const out = await wiring.finishWithin({
       proof: PROOF,
+      scheduled: rows,
       from: ["verified"],
       completedAt: PROOF.executedAt,
       completedBy: PROOF.executedBy,
@@ -69,6 +89,9 @@ describe("buildSubjectErasureWiring (ADR-0615)", () => {
     expect(out.chainSequenceNumber).toBe(12);
     expect(written[0]?.tx).toBe(TX);
     expect(moved[0]?.tx).toBe(TX);
+    // The schedule commits with the proof or not at all (ADR-0621).
+    expect(scheduled[0]?.tx).toBe(TX);
+    expect(scheduled[0]?.rows).toEqual(rows);
     const record = TombstoneRecordSchema.parse(written[0]?.record);
     expect(record.kind).toBe("data_subject_erasure");
     expect(record.id).toBe(described.tombstoneId);
@@ -89,11 +112,13 @@ describe("buildSubjectErasureWiring (ADR-0615)", () => {
     const wiring = buildSubjectErasureWiring({
       tombstones: { writeWithin: async () => ({ chainSequenceNumber: 1 }) },
       requests: { transitionWithin: async () => null },
+      retentions: NO_RETENTIONS,
       currentTransaction: () => undefined,
     });
     await expect(
       wiring.finishWithin({
         proof: PROOF,
+        scheduled: [],
         from: ["verified"],
         completedAt: PROOF.executedAt,
         completedBy: PROOF.executedBy,
@@ -105,11 +130,13 @@ describe("buildSubjectErasureWiring (ADR-0615)", () => {
     const wiring = buildSubjectErasureWiring({
       tombstones: { writeWithin: async () => ({ chainSequenceNumber: null }) },
       requests: { transitionWithin: async () => null },
+      retentions: NO_RETENTIONS,
       currentTransaction: () => TX,
     });
     await expect(
       wiring.finishWithin({
         proof: PROOF,
+        scheduled: [],
         from: ["verified"],
         completedAt: PROOF.executedAt,
         completedBy: PROOF.executedBy,

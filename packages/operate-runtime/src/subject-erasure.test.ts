@@ -24,8 +24,11 @@ import {
 import {
   anonymiseBody,
   auditPersonalFieldIndex,
+  scheduledDeletionsOf,
   subjectErasureToken,
+  type SubjectErasurePlan,
   type SubjectErasureProofInput,
+  type SubjectErasureScheduledDeletion,
   type SubjectErasureWiring,
 } from "./subject-erasure.js";
 import { InMemoryEntityStore } from "./store.js";
@@ -214,6 +217,7 @@ function person(id: string, roles: readonly string[] = ALL): ResolvedPrincipal {
 
 interface Harness {
   readonly entities: InMemoryEntityStore;
+  readonly scheduled: (readonly SubjectErasureScheduledDeletion[])[];
   readonly requests: MemoryRequestStore;
   readonly acts: SubjectAccessRequestActEvent[];
   readonly audits: EntityWriteAuditEvent[];
@@ -226,8 +230,12 @@ interface Harness {
   ): Promise<HandlerOutput>;
 }
 
-function harness(manifest: Manifest = MANIFEST, erasure = true): Harness {
-  const entities = new InMemoryEntityStore();
+function harness(
+  manifest: Manifest = MANIFEST,
+  erasure = true,
+  entities: InMemoryEntityStore = new InMemoryEntityStore(),
+): Harness {
+  const scheduled: (readonly SubjectErasureScheduledDeletion[])[] = [];
   const requests = new MemoryRequestStore();
   const acts: SubjectAccessRequestActEvent[] = [];
   const audits: EntityWriteAuditEvent[] = [];
@@ -238,9 +246,10 @@ function harness(manifest: Manifest = MANIFEST, erasure = true): Harness {
       manifestSha256: "ab".repeat(32),
       tombstoneId: `tomb_${proof.requestId}`,
     }),
-    finishWithin: async ({ proof, from, completedAt, completedBy }) => {
+    finishWithin: async ({ proof, from, completedAt, completedBy, scheduled: deletions }) => {
       if (h.failFinish) throw new Error("the proof could not be anchored");
       proofs.push(proof);
+      scheduled.push(deletions);
       const request = await requests.transition(proof.tenantId, proof.requestId, from, {
         to: "complete",
         completedAt,
@@ -286,6 +295,7 @@ function harness(manifest: Manifest = MANIFEST, erasure = true): Harness {
   });
   const h: Harness = {
     entities,
+    scheduled,
     requests,
     acts,
     audits,
@@ -608,5 +618,340 @@ describe("erasure helpers", () => {
     expect(a).toEqual(b);
     expect(a["work_email"]).toBeNull();
     expect(String(a["given_name"])).toMatch(/^erased-[0-9a-f]{12}$/);
+  });
+});
+
+/** The in-memory store with many-to-many links, which `InMemoryEntityStore` lacks. */
+class LinkingStore extends InMemoryEntityStore {
+  readonly links: { tenant: string; left: string; right: string; leftId: string; rightId: string }[] =
+    [];
+  async listLinks(
+    tenantId: string,
+    left: string,
+    right: string,
+    opts: { readonly leftId?: string; readonly rightId?: string },
+  ): Promise<ReadonlyArray<{ leftId: string; rightId: string }>> {
+    return this.links
+      .filter(
+        (l) =>
+          l.tenant === tenantId &&
+          l.left === left &&
+          l.right === right &&
+          (opts.leftId === undefined || l.leftId === opts.leftId) &&
+          (opts.rightId === undefined || l.rightId === opts.rightId),
+      )
+      .map((l) => ({ leftId: l.leftId, rightId: l.rightId }));
+  }
+  async link(t: string, left: string, right: string, leftId: string, rightId: string): Promise<void> {
+    this.links.push({ tenant: t, left, right, leftId, rightId });
+  }
+  async unlink(
+    t: string,
+    left: string,
+    right: string,
+    leftId: string,
+    rightId: string,
+  ): Promise<boolean> {
+    const i = this.links.findIndex(
+      (l) =>
+        l.tenant === t &&
+        l.left === left &&
+        l.right === right &&
+        l.leftId === leftId &&
+        l.rightId === rightId,
+    );
+    if (i < 0) return false;
+    this.links.splice(i, 1);
+    return true;
+  }
+}
+
+const FOLLOW_UPS: Manifest = {
+  manifestVersion: "1.0",
+  meta: { name: "Erasure follow-ups", slug: "test/erasure-follow-ups", version: "1.0.0" },
+  entities: [
+    {
+      name: "Contact",
+      erasure: { action: "delete", reason: "a contact is only the person's details" },
+      fields: [
+        { name: "email", type: { kind: "email" }, classification: "pii", dataSubject: true },
+        { name: "full_name", type: { kind: "text" } },
+      ],
+    },
+    { name: "Course", fields: [{ name: "title", type: { kind: "text" } }] },
+    {
+      name: "Booking",
+      fields: [
+        {
+          name: "contact_id",
+          type: { kind: "reference", target: "Contact" },
+          erasure: "clear",
+        },
+        { name: "room", type: { kind: "text" } },
+      ],
+    },
+    {
+      name: "Receipt",
+      erasure: {
+        action: "retain",
+        reason: "a receipt is a tax record",
+        obligation: "tax_records_7y",
+      },
+      fields: [
+        {
+          name: "payer_email",
+          type: { kind: "email" },
+          classification: "pii",
+          dataSubject: true,
+        },
+        { name: "amount", type: { kind: "integer" } },
+      ],
+    },
+  ],
+  relations: [
+    { kind: "many_to_many", left: "Course", right: "Contact" },
+    { kind: "many_to_one", from: "Booking", field: "contact_id", to: "Contact", onDelete: "restrict" },
+  ],
+  roles: { dpo: { name: "dpo" as RoleName } },
+  permissions: Object.fromEntries(
+    ["Contact", "Course", "Booking", "Receipt"].map((e) => [
+      e,
+      {
+        list: grant,
+        read: grant,
+        create: grant,
+        update: grant,
+        delete: grant,
+        ...(e === "Contact" || e === "Receipt"
+          ? {
+              fields: {
+                [e === "Contact" ? "email" : "payer_email"]: { read: grant, update: grant },
+              } as Record<string, { read: typeof grant; update: typeof grant }>,
+            }
+          : {}),
+      },
+    ]),
+  ),
+};
+
+const RECEIPT_TOO = [{ entity: "Receipt", field: "payer_email" }];
+
+async function seedFollowUps(
+  h: Harness,
+  store: LinkingStore,
+): Promise<{ contact: string; course: string; booking: string; receipt: string }> {
+  const contact = String(
+    (await h.entities.create(TENANT, "Contact", { email: "ann@example.test", full_name: "Ann" }))[
+      "id"
+    ],
+  );
+  const course = String((await h.entities.create(TENANT, "Course", { title: "First aid" }))["id"]);
+  const other = String((await h.entities.create(TENANT, "Course", { title: "Other" }))["id"]);
+  const booking = String(
+    (await h.entities.create(TENANT, "Booking", { contact_id: contact, room: "B2" }))["id"],
+  );
+  const receipt = String(
+    (await h.entities.create(TENANT, "Receipt", { payer_email: "ann@example.test", amount: 40 }))[
+      "id"
+    ],
+  );
+  await store.link(TENANT, "Course", "Contact", course, contact);
+  // A link nobody erases: another contact's.
+  const bo = String(
+    (await h.entities.create(TENANT, "Contact", { email: "bo@example.test" }))["id"],
+  );
+  await store.link(TENANT, "Course", "Contact", other, bo);
+  return { contact, course, booking, receipt };
+}
+
+describe("per-person erasure follow-ups (ADR-0621)", () => {
+  it("plans the links, the declared reference clear and the scheduled deletion, then does exactly that", async () => {
+    const store = new LinkingStore();
+    const h = harness(FOLLOW_UPS, true, store);
+    const ids = await seedFollowUps(h, store);
+    const id = await verifiedErasure(h);
+    const planned = json(
+      await h.call("erasurePlan", person(BOB), {
+        id,
+        body: { value: VALUE, alsoIdentifiedBy: RECEIPT_TOO },
+      }),
+    );
+    expect(planned.status).toBe(200);
+    const plan = planned.body["plan"] as SubjectErasurePlan;
+    expect(plan.linked).toEqual([
+      expect.objectContaining({
+        association: "Course-Contact",
+        ownEntity: "Contact",
+        ownId: ids.contact,
+        linkedEntity: "Course",
+        linkedId: ids.course,
+        afterErasure: "link_removed",
+      }),
+    ]);
+    expect(plan.referencing).toEqual([
+      expect.objectContaining({
+        entity: "Booking",
+        recordId: ids.booking,
+        afterErasure: "reference_cleared_by_erasure",
+        target: { entity: "Contact", recordId: ids.contact },
+        targetOutcome: "deleted",
+      }),
+    ]);
+    const receipt = plan.entries.find((e) => e.entity === "Receipt");
+    expect(receipt).toMatchObject({ outcome: "retained", retentionPeriodYears: 7 });
+    expect(plan.counts).toMatchObject({
+      deleted: 1,
+      retained: 1,
+      referencesCleared: 1,
+      linked: 1,
+      linksRemoved: 1,
+      deletionsScheduled: 1,
+    });
+    // The deletion is shown as it would be scheduled now, outside the digest.
+    expect(planned.body["scheduledDeletionsIfErasedNow"]).toEqual([
+      expect.objectContaining({ entity: "Receipt", recordId: ids.receipt }),
+    ]);
+
+    const out = json(
+      await h.call("erase", person(BOB), {
+        id,
+        body: { value: VALUE, alsoIdentifiedBy: RECEIPT_TOO, planSha256: plan.planSha256 },
+      }),
+    );
+    expect(out.status).toBe(200);
+    expect(await h.entities.get(TENANT, "Contact", ids.contact)).toBeNull();
+    expect((await h.entities.get(TENANT, "Booking", ids.booking))?.["contact_id"] ?? null).toBe(
+      null,
+    );
+    expect(await h.entities.get(TENANT, "Receipt", ids.receipt)).not.toBeNull();
+    expect(store.links.map((l) => l.leftId)).not.toContain(ids.course);
+    expect(store.links).toHaveLength(1);
+
+    const proof = h.proofs[0]!;
+    expect(proof.linksRemoved).toEqual([
+      expect.objectContaining({ association: "Course-Contact", leftId: ids.course }),
+    ]);
+    expect(proof.referencing).toEqual([
+      expect.objectContaining({ entity: "Booking", afterErasure: "reference_cleared_by_erasure" }),
+    ]);
+    expect(proof.entries.find((e) => e.entity === "Receipt")?.retainUntil).toBe(
+      "2034-03-02T10:00:00.000Z",
+    );
+    expect(h.scheduled).toEqual([
+      [
+        {
+          entity: "Receipt",
+          recordId: ids.receipt,
+          obligation: "tax_records_7y",
+          retainUntil: "2034-03-02T10:00:00.000Z",
+          depth: expect.any(Number) as number,
+        },
+      ],
+    ]);
+    const rows = h.audits.filter((a) => a.requestId === "req_erasure000000001");
+    expect(rows.map((r) => `${r.entity}:${r.action}`).sort()).toEqual([
+      "Booking:update",
+      "Contact:delete",
+      "Contact:unlink",
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("example.test");
+  });
+
+  it("refuses the plan by name when the link cannot be removed by the executor", async () => {
+    const store = new LinkingStore();
+    const noUpdate: Manifest = {
+      ...FOLLOW_UPS,
+      permissions: {
+        ...FOLLOW_UPS.permissions,
+        Contact: {
+          list: grant,
+          read: grant,
+          create: grant,
+          delete: grant,
+          fields: { email: { read: grant } },
+        },
+      },
+    };
+    const h = harness(noUpdate, true, store);
+    const ids = await seedFollowUps(h, store);
+    const id = await verifiedErasure(h);
+    const out = json(
+      await h.call("erasurePlan", person(BOB), {
+        id,
+        body: { value: VALUE, alsoIdentifiedBy: RECEIPT_TOO },
+      }),
+    );
+    expect(out.status).toBe(403);
+    expect(out.body["refusals"]).toEqual([
+      { entity: "Contact", reason: "association_unlink_not_granted" },
+    ]);
+    expect(store.links).toHaveLength(2);
+    expect(await h.entities.get(TENANT, "Contact", ids.contact)).not.toBeNull();
+  });
+
+  it("refuses a restrict reference with no declared clear, naming the declaration that would fix it", async () => {
+    const store = new LinkingStore();
+    const undeclared: Manifest = {
+      ...FOLLOW_UPS,
+      entities: (FOLLOW_UPS.entities ?? []).map((e) =>
+        e.name === "Booking"
+          ? {
+              ...e,
+              fields: e.fields.map((f) =>
+                f.name === "contact_id" ? { name: f.name, type: f.type } : f,
+              ),
+            }
+          : e,
+      ),
+    };
+    const h = harness(undeclared, true, store);
+    await seedFollowUps(h, store);
+    const id = await verifiedErasure(h);
+    const out = json(
+      await h.call("erasurePlan", person(BOB), {
+        id,
+        body: { value: VALUE, alsoIdentifiedBy: RECEIPT_TOO },
+      }),
+    );
+    expect(out.status).toBe(409);
+    expect(JSON.stringify(out.body)).toContain('erasure: \\"clear\\"');
+  });
+});
+
+describe("scheduledDeletionsOf (ADR-0621)", () => {
+  it("schedules a retained record with a period and leaves one with no end", () => {
+    const plan = {
+      entries: [
+        {
+          entity: "Receipt",
+          recordId: "r1",
+          relation: "subject",
+          outcome: "retained",
+          obligation: "tax_records_7y",
+          retentionPeriodYears: 7,
+          reason: "x",
+        },
+        {
+          entity: "Case",
+          recordId: "c1",
+          relation: "subject",
+          outcome: "retained",
+          obligation: "pharmacovigilance_records",
+          reason: "x",
+        },
+        { entity: "Contact", recordId: "k1", relation: "subject", outcome: "deleted", reason: "x" },
+      ],
+    } as unknown as SubjectErasurePlan;
+    expect(
+      scheduledDeletionsOf(plan, "2026-03-02T10:00:00.000Z", new Map([["Receipt:r1", 3]])),
+    ).toEqual([
+      {
+        entity: "Receipt",
+        recordId: "r1",
+        obligation: "tax_records_7y",
+        retainUntil: "2034-03-02T10:00:00.000Z",
+        depth: 3,
+      },
+    ]);
   });
 });

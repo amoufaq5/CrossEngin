@@ -2399,6 +2399,12 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
     ref: "@crossengin/data-lineage:SUBJECT_ACCESS_STATUSES",
   },
   {
+    table: "subject_erasure_retentions",
+    column: "status",
+    link: "mirrors",
+    ref: "@crossengin/operate-server:SUBJECT_ERASURE_RETENTION_STATUSES",
+  },
+  {
     table: "subscriptions",
     column: "status",
     link: "mirrors",

@@ -21,7 +21,14 @@ import { TombstoneRecordSchema, type TombstoneRecord } from "./tombstones.js";
  * person's records, and signing them here would put a company-wide claim on a per-person proof.
  */
 
-export const SUBJECT_ERASURE_MANIFEST_FORMAT = "crossengin.subject-erasure.v1";
+/**
+ * `v2` since ADR-0621: an entry may carry `retainUntil`, a reference `afterErasure`, and the manifest
+ * the `linksRemoved` list. A new tag rather than optional keys under the old one, so a manifest that
+ * names a scheduled deletion or a removed link can never be read as one that predates them. The
+ * domain tag stays at `v1`: it separates a manifest digest from every other digest, not one version
+ * of a manifest from another, which the `format` key inside the bytes does.
+ */
+export const SUBJECT_ERASURE_MANIFEST_FORMAT = "crossengin.subject-erasure.v2";
 const MANIFEST_DOMAIN_TAG = "crossengin.subject-erasure.manifest.v1\n";
 
 export const SUBJECT_ERASURE_OUTCOMES = ["deleted", "anonymised", "retained"] as const;
@@ -36,14 +43,29 @@ export interface SubjectErasureEntry {
   readonly outcome: SubjectErasureOutcome;
   readonly fields?: readonly string[];
   readonly obligation?: string;
+  /** For `retained`: when the erasure scheduled its deletion, as the obligation's period ends (ADR-0621). */
+  readonly retainUntil?: string;
 }
 
-/** A record that only referenced one of the person's records, and was left alone. */
+/**
+ * A record that only referenced one of the person's records. Left alone unless `afterErasure` says
+ * otherwise (ADR-0621): the relation's `set_null` cleared the reference, or the referencing field
+ * declared `erasure: "clear"` and the erasure cleared it.
+ */
 export interface SubjectErasureReference {
   readonly entity: string;
   readonly recordId: string;
   /** `<field> -> <target entity>`. */
   readonly via: string;
+  readonly afterErasure?: "reference_cleared" | "reference_cleared_by_erasure";
+}
+
+/** A `many_to_many` link the erasure removed (ADR-0621), by the ids the join table holds. */
+export interface SubjectErasureLinkRemoved {
+  /** `<left>-<right>`. */
+  readonly association: string;
+  readonly leftId: string;
+  readonly rightId: string;
 }
 
 export interface SubjectErasureManifest {
@@ -60,6 +82,7 @@ export interface SubjectErasureManifest {
   };
   readonly entries: readonly SubjectErasureEntry[];
   readonly referencing: readonly SubjectErasureReference[];
+  readonly linksRemoved: readonly SubjectErasureLinkRemoved[];
 }
 
 function byKey<T extends { readonly entity: string; readonly recordId: string }>(
@@ -91,6 +114,11 @@ export function normaliseSubjectErasureManifest(m: SubjectErasureManifest): Subj
       .map((e) => (e.fields !== undefined ? { ...e, fields: [...e.fields].sort() } : e))
       .sort(byKey),
     referencing: [...m.referencing].sort(byKey),
+    linksRemoved: [...m.linksRemoved].sort((a, b) => {
+      const ka = `${a.association}:${a.leftId}:${a.rightId}`;
+      const kb = `${b.association}:${b.leftId}:${b.rightId}`;
+      return ka < kb ? -1 : ka > kb ? 1 : 0;
+    }),
   };
 }
 

@@ -4,7 +4,9 @@ import { EntitySchema, ERASURE_RETENTION_OBLIGATIONS } from "@crossengin/types/m
 
 import {
   ERASURE_MARKER_TEXT_LENGTH,
+  ERASURE_RETENTION_PERIOD_YEARS,
   erasureCascadeConflicts,
+  erasureRetentionEndsAt,
   erasureReplacementFor,
   erasureReplacementValue,
   subjectErasureEntities,
@@ -229,5 +231,75 @@ describe("validateErasureDeclarations", () => {
     expect(() =>
       validateManifest(manifest({ entities: [person({ action: "retain", reason: "x" })] })),
     ).toThrow(ManifestValidationError);
+  });
+});
+
+describe("field erasure: clear (ADR-0621)", () => {
+  const visit = (field: Field): Entity => ({
+    name: "Visit",
+    fields: [field],
+    erasure: { action: "delete", reason: "a visit goes with the person" },
+  });
+  it("accepts an optional reference", () => {
+    expect(() =>
+      validateErasureDeclarations(
+        manifest({
+          entities: [
+            person({ action: "delete", reason: "x" }),
+            visit({ name: "person_id", type: { kind: "reference", target: "Person" }, erasure: "clear" }),
+          ],
+        }),
+      ),
+    ).not.toThrow();
+  });
+  it("refuses it on a required reference, and on a field that is not a reference", () => {
+    expect(
+      refusal(
+        manifest({
+          entities: [
+            person({ action: "delete", reason: "x" }),
+            visit({
+              name: "person_id",
+              type: { kind: "reference", target: "Person" },
+              required: true,
+              erasure: "clear",
+            }),
+          ],
+        }),
+      ),
+    ).toMatch(/required/);
+    expect(
+      refusal(
+        manifest({
+          entities: [
+            person({ action: "delete", reason: "x" }),
+            visit({ name: "note", type: { kind: "text" }, erasure: "clear" }),
+          ],
+        }),
+      ),
+    ).toMatch(/reference/);
+  });
+});
+
+describe("erasureRetentionEndsAt (ADR-0621)", () => {
+  it("answers every obligation, and only pharmacovigilance has no end", () => {
+    expect(Object.keys(ERASURE_RETENTION_PERIOD_YEARS).sort()).toEqual(
+      [...ERASURE_RETENTION_OBLIGATIONS].sort(),
+    );
+    const open = Object.entries(ERASURE_RETENTION_PERIOD_YEARS).filter(([, y]) => y === null);
+    expect(open.map(([k]) => k)).toEqual(["pharmacovigilance_records"]);
+  });
+  it("adds the obligation's years and one more, from the erasure", () => {
+    expect(erasureRetentionEndsAt("medical_records_10y", "2026-03-02T10:00:00.000Z")).toBe(
+      "2037-03-02T10:00:00.000Z",
+    );
+    // 29 February into a year that has none rolls forward, never back: later, not earlier.
+    expect(erasureRetentionEndsAt("anti_money_laundering_5y", "2028-02-29T00:00:00.000Z")).toBe(
+      "2034-03-01T00:00:00.000Z",
+    );
+    expect(erasureRetentionEndsAt("pharmacovigilance_records", "2026-03-02T10:00:00.000Z")).toBe(
+      null,
+    );
+    expect(() => erasureRetentionEndsAt("tax_records_7y", "not a date")).toThrow();
   });
 });

@@ -109,6 +109,69 @@ describe("withEntityUnitOfWork (ADR-0511)", () => {
   });
 });
 
+describe("association calls inside a unit (ADR-0621)", () => {
+  /** A store whose transaction hands out a bound store that also links, recording which one ran. */
+  function linking() {
+    const calls: string[] = [];
+    const inner = new InMemoryEntityStore();
+    const boundLinks = {
+      link: async () => void calls.push("tx.link"),
+      unlink: async () => {
+        calls.push("tx.unlink");
+        return true;
+      },
+      listLinks: async () => {
+        calls.push("tx.listLinks");
+        return [];
+      },
+    };
+    const base = Object.assign(Object.create(inner) as InMemoryEntityStore, {
+      withTransaction: <R>(t: string, fn: (tx: EntityStore) => Promise<R>): Promise<R> =>
+        inner.withTransaction(t, (tx) =>
+          fn(Object.assign(Object.create(tx) as EntityStore, boundLinks)),
+        ),
+      link: async () => void calls.push("own.link"),
+      unlink: async () => {
+        calls.push("own.unlink");
+        return true;
+      },
+      listLinks: async () => {
+        calls.push("own.listLinks");
+        return [];
+      },
+    });
+    const { store, unit } = withEntityUnitOfWork(base);
+    if (unit === null) throw new Error("transactional");
+    return {
+      calls,
+      unit,
+      store: store as unknown as {
+        link(t: string, l: string, r: string, a: string, b: string): Promise<void>;
+        unlink(t: string, l: string, r: string, a: string, b: string): Promise<boolean>;
+        listLinks(t: string, l: string, r: string, o: object): Promise<unknown>;
+      },
+    };
+  }
+
+  it("runs them on the unit's transaction, so an unlink rolls back with the unit", async () => {
+    const { calls, unit, store } = linking();
+    await unit.run(T, async () => {
+      await store.unlink(T, "A", "B", "a", "b");
+      await store.listLinks(T, "A", "B", {});
+    });
+    expect(calls).toEqual(["tx.unlink", "tx.listLinks"]);
+  });
+
+  it("keeps the store's own call outside a unit and for another tenant", async () => {
+    const { calls, unit, store } = linking();
+    await store.link(T, "A", "B", "a", "b");
+    await unit.run(T, async () => {
+      await store.link(OTHER, "A", "B", "a", "b");
+    });
+    expect(calls).toEqual(["own.link", "own.link"]);
+  });
+});
+
 describe("transactionSettingsScope inside a unit (ADR-0511)", () => {
   it("reads the tenant's settings once for a scope nested in a scope", async () => {
     const inner = new InMemorySettingsStore();

@@ -408,6 +408,7 @@ export function applyTenantStatusGate(
  */
 export function tenantStatusOpenApiDeclaration(
   gatedOperationIds: ReadonlySet<string>,
+  writeObligationOperationIds: ReadonlySet<string> = DEFAULT_WRITE_OBLIGATION_OPERATION_IDS,
 ): OpenApiTenantStatusDeclaration {
   return {
     gatedOperationIds,
@@ -415,6 +416,13 @@ export function tenantStatusOpenApiDeclaration(
       type: PROBLEM_TYPE,
       reasons: TENANT_STATE_REFUSAL_REASONS,
       states: TENANT_LIFECYCLE_STATES.filter((s) => blocksWrites(s) || blocksReads(s)),
+    },
+    // ADR-0600's leftover (ADR-0621): an obligation operation is refused only in a state that blocks
+    // reads too, because `withTenantStatus` lifts only the write refusal for it. Only the operations
+    // the gate actually wrapped: an exempt one answers no 403 of the gate's at all.
+    writeObligation: {
+      operationIds: new Set([...writeObligationOperationIds].filter((id) => gatedOperationIds.has(id))),
+      states: TENANT_LIFECYCLE_STATES.filter((s) => blocksReads(s)),
     },
     unavailable: {
       type: UNAVAILABLE_PROBLEM_TYPE,

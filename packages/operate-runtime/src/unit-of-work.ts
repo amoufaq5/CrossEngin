@@ -1,5 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import {
+  isAssociationReader,
+  isAssociationWriter,
+  type AssociationReader,
+  type AssociationWriter,
+} from "./association.js";
 import { isTransactional, type EntityStore, type TransactionalEntityStore } from "./store.js";
 
 /**
@@ -101,6 +107,36 @@ export function withEntityUnitOfWork<S extends EntityStore>(
     };
   }
 
+  // The association calls join the unit too (ADR-0621) when the transaction-bound store offers them:
+  // a per-person erasure unlinks inside its unit, and an unlink on its own connection would commit
+  // even when the unit rolls back — and would borrow a second pooled connection while the unit holds
+  // one, which is the deadlock above. A bound store without them keeps the store's own call.
+  const associations: Partial<AssociationReader & AssociationWriter> = {};
+  if (isAssociationReader(store)) {
+    const own = store;
+    associations.listLinks = (t, l, r, opts) => {
+      const tx = target(t);
+      return tx !== base && isAssociationReader(tx)
+        ? tx.listLinks(t, l, r, opts)
+        : own.listLinks(t, l, r, opts);
+    };
+  }
+  if (isAssociationWriter(store)) {
+    const own = store;
+    associations.link = (t, l, r, li, ri) => {
+      const tx = target(t);
+      return tx !== base && isAssociationWriter(tx)
+        ? tx.link(t, l, r, li, ri)
+        : own.link(t, l, r, li, ri);
+    };
+    associations.unlink = (t, l, r, li, ri) => {
+      const tx = target(t);
+      return tx !== base && isAssociationWriter(tx)
+        ? tx.unlink(t, l, r, li, ri)
+        : own.unlink(t, l, r, li, ri);
+    };
+  }
+
   const unit: EntityUnitOfWork = {
     async run<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
       const outer = scope.getStore();
@@ -119,5 +155,5 @@ export function withEntityUnitOfWork<S extends EntityStore>(
     },
   };
 
-  return { store: Object.assign(Object.create(store) as S, overrides), unit };
+  return { store: Object.assign(Object.create(store) as S, overrides, associations), unit };
 }

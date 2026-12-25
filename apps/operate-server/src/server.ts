@@ -1339,6 +1339,7 @@ export function buildOperateHttpServer(
   if (options.tenantStatusGate !== undefined) {
     tenantStatusDeclaration = tenantStatusOpenApiDeclaration(
       applyTenantStatusGate(gateway.handlers, options.tenantStatusGate),
+      options.tenantStatusGate.writeObligationOperationIds,
     );
   }
   // After the status gate, so it wraps outermost: a request the tenant's residency forbids is refused

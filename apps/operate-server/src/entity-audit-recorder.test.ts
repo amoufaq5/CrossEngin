@@ -176,6 +176,21 @@ describe("EntityAuditRecorder", () => {
     expect(s.own[0]!.reason).toBe("link:Tag");
   });
 
+  it("joins an enclosing transaction for a link made inside one (ADR-0621)", async () => {
+    const s = sink();
+    const ambient = new AmbientTransactions();
+    const rec = new EntityAuditRecorder({
+      sink: s,
+      currentTransaction: () => ambient.current(),
+      onRefused: vi.fn(),
+    });
+    await ambient
+      .wrap(pool().conn)
+      .transaction(() => rec.record(event({ action: "unlink", inTransaction: false, detail: "Tag" })));
+    expect(s.within).toHaveLength(1);
+    expect(s.own).toHaveLength(0);
+  });
+
   it("turns a sink failure into EntityAuditUnrecorded and reports a reason carrying no driver message", async () => {
     const leaky = Object.assign(new Error("duplicate key value (mrn)=(MRN-SECRET)"), {
       code: "23505",

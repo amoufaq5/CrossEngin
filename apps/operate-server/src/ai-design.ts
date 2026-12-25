@@ -34,10 +34,12 @@ import {
 import {
   ManifestSchema,
   manifestHash,
+  subjectErasureEntities,
   tryValidateManifest,
   type Manifest,
 } from "@crossengin/kernel/manifest";
 import type { JobDeclaration } from "@crossengin/jobs";
+import { ERASURE_RETENTION_OBLIGATIONS } from "@crossengin/types/meta-schema";
 import { MONEY_CURRENCY_FIELD, moneyFieldIndexFromManifest } from "@crossengin/operate-runtime";
 import {
   buildRevisionUserPrompt,
@@ -263,9 +265,19 @@ export const DESIGN_EXAMPLE_MANIFEST: Record<string, unknown> = {
       name: "Customer",
       fields: [
         { name: "display_name", type: { kind: "text", maxLength: 200 }, required: true },
-        { name: "contact_email", type: { kind: "email" }, classification: "pii" },
+        {
+          name: "contact_email",
+          type: { kind: "email" },
+          classification: "pii",
+          dataSubject: true,
+        },
       ],
       traits: ["auditable"],
+      erasure: {
+        action: "anonymise",
+        reason: "the customer's visits stay on the books; their name and address are blanked",
+        anonymiseFields: ["display_name", "contact_email"],
+      },
     },
     {
       name: "ServiceVisit",
@@ -525,6 +537,9 @@ export function buildDesignSystemPrompt(opts: {
     "- Field type kinds: text {maxLength?}, long_text, integer {min?, max?}, decimal {precision, scale, money?}, boolean, date, datetime, uuid, enum {values: [...]}, reference {target: EntityName}, json, email, phone, url, currency_amount.",
     '- A money amount (price, cost, fee, total, payment) is a decimal at scale 3 with a money marker, e.g. { kind: "decimal", precision: 15, scale: 3, money: "transaction" }: scale 3 so a fils fits, precision one more than a two-decimal amount would need. "transaction" reads the record\'s own currency — declare a field named currency ({ kind: "text", maxLength: 3 }) on the entity, or on the document a line references; "functional" is the company\'s own currency and needs none. Quantities, rates and percentages carry no marker.',
     '- Classify sensitive fields: "pii" (emails, names, addresses), "phi" (health data), "commercial_sensitive" (costs, margins, prices), "regulated". Any "phi"/"regulated" field REQUIRES its entity to carry the "auditable" trait.',
+    '- Mark the field that identifies a person (an email, a national id) with "dataSubject": true, so a person who asks for their data or its erasure can be found. Every entity holding such a field, and every entity owned by one over an "onDelete": "cascade" relation, MUST declare "erasure": { "action": "delete" | "anonymise" | "retain", "reason": "<one line>" }. "anonymise" lists the person\'s fields to blank in "anonymiseFields" (each optional, or text/email); "retain" names an "obligation", one of: ' +
+      ERASURE_RETENTION_OBLIGATIONS.join(", ") +
+      '. An optional reference field may carry "erasure": "clear" to be emptied when the record it points at is erased.',
     "- Give EVERY classified field a field grant, or no role can read it: permissions.<Entity>.fields = { <field_name>: { read: { roles: [...] }, update: { roles: [...] }, create?: { roles: [...] } } }.",
     "- Field grant rules: each arm's roles must also appear in the entity's grant for the same operation; every update role must also be a read role; create (who may set it on a new record; absent means update) may name roles that cannot read it; on a required field, create (or update) must name every role the entity's create grant names.",
     '- relations: array of { kind: "many_to_one", from: EntityName, field: field_name, to: EntityName, onDelete: "restrict"|"cascade"|"set_null" } — one per reference field. Many-to-many associations use { kind: "many_to_many", left, right }.',
@@ -694,6 +709,27 @@ export function designJobIssues(
  * costs a 422 on a sub-cent value that a revision (ADR-0493) can mark. The prompt and the worked
  * example are what teach the marker.
  */
+/**
+ * Every entity a per-person erasure acts on (ADR-0615's `subjectErasureEntities`: a `dataSubject`
+ * identifier, or owned by one over a cascade) that declares no `erasure` (ADR-0621). The plan
+ * refuses such an entity by name, so a design without the declaration activates and then cannot
+ * honour an Article 17 request; the designer asks for it while the model still has the design open.
+ * Not a validation rule: a hand-written manifest may stage the declaration, and the plan refusal
+ * names what is missing.
+ */
+export function designErasureIssues(manifest: Manifest): readonly string[] {
+  const byName = new Map((manifest.entities ?? []).map((e) => [e.name, e] as const));
+  const issues: string[] = [];
+  for (const name of subjectErasureEntities(manifest)) {
+    const entity = byName.get(name);
+    if (entity === undefined || entity.erasure !== undefined) continue;
+    issues.push(
+      `${name} holds a person's data (a "dataSubject" field, or owned by an entity that has one) but declares no "erasure" — add "erasure": { "action": "delete" | "anonymise" | "retain", "reason": "<one line>" } to ${name} (anonymise needs "anonymiseFields"; retain needs an "obligation")`,
+    );
+  }
+  return issues;
+}
+
 export function moneyMarkerIssues(manifest: Manifest): readonly string[] {
   const issues: string[] = [];
   for (const [entity, fields] of moneyFieldIndexFromManifest(manifest)) {
@@ -1543,7 +1579,9 @@ export async function designManifest(opts: {
       const result = tryValidateManifest(manifest);
       // After validation, so the removal check runs on a manifest the platform accepts and a
       // corrective message about removals is never mixed with one about broken references.
-      const moneyIssues = result.ok ? moneyMarkerIssues(manifest) : [];
+      const moneyIssues = result.ok
+        ? [...moneyMarkerIssues(manifest), ...designErasureIssues(manifest)]
+        : [];
       if (moneyIssues.length > 0) {
         record(
           "cross_validation_failed",

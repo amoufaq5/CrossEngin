@@ -7,14 +7,17 @@ import {
 } from "@crossengin/auth";
 import { resolvedFields } from "@crossengin/kernel/ddl";
 import {
+  dataSubjectAssociations,
   dataSubjectEdges,
   dataSubjectIdentifiers,
   manifestHash,
+  type DataSubjectAssociation,
   type DataSubjectEdge,
   type DataSubjectIdentifier,
   type Manifest,
 } from "@crossengin/kernel/manifest";
 
+import { isAssociationReader } from "./association.js";
 import type { HandlerContext } from "./handlers.js";
 import { authPrincipal } from "./handlers.js";
 import { drainList } from "./list-drain.js";
@@ -31,13 +34,16 @@ import { ListSurfaceUnserveable, type EntityRecord, type ListFilter } from "./st
 export const SUBJECT_ACCESS_OPERATION_ID = "meta.subjectAccess.export";
 export const SUBJECT_ACCESS_PATH_SEGMENTS = ["v1", "meta", "subject-access", "export"] as const;
 
-/** The format tag every export carries, so the document says which shape it is without a header. */
 /**
+ * The format tag every export carries, so the document says which shape it is without a header.
+ *
  * `v2` since ADR-0573 added `supplements`: a reader written for `v1` that ignored the new key would
  * present an export as complete while the applicant's emails and the discussions of their records sat
- * unread in it, so the tag moves rather than the shape changing silently under one name.
+ * unread in it, so the tag moves rather than the shape changing silently under one name. `v3` since
+ * ADR-0621 added `linked` sections (records joined to the subject's over a `many_to_many` relation,
+ * with the link pairs), for the same reason: a `v2` reader switching on `relation` would not know one.
  */
-export const SUBJECT_ACCESS_EXPORT_FORMAT = "crossengin.subject-access.v2";
+export const SUBJECT_ACCESS_EXPORT_FORMAT = "crossengin.subject-access.v3";
 
 /**
  * The most rows one export reads, across every section. A bounded reading that says how far it
@@ -59,8 +65,10 @@ const MAX_IDENTIFIER_LENGTH = 1024;
  * relation from a record already in the export, so it is part of the subject's data and is itself
  * expanded. `references` — names one of those records over a plain reference and is about something
  * else; exported, never expanded. See `DATA_SUBJECT_EDGE_KINDS` for why one hop and not two.
+ * `linked` — joined to one of the subject's own records over a `many_to_many` relation (ADR-0621);
+ * like `references`, about something else, exported with the link pairs and never expanded.
  */
-export const SUBJECT_ACCESS_RELATIONS = ["subject", "owned", "references"] as const;
+export const SUBJECT_ACCESS_RELATIONS = ["subject", "owned", "references", "linked"] as const;
 export type SubjectAccessRelation = (typeof SUBJECT_ACCESS_RELATIONS)[number];
 
 /** How an identifier was compared: case-folded for an email, exact for every other kind. */
@@ -81,6 +89,24 @@ export interface SubjectAccessSection {
    */
   readonly containsOtherDataSubjects: boolean;
   readonly records: readonly EntityRecord[];
+  /**
+   * For a `linked` section: every link between one of the subject's own records and a record of this
+   * section's entity, by id (ADR-0621). A link is listed even when its other end is already in the
+   * export as the subject's own, because a person's erasure removes the link with their record.
+   */
+  readonly links?: readonly SubjectAccessLink[];
+}
+
+/** One `many_to_many` link from a subject's own record, as the join table holds it. */
+export interface SubjectAccessLink {
+  /** `<left>-<right>`: the relation's two entities, in its declared order. */
+  readonly association: string;
+  readonly left: string;
+  readonly right: string;
+  readonly leftId: string;
+  readonly rightId: string;
+  /** Which end is the subject's own record. */
+  readonly ownSide: "left" | "right";
 }
 
 /**
@@ -152,7 +178,6 @@ export interface SubjectAccessExport {
 
 const NOT_FOLLOWED = [
   "outbound references from the subject's records (the department, the account they belong to)",
-  "many_to_many associations",
   "references held in an array field",
   "past values held in the audit trail (meta.audit_log), which this export does not read",
   "team-chat messages outside the discussion of one of the subject's own records, and notices addressed to a workspace user",
@@ -392,6 +417,39 @@ async function walk(
     frontier = next;
   }
 
+  // The records joined to the subject's own over a `many_to_many` relation (ADR-0621). A store that
+  // does not implement associations holds no links at all (the link route answers 501 there), so there
+  // is nothing to follow and nothing unfollowed.
+  if (isAssociationReader(ctx.store)) {
+    for (const association of dataSubjectAssociations(ctx.manifest)) {
+      const sides: readonly ("left" | "right")[] = ["left", "right"];
+      for (const ownSide of sides) {
+        // A self-association is read from both ends, so a link the subject's record holds on either
+        // side is found; `readLinked` drops a pair already found from the other end.
+        if (ownSide === "right" && association.left === association.right) continue;
+        const ids = owned.get(association[ownSide]);
+        if (ids === undefined || ids.length === 0) continue;
+        const section = await readLinked(
+          ctx,
+          tenantId,
+          association,
+          ownSide,
+          ids,
+          budget,
+          seen,
+          subjectEntities,
+        );
+        if (section === null) {
+          unreached.push(`${association.left} <-> ${association.right}`);
+          continue;
+        }
+        if (section.records.length === 0 && (section.links ?? []).length === 0 && section.complete)
+          continue;
+        sections.push(section);
+      }
+    }
+  }
+
   // One plain hop from everything the subject owns.
   for (const edge of edges) {
     if (edge.kind !== "references") continue;
@@ -415,6 +473,95 @@ async function walk(
     sections.push(section);
   }
   return { sections, unreached };
+}
+
+/**
+ * The records linked to the subject's own `ownSide` records over one association, and the links
+ * themselves. Each link read counts against the budget like a row, because the join table is read
+ * row by row too. `null` when the budget was spent before anything could be read.
+ */
+async function readLinked(
+  ctx: SubjectAccessContext,
+  tenantId: string,
+  association: DataSubjectAssociation,
+  ownSide: "left" | "right",
+  ownIds: readonly string[],
+  budget: ReadBudget,
+  seen: Set<string>,
+  subjectEntities: ReadonlySet<string>,
+): Promise<SubjectAccessSection | null> {
+  if (budget.remaining <= 0 || !isAssociationReader(ctx.store)) return null;
+  const reader = ctx.store;
+  const linkedSide = ownSide === "left" ? "right" : "left";
+  const linkedEntity = association[linkedSide];
+  const label = `${association.left}-${association.right}`;
+  const links: SubjectAccessLink[] = [];
+  const pairs = new Set<string>();
+  let complete = true;
+  const self = association.left === association.right;
+  for (const ownId of ownIds) {
+    if (budget.remaining <= 0) {
+      complete = false;
+      break;
+    }
+    // A self-association holds the subject's record on either end, so both are asked.
+    const asks: readonly ("left" | "right")[] = self ? ["left", "right"] : [ownSide];
+    for (const side of asks) {
+      const found = await reader.listLinks(
+        tenantId,
+        association.left,
+        association.right,
+        side === "left" ? { leftId: ownId } : { rightId: ownId },
+      );
+      budget.remaining -= found.length;
+      budget.rowsRead += found.length;
+      for (const link of found) {
+        const key = `${link.leftId}|${link.rightId}`;
+        if (pairs.has(key)) continue;
+        pairs.add(key);
+        links.push({
+          association: label,
+          left: association.left,
+          right: association.right,
+          leftId: String(link.leftId),
+          rightId: String(link.rightId),
+          ownSide: side,
+        });
+      }
+    }
+  }
+  const linkedIds = [
+    ...new Set(links.map((l) => (l.ownSide === "left" ? l.rightId : l.leftId))),
+  ].sort();
+  const records: EntityRecord[] = [];
+  for (let i = 0; complete && i < linkedIds.length; i += ID_CHUNK) {
+    const chunk = linkedIds.slice(i, i + ID_CHUNK);
+    const keep = (r: EntityRecord): boolean => {
+      const key = `${linkedEntity}:${String(r.id)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    };
+    const read = await boundedRead(
+      ctx,
+      tenantId,
+      linkedEntity,
+      [{ field: "id", op: "in", value: chunk }],
+      budget,
+      keep,
+      records,
+    );
+    if (!read) complete = false;
+  }
+  return {
+    entity: linkedEntity,
+    relation: "linked",
+    via: { field: label, target: association[ownSide] },
+    complete,
+    containsOtherDataSubjects: subjectEntities.has(linkedEntity),
+    records,
+    links,
+  };
 }
 
 /** `null` when the budget was spent before this edge could be read at all. */
@@ -567,7 +714,8 @@ export async function collectSubjectSections(
   const kept = new Map<SubjectAccessSection, EntityRecord[]>();
   for (const referencesPass of [false, true]) {
     for (const section of walkedAll) {
-      if ((section.relation === "references") !== referencesPass) continue;
+      const secondary = section.relation === "references" || section.relation === "linked";
+      if (secondary !== referencesPass) continue;
       kept.set(
         section,
         section.records.filter((r) => {
@@ -582,7 +730,10 @@ export async function collectSubjectSections(
   const sections: SubjectAccessSection[] = [];
   for (const section of walkedAll) {
     const fresh = kept.get(section) ?? [];
-    if (section.relation === "subject" || fresh.length > 0 || !section.complete) {
+    // A linked section is kept for its links even when every linked record is already claimed as the
+    // subject's own: the link goes with an erased record whatever section names its other end.
+    const linked = (section.links ?? []).length > 0;
+    if (section.relation === "subject" || fresh.length > 0 || linked || !section.complete) {
       sections.push({ ...section, records: fresh });
     }
   }

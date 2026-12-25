@@ -16165,6 +16165,93 @@ export const META_BANK_FEED_WEBHOOK_DELIVERIES: TableDefinition = {
 
 // ── Bank feeds ── end ───────────────────────────────────────────────────────────────────────────────
 
+/**
+ * A record a person's GDPR Article 17 erasure kept under a legal obligation, and when the obligation
+ * ends (ADR-0621). The erasure writes one row per retained record whose obligation has a fixed period,
+ * in the erasure's own transaction; a deployment sweep deletes the record through the gateway's own
+ * handlers once `retain_until` has passed and records the outcome here.
+ *
+ * Names records by entity and id and the obligation by name, never a value of the person — which is
+ * also why it is erased with the tenant rather than retained: it is a schedule for the tenant's own
+ * records, which a whole-tenant erasure destroys anyway. `depth` is where the erasure's walk found the
+ * record, so the sweep deletes deepest first and a cascade never removes a record before its own
+ * scheduled deletion is made and recorded.
+ */
+export const META_SUBJECT_ERASURE_RETENTIONS: TableDefinition = {
+  schema: "meta",
+  name: "subject_erasure_retentions",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "request_id",
+      type: "TEXT",
+      notNull: true,
+      check: "request_id ~ '^sar_[a-z0-9]{8,40}$'",
+    },
+    { name: "entity", type: "TEXT", notNull: true, check: "entity ~ '^[A-Z][A-Za-z0-9]{0,99}$'" },
+    {
+      name: "record_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(record_id) BETWEEN 1 AND 200",
+    },
+    {
+      name: "obligation",
+      type: "TEXT",
+      notNull: true,
+      check: "obligation ~ '^[a-z][a-z0-9_]{0,63}$'",
+    },
+    {
+      name: "retain_until",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("retain_until"),
+    },
+    { name: "depth", type: "INTEGER", notNull: true, default: "0", check: "depth >= 0" },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      default: "'scheduled'",
+      check: "status IN ('scheduled', 'deleted', 'gone', 'failed')",
+    },
+    { name: "attempts", type: "INTEGER", notNull: true, default: "0", check: "attempts >= 0" },
+    { name: "last_error", type: "TEXT", check: "char_length(last_error) BETWEEN 1 AND 300" },
+    { name: "completed_at", type: "TIMESTAMPTZ" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [
+    {
+      name: "subject_erasure_retentions_record_key",
+      columns: ["tenant_id", "entity", "record_id"],
+    },
+  ],
+  constraints: [
+    {
+      // A deleted or gone record says when; a scheduled or failed one has not completed.
+      kind: "check",
+      name: "subject_erasure_retentions_completed_pair",
+      expression: "(status IN ('deleted', 'gone')) = (completed_at IS NOT NULL)",
+    },
+  ],
+  indexes: [
+    {
+      name: "idx_subject_erasure_retentions_due",
+      columns: ["tenant_id", "retain_until"],
+      where: "status = 'scheduled'",
+    },
+  ],
+  rls: {
+    enabled: true,
+    policies: [
+      { name: "subject_erasure_retentions_tenant_isolation", using: TENANT_ISOLATION_USING },
+    ],
+  },
+};
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -16349,6 +16436,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_BANK_FEED_CONNECTIONS,
   META_BANK_FEED_ACCOUNTS,
   META_BANK_FEED_WEBHOOK_DELIVERIES,
+  META_SUBJECT_ERASURE_RETENTIONS,
 ];
 
 /**

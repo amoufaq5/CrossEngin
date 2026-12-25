@@ -109,6 +109,14 @@ function PlanView({ plan }: { plan: ErasurePlan }) {
           referencing: String(plan.counts.referencing),
         })}
       </p>
+      {(plan.counts.linksRemoved > 0 || plan.counts.deletionsScheduled > 0) && (
+        <p className="text-sm text-ink">
+          {tr("subjectAccess.erasure.followUps", {
+            links: String(plan.counts.linksRemoved),
+            scheduled: String(plan.counts.deletionsScheduled),
+          })}
+        </p>
+      )}
       <div className="overflow-x-auto">
         <table className="w-full text-start text-xs">
           <thead>
@@ -138,6 +146,13 @@ function PlanView({ plan }: { plan: ErasurePlan }) {
                       {tr("subjectAccess.erasure.obligation", { obligation: e.obligation })}
                     </span>
                   )}
+                  {e.retentionPeriodYears !== undefined && (
+                    <span className="block">
+                      {tr("subjectAccess.erasure.scheduled", {
+                        years: String(e.retentionPeriodYears + 1),
+                      })}
+                    </span>
+                  )}
                   <span className="block text-ink-muted">{e.reason}</span>
                 </td>
               </tr>
@@ -154,6 +169,24 @@ function PlanView({ plan }: { plan: ErasurePlan }) {
                 {x.entity} <code className="font-mono">{x.recordId}</code> ({x.via})
                 {x.afterErasure === "reference_cleared"
                   ? ` — ${tr("subjectAccess.erasure.referenceCleared")}`
+                  : x.afterErasure === "reference_cleared_by_erasure"
+                    ? ` — ${tr("subjectAccess.erasure.referenceClearedByErasure")}`
+                    : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {plan.linked.length > 0 && (
+        <div className="text-xs text-ink-muted">
+          <p>{tr("subjectAccess.erasure.linkedHelp")}</p>
+          <ul className="list-disc ps-5" dir="ltr">
+            {plan.linked.map((l) => (
+              <li key={`${l.association}:${l.ownId}:${l.linkedId}`}>
+                {l.ownEntity} <code className="font-mono">{l.ownId}</code> · {l.linkedEntity}{" "}
+                <code className="font-mono">{l.linkedId}</code>
+                {l.afterErasure === "link_removed"
+                  ? ` — ${tr("subjectAccess.erasure.linkRemoved")}`
                   : ""}
               </li>
             ))}

@@ -364,7 +364,8 @@ describe("buildSubjectAccessHandler — what one export holds", () => {
     expect(e.manifest.version).toBe("1.0.0");
     expect(e.manifest.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(e.otherIdentifiers).toEqual([{ entity: "Person", field: "national_id" }]);
-    expect(e.notFollowed.join(" ")).toContain("many_to_many");
+    expect(e.notFollowed.join(" ")).toContain("audit trail");
+    expect(e.notFollowed.join(" ")).not.toContain("many_to_many");
     expect(e.tenantId).toBe(TENANT);
   });
 });
@@ -706,7 +707,7 @@ describe("buildSubjectAccessHandler — supplements (ADR-0573)", () => {
     expect(asked).toBe(0);
   });
 
-  it("answers an empty list when no source is wired, under the v2 format", async () => {
+  it("answers an empty list when no source is wired, under the current format", async () => {
     const e = exportOf(
       await harness(store).handler({
         principal: DPO,
@@ -714,6 +715,88 @@ describe("buildSubjectAccessHandler — supplements (ADR-0573)", () => {
       }),
     );
     expect(e.supplements).toEqual([]);
-    expect(e.format).toBe("crossengin.subject-access.v2");
+    expect(e.format).toBe("crossengin.subject-access.v3");
+  });
+});
+
+/** The in-memory store with many-to-many links, which `InMemoryEntityStore` lacks. */
+class LinkingStore extends InMemoryEntityStore {
+  readonly links: { tenant: string; left: string; right: string; leftId: string; rightId: string }[] =
+    [];
+  async listLinks(
+    tenantId: string,
+    left: string,
+    right: string,
+    opts: { readonly leftId?: string; readonly rightId?: string },
+  ): Promise<ReadonlyArray<{ leftId: string; rightId: string }>> {
+    return this.links
+      .filter(
+        (l) =>
+          l.tenant === tenantId &&
+          l.left === left &&
+          l.right === right &&
+          (opts.leftId === undefined || l.leftId === opts.leftId) &&
+          (opts.rightId === undefined || l.rightId === opts.rightId),
+      )
+      .map((l) => ({ leftId: l.leftId, rightId: l.rightId }));
+  }
+}
+
+describe("buildSubjectAccessHandler — many-to-many links (ADR-0621)", () => {
+  const linked: Manifest = {
+    ...MANIFEST,
+    entities: [
+      ...(MANIFEST.entities ?? []),
+      { name: "Course", fields: [{ name: "title", type: { kind: "text" } }] },
+    ],
+    relations: [
+      ...(MANIFEST.relations ?? []),
+      { kind: "many_to_many", left: "Course", right: "Person" },
+    ],
+    permissions: { ...MANIFEST.permissions, Course: { read: read("dpo") } },
+  };
+
+  it("exports the records the person is linked to, with the links, and only theirs", async () => {
+    const store = new LinkingStore();
+    await seed(store);
+    await store.create(TENANT, "Course", { id: "c_1", title: "First aid" });
+    await store.create(TENANT, "Course", { id: "c_2", title: "Carol only" });
+    store.links.push(
+      { tenant: TENANT, left: "Course", right: "Person", leftId: "c_1", rightId: "p_alice" },
+      { tenant: TENANT, left: "Course", right: "Person", leftId: "c_2", rightId: "p_carol" },
+    );
+    expect(() => validateManifest(linked)).not.toThrow();
+    const e = exportOf(
+      await harness(store, {}, linked).handler({
+        principal: DPO,
+        body: { entity: "Person", field: "email", value: "alice@example.test" },
+      }),
+    );
+    const section = e.sections.find((x) => x.relation === "linked");
+    expect(section?.entity).toBe("Course");
+    expect(section?.records.map((r) => r.id)).toEqual(["c_1"]);
+    expect(section?.links).toEqual([
+      {
+        association: "Course-Person",
+        left: "Course",
+        right: "Person",
+        leftId: "c_1",
+        rightId: "p_alice",
+        ownSide: "right",
+      },
+    ]);
+    expect(JSON.stringify(e)).not.toContain("c_2");
+  });
+
+  it("adds no linked section on a store that holds no links at all", async () => {
+    const store = new InMemoryEntityStore();
+    await seed(store);
+    const e = exportOf(
+      await harness(store, {}, linked).handler({
+        principal: DPO,
+        body: { entity: "Person", field: "email", value: "alice@example.test" },
+      }),
+    );
+    expect(e.sections.some((x) => x.relation === "linked")).toBe(false);
   });
 });

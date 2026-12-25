@@ -90,6 +90,71 @@ export interface PostgresEntityStoreOptions {
 }
 
 /**
+ * The association statements on an open connection, shared by the store (which opens its own
+ * tenant-scoped transaction per call) and the transaction-bound store (ADR-0621), so a per-person
+ * erasure's unlink commits or rolls back with the rest of its unit.
+ */
+async function linkOn(
+  tx: PgConnection,
+  schema: string,
+  tenantId: string,
+  leftEntity: string,
+  rightEntity: string,
+  leftId: string,
+  rightId: string,
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO ${schema}.operate_entity_links (tenant_id, left_entity, right_entity, left_id, right_id)
+     VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+    [tenantId, leftEntity, rightEntity, leftId, rightId],
+  );
+}
+
+async function unlinkOn(
+  tx: PgConnection,
+  schema: string,
+  tenantId: string,
+  leftEntity: string,
+  rightEntity: string,
+  leftId: string,
+  rightId: string,
+): Promise<boolean> {
+  const res = await tx.query(
+    `DELETE FROM ${schema}.operate_entity_links
+      WHERE tenant_id = $1 AND left_entity = $2 AND right_entity = $3 AND left_id = $4 AND right_id = $5`,
+    [tenantId, leftEntity, rightEntity, leftId, rightId],
+  );
+  return res.rowCount > 0;
+}
+
+async function listLinksOn(
+  tx: PgConnection,
+  schema: string,
+  tenantId: string,
+  leftEntity: string,
+  rightEntity: string,
+  opts: { readonly leftId?: string; readonly rightId?: string },
+): Promise<ReadonlyArray<{ leftId: string; rightId: string }>> {
+  const params: unknown[] = [tenantId, leftEntity, rightEntity];
+  const where = ["tenant_id = $1", "left_entity = $2", "right_entity = $3"];
+  if (opts.leftId !== undefined) {
+    params.push(opts.leftId);
+    where.push(`left_id = $${params.length.toString()}`);
+  }
+  if (opts.rightId !== undefined) {
+    params.push(opts.rightId);
+    where.push(`right_id = $${params.length.toString()}`);
+  }
+  const res = await tx.query<{ left_id: string; right_id: string }>(
+    `SELECT left_id, right_id FROM ${schema}.operate_entity_links
+      WHERE ${where.join(" AND ")}
+      ORDER BY created_at, left_id, right_id`,
+    params,
+  );
+  return res.rows.map((r) => ({ leftId: String(r.left_id), rightId: String(r.right_id) }));
+}
+
+/**
  * EntityStore bound to a single open transaction (`tx`) and tenant. The tenant
  * RLS context is already set by `withTransaction`, so each op runs on the shared
  * connection without opening a new transaction — letting a handler's guard →
@@ -102,7 +167,28 @@ class TxEntityStore implements EntityStore {
     private readonly table: string,
     private readonly boundTenant: string,
     private readonly integrity: DocumentIntegrityPlan | null,
+    private readonly schema: string,
   ) {}
+
+  link(t: string, left: string, right: string, leftId: string, rightId: string): Promise<void> {
+    this.assertTenant(t);
+    return linkOn(this.tx, this.schema, t, left, right, leftId, rightId);
+  }
+
+  unlink(t: string, left: string, right: string, leftId: string, rightId: string): Promise<boolean> {
+    this.assertTenant(t);
+    return unlinkOn(this.tx, this.schema, t, left, right, leftId, rightId);
+  }
+
+  listLinks(
+    t: string,
+    left: string,
+    right: string,
+    opts: { readonly leftId?: string; readonly rightId?: string } = {},
+  ): Promise<ReadonlyArray<{ leftId: string; rightId: string }>> {
+    this.assertTenant(t);
+    return listLinksOn(this.tx, this.schema, t, left, right, opts);
+  }
 
   private assertTenant(tenantId: string): void {
     if (tenantId !== this.boundTenant) {
@@ -363,7 +449,7 @@ export class PostgresEntityStore
   /** Runs `fn` in one tenant-scoped transaction; every op on the supplied store shares it. */
   withTransaction<T>(tenantId: string, fn: (tx: EntityStore) => Promise<T>): Promise<T> {
     return withTenantContext(this.conn, tenantId, (tx) =>
-      fn(new TxEntityStore(tx, this.table, tenantId, this.integrity)),
+      fn(new TxEntityStore(tx, this.table, tenantId, this.integrity, this.schema)),
     );
   }
 
@@ -381,13 +467,9 @@ export class PostgresEntityStore
     leftId: string,
     rightId: string,
   ): Promise<void> {
-    await withTenantContext(this.conn, tenantId, async (tx) => {
-      await tx.query(
-        `INSERT INTO ${this.linksTable} (tenant_id, left_entity, right_entity, left_id, right_id)
-         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-        [tenantId, leftEntity, rightEntity, leftId, rightId],
-      );
-    });
+    await withTenantContext(this.conn, tenantId, (tx) =>
+      linkOn(tx, this.schema, tenantId, leftEntity, rightEntity, leftId, rightId),
+    );
   }
 
   /** Removes an association link; returns whether a link existed. */
@@ -398,14 +480,9 @@ export class PostgresEntityStore
     leftId: string,
     rightId: string,
   ): Promise<boolean> {
-    return withTenantContext(this.conn, tenantId, async (tx) => {
-      const res = await tx.query(
-        `DELETE FROM ${this.linksTable}
-          WHERE tenant_id = $1 AND left_entity = $2 AND right_entity = $3 AND left_id = $4 AND right_id = $5`,
-        [tenantId, leftEntity, rightEntity, leftId, rightId],
-      );
-      return res.rowCount > 0;
-    });
+    return withTenantContext(this.conn, tenantId, (tx) =>
+      unlinkOn(tx, this.schema, tenantId, leftEntity, rightEntity, leftId, rightId),
+    );
   }
 
   /**
@@ -419,25 +496,9 @@ export class PostgresEntityStore
     rightEntity: string,
     opts: { readonly leftId?: string; readonly rightId?: string } = {},
   ): Promise<ReadonlyArray<{ leftId: string; rightId: string }>> {
-    return withTenantContext(this.conn, tenantId, async (tx) => {
-      const params: unknown[] = [tenantId, leftEntity, rightEntity];
-      const where = ["tenant_id = $1", "left_entity = $2", "right_entity = $3"];
-      if (opts.leftId !== undefined) {
-        params.push(opts.leftId);
-        where.push(`left_id = $${params.length.toString()}`);
-      }
-      if (opts.rightId !== undefined) {
-        params.push(opts.rightId);
-        where.push(`right_id = $${params.length.toString()}`);
-      }
-      const res = await tx.query<{ left_id: string; right_id: string }>(
-        `SELECT left_id, right_id FROM ${this.linksTable}
-          WHERE ${where.join(" AND ")}
-          ORDER BY created_at, left_id, right_id`,
-        params,
-      );
-      return res.rows.map((r) => ({ leftId: String(r.left_id), rightId: String(r.right_id) }));
-    });
+    return withTenantContext(this.conn, tenantId, (tx) =>
+      listLinksOn(tx, this.schema, tenantId, leftEntity, rightEntity, opts),
+    );
   }
 
   /** Reports whether two rows are linked across the relation. */

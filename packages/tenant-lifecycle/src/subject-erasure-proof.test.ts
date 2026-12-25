@@ -15,7 +15,7 @@ const DIGEST = "a".repeat(64);
 
 function manifest(over: Partial<SubjectErasureManifest> = {}): SubjectErasureManifest {
   return {
-    format: "crossengin.subject-erasure.v1",
+    format: "crossengin.subject-erasure.v2",
     tenantId: TENANT,
     requestId: "sar_abcdefgh12345678",
     executedAt: "2026-12-24T10:00:00.000Z",
@@ -43,11 +43,46 @@ function manifest(over: Partial<SubjectErasureManifest> = {}): SubjectErasureMan
       },
     ],
     referencing: [{ entity: "Expense", recordId: "rec_x", via: "employee_id -> Employee" }],
+    linksRemoved: [],
     ...over,
   };
 }
 
 describe("the per-person erasure proof", () => {
+  it("commits to a scheduled deletion, a cleared reference and a removed link (ADR-0621)", () => {
+    const base = manifest();
+    const sha = subjectErasureManifestSha256(base);
+    const scheduled = manifest({
+      entries: base.entries.map((e) =>
+        e.outcome === "retained" ? { ...e, retainUntil: "2037-12-24T10:00:00.000Z" } : e,
+      ),
+    });
+    const cleared = manifest({
+      referencing: [
+        {
+          entity: "Activity",
+          recordId: "rec_y",
+          via: "contact_id -> Contact",
+          afterErasure: "reference_cleared_by_erasure",
+        },
+      ],
+    });
+    const linked = manifest({
+      linksRemoved: [{ association: "Contact-Project", leftId: "rec_b", rightId: "rec_p" }],
+    });
+    const digests = [sha, scheduled, cleared, linked].map((m) =>
+      typeof m === "string" ? m : subjectErasureManifestSha256(m),
+    );
+    expect(new Set(digests).size).toBe(4);
+    const twoLinks = [
+      { association: "Contact-Project", leftId: "rec_b", rightId: "rec_q" },
+      { association: "Contact-Project", leftId: "rec_b", rightId: "rec_p" },
+    ];
+    expect(subjectErasureManifestSha256(manifest({ linksRemoved: twoLinks }))).toBe(
+      subjectErasureManifestSha256(manifest({ linksRemoved: [...twoLinks].reverse() })),
+    );
+  });
+
   it("digests the same manifest equally whatever order its lists arrive in", () => {
     const a = manifest();
     const b = manifest({ entries: [...a.entries].reverse() });

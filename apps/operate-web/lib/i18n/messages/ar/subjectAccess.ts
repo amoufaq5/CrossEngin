@@ -23,7 +23,7 @@ export const subjectAccess: TranslationOf<typeof en> = {
     "اختر حقلًا آخر فقط إذا كانت هذه القيمة تعرّف الشخص نفسه هناك أيضًا.",
   "subjectAccess.erasure.plan": "ضع خطة المحو",
   "subjectAccess.erasure.counts":
-    "{deleted} سجلات تُحذف، و{anonymised} تُجهَّل، و{retained} تُحفظ بموجب التزام قانوني؛ و{referencing} سجلات أخرى تشير إليها وتبقى كما هي.",
+    "{deleted} سجلات تُحذف، و{anonymised} تُجهَّل، و{retained} تُحفظ بموجب التزام قانوني؛ و{referencing} سجلات أخرى تشير إليها.",
   "subjectAccess.erasure.record": "السجل",
   "subjectAccess.erasure.outcome": "ما سيحدث",
   "subjectAccess.erasure.detail": "السبب",
@@ -32,8 +32,15 @@ export const subjectAccess: TranslationOf<typeof en> = {
   "subjectAccess.erasure.outcome.retained": "يُحفظ",
   "subjectAccess.erasure.fields": "الحقول المستبدلة: {fields}",
   "subjectAccess.erasure.obligation": "محفوظ بموجب: {obligation}",
-  "subjectAccess.erasure.referencingHelp": "هذه السجلات تشير إلى سجلات الشخص ولا تتغير:",
+  "subjectAccess.erasure.referencingHelp":
+    "هذه السجلات تشير إلى سجلات الشخص. تبقى محفوظة، ولا تُفرَّغ الإشارة إلا حيث يُنص على ذلك:",
   "subjectAccess.erasure.referenceCleared": "يُزال ارتباطه",
+  "subjectAccess.erasure.referenceClearedByErasure": "يفرّغ المحو إشارته كما يحدده نوع سجله",
+  "subjectAccess.erasure.linkedHelp": "سجلات الشخص مرتبطة بهذه السجلات:",
+  "subjectAccess.erasure.linkRemoved": "يُزال الارتباط",
+  "subjectAccess.erasure.followUps":
+    "تُزال {links} ارتباطات؛ ويُجدول حذف {scheduled} سجلات محفوظة عند انتهاء التزامها.",
+  "subjectAccess.erasure.scheduled": "يُحذف تلقائيًا بعد {years} سنوات من المحو (مدة الالتزام وسنة إضافية)",
   "subjectAccess.erasure.planDigest": "خلاصة الخطة:",
   "subjectAccess.erasure.warning":
     "لا يمكن التراجع عن المحو. السجلات المحذوفة تزول، والحقول المجهَّلة لا تحتفظ بأي أثر للقيم القديمة.",

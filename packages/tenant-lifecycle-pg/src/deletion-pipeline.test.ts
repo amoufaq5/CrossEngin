@@ -824,8 +824,8 @@ describe("deleteTenantAtomically", () => {
     // 126 since ADR-0604's `meta.tenant_payment_gateways` (the company's sealed Stripe key goes with it).
     // 128 since ADR-0616's bank feeds: a company's connections (sealed credentials) and its feed links.
     // 130 since ADR-0610's `meta.users` and `meta.user_phone_verifications`, where the members the
-    // company leaves behind are examined.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(130);
+    // company leaves behind are examined. 131 since ADR-0621's `meta.subject_erasure_retentions`.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(131);
     expect(out.erasedSharedTables.retainedTables).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 
@@ -1328,7 +1328,7 @@ describe("the boot-schema target seam", () => {
     // ADR-0580, ADR-0582, ADR-0587, ADR-0592, ADR-0604, ADR-0616) plus the two handed over, in deletion
     // order — the only list in which a boot target this tenant had no rows in is visible at all.
     // Plus ADR-0610's two identity tables, examined last.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(132);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(133);
     expect(out.erasedSharedTables.examinedTables.slice(-2)).toEqual([
       "meta.user_phone_verifications",
       "meta.users",
@@ -1480,7 +1480,7 @@ describe("the boot-schema target seam", () => {
     // Identical to what a deployment with no entity tables of its own always got: 97 catalogued
     // tables examined and a scope naming only the catalogued rows and the dropped schema's (and,
     // since ADR-0610, the two identity tables).
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(130);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(131);
     expect(out.stored.record.scope.tables).toEqual([
       "meta.operate_entity_records",
       "meta.operate_sequences",
