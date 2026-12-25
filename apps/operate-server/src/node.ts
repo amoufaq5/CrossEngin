@@ -764,6 +764,9 @@ import {
   unsubscribeLink,
 } from "./notification-unsubscribe.js";
 import { buildPushSubscriptionRoutes } from "./push-subscription-routes.js";
+import { buildDeviceTokenRoutes } from "./device-token-routes.js";
+import { PostgresDeviceTokenStore } from "./device-token-store.js";
+import { fanOutNativePush, NativePushChannelSender } from "./native-push-sender.js";
 import { PostgresPushSubscriptionStore } from "./push-subscription-store.js";
 import { WebPushClient } from "@crossengin/notification-providers";
 import { noticeLanguageOf } from "./builtin-notice-content.js";
@@ -2763,13 +2766,29 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             ),
         })
       : undefined;
+  // A person's phone apps (ADR-0624): the device tokens APNs, Expo or FCM reach, kept beside the
+  // browser subscriptions and on the same terms — any Postgres store, so the device routes exist and
+  // say "not served" rather than not exist when no native provider is configured.
+  const deviceTokenStore =
+    conn !== undefined
+      ? new PostgresDeviceTokenStore(conn, {
+          ...schemaOpt,
+          onUnreadable: (row) =>
+            console.error(
+              `[push] a device token row could not be read and was not sent to: ${row.detail}`,
+            ),
+        })
+      : undefined;
   const senderWiring = buildSenderRegistryFromEnv(process.env, {
     ...(pushSubscriptionStore !== undefined ? { webPushSubscriptions: pushSubscriptionStore } : {}),
+    ...(deviceTokenStore !== undefined ? { deviceTokens: deviceTokenStore } : {}),
     onPushRemoveFailed: (err) =>
       console.error(
         "[web-push] a subscription its push service called gone could not be removed",
         err,
       ),
+    onDeviceTokenRemoveFailed: (err) =>
+      console.error("[push] a device token its provider called gone could not be removed", err),
   });
   // A company's own email domain and SMS sender (ADR-0587): the email and SMS senders are replaced by
   // routing ones that pick the company's sender per dispatch, wrapping the platform's. A company with
@@ -2801,7 +2820,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         })()
       : null;
   const noticeCopies = buildChannelCopyPlanner({
-    // `push_mobile` only under the Web Push sender: an FCM sender has no device-token table (ADR-0579).
+    // `push_mobile` only when its sender reaches a person: Web Push, or a native client over the
+    // device-token table (ADR-0579, ADR-0624).
     registeredChannels: deliverableChannels(senderWiring.registry),
     drainMounted: options.notificationDrainMs !== null && conn !== undefined,
     // A copy is written in the tenant's own language where the platform has its notices in it.
@@ -5713,6 +5733,66 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           }),
         );
       }
+      // A phone app's device token (ADR-0624), on the same page, grant and audit terms as a browser.
+      // The token is never in the row or a response — only its provider, and a listing's last six
+      // characters.
+      if (deviceTokenStore !== undefined) {
+        const deviceStore = deviceTokenStore;
+        const deviceUsers = new PostgresUserStore(conn, userStoreOptions);
+        const nativePush = senderWiring.report.nativePush;
+        const nativeSender = senderWiring.registry.for("push_mobile");
+        extraRouteList.push(
+          ...buildDeviceTokenRoutes({
+            store: deviceStore,
+            principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+            allowedRoles: selfGrant,
+            provider: nativePush,
+            userStatus: async (userId) => (await deviceUsers.getById(userId))?.status ?? null,
+            audit: async (event): Promise<void> => {
+              await requireEmitter("--preference-routes").emit(
+                auditEntry({
+                  id: randomUUID(),
+                  tenantId: event.tenantId,
+                  occurredAt: event.at,
+                  operation: event.operation,
+                  entity: "User",
+                  entityId: event.userId,
+                  actor: auditActor({ userId: event.userId }),
+                  after: { roles: event.roles, provider: event.provider },
+                }),
+              );
+            },
+            testSend:
+              nativePush !== null && nativeSender instanceof NativePushChannelSender
+                ? async (tenantId, userId, locale) => {
+                    const tokens = await deviceStore.listFor(tenantId, userId, nativePush);
+                    const fan = await fanOutNativePush(
+                      nativeSender.options,
+                      {
+                        dispatchId: `device_test_${randomUUID()}`,
+                        tenantId,
+                        // The sender's own channel: a test send is not a dispatch, and no ledger row
+                        // or notification channel is addressed by it.
+                        channel: nativeSender.channel,
+                        templateId: "device_test",
+                        locale: locale ?? "en",
+                        recipientAddress: userId,
+                        attemptNumber: 1,
+                        content: null,
+                      },
+                      tokens,
+                    );
+                    return {
+                      devices: tokens.length,
+                      delivered: fan.delivered,
+                      gone: fan.gone,
+                      failed: fan.failed,
+                    };
+                  }
+                : null,
+          }),
+        );
+      }
       if (options.preferenceAdminRoles.length === 0) {
         // Not a refusal — the self-service surface is the point and works without it — but worth one
         // line, because a deployment expecting support staff to fix somebody's preferences gets a
@@ -7457,8 +7537,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // hand it on. An unrouted delivery is retried on the drain's ladder and then recorded `dropped`,
   // so a sender configured later does not deliver the backlog (ADR-0274's retryability, bounded).
   // `senderWiring` is built earlier, beside the notice copy policy that reads its channels (ADR-0568).
-  // Channels that can reach a person, not merely registered ones: an FCM sender on `push_mobile` has
-  // no device-token table to address (ADR-0579), so the settings page must not offer push for it.
+  // Channels that can reach a person, not merely registered ones: a native push client with no token
+  // store behind it addresses nobody (ADR-0579, ADR-0624), so the settings page must not offer it.
   configuredNotificationChannels = deliverableChannels(senderWiring.registry);
   // The channel survey is printed further down, once the job registry and ADR-0500's notice producers
   // are known: a producer counted before it is known to be mounted is ADR-0413's reassuring answer.
@@ -7482,6 +7562,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       : "[web-push] push notifications to the console: not configured (set WEB_PUSH_VAPID_PRIVATE_KEY and" +
           " WEB_PUSH_VAPID_SUBJECT to turn them on)",
   );
+  // ADR-0624: say whether a push can reach a phone app, and through which provider, for the same
+  // reason the Web Push line says it for a browser.
+  if (senderWiring.report.nativePush !== null) {
+    console.info(
+      `[push] push notifications to phone apps: through ${senderWiring.report.nativePush}; an app registers` +
+        " its device token at PUT /v1/account/devices, and a token the provider calls gone is removed",
+    );
+  }
   // The same two conjuncts the scheduler is built from below, spelled out here rather than hoisted
   // into a `deliveryEnabled` boolean so the interval narrows to a number in this branch.
   if (options.notificationDrainMs !== null && conn !== undefined) {
@@ -9871,6 +9959,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           adminRoles: options.notificationAdminRoles,
           // Who has a browser subscribed to push (ADR-0579), read only where Web Push is registered.
           pushSubscriptions: senderWiring.report.webPush !== null,
+          // Who has a phone app registered with the native push provider (ADR-0624), read only
+          // where that provider's sender is registered over the token table.
+          ...(senderWiring.report.nativePush !== null
+            ? { pushDeviceProvider: senderWiring.report.nativePush }
+            : {}),
           // An applicant's address, read now from the tenant's own served store (ADR-0571) — never
           // from the ledger, so a candidate anonymised since their message was queued has none.
           applicants: async (tenantId, candidateId) => {

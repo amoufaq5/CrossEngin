@@ -169,6 +169,8 @@ export interface RecordedStatement {
   readonly reference: string | null;
   readonly fileFormat: string | null;
   readonly openingDate: string | null;
+  /** How the bank dated the opening balance, when the import recorded it (ADR-0624). */
+  readonly openingBasis?: "opening_day" | "previous_closing" | null;
   readonly openingBalance: string | null;
   readonly closingDate: string;
   readonly closingBalance: string;
@@ -181,11 +183,20 @@ export interface RecordedStatement {
   readonly uncoveredTo: string | null;
 }
 
-/** The account's recorded statements, newest first, for picking which one to compare against. */
+/**
+ * One page of the account's recorded statements, newest first, for picking which one to compare
+ * against (ADR-0624: the list is paged; `page.nextCursor` asks for the older ones).
+ */
 export function recordedStatements(
   bankAccountId: string,
-): Promise<{ readonly served: boolean; readonly data: readonly RecordedStatement[] }> {
+  cursor?: string,
+): Promise<{
+  readonly served: boolean;
+  readonly data: readonly RecordedStatement[];
+  readonly page?: { readonly limit: number; readonly nextCursor: string | null };
+}> {
   const q = new URLSearchParams({ bankAccountId });
+  if (cursor !== undefined && cursor !== "") q.set("cursor", cursor);
   return call("GET", `/api/v1/bank-statements/statements?${q.toString()}`);
 }
 

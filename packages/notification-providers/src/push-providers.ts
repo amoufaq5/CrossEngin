@@ -35,10 +35,24 @@ import {
  * `pushPayloadViolations` check before anything leaves the process (ADR-0310: nothing in a push
  * payload may vary with the notification's content).
  *
- * Like FCM, neither has a device-token table behind it in this deployment: the registry may hold
- * one of them on `push_mobile`, but `deliverableChannels` does not offer push copies through it
- * until something stores device tokens (ADR-0579).
+ * Like FCM, each sends to one device token per call. The server wraps whichever of the three is
+ * chosen in a fan-out over a person's registered tokens (`meta.notification_device_tokens`,
+ * ADR-0624), which is what reaches a person.
  */
+
+/**
+ * The push providers that address a phone app by a device token the app registered (ADR-0624), as
+ * opposed to Web Push, which addresses a browser by its subscription. These are the values
+ * `meta.notification_device_tokens.provider` admits, and each one's sender classifies a token the
+ * service no longer knows as `bounced_hard` (APNs `Unregistered`, Expo `DeviceNotRegistered`, FCM
+ * `UNREGISTERED`/`NOT_FOUND`), which is what lets the drain delete it.
+ */
+export const NATIVE_PUSH_PROVIDERS = ["apns", "expo", "fcm"] as const;
+export type NativePushProvider = (typeof NATIVE_PUSH_PROVIDERS)[number];
+
+export function isNativePushProvider(value: string): value is NativePushProvider {
+  return (NATIVE_PUSH_PROVIDERS as readonly string[]).includes(value);
+}
 
 interface PushCatalogOptions {
   readonly notices?: readonly PushNotice[];

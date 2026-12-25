@@ -1,5 +1,6 @@
 import { sha256 } from "@crossengin/crypto";
 import type { PgConnection } from "@crossengin/kernel-pg";
+import type { NativePushProvider } from "@crossengin/notification-providers";
 import {
   AudienceSchema,
   NOTIFICATION_CHANNELS,
@@ -45,9 +46,10 @@ export interface ResolvedRecipient {
    */
   readonly locale?: string | null;
   /**
-   * Whether the person has turned push notifications on in at least one browser in this tenant
-   * (`meta.notification_push_subscriptions`, ADR-0579). Absent is no: only a resolver built with
-   * `pushSubscriptions` reads the table.
+   * Whether the person can be reached on `push_mobile` here: at least one browser subscribed
+   * (`meta.notification_push_subscriptions`, ADR-0579) or, for a native push provider, at least one
+   * device token for that provider (`meta.notification_device_tokens`, ADR-0624). Absent is no: only
+   * a resolver built with `pushSubscriptions` or `pushDeviceProvider` reads a table.
    */
   readonly pushSubscribed?: boolean;
   readonly displayName: string | null;
@@ -91,6 +93,13 @@ export interface RecipientResolverOptions {
    * applied yet — the recipient query is on every notice's path.
    */
   readonly pushSubscriptions?: boolean;
+  /**
+   * The native push provider whose device tokens make a person reachable on `push_mobile` (ADR-0624),
+   * set only where that provider's sender is registered over the token table. One provider per
+   * channel, so at most one of this and `pushSubscriptions` is set; both are read with OR if a caller
+   * sets both, which answers "reachable" rather than guessing which to ignore.
+   */
+  readonly pushDeviceProvider?: NativePushProvider;
 }
 
 export const DEFAULT_ADMIN_ROLES: readonly string[] = [
@@ -300,6 +309,7 @@ export class PostgresRecipientResolver {
   private readonly adminRoles: readonly string[];
   private readonly applicants: ApplicantAddressSource | undefined;
   private readonly pushSubscriptions: boolean;
+  private readonly pushDeviceProvider: NativePushProvider | null;
   private readonly requesters: RecipientResolverOptions["requesters"];
 
   constructor(conn: PgConnection, opts: RecipientResolverOptions = {}) {
@@ -313,6 +323,11 @@ export class PostgresRecipientResolver {
     this.applicants = opts.applicants;
     this.requesters = opts.requesters;
     this.pushSubscriptions = opts.pushSubscriptions === true;
+    this.pushDeviceProvider = opts.pushDeviceProvider ?? null;
+  }
+
+  private get deviceTokensTable(): string {
+    return `${this.schema}.notification_device_tokens`;
   }
 
   private get pushSubscriptionsTable(): string {
@@ -390,9 +405,21 @@ export class PostgresRecipientResolver {
     // Whether the person has a Web Push subscription here (ADR-0579), as one EXISTS beside the row
     // rather than a second query per recipient; the subscription table is tenant-isolated like the
     // membership it is joined to, so the same tenant context answers both.
-    const push = this.pushSubscriptions
-      ? `, EXISTS (SELECT 1 FROM ${this.pushSubscriptionsTable} p WHERE p.tenant_id = m.tenant_id AND p.user_id = m.user_id) AS push_subscribed`
-      : "";
+    // A native provider's tokens are read the same way (ADR-0624), restricted to that provider: a
+    // token registered for APNs cannot be reached through Expo.
+    const reach: string[] = [];
+    if (this.pushSubscriptions) {
+      reach.push(
+        `EXISTS (SELECT 1 FROM ${this.pushSubscriptionsTable} p WHERE p.tenant_id = m.tenant_id AND p.user_id = m.user_id)`,
+      );
+    }
+    if (this.pushDeviceProvider !== null) {
+      params.push(this.pushDeviceProvider);
+      reach.push(
+        `EXISTS (SELECT 1 FROM ${this.deviceTokensTable} d WHERE d.tenant_id = m.tenant_id AND d.user_id = m.user_id AND d.provider = $${params.length})`,
+      );
+    }
+    const push = reach.length > 0 ? `, (${reach.join(" OR ")}) AS push_subscribed` : "";
     const sql =
       `SELECT ${RECIPIENT_COLUMNS}${push} FROM ${this.membershipTable} m` +
       ` JOIN ${this.usersTable} u ON u.id = m.user_id` +

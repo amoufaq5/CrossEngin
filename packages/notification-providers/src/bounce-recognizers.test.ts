@@ -6,6 +6,7 @@ import {
   recognizePostmarkEvent,
   recognizeSendGridEvents,
   recognizeVonageDeliveryReceipt,
+  recognizeVonageVoiceEvent,
 } from "./bounce-recognizers.js";
 import { handleBounceWebhook, type BounceWebhookSource } from "./bounce-webhook.js";
 import { signBody, snsNotification, TEST_TENANT_ID, TEST_WEBHOOK_SECRET } from "./test-fakes.js";
@@ -249,6 +250,80 @@ describe("Vonage delivery receipts", () => {
         JSON.stringify({ msisdn: "971501234567", status: "zz", "err-code": "9" }),
       ),
     ).toMatchObject({ ok: false, refusal: "payload_unrecognized" });
+  });
+});
+
+describe("Vonage Voice call events (ADR-0624)", () => {
+  const event = (fields: Record<string, unknown>): string =>
+    JSON.stringify({
+      uuid: "call-1",
+      conversation_uuid: "CON-1",
+      direction: "outbound",
+      from: "447700900000",
+      to: "971501234567",
+      timestamp: "2026-12-24T10:00:00.000Z",
+      ...fields,
+    });
+
+  it("suppresses a number Vonage reports does not exist or is out of service", () => {
+    const r = handle("vonage_voice", event({ status: "failed", detail: "invalid_number" }));
+    expect(r.accepted && r.suppressions[0]).toMatchObject({
+      channel: "voice_call",
+      recipientAddress: "+971501234567",
+      reason: "hard_bounce",
+    });
+    expect(
+      recognizeVonageVoiceEvent(event({ status: "rejected", detail: "number_out_of_service" })),
+    ).toMatchObject({
+      ok: true,
+      signals: [
+        {
+          reason: "hard_bounce",
+          event: {
+            source: "vonage_voice",
+            channel: "voice_call",
+            addresses: ["+971501234567"],
+            providerCode: "number_out_of_service",
+          },
+        },
+      ],
+    });
+  });
+
+  it("suppresses nothing for a busy line, an unanswered call, a completed call or our own fault", () => {
+    for (const fields of [
+      { status: "busy" },
+      { status: "timeout" },
+      { status: "unanswered", detail: "no_answer" },
+      { status: "completed" },
+      { status: "failed", detail: "restricted" },
+      { status: "rejected", detail: "cannot_route" },
+      { status: "failed" },
+    ]) {
+      expect(recognizeVonageVoiceEvent(event(fields))).toMatchObject({
+        ok: false,
+        refusal: "event_not_suppressible",
+      });
+    }
+  });
+
+  it("ignores an inbound call and refuses a body that is not a call event", () => {
+    expect(
+      recognizeVonageVoiceEvent(
+        event({ status: "failed", detail: "invalid_number", direction: "inbound" }),
+      ),
+    ).toMatchObject({ ok: false, refusal: "event_not_suppressible" });
+    expect(recognizeVonageVoiceEvent(JSON.stringify({ status: "failed" }))).toMatchObject({
+      ok: false,
+      refusal: "payload_unrecognized",
+    });
+    expect(recognizeVonageVoiceEvent(event({ status: "exploded" }))).toMatchObject({
+      ok: false,
+      refusal: "payload_unrecognized",
+    });
+    expect(
+      recognizeVonageVoiceEvent(event({ status: "failed", detail: "invalid_number", to: "abc" })),
+    ).toMatchObject({ ok: false, refusal: "recipient_missing" });
   });
 });
 

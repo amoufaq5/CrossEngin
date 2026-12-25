@@ -2670,6 +2670,38 @@ describe("statement history, sources and picking a statement (ADR-0599)", () => 
     ).toMatchObject({ status: 404, json: { error: "bank_account_unknown" } });
   });
 
+  it("pages the list, chaining a page's oldest statement to the one after it (ADR-0624)", async () => {
+    const h = await bank();
+    const a = await statement(h, "S-1", "2026-12-01", "0.00", "2026-12-03", "100.00");
+    const b = await statement(h, "S-2", "2026-12-03", "100.00", "2026-12-05", "150.00");
+    const c = await statement(h, "S-3", "2026-12-05", "150.00", "2026-12-07", "160.00");
+    const page = (q: string) =>
+      send(
+        h.server,
+        "GET",
+        `/v1/bank-statements/statements?bankAccountId=${h.bankId}&${q}`,
+        "key-admin",
+      );
+    const first = await page("limit=2");
+    expect(first.status).toBe(200);
+    const firstRows = first.json["data"] as Record<string, unknown>[];
+    expect(firstRows.map((r) => [r["id"], r["continuity"]])).toEqual([
+      [c["id"], "continuous"],
+      // Not "first": the statement after the page is read to chain it.
+      [b["id"], "continuous"],
+    ]);
+    const next = (first.json["page"] as { nextCursor: string | null }).nextCursor;
+    expect(next).not.toBeNull();
+    const second = await page(`limit=2&cursor=${encodeURIComponent(String(next))}`);
+    expect((second.json["data"] as Record<string, unknown>[]).map((r) => r["id"])).toEqual([
+      a["id"],
+    ]);
+    expect((second.json["page"] as { nextCursor: string | null }).nextCursor).toBeNull();
+    for (const bad of ["limit=0", "limit=201", "limit=abc"]) {
+      expect(await page(bad)).toMatchObject({ status: 400, json: { error: "invalid_request" } });
+    }
+  });
+
   it("compares against a picked statement, and refuses one that is not this account's or two ways of naming one", async () => {
     const h = await bank();
     const older = await statement(h, "S-1", "2026-12-01", "0.00", "2026-12-03", "100.00");

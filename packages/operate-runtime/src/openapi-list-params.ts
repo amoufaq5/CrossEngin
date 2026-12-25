@@ -1,5 +1,10 @@
 import type { JsonSchema } from "./openapi-schema.js";
-import { ID_FILTER_OPS, RESERVED_LIST_PARAMS, type ListConfig } from "./list-query.js";
+import {
+  ID_FILTER_OPS,
+  MAX_ID_IN_VALUES,
+  RESERVED_LIST_PARAMS,
+  type ListConfig,
+} from "./list-query.js";
 import { FILTER_OPS, type FilterOp } from "./store.js";
 import { listValueTypeFor } from "./list-value-types.js";
 
@@ -202,7 +207,10 @@ export const listQueryParameters = (
         required: false,
         description:
           `Filter: the record's \`id\` ${FILTER_OP_PROSE[op]} this value. Only \`eq\` and \`in\` are ` +
-          "served on `id`; any other operator is refused with 400 `filter_operator_not_served`.",
+          "served on `id`; any other operator is refused with 400 `filter_operator_not_served`." +
+          (op === "in"
+            ? ` At most ${MAX_ID_IN_VALUES.toString()} comma-separated ids; more is refused with 400 \`id_in_too_many_values\`.`
+            : ""),
         schema: { type: "string" },
       });
     }

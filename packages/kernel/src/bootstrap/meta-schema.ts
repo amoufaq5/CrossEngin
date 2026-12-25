@@ -14917,6 +14917,76 @@ export const META_NOTIFICATION_PUSH_SUBSCRIPTIONS: TableDefinition = {
 
 // ── Web Push ── end ─────────────────────────────────────────────────────────────────────────────────
 
+// ── Native push device tokens (ADR-0624) ───────────────────────────────────────────────────────────
+
+/**
+ * Each phone app a person signed in to, per tenant: the device token the platform push service gave
+ * the app (APNs, Expo or FCM), and which of the three it is for. The drain reads a person's tokens
+ * for the deployment's push provider and sends one notice to each; a token the provider reports gone
+ * is deleted there and then.
+ *
+ * Not sealed, for Web Push's reason one provider over: a push service accepts a message for a token
+ * only under this deployment's provider credential (an APNs key, an Expo access token, an FCM service
+ * account), which lives in the environment and never here, so a reader of this table cannot push to
+ * anybody. What a row discloses is that a person has the app on some device, which its existence says
+ * however it is stored. Unique per tenant on (provider, token): a phone handed from one person to the
+ * next follows whoever signed in on it last.
+ */
+export const META_NOTIFICATION_DEVICE_TOKENS: TableDefinition = {
+  schema: "meta",
+  name: "notification_device_tokens",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      /** The person's own device, so it goes when they do (ADR-0335's `USER_OWNED_FK`). */
+      name: "user_id",
+      type: "UUID",
+      notNull: true,
+      references: USER_OWNED_FK,
+    },
+    {
+      name: "provider",
+      type: "TEXT",
+      notNull: true,
+      check: "provider IN ('apns', 'expo', 'fcm')",
+    },
+    {
+      name: "token",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(token) BETWEEN 1 AND 4096",
+    },
+    {
+      /** What the app said it is, for the person's own device list; never used to route. */
+      name: "label",
+      type: "TEXT",
+      check: "char_length(label) BETWEEN 1 AND 120",
+    },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [
+    {
+      name: "notification_device_tokens_tenant_provider_token_key",
+      columns: ["tenant_id", "provider", "token"],
+    },
+  ],
+  indexes: [
+    { name: "idx_notification_device_tokens_person", columns: ["tenant_id", "user_id"] },
+    { name: "idx_notification_device_tokens_user", columns: ["user_id"] },
+  ],
+  rls: {
+    enabled: true,
+    policies: [
+      { name: "notification_device_tokens_tenant_isolation", using: TENANT_ISOLATION_USING },
+    ],
+  },
+};
+
+// ── Native push device tokens ── end ────────────────────────────────────────────────────────────────
+
 /**
  * A person's phone-number confirmation (ADR-0572): the code a text carried, how often it has been
  * tried and sent, and whether the number on `meta.users` was confirmed.
@@ -16301,6 +16371,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_TENANT_PAYMENT_GATEWAYS,
   META_BANK_FEED_CONNECTIONS,
   META_BANK_FEED_ACCOUNTS,
+  META_NOTIFICATION_DEVICE_TOKENS,
 ];
 
 /**

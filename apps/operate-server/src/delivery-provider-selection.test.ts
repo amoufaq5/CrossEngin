@@ -229,12 +229,14 @@ describe("choosing one provider per channel", () => {
     ).toBe("expo");
   });
 
-  it("registers a native push provider and says no notice can reach it", () => {
+  it("registers a native push provider and, with no token store, says no notice can reach it", () => {
     const { registry, report } = buildSenderRegistryFromEnv(APNS);
     expect(registry.for("push_mobile")?.provider).toBe("apns");
     expect(deliverableChannels(registry)).not.toContain("push_mobile");
     expect(
-      report.skipped.some((s) => s.includes("push_mobile (apns)") && s.includes("no table holds")),
+      report.skipped.some(
+        (s) => s.includes("push_mobile (apns)") && s.includes("no Postgres store"),
+      ),
     ).toBe(true);
   });
 

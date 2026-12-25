@@ -326,8 +326,8 @@ describe("no table carries the permissive platform arm any more", () => {
 });
 
 describe("META_TABLES", () => {
-  it("contains 182 tables", () => {
-    expect(META_TABLES).toHaveLength(182);
+  it("contains 183 tables", () => {
+    expect(META_TABLES).toHaveLength(183);
   });
 
   it("each table is in the meta schema with a unique name", () => {
@@ -436,6 +436,7 @@ describe("META_TABLES", () => {
       "ml_models",
       "ml_training_runs",
       "notification_deliveries",
+      "notification_device_tokens",
       "notification_digest_items",
       "notification_digests",
       "notification_dispatches",

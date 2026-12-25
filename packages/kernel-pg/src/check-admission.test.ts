@@ -537,9 +537,15 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.bank_feed_connections.created_by",
       "meta.bank_feed_connections.status_reason",
     ]);
+    // ADR-0624's device tokens, named for the same reason.
+    const deviceTokenChecks = unclassified.filter(
+      (d) => d.table === "meta.notification_device_tokens",
+    );
+    expect(deviceTokenChecks.map((d) => d.column).sort()).toEqual(["label", "token"]);
     expect(
       unclassified.length -
         paymentGatewayChecks.length -
+        deviceTokenChecks.length -
         bankFeedChecks.length -
         subjectAccessRequestChecks.length -
         messageSenderChecks.length -

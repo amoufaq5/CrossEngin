@@ -15,10 +15,12 @@ const link = (
   closingDate: string,
   closing: bigint,
   createdAt: string | null = null,
+  openingBasis: StatementLink["openingBasis"] = null,
 ): StatementLink => ({
   id,
   reference: id,
   openingDate,
+  openingBasis,
   openingUnits: opening,
   closingDate,
   closingUnits: closing,
@@ -69,6 +71,33 @@ describe("statementChain (ADR-0599)", () => {
     expect(inUncoveredDays(b!, "2026-12-06")).toBe(true);
     expect(inUncoveredDays(b!, "2026-12-07")).toBe(false);
     expect(inUncoveredDays(b!, "2026-12-04")).toBe(false);
+  });
+
+  it("judges a recorded basis exactly, where an unrecorded one keeps its one-day tolerance (ADR-0624)", () => {
+    // PRCD dated on the previous closing date: the same chain.
+    const [, prcdSame] = statementChain([
+      link("a", "2026-12-01", 0n, "2026-12-04", 50n),
+      link("b", "2026-12-04", 50n, "2026-12-08", 60n, null, "previous_closing"),
+    ]);
+    expect(prcdSame).toMatchObject({ continuity: "continuous", uncoveredDays: 0 });
+    // PRCD dated a day later says a statement closed on 12-05 that was never imported.
+    const [, prcdLate] = statementChain([
+      link("a", "2026-12-01", 0n, "2026-12-04", 50n),
+      link("b", "2026-12-05", 50n, "2026-12-08", 60n, null, "previous_closing"),
+    ]);
+    expect(prcdLate).toMatchObject({
+      continuity: "date_gap",
+      uncoveredDays: 1,
+      uncoveredFrom: "2026-12-05",
+    });
+    // OPBD the day after the previous closing: continuous; unrecorded: the same, tolerantly.
+    for (const basis of ["opening_day", null] as const) {
+      const [, next] = statementChain([
+        link("a", "2026-12-01", 0n, "2026-12-04", 50n),
+        link("b", "2026-12-05", 50n, "2026-12-08", 60n, null, basis),
+      ]);
+      expect(next, String(basis)).toMatchObject({ continuity: "continuous", uncoveredDays: 0 });
+    }
   });
 
   it("cannot check a statement that states no opening balance, and says so", () => {

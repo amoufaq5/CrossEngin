@@ -48,7 +48,6 @@ import {
 import {
   inUncoveredDays,
   statementChain,
-  type StatementChainEntry,
   type StatementLink,
 } from "./bank-statement-continuity.js";
 import { refusalOf, writtenRecordId, type OperationDispatcher } from "./operation-dispatch.js";
@@ -170,6 +169,10 @@ export const BANK_SPREAD_LINE_LIMIT = 20;
 export const BANK_COMBINE_PAYMENT_LIMIT = 20;
 
 type Rec = Readonly<Record<string, unknown>>;
+
+/** The statement list's page size when none is asked for, and the most one page may hold (ADR-0624). */
+export const BANK_STATEMENT_PAGE_DEFAULT = 50;
+export const BANK_STATEMENT_PAGE_MAX = 200;
 
 function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
@@ -631,22 +634,29 @@ export function buildBankStatementRoutes(
         alreadyRecorded += 1;
         continue;
       }
-      const out = await call(
+      const row: Rec = {
+        bank_account_id: bankAccountId,
+        statement_reference: b.statementReference,
+        file_format: format === "mt940" ? "mt940" : "camt053",
+        ...(b.openingDate !== null ? { opening_date: b.openingDate } : {}),
+        ...(b.openingBalance !== null ? { opening_balance: b.openingBalance } : {}),
+        closing_date: b.closingDate,
+        closing_balance: b.closingBalance,
+        currency,
+        ...(b.addsUp !== null ? { lines_add_up: b.addsUp } : {}),
+      };
+      let out = await call(
         c,
         "bankStatementBalance.create",
         {},
-        {
-          bank_account_id: bankAccountId,
-          statement_reference: b.statementReference,
-          file_format: format === "mt940" ? "mt940" : "camt053",
-          ...(b.openingDate !== null ? { opening_date: b.openingDate } : {}),
-          ...(b.openingBalance !== null ? { opening_balance: b.openingBalance } : {}),
-          closing_date: b.closingDate,
-          closing_balance: b.closingBalance,
-          currency,
-          ...(b.addsUp !== null ? { lines_add_up: b.addsUp } : {}),
-        },
+        b.openingBasis !== null ? { ...row, opening_balance_basis: b.openingBasis } : row,
       );
+      // A tenant's own design extending an older pack may not declare the basis (ADR-0624); the
+      // statement is recorded without it rather than refused, and its continuity is then read with
+      // the one-day tolerance an unrecorded basis always had.
+      if (b.openingBasis !== null && refusalOf(out)?.code === "field_not_declared") {
+        out = await call(c, "bankStatementBalance.create", {}, row);
+      }
       const r = refusalOf(out);
       if (r === null) {
         recorded += 1;
@@ -1086,6 +1096,11 @@ export function buildBankStatementRoutes(
       id,
       reference: str(st, "statement_reference"),
       openingDate: str(st, "opening_date"),
+      openingBasis:
+        st["opening_balance_basis"] === "opening_day" ||
+        st["opening_balance_basis"] === "previous_closing"
+          ? st["opening_balance_basis"]
+          : null,
       openingUnits,
       closingDate,
       closingUnits,
@@ -1491,6 +1506,13 @@ export function buildBankStatementRoutes(
    * the one before it — so a person can pick which statement to compare the ledger against, and see
    * where the history has a hole before they do. Read as the caller, like every bank route; a
    * deployment whose manifest declares no `BankStatementBalance` answers an empty list and says so.
+   *
+   * **Paged** (ADR-0624, closing ADR-0599's open question): `?limit=` (1..200, default 50) and the
+   * `page.nextCursor` the previous page answered as `?cursor=`. It read every statement of the account
+   * before, up to the route's read ceiling, so an account with years of daily statements was refused
+   * outright. The order is the list view's (closing date, then opening date, newest first), and a
+   * page's oldest statement is chained to the one after the page — read as a one-row second call — so
+   * its continuity is the same answer it would have had in one long list rather than `first`.
    */
   const statementList: Handler = guarded(async ({ principal, request }) => {
     const c = callerOf(principal, request.id);
@@ -1499,44 +1521,84 @@ export function buildBankStatementRoutes(
     if (typeof accountId !== "string" || accountId.length === 0) {
       return refuse(400, "invalid_request", "bankAccountId is required");
     }
+    const limitRaw = request.query["limit"];
+    let limit = BANK_STATEMENT_PAGE_DEFAULT;
+    if (limitRaw !== undefined) {
+      const parsed =
+        typeof limitRaw === "string" && /^\d{1,4}$/.test(limitRaw) ? Number(limitRaw) : NaN;
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > BANK_STATEMENT_PAGE_MAX) {
+        return refuse(
+          400,
+          "invalid_request",
+          `limit must be a whole number from 1 to ${BANK_STATEMENT_PAGE_MAX.toString()}`,
+        );
+      }
+      limit = parsed;
+    }
+    const cursorRaw = request.query["cursor"];
+    const cursor = typeof cursorRaw === "string" && cursorRaw.length > 0 ? cursorRaw : null;
     const account = await read(c, "bankAccount", accountId);
     if (account === null)
       return refuse(404, "bank_account_unknown", "no bank account with that id is visible to you");
     const currency = (str(account, "currency") ?? "").toUpperCase();
     const render = (u: bigint) => renderMoney(u, currencyMinorUnits(currency));
-    const rows = await listAllIfServed(
-      c,
-      "bankStatementBalance",
-      { bank_account_id: accountId },
-      "the account's statements",
-    );
-    const byId = new Map((rows ?? []).map((r) => [String(r["id"]), r] as const));
-    const chain: StatementChainEntry[] = statementChain(
-      (rows ?? []).map(statementLinkOf).filter((st): st is StatementLink => st !== null),
-    );
+    const bankAccount = { id: accountId, name: account["name"] ?? null, currency };
+    const pageOut = await callIfServed(c, "bankStatementBalance.list", {}, null, {
+      bank_account_id: accountId,
+      limit: String(limit),
+      ...(cursor !== null ? { cursor } : {}),
+    });
+    if (pageOut === null) {
+      return json(200, { bankAccount, served: false, data: [], page: { limit, nextCursor: null } });
+    }
+    // A refused page — a cursor not issued for this request, say — is the list's own answer.
+    if (pageOut.kind !== "json" || pageOut.status >= 400) return pageOut;
+    const body = pageOut.body as { data?: Rec[]; page?: { nextCursor?: string | null } };
+    const rows = body.data ?? [];
+    const nextCursor = body.page?.nextCursor ?? null;
+    // The statement just older than this page, which its oldest statement chains to.
+    let older: Rec | null = null;
+    if (nextCursor !== null && rows.length > 0) {
+      const olderOut = await call(c, "bankStatementBalance.list", {}, null, {
+        bank_account_id: accountId,
+        limit: "1",
+        cursor: nextCursor,
+      });
+      if (olderOut.kind !== "json" || olderOut.status >= 400) throw new Answered(olderOut);
+      older = ((olderOut.body as { data?: Rec[] }).data ?? [])[0] ?? null;
+    }
+    const links = [...rows, ...(older !== null ? [older] : [])]
+      .map(statementLinkOf)
+      .filter((st): st is StatementLink => st !== null);
+    const chain = new Map(statementChain(links).map((link) => [link.statement.id, link] as const));
     return json(200, {
-      bankAccount: { id: accountId, name: account["name"] ?? null, currency },
-      served: rows !== null,
-      data: [...chain].reverse().map((link) => {
-        const row = byId.get(link.statement.id);
-        return {
-          id: link.statement.id,
-          reference: link.statement.reference,
-          fileFormat: row?.["file_format"] ?? null,
-          openingDate: link.statement.openingDate,
-          openingBalance:
-            link.statement.openingUnits === null ? null : render(link.statement.openingUnits),
-          closingDate: link.statement.closingDate,
-          closingBalance: render(link.statement.closingUnits),
-          linesAddUp: row?.["lines_add_up"] ?? null,
-          continuity: link.continuity,
-          previousStatementId: link.previous?.id ?? null,
-          breakAmount: link.breakUnits === null ? null : render(link.breakUnits),
-          uncoveredDays: link.uncoveredDays,
-          uncoveredFrom: link.uncoveredFrom,
-          uncoveredTo: link.uncoveredTo,
-        };
+      bankAccount,
+      served: true,
+      data: rows.flatMap((row) => {
+        const link = chain.get(String(row["id"]));
+        if (link === undefined) return [];
+        return [
+          {
+            id: link.statement.id,
+            reference: link.statement.reference,
+            fileFormat: row["file_format"] ?? null,
+            openingDate: link.statement.openingDate,
+            openingBasis: link.statement.openingBasis,
+            openingBalance:
+              link.statement.openingUnits === null ? null : render(link.statement.openingUnits),
+            closingDate: link.statement.closingDate,
+            closingBalance: render(link.statement.closingUnits),
+            linesAddUp: row["lines_add_up"] ?? null,
+            continuity: link.continuity,
+            previousStatementId: link.previous?.id ?? null,
+            breakAmount: link.breakUnits === null ? null : render(link.breakUnits),
+            uncoveredDays: link.uncoveredDays,
+            uncoveredFrom: link.uncoveredFrom,
+            uncoveredTo: link.uncoveredTo,
+          },
+        ];
       }),
+      page: { limit, nextCursor },
     });
   });
 

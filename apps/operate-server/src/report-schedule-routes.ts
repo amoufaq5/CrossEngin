@@ -113,7 +113,9 @@ const REQUEST_INVALID: OpenApiRouteRefusal = {
 const NOT_FOUND: OpenApiRouteRefusal = {
   status: "404",
   code: "report_not_found",
-  sentence: "No saved report with this id is shared with the caller.",
+  // The builder's sentence, word for word: ADR-0598 widened it for declared reports, and one code
+  // with two bodies makes the API description refuse to build (ADR-0624 found it on the compose).
+  sentence: "No report with this id is shared with the caller.",
 };
 const NOT_OWNER: OpenApiRouteRefusal = {
   status: "403",

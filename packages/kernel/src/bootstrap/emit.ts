@@ -512,8 +512,9 @@ function emitGuardedConstraintStatements(
 export function emitAddTableConstraintIfUnviolated(
   table: TableDefinition,
   constraint: TableCheckConstraint,
+  gate: ConstraintPlanGate,
 ): string {
-  return emitViolationGuardedConstraintStatements(table, constraint, [
+  return emitViolationGuardedConstraintStatements(table, constraint, gate, [
     `ALTER TABLE ${qualifyTable(table.schema, table.name)} ADD ${emitTableConstraint(constraint)};`,
   ]);
 }
@@ -532,18 +533,55 @@ export function emitAddTableConstraintIfUnviolated(
 export function emitReplaceTableConstraintIfUnviolated(
   table: TableDefinition,
   constraint: TableCheckConstraint,
+  gate: ConstraintPlanGate,
   liveName: string = constraint.name,
 ): string {
   const fq = qualifyTable(table.schema, table.name);
-  return emitViolationGuardedConstraintStatements(table, constraint, [
+  return emitViolationGuardedConstraintStatements(table, constraint, gate, [
     `ALTER TABLE ${fq} DROP CONSTRAINT IF EXISTS ${quoteIdent(liveName)};`,
     `ALTER TABLE ${fq} ADD ${emitTableConstraint(constraint)};`,
   ]);
 }
 
+/**
+ * Why a reconciliation plan was allowed to apply a CHECK, which is what a guard refusal at apply time
+ * has to explain (ADR-0624, closing ADR-0609's open question). The guard counts the same thing under
+ * every gate — rows the declared expression refuses — but a non-zero count means a different thing
+ * under each, and an operator told the wrong one looks in the wrong place:
+ *
+ * - `live_implies_declared`: Postgres proved every row the live constraints admit satisfies the
+ *   declaration (ADR-0363), so a violating row means the live constraints changed after the plan.
+ * - `table_empty`: the table held no row when planned (ADR-0299), so the violating rows were written
+ *   after the plan.
+ * - `columns_this_plan_adds`: every column the CHECK names is one this plan adds (ADR-0609), so the
+ *   violating values are the defaults (or NULLs) the plan's own `ADD COLUMN` wrote, or values
+ *   written in the window since — and if the catalog declares a default its own CHECK refuses, that is
+ *   a catalog defect no re-plan cures.
+ *
+ * "The declaration is a narrowing", which every refusal said before, is true of none of the three:
+ * a narrowing is the case the planner reports rather than plans.
+ */
+export const CONSTRAINT_PLAN_GATES = [
+  "live_implies_declared",
+  "table_empty",
+  "columns_this_plan_adds",
+] as const;
+export type ConstraintPlanGate = (typeof CONSTRAINT_PLAN_GATES)[number];
+
+/** The clause after the count, per gate; a total map, so a fourth gate is a compile error here. */
+export const CONSTRAINT_GUARD_REFUSAL: Readonly<Record<ConstraintPlanGate, string>> = {
+  live_implies_declared:
+    "the plan was made because the live constraints implied the declaration, so they changed after the plan — re-plan",
+  table_empty:
+    "the plan was made because the table was empty, so these rows were written after the plan — re-plan",
+  columns_this_plan_adds:
+    "every column the constraint names was added by this plan, so the violating values are the defaults its ADD COLUMN wrote or values written since — check the catalog's default against its own constraint, which no re-plan cures",
+};
+
 function emitViolationGuardedConstraintStatements(
   table: TableDefinition,
   constraint: TableCheckConstraint,
+  gate: ConstraintPlanGate,
   statements: readonly string[],
 ): string {
   const fq = qualifyTable(table.schema, table.name);
@@ -567,7 +605,7 @@ function emitViolationGuardedConstraintStatements(
     // violating one.
     `  SELECT count(*) INTO _ce_violating FROM ${fq} WHERE NOT coalesce((${constraint.expression}), true);`,
     "  IF _ce_violating > 0 THEN",
-    `    RAISE EXCEPTION 'refusing to ${messageText(act)}: % row(s) violate the declared expression — the declaration is a narrowing, not a widening', _ce_violating;`,
+    `    RAISE EXCEPTION 'refusing to ${messageText(act)}: % row(s) violate the declared expression — ${messageText(CONSTRAINT_GUARD_REFUSAL[gate])}', _ce_violating;`,
     "  END IF;",
     ...statements.map((s) => `  ${s}`),
     "END $$;",

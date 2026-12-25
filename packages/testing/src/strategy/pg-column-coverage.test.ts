@@ -725,8 +725,9 @@ describe("the real workspace", () => {
     // `meta.tenant_message_senders`, a company's own email domain and SMS sender. 129 since ADR-0592
     // added `meta.scim_group_children`, which SCIM groups sit inside which. 130 since ADR-0604 added
     // `meta.tenant_payment_gateways`, a company's own Stripe connection. 132 since ADR-0616 added
-    // `meta.bank_feed_connections` and `meta.bank_feed_accounts`, a company's bank feeds.
-    expect(byTarget.get("meta.tenants.id")).toBe(132);
+    // `meta.bank_feed_connections` and `meta.bank_feed_accounts`, a company's bank feeds. 133 since
+    // ADR-0624 added `meta.notification_device_tokens`, a person's phone-app push tokens.
+    expect(byTarget.get("meta.tenants.id")).toBe(133);
     // 96 and not 97 since ADR-0370 dropped `notification_templates.approved_by`'s, which is this
     // assertion doing its job rather than a figure to carry: the edit that removed the reference
     // failed here, naming the count, before anything else in the sweep noticed. 96: ADR-0490 added
@@ -735,8 +736,9 @@ describe("the real workspace", () => {
     // 95: ADR-0567 dropped `webhook_endpoints.created_by`'s on the same rule, when the table got a writer.
     // 97: ADR-0572 added `user_phone_verifications.user_id`, a person's own row (`USER_OWNED_FK`), and
     // ADR-0576 `tenant_saml_subjects.user_id`, OIDC's link one protocol over. 98: ADR-0579's
-    // `notification_push_subscriptions.user_id`, a person's own browsers.
-    expect(byTarget.get("meta.users.id")).toBe(98);
+    // `notification_push_subscriptions.user_id`, a person's own browsers. 99: ADR-0624's
+    // `notification_device_tokens.user_id`, a person's own phones.
+    expect(byTarget.get("meta.users.id")).toBe(99);
     expect(byTarget.get("meta.sso_providers.id")).toBe(4);
     expect(catalog.every((t) => t.columns.every((c) => c.type !== null))).toBe(true);
     // A column-level `unique` is how this catalog marks a row's own business key; a table-level

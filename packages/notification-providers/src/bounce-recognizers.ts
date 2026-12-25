@@ -449,6 +449,103 @@ export function recognizeVonageDeliveryReceipt(body: string): ProviderRecognitio
 }
 
 // ---------------------------------------------------------------------------
+// Vonage Voice call events (ADR-0624)
+// ---------------------------------------------------------------------------
+
+/**
+ * Every `status` the Voice API posts to an application's event URL. Anything else is not a Vonage
+ * call event and is refused rather than read as "not a failure".
+ */
+export const VONAGE_VOICE_STATUSES: readonly string[] = [
+  "started",
+  "ringing",
+  "answered",
+  "busy",
+  "cancelled",
+  "unanswered",
+  "disconnected",
+  "rejected",
+  "failed",
+  "human",
+  "machine",
+  "timeout",
+  "completed",
+  "record",
+  "input",
+  "transfer",
+];
+
+/**
+ * The statuses on which Vonage says why a call did not connect (`detail`). Only these are read for a
+ * suppression: a call that rang, was answered, was busy or went unanswered reached a live line.
+ */
+const VONAGE_VOICE_FAILURE_STATUSES: ReadonlySet<string> = new Set(["failed", "rejected"]);
+
+/**
+ * The call `detail` values that name the destination as dead: `invalid_number` (the number does not
+ * exist) and `number_out_of_service` (it no longer does). Every other detail — `declined` (a person
+ * refused the call, which is a moment and not a preference this channel can record), `restricted`
+ * and `cannot_route` (our route or our account), `unavailable`, `carrier_timeout`, `ring_timeout`,
+ * `media_timeout`, `internal_error`, `unknown` — says something about the moment or about us, and
+ * suppresses nothing. A detail this table does not name is refused `event_not_suppressible`, never
+ * guessed. Both suppressing details map to `hard_bounce`: a callee cannot reply STOP to a call, so no
+ * voice event means `unsubscribe` (ADR-0329's finding for Twilio Voice).
+ */
+export const VONAGE_VOICE_SUPPRESSION_REASONS: Readonly<Record<string, SuppressionReason>> = {
+  invalid_number: "hard_bounce",
+  number_out_of_service: "hard_bounce",
+};
+
+/**
+ * A Vonage Voice event (`/v1/notifications/bounces/{tenant}/vonage_voice`): `{uuid,
+ * conversation_uuid, status, direction, from, to, detail?}`, JSON. Only an **outbound** call's event
+ * is read, because an inbound one names this deployment's own number in `to`. The destination is
+ * digits without the `+`, restored here as for an SMS receipt.
+ */
+export function recognizeVonageVoiceEvent(body: string): ProviderRecognition {
+  const e = asRecord(parseJson(body));
+  const status = str(e, "status");
+  if (e === null || status === null || str(e, "conversation_uuid") === null) {
+    return refuse("payload_unrecognized", "body is not a Vonage Voice call event");
+  }
+  if (!VONAGE_VOICE_STATUSES.includes(status))
+    return refuse("payload_unrecognized", "status is not one the Voice API defines");
+  if (str(e, "direction") !== "outbound") {
+    return refuse("event_not_suppressible", "only an outbound call's event names a destination");
+  }
+  if (!VONAGE_VOICE_FAILURE_STATUSES.has(status)) {
+    return refuse("event_not_suppressible", `call status ${status} is not a failure to connect`);
+  }
+  const detail = str(e, "detail");
+  const reason = detail === null ? undefined : VONAGE_VOICE_SUPPRESSION_REASONS[detail];
+  if (reason === undefined) {
+    return refuse(
+      "event_not_suppressible",
+      `call detail ${detail ?? "<missing>"} is not a known suppression signal`,
+    );
+  }
+  const to = str(e, "to");
+  if (!usable(to) || !/^\+?[0-9]{6,15}$/.test(to)) {
+    return refuse("recipient_missing", "event names no usable destination number");
+  }
+  const address = to.startsWith("+") ? to : `+${to}`;
+  return {
+    ok: true,
+    signals: [
+      signal(
+        "vonage_voice",
+        "voice_call",
+        "voice_failure",
+        address,
+        reason,
+        str(e, "uuid"),
+        detail,
+      ),
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
 // AWS End User Messaging SMS events (through an SNS event destination)
 // ---------------------------------------------------------------------------
 

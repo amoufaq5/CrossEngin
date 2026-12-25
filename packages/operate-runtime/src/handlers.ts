@@ -27,6 +27,7 @@ import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gat
 
 import {
   DEFAULT_PAGE_SIZE,
+  MAX_ID_IN_VALUES,
   MAX_PAGE_SIZE,
   parseFields,
   parseListQuery,
@@ -1344,6 +1345,12 @@ const UNSERVED_LIST_OUTPUTS: Readonly<
     remedy:
       "the served operators are eq, ne, gt, gte, lt, lte, in and contains, and a bare `?field=value` means eq; an unrecognised bracket was previously ignored and the response carried every row",
   },
+  too_many_values: {
+    error: "id_in_too_many_values",
+    reason: `\`?id[in]=\` names more than ${MAX_ID_IN_VALUES.toString()} ids`,
+    // Also one the caller can act on, and it names the number rather than a declaration.
+    remedy: `split the ids into requests of at most ${MAX_ID_IN_VALUES.toString()} each`,
+  },
 };
 
 /**
@@ -1389,7 +1396,7 @@ function unservedRefused(entity: string, unserved: UnservedListSurface): Handler
   // A field whose served operators are narrower than every operator (the record's own `id`,
   // ADR-0599) is told its own set, so the remedy never names an operator that would also be refused.
   const remedy =
-    unserved.servedOperators !== undefined
+    unserved.servedOperators !== undefined && unserved.reason === "operator_not_served"
       ? `this field serves only ${unserved.servedOperators.join(" and ")}, and a bare \`?${unserved.field ?? ""}=value\` means eq`
       : UNSERVED_LIST_OUTPUTS[unserved.reason].remedy;
   const subject =
@@ -1426,6 +1433,27 @@ const CURSOR_REFUSAL_OUTPUTS: Readonly<
     detail:
       "the page cursor is an unsealed keyset, which this deployment does not accept: it seals every cursor it issues, so an unsealed one was either issued before sealing was turned on or built by hand. Start the walk again with no cursor.",
   },
+};
+
+/**
+ * Every error code the list arm can answer with 400, grouped by producer, read off the three total
+ * maps above (and the store's two refusable surfaces) so the API description cannot list a code this handler does not answer (ADR-0624,
+ * closing ADR-0612's open question). `cursor` is answered only where the deployment seals cursors —
+ * without a sealer the handler never opens one — and `addressing` only while a record-level policy
+ * withholds rows. The store's codes are the two surfaces a store refuses (`UNSERVEABLE_SURFACE_REFUSES`
+ * in `operate-runtime-pg` reports an unservable sort rather than refusing it, so there is no
+ * `sort_not_served_by_store`).
+ */
+export const LIST_QUERY_REFUSAL_CODES: {
+  readonly unserved: readonly string[];
+  readonly store: readonly string[];
+  readonly addressing: readonly string[];
+  readonly cursor: readonly string[];
+} = {
+  unserved: Object.values(UNSERVED_LIST_OUTPUTS).map((o) => o.error),
+  store: ["filter_not_served_by_store", "search_not_served_by_store"],
+  addressing: Object.values(WITHHELD_ADDRESSING).map((o) => o.error),
+  cursor: Object.values(CURSOR_REFUSAL_OUTPUTS).map((o) => o.error),
 };
 
 /**

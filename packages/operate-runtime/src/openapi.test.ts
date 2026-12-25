@@ -32,6 +32,8 @@ import {
 } from "./entity-audit.js";
 import {
   ACTION_HANDLER_REFUSALS,
+  LIST_QUERY_REFUSAL_COMPONENT,
+  LIST_QUERY_REFUSED_RESPONSE,
   OPENAPI_COVERAGE_KINDS,
   OPENAPI_MEDIA_TYPE,
   OPENAPI_OPERATION_ID,
@@ -46,6 +48,7 @@ import {
 import { routeFromSpec, type RouteAction } from "./operations.js";
 import { InMemorySettingsStore } from "./settings.js";
 import { InMemoryEntityStore } from "./store.js";
+import { LIST_QUERY_REFUSAL_CODES } from "./handlers.js";
 
 // ---------------------------------------------------------------------------
 // The real surface: `erp-core` compiled with the registry's own route list.
@@ -72,11 +75,17 @@ const UNGATED = {
   tenantStatus: null,
   writeAudit: null,
   writeRefusals: { checks: false, stateConditionedEntities: new Set<string>() },
+  cursorSealing: false,
   routeRefusals: new Map<string, readonly OpenApiRouteRefusal[]>(),
   routeDescriptions: new Map<string, OpenApiRouteDescription>(),
 } as const satisfies Pick<
   OpenApiEmitInput,
-  "tenantStatus" | "writeAudit" | "writeRefusals" | "routeRefusals" | "routeDescriptions"
+  | "tenantStatus"
+  | "writeAudit"
+  | "writeRefusals"
+  | "cursorSealing"
+  | "routeRefusals"
+  | "routeDescriptions"
 >;
 
 const emitFor = (
@@ -718,6 +727,61 @@ describe("buildOpenApiDocument — what each action takes", () => {
   });
 });
 
+describe("buildOpenApiDocument — the list 400 names its codes (ADR-0624)", () => {
+  const errorEnum = (doc: Readonly<Record<string, unknown>>, component: string): unknown =>
+    ((
+      (doc["components"] as Record<string, Record<string, Record<string, unknown>>>)["schemas"]![
+        component
+      ]!["properties"] as Record<string, Record<string, unknown>>
+    )["error"] ?? {})["enum"];
+
+  it("lists every list-arm code but the cursor ones where the deployment seals no cursor", () => {
+    const listOp = operationFor("vendor.list");
+    const entry = (listOp["responses"] as Record<string, Record<string, unknown>>)["400"];
+    expect(entry?.["$ref"]).toBe(`#/components/responses/${LIST_QUERY_REFUSED_RESPONSE}`);
+    const codes = errorEnum(DOC, LIST_QUERY_REFUSAL_COMPONENT) as readonly string[];
+    expect(codes).toContain("id_in_too_many_values");
+    expect(codes).toContain("filter_not_served");
+    expect(codes).toContain("filter_not_served_by_store");
+    for (const cursor of LIST_QUERY_REFUSAL_CODES.cursor) expect(codes).not.toContain(cursor);
+    expect(LIST_QUERY_REFUSAL_CODES.cursor.length).toBeGreaterThan(0);
+  });
+
+  it("adds the cursor codes, under their own component, where cursors are sealed", () => {
+    const compiled = compileOperateServer(CORE, {
+      store: new InMemoryEntityStore(),
+      principalRoles: () => ({ primaryRole: "erp_admin" }),
+    });
+    const sealed = buildOpenApiDocument({
+      manifest: CORE,
+      routes: compiled.routes.list(),
+      routeSpecs: compiled.routeSpecs,
+      title: "CrossEngin",
+      version: "manifest-hash",
+      coverage: [],
+      writeSurfaces: compiled.writeSurfaces,
+      residency: null,
+      ...UNGATED,
+      cursorSealing: true,
+    }).document;
+    expect(sealed).not.toBeNull();
+    const paths = sealed!["paths"] as Record<string, Record<string, Record<string, unknown>>>;
+    const list = Object.values(paths)
+      .flatMap((item) => Object.values(item))
+      .find((op) => op["operationId"] === "vendor.list")!;
+    const ref = String(
+      (list["responses"] as Record<string, Record<string, unknown>>)["400"]!["$ref"],
+    );
+    expect(ref).toMatch(/ListQueryRefusedSealedCursors$/);
+    const codes = errorEnum(
+      sealed!,
+      `${LIST_QUERY_REFUSAL_COMPONENT}SealedCursors`,
+    ) as readonly string[];
+    for (const cursor of LIST_QUERY_REFUSAL_CODES.cursor) expect(codes).toContain(cursor);
+    expect(codes).toContain("id_in_too_many_values");
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 8. Per-action response shape.
 // ---------------------------------------------------------------------------
@@ -1144,6 +1208,7 @@ describe("buildOpenApiDocument — every refusal declared resolves, and every co
     tenantStatus: tenantStatusFixture(everyId),
     writeAudit: { associationWriteOperationIds: new Set() },
     writeRefusals: { checks: true, stateConditionedEntities: lifecycleEntities(CORE) },
+    cursorSealing: true,
     routeDescriptions: new Map(),
     // A declared route refusal of each status, so the components it adds are inside the checks below.
     routeRefusals: new Map<string, readonly OpenApiRouteRefusal[]>([

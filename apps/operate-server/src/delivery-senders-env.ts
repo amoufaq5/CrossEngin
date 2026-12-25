@@ -17,6 +17,8 @@ import {
   type MachineDetectionMode,
   type SmsComposer,
   type VoiceComposer,
+  isNativePushProvider,
+  type NativePushProvider,
 } from "@crossengin/notification-providers";
 
 import type { NotificationChannel } from "@crossengin/notifications";
@@ -28,6 +30,8 @@ import {
   type ChannelSender,
 } from "./delivery-senders.js";
 import type { PushSubscriptionSource } from "./push-subscription-store.js";
+import type { DeviceTokenSource } from "./device-token-store.js";
+import { NativePushChannelSender } from "./native-push-sender.js";
 import {
   AWS_SMS_VARS,
   APNS_VARS,
@@ -119,6 +123,12 @@ export interface SenderWiringReport {
   readonly webPush: WebPushConfig | null;
   /** The provider behind each channel that has one, and whether it was declared or inferred (ADR-0605). */
   readonly selections: readonly ProviderSelection[];
+  /**
+   * The native push provider whose sender reaches people through their registered device tokens
+   * (ADR-0624), or null when `push_mobile` is Web Push, unregistered, or a native provider with no
+   * token store behind it. What the recipient resolver reads to know whose tokens to look for.
+   */
+  readonly nativePush: NativePushProvider | null;
 }
 
 export interface BuiltSenderRegistry {
@@ -738,6 +748,13 @@ export interface SenderRegistryOptions {
    */
   readonly webPushSubscriptions?: PushSubscriptionSource;
   readonly onPushRemoveFailed?: (err: unknown) => void;
+  /**
+   * Where APNs, Expo and FCM read a person's device tokens and remove the ones the provider calls
+   * gone (ADR-0624). A Postgres store only: with none, a native push provider is registered and
+   * reaches nobody, and the boot says so.
+   */
+  readonly deviceTokens?: DeviceTokenSource;
+  readonly onDeviceTokenRemoveFailed?: (err: unknown) => void;
 }
 
 /**
@@ -960,7 +977,7 @@ function selectChannel(
   if (present.length === 0) return null;
   if (present.length > 1) {
     // The one combination an existing deployment can already hold: Web Push and FCM together, which
-    // ADR-0579 resolved in Web Push's favour because no table holds an FCM device token.
+    // ADR-0579 resolved in Web Push's favour, and still does when no provider is named (ADR-0624).
     const legacyPush =
       channel === "push_mobile" &&
       present.length === 2 &&
@@ -998,8 +1015,9 @@ function selectChannel(
     const fcmNotes: string[] = [];
     if (buildProvider("fcm", env, opts, fcmNotes) !== null) {
       skipped.push(
-        "push_mobile (FCM): configured, and not registered because Web Push takes push_mobile — no table" +
-          " holds an FCM device token, so FCM could reach nobody; unset the FCM_* variables to silence this",
+        "push_mobile (FCM): configured, and not registered because Web Push takes push_mobile when both" +
+          " are set and none is named; set NOTIFICATION_PUSH_PROVIDER=fcm to reach phone apps instead, or" +
+          " unset the FCM_* variables to silence this",
       );
     } else {
       skipped.push(...fcmNotes);
@@ -1030,10 +1048,26 @@ export function buildSenderRegistryFromEnv(
   let ses: PlatformSesConfig | null = null;
   let twilio: PlatformTwilioConfig | null = null;
   let webPush: WebPushConfig | null = null;
+  let nativePush: NativePushProvider | null = null;
   for (const channel of Object.keys(NOTIFICATION_PROVIDER_VARS) as SelectableChannel[]) {
     const result = selectChannel(channel, env, opts, skipped, refusals);
     if (result === null) continue;
-    senders.push(result.chosen.sender);
+    const provider = result.selection.provider;
+    // A native push client sends to one device token; the drain addresses a person, so the client is
+    // wrapped in the fan-out over that person's tokens when a store holds them (ADR-0624).
+    const native =
+      channel === "push_mobile" && isNativePushProvider(provider) && opts.deviceTokens !== undefined
+        ? new NativePushChannelSender({
+            inner: result.chosen.sender,
+            provider,
+            tokens: opts.deviceTokens,
+            ...(opts.onDeviceTokenRemoveFailed !== undefined
+              ? { onRemoveFailed: opts.onDeviceTokenRemoveFailed }
+              : {}),
+          })
+        : null;
+    if (native !== null) nativePush = native.nativeProvider;
+    senders.push(native ?? result.chosen.sender);
     selections.push(result.selection);
     ses = result.chosen.ses ?? ses;
     twilio = result.chosen.twilio ?? twilio;
@@ -1042,11 +1076,12 @@ export function buildSenderRegistryFromEnv(
     // of every copy policy, and a warning on every FCM boot would be a new line on an old deployment.
     if (
       channel === "push_mobile" &&
+      native === null &&
       (result.selection.provider === "apns" || result.selection.provider === "expo")
     ) {
       skipped.push(
-        `push_mobile (${result.selection.provider}): registered, and nothing is delivered on it — no table holds a ` +
-          "native device token, so a push can reach only a browser through Web Push",
+        `push_mobile (${result.selection.provider}): registered, and nothing is delivered on it — device tokens are ` +
+          "kept in Postgres (meta.notification_device_tokens), and this deployment has no Postgres store",
       );
     }
   }
@@ -1054,7 +1089,7 @@ export function buildSenderRegistryFromEnv(
   const registry = new SenderRegistry(senders);
   return {
     registry,
-    report: { channels: registry.channels(), skipped, webPush, selections },
+    report: { channels: registry.channels(), skipped, webPush, selections, nativePush },
     platform: { ses, twilio },
   };
 }
@@ -1068,15 +1103,24 @@ export function formatProviderSelections(selections: readonly ProviderSelection[
 }
 
 /**
- * The channels a notice copy may be written on (ADR-0568, ADR-0579): every registered channel, with
- * `push_mobile` only when its sender is Web Push. An FCM sender registered there has no device-token
- * table behind it, so a push copy would be a dispatch every recipient of which is recorded
+ * The channels a notice copy may be written on (ADR-0568, ADR-0579, ADR-0624): every registered
+ * channel, with `push_mobile` only when its sender reaches a person — Web Push, or a native client
+ * wrapped over the device-token table. A bare native client (no Postgres store) addresses one token
+ * and nothing hands it one, so a push copy would be a dispatch every recipient of which is recorded
  * unaddressable.
  */
 export function deliverableChannels(registry: SenderRegistry): readonly NotificationChannel[] {
-  return registry
-    .channels()
-    .filter((c) => c !== "push_mobile" || registry.for(c)?.provider === WEB_PUSH_PROVIDER);
+  return registry.channels().filter((c) => c !== "push_mobile" || pushReachesPeople(registry));
+}
+
+/**
+ * Whether the registered `push_mobile` sender reaches a person: Web Push (their browsers, ADR-0579)
+ * or a native client wrapped over their device tokens (ADR-0624). A bare native client sends to one
+ * token and no table addresses it, so it reaches nobody.
+ */
+export function pushReachesPeople(registry: SenderRegistry): boolean {
+  const sender = registry.for("push_mobile");
+  return sender?.provider === WEB_PUSH_PROVIDER || sender instanceof NativePushChannelSender;
 }
 
 function buildWebPush(

@@ -6,6 +6,8 @@ import {
   emitAddTableConstraint,
   emitAddTableConstraintIfEmpty,
   emitAddTableConstraintIfUnviolated,
+  CONSTRAINT_GUARD_REFUSAL,
+  CONSTRAINT_PLAN_GATES,
   emitAddUniqueConstraint,
   emitAlterColumnTypeIfEmpty,
   emitBootstrapSql,
@@ -708,7 +710,7 @@ describe("violation-guarded table-constraint emitters", () => {
   };
 
   it("counts the rows that violate the declared expression, not the rows", () => {
-    const sql = emitAddTableConstraintIfUnviolated(table, check);
+    const sql = emitAddTableConstraintIfUnviolated(table, check, "table_empty");
     expect(sql).toContain(
       `SELECT count(*) INTO _ce_violating FROM "meta"."comms" ` +
         `WHERE NOT coalesce((status IN ('draft', 'sent', 'bounced')), true);`,
@@ -719,7 +721,7 @@ describe("violation-guarded table-constraint emitters", () => {
   it("has no emptiness clause, because the violation count subsumes one", () => {
     // ADR-0363: an empty table is one way for the violation count to be zero. A second clause
     // beside this one would re-impose exactly the narrowing this emitter exists to lift.
-    const sql = emitAddTableConstraintIfUnviolated(table, check);
+    const sql = emitAddTableConstraintIfUnviolated(table, check, "table_empty");
     expect(sql).not.toContain("_ce_existing");
     expect(sql).not.toContain(`count(*) INTO _ce_violating FROM "meta"."comms";`);
   });
@@ -727,11 +729,13 @@ describe("violation-guarded table-constraint emitters", () => {
   it("wraps the expression in coalesce, because a CHECK passes when it is NULL", () => {
     // Counting `NOT E` would refuse a statement that succeeds: a row whose expression is unknown
     // is admitted by the real constraint.
-    expect(emitAddTableConstraintIfUnviolated(table, check)).toContain("NOT coalesce((");
+    expect(emitAddTableConstraintIfUnviolated(table, check, "table_empty")).toContain(
+      "NOT coalesce((",
+    );
   });
 
   it("asserts the session is not confined before it believes the count", () => {
-    const sql = emitAddTableConstraintIfUnviolated(table, check);
+    const sql = emitAddTableConstraintIfUnviolated(table, check, "table_empty");
     const guard = sql.indexOf("row_security_active('meta.comms'::regclass)");
     const count = sql.indexOf("SELECT count(*)");
     expect(guard).toBeGreaterThan(0);
@@ -740,26 +744,30 @@ describe("violation-guarded table-constraint emitters", () => {
   });
 
   it("quiesces the table before counting, so no row can commit between count and ALTER", () => {
-    const sql = emitAddTableConstraintIfUnviolated(table, check);
+    const sql = emitAddTableConstraintIfUnviolated(table, check, "table_empty");
     const lock = sql.indexOf(`LOCK TABLE "meta"."comms" IN ACCESS EXCLUSIVE MODE;`);
     expect(lock).toBeGreaterThan(0);
     expect(sql.indexOf("SELECT count(*)")).toBeGreaterThan(lock);
   });
 
   it("never uses NOT VALID, which would record a rule the data may violate", () => {
-    expect(emitAddTableConstraintIfUnviolated(table, check)).not.toContain("NOT VALID");
-    expect(emitReplaceTableConstraintIfUnviolated(table, check)).not.toContain("NOT VALID");
+    expect(emitAddTableConstraintIfUnviolated(table, check, "table_empty")).not.toContain(
+      "NOT VALID",
+    );
+    expect(
+      emitReplaceTableConstraintIfUnviolated(table, check, "live_implies_declared"),
+    ).not.toContain("NOT VALID");
   });
 
   it("adds the constraint once the guard passes", () => {
-    expect(emitAddTableConstraintIfUnviolated(table, check)).toContain(
+    expect(emitAddTableConstraintIfUnviolated(table, check, "table_empty")).toContain(
       `ALTER TABLE "meta"."comms" ADD CONSTRAINT "comms_status_check" ` +
         `CHECK (status IN ('draft', 'sent', 'bounced'));`,
     );
   });
 
   it("drops before adding, after the guard, when it replaces one", () => {
-    const sql = emitReplaceTableConstraintIfUnviolated(table, check);
+    const sql = emitReplaceTableConstraintIfUnviolated(table, check, "live_implies_declared");
     const drop = sql.indexOf("DROP CONSTRAINT");
     const add = sql.indexOf("ADD CONSTRAINT");
     expect(sql.indexOf("IF _ce_violating > 0")).toBeLessThan(drop);
@@ -771,15 +779,39 @@ describe("violation-guarded table-constraint emitters", () => {
   it("counts against the declared expression and not the live constraint", () => {
     // The live one is what the rows were written under, so it is satisfied by construction and
     // counting against it would always pass.
-    const sql = emitReplaceTableConstraintIfUnviolated(table, check, "comms_legacy_check");
+    const sql = emitReplaceTableConstraintIfUnviolated(
+      table,
+      check,
+      "live_implies_declared",
+      "comms_legacy_check",
+    );
     expect(sql).toContain("NOT coalesce((status IN ('draft', 'sent', 'bounced')), true)");
     expect(sql).toContain(`DROP CONSTRAINT IF EXISTS "comms_legacy_check";`);
   });
 
   it("drops the declared name when no live name is given", () => {
-    expect(emitReplaceTableConstraintIfUnviolated(table, check)).toContain(
+    expect(emitReplaceTableConstraintIfUnviolated(table, check, "live_implies_declared")).toContain(
       `DROP CONSTRAINT IF EXISTS "comms_status_check";`,
     );
+  });
+
+  it("names, per gate, why a violation at apply time can exist (ADR-0624)", () => {
+    // "The declaration is a narrowing" was true of none of the three gates: a narrowing is reported,
+    // not planned. Each refusal now says what a non-zero count means under the gate that planned it.
+    const added = emitAddTableConstraintIfUnviolated(table, check, "columns_this_plan_adds");
+    expect(added).toContain("the defaults its ADD COLUMN wrote");
+    expect(added).toContain("which no re-plan cures");
+    expect(emitAddTableConstraintIfUnviolated(table, check, "table_empty")).toContain(
+      "written after the plan — re-plan",
+    );
+    expect(emitReplaceTableConstraintIfUnviolated(table, check, "live_implies_declared")).toContain(
+      "they changed after the plan — re-plan",
+    );
+    for (const gate of CONSTRAINT_PLAN_GATES) {
+      const sql = emitAddTableConstraintIfUnviolated(table, check, gate);
+      expect(sql).not.toContain("narrowing");
+      expect(sql).toContain(CONSTRAINT_GUARD_REFUSAL[gate].replace(/'/g, "''"));
+    }
   });
 
   it.each([
@@ -792,7 +824,9 @@ describe("violation-guarded table-constraint emitters", () => {
     // `messageText`'s escaping is reachable only where the act carries something that is not an
     // identifier — see the type-change case below.
     const odd: TableCheckConstraint = { ...check, name };
-    expect(() => emitAddTableConstraintIfUnviolated(table, odd)).toThrow(/unsafe SQL identifier/);
+    expect(() => emitAddTableConstraintIfUnviolated(table, odd, "table_empty")).toThrow(
+      /unsafe SQL identifier/,
+    );
   });
 });
 

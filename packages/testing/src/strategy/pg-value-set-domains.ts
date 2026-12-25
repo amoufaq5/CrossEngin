@@ -1933,6 +1933,12 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
     ref: "@crossengin/notifications:DISPATCH_STATUSES",
   },
   {
+    table: "notification_device_tokens",
+    column: "provider",
+    link: "mirrors",
+    ref: "@crossengin/notification-providers:NATIVE_PUSH_PROVIDERS",
+  },
+  {
     table: "notification_fax_observations",
     column: "last_disposition",
     link: "mirrors",

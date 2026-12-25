@@ -110,7 +110,8 @@ export const CHANNEL_ADDRESS_SOURCE: Readonly<Record<NotificationChannel, string
   sms: "meta.users.phone_e164",
   voice_call: "meta.users.phone_e164",
   push_mobile:
-    "meta.notification_push_subscriptions (each browser a person turned notifications on in)",
+    "meta.notification_push_subscriptions (each browser a person turned notifications on in), or " +
+    "meta.notification_device_tokens for a native provider (each phone app a person signed in to)",
   webhook: null,
 };
 
@@ -167,7 +168,7 @@ const VERDICT_PHRASE: Readonly<Record<NotificationChannelVerdict, string>> = {
 export interface NotificationChannelSurveyInput {
   /**
    * The channels with a sender that can reach a recipient — `deliverableChannels`, which leaves out
-   * an FCM sender on `push_mobile` because no table holds an FCM device token (ADR-0579).
+   * a native push client with no device-token store behind it (ADR-0579, ADR-0624).
    */
   readonly registeredChannels: readonly NotificationChannel[];
   /** The empty set is the claim that nothing here writes a dispatch, not a default. */
@@ -343,9 +344,11 @@ export function formatNotificationChannelSurvey(
     lines.push({
       level: "info",
       line:
+        // Browsers (ADR-0579) and phone apps (ADR-0624) say different fixed lines, and only the
+        // browser's links to a console page, so this line names neither's wording.
         "[notify] push_mobile: each in-app notice of a kind that waits on its recipient is pushed, to every browser" +
-        ' they turned notifications on in, as one fixed line ("You have a new notification in CrossEngin.") that' +
-        " opens the console page it is about — never the notice's own text",
+        " or phone app they turned notifications on in, as a fixed notice from the deployment's own catalog" +
+        " — never the notice's own text",
     });
   }
 

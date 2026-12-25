@@ -218,6 +218,7 @@ describe("statement balances (ADR-0594)", () => {
       {
         statementReference: "S1",
         openingDate: "2026-12-09",
+        openingBasis: "opening_day",
         openingBalance: "1000.00",
         closingDate: "2026-12-12",
         closingBalance: "2169.50",
@@ -296,8 +297,19 @@ describe("statement balances (ADR-0594)", () => {
         closingDate: "2026-12-12",
         closingBalance: "2169.50",
         addsUp: true,
+        openingBasis: "previous_closing",
       }),
     ]);
+  });
+
+  it("records which balance the opening came from, and nothing for MT940 or a statement without one (ADR-0624)", () => {
+    const both = prcdOnly("999.00", "2026-12-08", "2169.50").replace(
+      "<Bal><Tp><CdOrPrtry><Cd>CLBD</Cd>",
+      `<Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">1000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-12-09</Dt></Dt></Bal>
+      <Bal><Tp><CdOrPrtry><Cd>CLBD</Cd>`,
+    );
+    expect(parseCamt053(both).balances[0]?.openingBasis).toBe("opening_day");
+    for (const b of parseMt940(MT940).balances) expect(b.openingBasis).toBeNull();
   });
 
   it("prefers OPBD to PRCD when a statement states both", () => {

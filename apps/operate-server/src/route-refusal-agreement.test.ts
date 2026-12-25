@@ -29,6 +29,8 @@ import {
 import { INDUSTRY_PACK_ROUTE_REFUSALS } from "./industry-pack-routes.js";
 import { BILLING_SUMMARY_REFUSALS } from "./module-billing.js";
 import { RECORD_QUERY_ROUTE_REFUSALS } from "./record-query-routes.js";
+import { REPORT_BUILDER_ROUTE_REFUSALS } from "./report-builder-routes.js";
+import { REPORT_SCHEDULE_ROUTE_REFUSALS } from "./report-schedule-routes.js";
 import { REFUSAL_EXPLANATION_REFUSALS } from "./refusal-explanation-route.js";
 import {
   SCIM_GROUP_READ_ROUTE_REFUSALS,
@@ -67,6 +69,14 @@ const DECLARATIONS: Readonly<Record<string, readonly OpenApiRouteRefusal[]>> = {
   scimGroupRoles: SCIM_GROUP_ROLE_ROUTE_REFUSALS,
   // The 422 is the wider of the two declarations, so it is the one read (ADR-0553).
   settingsUpdate: adminSettingsUpdateRefusals({ jurisdictionsChecked: true }),
+  // The report builder and its schedules share `report_not_found` and three more codes; the two
+  // disagreed on its sentence until ADR-0624, which made `/v1/meta/openapi` a 500 on the compose.
+  ...Object.fromEntries(
+    Object.entries(REPORT_BUILDER_ROUTE_REFUSALS).map(([op, r]) => [`reportBuilder.${op}`, r]),
+  ),
+  ...Object.fromEntries(
+    Object.entries(REPORT_SCHEDULE_ROUTE_REFUSALS).map(([op, r]) => [`reportSchedule.${op}`, r]),
+  ),
 };
 
 describe("route-level refusal declarations agree", () => {

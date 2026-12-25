@@ -233,6 +233,36 @@ export const BANK_STATEMENT_LINE_LIST_VIEW: ListView = listView({
   pageSize: 100,
 });
 
+/**
+ * A bank account's recorded statements, newest first (ADR-0624). Declared so the statement list can
+ * page: an entity with no list view has no sortable field, so its list would come back in import
+ * order rather than by closing date, and the route asks for one page and the statement before it.
+ * Two sort keys, because two statements can close on one date (an MT940 interim page) and the chain
+ * orders those by opening date (`bank-statement-continuity.ts`'s `chainOrder`).
+ */
+export const BANK_STATEMENT_BALANCE_LIST_VIEW: ListView = ListViewSchema.parse({
+  kind: "list",
+  entity: "BankStatementBalance",
+  label: { en: "Bank statements" },
+  permissions: "inherit",
+  sort: [
+    { field: "closing_date", direction: "desc" },
+    { field: "opening_date", direction: "desc" },
+  ],
+  columns: [
+    { field: "statement_reference", label: { en: "Statement" } },
+    { field: "bank_account_id", label: { en: "Bank account" } },
+    { field: "opening_date", label: { en: "Opened" } },
+    { field: "opening_balance", label: { en: "Opening balance" } },
+    { field: "closing_date", label: { en: "Closed" } },
+    { field: "closing_balance", label: { en: "Closing balance" } },
+    { field: "currency", label: { en: "Currency" } },
+    { field: "file_format", label: { en: "Format" } },
+  ],
+  pageSize: 50,
+  exportFormats: ["csv", "xlsx"],
+});
+
 export const EXPENSE_LIST_VIEW: ListView = listView({
   entity: "Expense",
   label: "Expenses",
@@ -421,6 +451,7 @@ export const ERP_CORE_VIEWS: Readonly<Record<string, ViewDeclaration>> = {
   "journal_entry.list": JOURNAL_ENTRY_LIST_VIEW,
   "payment.list": PAYMENT_LIST_VIEW,
   "bank_statement_line.list": BANK_STATEMENT_LINE_LIST_VIEW,
+  "bank_statement_balance.list": BANK_STATEMENT_BALANCE_LIST_VIEW,
   "expense.list": EXPENSE_LIST_VIEW,
   "bill.list": BILL_LIST_VIEW,
   "department.list": DEPARTMENT_LIST_VIEW,

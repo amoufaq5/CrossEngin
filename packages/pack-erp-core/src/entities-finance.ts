@@ -257,6 +257,15 @@ export const BANK_STATEMENT_BALANCE_ENTITY: Entity = {
       default: { kind: "literal", value: "manual" },
     },
     { name: "opening_date", type: { kind: "date" } },
+    // How the bank dated the opening balance (ADR-0624, closing ADR-0599's open question): CAMT
+    // `OPBD` on the statement's own first day (`opening_day`), CAMT `PRCD` and MT940 `:60F:`/`:60M:`
+    // on the previous statement's closing date (`previous_closing`). Unset when no opening balance
+    // was stated, or on a statement imported before the import recorded it — read then with the
+    // one-day tolerance the continuity check always had.
+    {
+      name: "opening_balance_basis",
+      type: { kind: "enum", values: ["opening_day", "previous_closing"] },
+    },
     {
       name: "opening_balance",
       type: { kind: "decimal", precision: 17, scale: 3, money: "transaction" },

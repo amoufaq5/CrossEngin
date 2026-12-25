@@ -14,6 +14,7 @@ import {
   recognizePostmarkEvent,
   recognizeSendGridEvents,
   recognizeVonageDeliveryReceipt,
+  recognizeVonageVoiceEvent,
   type ProviderRecognition,
 } from "./bounce-recognizers.js";
 import { isE164 } from "./voice-twilio.js";
@@ -71,7 +72,10 @@ import { isE164 } from "./voice-twilio.js";
  * `sendgrid` (Event Webhook batches), `mailgun`, `postmark`, `vonage` (SMS delivery receipts) and
  * `aws_sms` (End User Messaging SMS events, bare or through an SNS event destination). They follow
  * the same contract as SES and Twilio: the edge verifies the provider's native signature and
- * re-signs the byte-identical body for one tenant with the platform's envelope.
+ * re-signs the byte-identical body for one tenant with the platform's envelope. ADR-0624 adds
+ * `vonage_voice` (Voice API call events, which suppress on `voice_call`), a source of its own for
+ * `twilio_voice`'s reason: a call event and an SMS receipt are different documents suppressing in
+ * different address spaces.
  */
 export const BOUNCE_WEBHOOK_SOURCES = [
   "ses",
@@ -82,6 +86,7 @@ export const BOUNCE_WEBHOOK_SOURCES = [
   "postmark",
   "vonage",
   "aws_sms",
+  "vonage_voice",
 ] as const;
 export type BounceWebhookSource = (typeof BOUNCE_WEBHOOK_SOURCES)[number];
 
@@ -1247,6 +1252,8 @@ export function handleBounceWebhook(
       return planSignals(request, options, recognizeVonageDeliveryReceipt(request.body));
     case "aws_sms":
       return planSignals(request, options, recognizeAwsSmsEvent(request.body));
+    case "vonage_voice":
+      return planSignals(request, options, recognizeVonageVoiceEvent(request.body));
   }
 }
 
