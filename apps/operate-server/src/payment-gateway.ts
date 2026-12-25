@@ -8,8 +8,9 @@ import {
 import { isoMinorUnits } from "@crossengin/operate-runtime";
 
 /**
- * A company's own payment gateway (ADR-0604): today one provider, Stripe, read by
- * `erp-core-payment-gateway-sync` to record the company's settled card payments.
+ * A company's own payment gateway (ADR-0604, ADR-0622): Stripe or Adyen, read by
+ * `erp-core-payment-gateway-sync` to record the company's settled card payments and the refunds made
+ * on them later.
  *
  * **What a charge becomes, and why.** Each settled charge that names an invoice is recorded as one
  * inbound `Payment` against that invoice — `method: card`, the charge's id as `reference`, Stripe's fee
@@ -26,7 +27,7 @@ import { isoMinorUnits } from "@crossengin/operate-runtime";
  * a local stand-in speaking Stripe's documented list shape.
  */
 
-export const PAYMENT_GATEWAY_PROVIDERS = ["stripe"] as const;
+export const PAYMENT_GATEWAY_PROVIDERS = ["stripe", "adyen"] as const;
 export type PaymentGatewayProvider = (typeof PAYMENT_GATEWAY_PROVIDERS)[number];
 
 export const PAYMENT_GATEWAY_ENVIRONMENTS = ["test", "live"] as const;
@@ -176,6 +177,20 @@ export type StripeFetch = (
 export interface StripeChargeReader {
   /** Every charge created at or after `createdGte` (Unix seconds), oldest first. */
   chargesSince(key: string, createdGte: number): Promise<readonly StripeCharge[]>;
+  /**
+   * Every `charge.refunded` event created at or after `createdGte` (Unix seconds), oldest first
+   * (ADR-0622). Each carries the charge as it stood when the event was raised, so its
+   * `amountRefunded` is the cumulative refunded total at that moment.
+   */
+  refundEventsSince(key: string, createdGte: number): Promise<readonly StripeRefundEvent[]>;
+}
+
+/** One `charge.refunded` event (ADR-0622): its id, when it was raised, and the charge it carries. */
+export interface StripeRefundEvent {
+  readonly id: string;
+  readonly created: number;
+  readonly livemode: boolean;
+  readonly charge: StripeCharge;
 }
 
 const DEFAULT_STRIPE_BASE = "https://api.stripe.com";
@@ -186,68 +201,122 @@ const DEFAULT_STRIPE_BASE = "https://api.stripe.com";
  * before anything is returned, and a window over {@link STRIPE_CHARGE_CEILING} refuses rather than
  * hand back its newest part — acting on a prefix would leave the older charges unrecorded with the
  * watermark already past them. `baseUrl` is `STRIPE_API_BASE_URL`'s, so a stand-in can answer.
+ *
+ * Refunds (ADR-0622) are read the same way from `GET /v1/events?type=charge.refunded`: a refund is
+ * made on a charge the watermark is already past, so it is found by the event it raises and not by
+ * re-reading charges. Stripe keeps events for 30 days, so a refund older than that is not found.
  */
 export function buildStripeChargeReader(opts: {
   readonly fetch: StripeFetch;
   readonly baseUrl?: string | null;
 }): StripeChargeReader {
   const base = (opts.baseUrl ?? DEFAULT_STRIPE_BASE).replace(/\/+$/, "");
-  return {
-    async chargesSince(key, createdGte) {
-      const out: StripeCharge[] = [];
-      let startingAfter: string | null = null;
-      for (;;) {
-        const q = new URLSearchParams({
-          "created[gte]": String(createdGte),
-          limit: String(STRIPE_PAGE),
+  /**
+   * Reads every page of one Stripe list, following `starting_after` until `has_more` is false, and
+   * refuses past {@link STRIPE_CHARGE_CEILING} rather than hand back the newest part of a window.
+   */
+  async function listAll<T extends { readonly id: string }>(
+    key: string,
+    path: string,
+    params: Readonly<Record<string, string>>,
+    expand: readonly string[],
+    parse: (raw: unknown) => T | null,
+    what: string,
+  ): Promise<T[]> {
+    const out: T[] = [];
+    let startingAfter: string | null = null;
+    for (;;) {
+      const q = new URLSearchParams({ ...params, limit: String(STRIPE_PAGE) });
+      for (const e of expand) q.append("expand[]", e);
+      if (startingAfter !== null) q.set("starting_after", startingAfter);
+      let res: Awaited<ReturnType<StripeFetch>>;
+      try {
+        res = await opts.fetch(`${base}${path}?${q.toString()}`, {
+          method: "GET",
+          headers: { authorization: `Bearer ${key}`, "stripe-version": "2024-06-20" },
         });
-        q.append("expand[]", "data.balance_transaction");
-        if (startingAfter !== null) q.set("starting_after", startingAfter);
-        let res: Awaited<ReturnType<StripeFetch>>;
-        try {
-          res = await opts.fetch(`${base}/v1/charges?${q.toString()}`, {
-            method: "GET",
-            headers: { authorization: `Bearer ${key}`, "stripe-version": "2024-06-20" },
-          });
-        } catch {
-          throw new StripeUnavailable("Stripe could not be reached", true);
-        }
-        if (res.status === 401 || res.status === 403) {
+      } catch {
+        throw new StripeUnavailable("Stripe could not be reached", true);
+      }
+      if (res.status === 401 || res.status === 403) {
+        throw new StripeUnavailable(
+          `Stripe refused the key (${res.status.toString()}): it may be revoked, or lack read access to ${what}`,
+          false,
+        );
+      }
+      if (res.status === 429 || res.status >= 500)
+        throw new StripeUnavailable(`Stripe answered ${res.status.toString()}`, true);
+      if (!res.ok) throw new StripeUnavailable(`Stripe answered ${res.status.toString()}`, false);
+      let body: unknown;
+      try {
+        body = JSON.parse(await res.text());
+      } catch {
+        throw new StripeUnavailable("Stripe's answer was not JSON", true);
+      }
+      const page = body as { data?: unknown; has_more?: unknown };
+      if (!Array.isArray(page.data) || typeof page.has_more !== "boolean")
+        throw new StripeUnavailable("Stripe's answer was not a list", false);
+      for (const raw of page.data) {
+        const item = parse(raw);
+        if (item === null)
+          throw new StripeUnavailable(`Stripe returned ${what} this binary cannot read`, false);
+        out.push(item);
+        if (out.length > STRIPE_CHARGE_CEILING) {
           throw new StripeUnavailable(
-            `Stripe refused the key (${res.status.toString()}): it may be revoked, or lack read access to charges`,
+            `more than ${STRIPE_CHARGE_CEILING.toString()} ${what} since the watermark; nothing was recorded`,
             false,
           );
         }
-        if (res.status === 429 || res.status >= 500)
-          throw new StripeUnavailable(`Stripe answered ${res.status.toString()}`, true);
-        if (!res.ok) throw new StripeUnavailable(`Stripe answered ${res.status.toString()}`, false);
-        let body: unknown;
-        try {
-          body = JSON.parse(await res.text());
-        } catch {
-          throw new StripeUnavailable("Stripe's answer was not JSON", true);
-        }
-        const page = body as { data?: unknown; has_more?: unknown };
-        if (!Array.isArray(page.data) || typeof page.has_more !== "boolean")
-          throw new StripeUnavailable("Stripe's answer was not a list", false);
-        for (const raw of page.data) {
-          const c = parseCharge(raw);
-          if (c === null)
-            throw new StripeUnavailable("Stripe returned a charge this binary cannot read", false);
-          out.push(c);
-          if (out.length > STRIPE_CHARGE_CEILING) {
-            throw new StripeUnavailable(
-              `more than ${STRIPE_CHARGE_CEILING.toString()} charges since the watermark; nothing was recorded`,
-              false,
-            );
-          }
-        }
-        if (!page.has_more || page.data.length === 0) break;
-        startingAfter = out[out.length - 1]!.id;
       }
-      return out.sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      if (!page.has_more || page.data.length === 0) break;
+      startingAfter = out[out.length - 1]!.id;
+    }
+    return out;
+  }
+  const byCreated = <T extends { readonly id: string; readonly created: number }>(
+    a: T,
+    b: T,
+  ): number => a.created - b.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  return {
+    async chargesSince(key, createdGte) {
+      const out = await listAll(
+        key,
+        "/v1/charges",
+        { "created[gte]": String(createdGte) },
+        ["data.balance_transaction"],
+        parseCharge,
+        "charges",
+      );
+      return out.sort(byCreated);
+    },
+    async refundEventsSince(key, createdGte) {
+      const out = await listAll(
+        key,
+        "/v1/events",
+        { type: "charge.refunded", "created[gte]": String(createdGte) },
+        [],
+        parseRefundEvent,
+        "events",
+      );
+      return out.sort(byCreated);
     },
   };
+}
+
+/** A `charge.refunded` event; anything else (another type, an unreadable charge) is unreadable. */
+function parseRefundEvent(raw: unknown): StripeRefundEvent | null {
+  if (raw === null || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const id = typeof o["id"] === "string" && /^evt_[A-Za-z0-9]{1,200}$/.test(o["id"]) ? o["id"] : null;
+  const created =
+    typeof o["created"] === "number" && Number.isSafeInteger(o["created"]) ? o["created"] : null;
+  if (id === null || created === null || o["type"] !== "charge.refunded") return null;
+  const data = o["data"];
+  const object =
+    data !== null && typeof data === "object" ? (data as Record<string, unknown>)["object"] : null;
+  const charge = parseCharge(object);
+  if (charge === null) return null;
+  return { id, created, livemode: o["livemode"] === true, charge };
 }
 
 function parseCharge(raw: unknown): StripeCharge | null {

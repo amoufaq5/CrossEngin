@@ -7,6 +7,7 @@ import {
   PaymentGatewayCommandUsage,
 } from "./payment-gateway-command.js";
 import { openGatewayKey } from "./payment-gateway.js";
+import { decodeAdyenCredentials } from "./payment-gateway-adyen.js";
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
 const SECRET = "crossengin-payment-gateway-secret-0123456789XYZ!";
@@ -27,6 +28,8 @@ function fakeConn(): PgConnection & { calls: { sql: string; params: readonly unk
           key_hint: params[4],
           status: "active",
           synced_through: params[5] ?? "2026-03-01T00:00:00.000Z",
+          refunds_synced_through: params[5] ?? "2026-03-01T00:00:00.000Z",
+          settled_batch_through: params[7] ?? null,
           last_synced_at: null,
           last_sync_error: null,
           created_by: params[6],
@@ -112,6 +115,61 @@ describe("operate-server payment-gateway (ADR-0604)", () => {
     expect(await run({ STRIPE_RESTRICTED_KEY: "rk_test_abcdefghijklmnop" })).toMatchObject({
       code: 2,
       err: expect.stringMatching(/PAYMENT_GATEWAY_SECRET/),
+    });
+  });
+
+  it("connects Adyen: seals the key with its merchant account, and starts at --first-batch (ADR-0622)", async () => {
+    expect(() =>
+      parsePaymentGatewayArgs(["connect", "--tenant", TENANT, "--provider", "adyen"]),
+    ).toThrow(/--merchant-account and --first-batch/);
+    expect(() =>
+      parsePaymentGatewayArgs([
+        "connect",
+        "--tenant",
+        TENANT,
+        "--provider",
+        "stripe",
+        "--first-batch",
+        "3",
+      ]),
+    ).toThrow(/--provider adyen/);
+    const conn = fakeConn();
+    const out: string[] = [];
+    const code = await paymentGatewayCommand(
+      [
+        "connect",
+        "--tenant",
+        TENANT,
+        "--provider",
+        "adyen",
+        "--merchant-account",
+        "AcmeEcom",
+        "--first-batch",
+        "12",
+        "--format",
+        "json",
+      ],
+      {
+        env: { PAYMENT_GATEWAY_SECRET: SECRET, ADYEN_REPORT_API_KEY: "AQEtestfake0000example0000notarealkey==-fake0000=-x,Q:8G~b*2Y" },
+        stdout: (t) => out.push(t),
+        stderr: (t) => out.push(t),
+        connect: () => conn,
+      },
+    );
+    expect(out.join("")).not.toContain("AQEtestfake");
+    expect(code).toBe(0);
+    const insert = conn.calls.find((c) => /INSERT INTO meta\.tenant_payment_gateways/.test(c.sql))!;
+    expect(insert.params.slice(0, 3)).toEqual([TENANT, "adyen", "test"]);
+    expect(insert.params[7]).toBe(11);
+    const opened = openGatewayKey(
+      new TextEncoder().encode(SECRET),
+      TENANT,
+      "adyen",
+      String(insert.params[3]),
+    );
+    expect(decodeAdyenCredentials(opened ?? "")).toEqual({
+      apiKey: "AQEtestfake0000example0000notarealkey==-fake0000=-x,Q:8G~b*2Y",
+      merchantAccount: "AcmeEcom",
     });
   });
 });

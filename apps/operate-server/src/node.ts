@@ -310,13 +310,17 @@ import {
 } from "./industry-pack-billing.js";
 import { resolveStripeApiBaseUrl } from "./stripe-catalog.js";
 import {
-  buildDhlTrackingClient,
-  DHL_API_BASE_URL_VAR,
-  DHL_API_KEY_VAR,
+  buildCarrierClientsFromEnv,
+  CarrierConfigRefused,
   isAcceptableCarrierBaseUrl,
 } from "./carrier-tracking.js"; // ADR-0604
 import { buildStripeChargeReader, resolvePaymentGatewaySecret } from "./payment-gateway.js"; // ADR-0604
+import { ADYEN_REPORTS_BASE_URL_VAR, buildAdyenReportReader } from "./payment-gateway-adyen.js"; // ADR-0622
 import { buildPaymentGatewaySource, PostgresPaymentGatewayStore } from "./payment-gateway-store.js"; // ADR-0604
+import {
+  buildPaymentGatewayRoutes,
+  PAYMENT_GATEWAY_RESYNC_OPERATION,
+} from "./payment-gateway-routes.js"; // ADR-0622
 import { S3ObjectStore } from "@crossengin/files-s3";
 import { PostgresFileStore } from "./file-store.js";
 import { ObjectFileService } from "./file-service.js";
@@ -617,6 +621,7 @@ import {
   PostgresWorkflowDefinitionStore,
   buildJobHandlerRegistry,
   buildPersistentEngine,
+  enqueueJobRunNow,
   WorkflowReplayer,
   describeVerifyReport,
   formatWorkflowEngineReach,
@@ -1108,6 +1113,7 @@ import {
   ERP_KNOWN_JOB_IDS,
   erpJobCoverage,
   unionErpJobCoverage,
+  type CarrierTracking,
   type ErpJobCoverage,
   type JobAccessResolver,
 } from "./erp-job-handlers.js";
@@ -1117,6 +1123,7 @@ import {
   formatConfinedJobClaimLine,
   formatJobClaimLimits,
   formatPackJobCoverage,
+  formatUnservableJobFinding,
   reportDesignJobs,
   surveySellablePackJobs,
   TENANT_JOB_WITHHELD_DETAIL,
@@ -6229,6 +6236,61 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       }),
     );
   }
+  // Settings → Payment gateway (ADR-0622): what is connected, and re-sync a window. Recorded in the
+  // tenant's own audit scope before the watermark moves; the run is enqueued through the job's own
+  // queue, so the worker runs it under the job's limits and its writes carry the job's origin.
+  if (options.paymentGatewaySync && conn !== undefined) {
+    const emitter = requireEmitter("--payment-gateway-sync");
+    const resyncConn = conn;
+    extraRouteList.push(
+      ...buildPaymentGatewayRoutes({
+        store: new PostgresPaymentGatewayStore(conn, schemaOpt),
+        adminRoles: new Set(options.adminRoles),
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        audit: async (event): Promise<void> => {
+          await emitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: event.at,
+              operation: PAYMENT_GATEWAY_RESYNC_OPERATION,
+              entity: "PaymentGateway",
+              entityId: event.provider,
+              actor: auditActor({ userId: event.personId }),
+              before: { ...event.from },
+              after: { ...event.to, requestId: event.requestId },
+            }),
+          );
+        },
+        enqueueRun: async (tenantId, requestId) => {
+          const job = (await jobsRunningFor(tenantId)).find(
+            (j) => j.id === "erp-core-payment-gateway-sync",
+          );
+          if (job === undefined)
+            return {
+              kind: "not_enqueued",
+              reason: "erp-core-payment-gateway-sync does not run for this company here",
+            };
+          try {
+            const r = await enqueueJobRunNow(resyncConn, {
+              job,
+              tenantId,
+              now: new Date().toISOString(),
+              requestKey: requestId,
+              ...schemaOpt,
+            });
+            return { kind: "enqueued", runId: r.runId };
+          } catch (err) {
+            console.error("[payment-gateway] a re-sync run could not be enqueued", err);
+            return {
+              kind: "not_enqueued",
+              reason: "the run could not be enqueued; the next scheduled run reads the window",
+            };
+          }
+        },
+      }),
+    );
+  }
   // Outbound integrations (ADR-0567): Settings → Integrations. Every change is recorded in the
   // tenant's own audit scope before it lands.
   if (integrations !== null) {
@@ -8667,13 +8729,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             .join(", ")}`,
     );
   }
-  // ---- outside connections for two declared jobs (ADR-0604) -------------------------------------
-  // Each company's own Stripe restricted key, sealed under PAYMENT_GATEWAY_SECRET (environment only,
-  // ADR-0301); a missing or weak secret refuses the boot rather than serve a job that could open no key.
+  // ---- outside connections for two declared jobs (ADR-0604, ADR-0622) ---------------------------
+  // Each company's own Stripe restricted key or Adyen report key, sealed under PAYMENT_GATEWAY_SECRET
+  // (environment only, ADR-0301); a missing or weak secret refuses the boot rather than serve a job
+  // that could open no key.
   let paymentGateway: ReturnType<typeof buildPaymentGatewaySource> | null = null;
   if (options.paymentGatewaySync && conn !== undefined) {
     const secret = resolvePaymentGatewaySecret(process.env);
     if (!secret.ok) throw new Error(`[payment-gateway] --payment-gateway-sync: ${secret.detail}`);
+    const adyenBase = process.env[ADYEN_REPORTS_BASE_URL_VAR];
+    if (adyenBase !== undefined && adyenBase !== "" && !isAcceptableCarrierBaseUrl(adyenBase))
+      throw new Error(
+        `[payment-gateway] ${ADYEN_REPORTS_BASE_URL_VAR} must be https, or http on a loopback host`,
+      );
     paymentGateway = buildPaymentGatewaySource({
       store: new PostgresPaymentGatewayStore(conn, schemaOpt),
       secret: secret.secret,
@@ -8681,38 +8749,31 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         fetch: (url, init) => fetch(url, init),
         baseUrl: stripeBaseUrl,
       }),
+      adyenReader: buildAdyenReportReader({
+        fetch: (url, init) => fetch(url, init),
+        baseUrl: adyenBase === undefined || adyenBase === "" ? null : adyenBase,
+      }),
     });
     console.info(
-      `[payment-gateway] Stripe charges that name an invoice are recorded as Payments every 15 minutes for each company that connected a key (operate-server payment-gateway connect), from ${stripeBaseUrl ?? "https://api.stripe.com"}; verified against a stand-in only`,
+      `[payment-gateway] Stripe charges and Adyen settled rows that name an invoice are recorded as Payments every 15 minutes, and refunds made on them later reverse them, for each company that connected an account (operate-server payment-gateway connect); Stripe from ${stripeBaseUrl ?? "https://api.stripe.com"}, Adyen from ${adyenBase !== undefined && adyenBase !== "" ? adyenBase : "ca-test/ca-live.adyen.com"}; re-sync from Settings needs an --admin-role role; verified against stand-ins only`,
     );
   }
-  // The deployment's DHL tracking key (DHL issues it to an application, not to each shipper).
-  let carrierTracking: {
-    readonly client: ReturnType<typeof buildDhlTrackingClient>;
-    readonly perRun: number;
-  } | null = null;
-  if (options.shipmentTracking === "dhl" && conn !== undefined) {
-    const key = process.env[DHL_API_KEY_VAR] ?? "";
-    if (key === "")
-      throw new Error(
-        `[shipment-tracking] --shipment-tracking dhl needs ${DHL_API_KEY_VAR} in the environment`,
+  // Each carrier's deployment credentials (a carrier issues them to an application, not to each shipper).
+  let carrierTracking: CarrierTracking | null = null;
+  if (options.shipmentTracking.length > 0 && conn !== undefined) {
+    let built: ReturnType<typeof buildCarrierClientsFromEnv>;
+    try {
+      built = buildCarrierClientsFromEnv(options.shipmentTracking, process.env, (url, init) =>
+        fetch(url, init),
       );
-    const base = process.env[DHL_API_BASE_URL_VAR];
-    if (base !== undefined && base !== "" && !isAcceptableCarrierBaseUrl(base)) {
-      throw new Error(
-        `[shipment-tracking] ${DHL_API_BASE_URL_VAR} must be https, or http on a loopback host`,
-      );
+    } catch (err) {
+      if (err instanceof CarrierConfigRefused)
+        throw new Error(`[shipment-tracking] ${err.message}`, { cause: err });
+      throw err;
     }
-    carrierTracking = {
-      client: buildDhlTrackingClient({
-        apiKey: key,
-        fetch: (url, init) => fetch(url, init),
-        baseUrl: base === "" ? null : (base ?? null),
-      }),
-      perRun: options.shipmentTrackingPerRun,
-    };
+    carrierTracking = { clients: built.clients, perRun: options.shipmentTrackingPerRun };
     console.info(
-      `[shipment-tracking] DHL is asked about up to ${options.shipmentTrackingPerRun.toString()} shipped shipment(s) per company per run, from ${base !== undefined && base !== "" ? base : "https://api-eu.dhl.com"}; verified against a stand-in only`,
+      `[shipment-tracking] ${built.lines.join("; ")} — asked about up to ${options.shipmentTrackingPerRun.toString()} shipped shipment(s) per company per run; verified against stand-ins only`,
     );
   }
   // Every manifest this deployment can serve a company: its own, and each industry pack it sells per
@@ -8902,18 +8963,20 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           : [],
       mountedProducers,
       servedOnlyProducers: mountedProducers.filter((p) => p !== "invoke_route"),
+      declinedFor: (m, jobId) =>
+        erpJobCoverageOf(m).declined.find((d) => d.jobId === jobId)?.reason ?? null,
     });
     for (const line of formatPackJobCoverage(packCoverage)) console.info(`[jobs] ${line}`);
     for (const c of packCoverage) {
       for (const finding of c.survey.findings) {
         if (isUnservableJobVerdict(finding.verdict)) {
-          console.info(
-            `[jobs] ${c.alias}: ${finding.jobId} (${finding.verdict}): ${finding.detail}`,
-          );
+          console.info(`[jobs] ${c.alias}: ${formatUnservableJobFinding(finding, c.declined)}`);
         }
       }
     }
   }
+  // A job this binary declines on purpose is printed with its reason, not as a missing handler (ADR-0622).
+  const deploymentDeclined = new Map(erpJobs.declined.map((d) => [d.jobId, d.reason] as const));
   for (const finding of deploymentJobSurvey.findings) {
     // `isUnservableJobVerdict` and never a list of verdict names. The hand-maintained
     // `handler_missing || no_producer` pair this replaces dropped `event_unproducible` **entirely**:
@@ -8922,7 +8985,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // surveyed unservable for a reason no operator ever saw. ADR-0288's maintained list, wrong a
     // fifth time, in the one place a verdict reaches a human.
     if (isUnservableJobVerdict(finding.verdict)) {
-      console.warn(`[jobs] ${finding.jobId} (${finding.verdict}): ${finding.detail}`);
+      console.warn(`[jobs] ${formatUnservableJobFinding(finding, deploymentDeclined)}`);
     }
   }
   // In-process cron scheduler: enqueue the manifest's scheduled jobs into job_runs per tenant, so the

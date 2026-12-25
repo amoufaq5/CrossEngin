@@ -22,8 +22,13 @@ import {
   type NoticeRecorder,
 } from "./automation-notices.js";
 import {
+  buildCarrierClientsFromEnv,
   buildDhlTrackingClient,
+  buildFedexTrackingClient,
+  buildUpsTrackingClient,
   dhlAnswer,
+  fedexAnswer,
+  upsAnswer,
   type CarrierTrackingClient,
   type TrackingAnswer,
 } from "./carrier-tracking.js";
@@ -47,8 +52,21 @@ import {
   StripeUnavailable,
   stripeAmountToDecimal,
   type StripeCharge,
+  type StripeRefundEvent,
 } from "./payment-gateway.js";
-import type { OpenedPaymentGateway, PaymentGatewaySource } from "./payment-gateway-store.js";
+import type {
+  AdyenGatewaySource,
+  OpenedAdyenGateway,
+  OpenedPaymentGateway,
+  PaymentGatewaySource,
+  StripeSyncOutcome,
+} from "./payment-gateway-store.js";
+import {
+  ADYEN_REQUIRED_COLUMNS,
+  buildAdyenReportReader,
+  parseAdyenSettlementReport,
+  type AdyenSettlementBatch,
+} from "./payment-gateway-adyen.js";
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
 const FIRE = "2026-03-01T12:00:00.000Z";
@@ -92,7 +110,9 @@ function harness(opts: {
     fxRatesSources: [],
     paymentGatewaySync: opts.paymentGateway !== undefined && opts.paymentGateway !== null,
     shipmentTracking:
-      opts.carrierTracking !== undefined && opts.carrierTracking !== null ? "dhl" : null,
+      opts.carrierTracking !== undefined && opts.carrierTracking !== null
+        ? opts.carrierTracking.clients.map((c) => c.carrier)
+        : null,
   });
   const resolveAccess: JobAccessResolver = async () => ({
     kind: "access",
@@ -509,7 +529,9 @@ function charge(over: Partial<StripeCharge> & { readonly id: string }): StripeCh
 }
 
 class FakeGateway implements PaymentGatewaySource {
-  recorded: { syncedThrough: string | null; lastSyncError: string | null }[] = [];
+  recorded: StripeSyncOutcome[] = [];
+  events: readonly StripeRefundEvent[] = [];
+  adyen: AdyenGatewaySource | null = null;
   constructor(
     private readonly gw: OpenedPaymentGateway | null,
     private readonly list: () => Promise<readonly StripeCharge[]>,
@@ -520,13 +542,19 @@ class FakeGateway implements PaymentGatewaySource {
   charges(): Promise<readonly StripeCharge[]> {
     return this.list();
   }
-  async record(
-    _t: string,
-    o: { syncedThrough: string | null; lastSyncError: string | null },
-  ): Promise<void> {
+  async refundEvents(): Promise<readonly StripeRefundEvent[]> {
+    return this.events;
+  }
+  async record(_t: string, o: StripeSyncOutcome): Promise<void> {
     this.recorded.push(o);
   }
 }
+
+/** The charge watermark a run recorded, and its error, as the original assertions read them. */
+const chargeMark = (o: StripeSyncOutcome | undefined) => ({
+  syncedThrough: o?.syncedThrough?.to ?? null,
+  lastSyncError: o?.lastSyncError ?? null,
+});
 
 describe("erp-core-payment-gateway-sync (ADR-0604)", () => {
   const GW: OpenedPaymentGateway = {
@@ -591,7 +619,7 @@ describe("erp-core-payment-gateway-sync (ADR-0604)", () => {
       currency: "USD",
       invoice_id: invoice["id"],
     });
-    expect(gateway.recorded.at(-1)).toEqual({
+    expect(chargeMark(gateway.recorded.at(-1))).toEqual({
       syncedThrough: new Date(charges[0]!.created * 1000).toISOString(),
       lastSyncError: null,
     });
@@ -627,7 +655,9 @@ describe("erp-core-payment-gateway-sync (ADR-0604)", () => {
       status: "completed",
       output: { skipped_not_settled: 2, skipped_no_invoice_named: 1 },
     });
-    expect(gateway.recorded.at(-1)?.syncedThrough).toBe(new Date((base + 10) * 1000).toISOString());
+    expect(gateway.recorded.at(-1)?.syncedThrough?.to).toBe(
+      new Date((base + 10) * 1000).toISOString(),
+    );
   });
 
   it("does nothing for a company with no connection, and fails retryably when Stripe is down", async () => {
@@ -649,7 +679,7 @@ describe("erp-core-payment-gateway-sync (ADR-0604)", () => {
       retryable: true,
       error: { code: "payment_gateway_unavailable" },
     });
-    expect(down.recorded).toEqual([{ syncedThrough: null, lastSyncError: "Stripe answered 503" }]);
+    expect(down.recorded).toEqual([{ lastSyncError: "Stripe answered 503" }]);
   });
 
   it("refuses a key sealed under another secret by name, not with a crash", async () => {
@@ -787,7 +817,7 @@ describe("erp-core-shipment-tracking-sync (ADR-0604)", () => {
       "111": { kind: "found", status: "delivered", statusAt: "2026-03-01T09:00:00.000Z" },
       "222": { kind: "found", status: "in_transit", statusAt: "2026-02-28T20:00:00.000Z" },
     });
-    const h = harness({ carrierTracking: { client, perRun: 10 } });
+    const h = harness({ carrierTracking: { clients: [client], perRun: 10 } });
     expect(h.coverage.handled).toContain("erp-core-shipment-tracking-sync");
     const base = { sales_order_id: "so1", shipped_at: instant(-48) };
     const delivered = await h.seed("Shipment", {
@@ -839,7 +869,7 @@ describe("erp-core-shipment-tracking-sync (ADR-0604)", () => {
     const client = fakeCarrier({
       a: { kind: "unavailable", retryable: true, detail: "DHL answered 429" },
     });
-    const h = harness({ carrierTracking: { client, perRun: 1 } });
+    const h = harness({ carrierTracking: { clients: [client], perRun: 1 } });
     await h.seed("Shipment", {
       sales_order_id: "so",
       shipment_number: "S1",
@@ -891,5 +921,530 @@ describe("erp-core-shipment-tracking-sync (ADR-0604)", () => {
     expect(headers["DHL-API-Key"]).toBe("dhl-key");
     expect(client.matches("DHL Express")).toBe(true);
     expect(client.matches("Adhlbert Freight")).toBe(false);
+  });
+});
+
+// ── refunds, Adyen, FedEx and UPS (ADR-0622) ──
+
+const listPayments = async (h: ReturnType<typeof harness>) =>
+  (await h.store.listPage(TENANT, "Payment", { limit: 50, cursor: null, sort: [], filters: [] }))
+    .records;
+
+function refundEvent(
+  id: string,
+  created: number,
+  chargeId: string,
+  amountRefunded: number,
+): StripeRefundEvent {
+  return {
+    id,
+    created,
+    livemode: false,
+    charge: charge({ id: chargeId, amountRefunded, fee: null }),
+  };
+}
+
+const INVOICE_120 = {
+  account_id: "acc1",
+  invoice_number: "INV-9",
+  state: "sent",
+  currency: "USD",
+  issue_date: "2026-02-01",
+  due_date: "2026-03-01",
+  subtotal: "120.00",
+  tax_total: "0.00",
+  total: "120.00",
+  document_type: "invoice",
+};
+
+describe("erp-core-payment-gateway-sync: refunds (ADR-0622)", () => {
+  const GW: OpenedPaymentGateway = {
+    key: "rk_test_xxxxxxxxxxxxxxxx",
+    environment: "test",
+    syncedThrough: "2026-03-01T00:00:00.000Z",
+    refundsSyncedThrough: "2026-03-01T00:00:00.000Z",
+  };
+  const T = Math.floor(Date.parse(FIRE) / 1000);
+
+  it("a partial refund records what the charge kept and refunds the rest, once; a full one refunds it all", async () => {
+    let charges: readonly StripeCharge[] = [];
+    const gateway = new FakeGateway(GW, async () => charges);
+    const h = harness({ paymentGateway: gateway });
+    const invoice = await h.seed("Invoice", INVOICE_120);
+    charges = [charge({ id: "ch_r1", metadata: { crossengin_invoice_id: invoice["id"] as string } })];
+    await h.run("erp-core-payment-gateway-sync");
+    expect(await listPayments(h)).toHaveLength(1);
+
+    // Partial: 50.00 of 120.00 refunded.
+    charges = [];
+    gateway.events = [refundEvent("evt_1", T - 30, "ch_r1", 5000)];
+    const partial = await h.run("erp-core-payment-gateway-sync");
+    expect(partial).toMatchObject({
+      status: "completed",
+      output: { refund_events_read: 1, refund_replacements_created: 1, refunds_applied: 1 },
+    });
+    let payments = await listPayments(h);
+    const byRef = (ref: string) => payments.find((p) => p["reference"] === ref);
+    expect(byRef("ch_r1")).toMatchObject({ state: "refunded", amount: "120.000" });
+    expect(byRef("ch_r1~r5000")).toMatchObject({
+      state: "completed",
+      amount: "70.000",
+      fee_amount: "3.780",
+      invoice_id: invoice["id"],
+    });
+    expect(gateway.recorded.at(-1)?.refundsSyncedThrough).toEqual({
+      to: new Date((T - 30) * 1000).toISOString(),
+      readFrom: GW.refundsSyncedThrough,
+    });
+
+    // The same event again, and a stale one carrying a smaller total, change nothing.
+    gateway.events = [
+      refundEvent("evt_0", T - 40, "ch_r1", 2000),
+      refundEvent("evt_1", T - 30, "ch_r1", 5000),
+    ];
+    const again = await h.run("erp-core-payment-gateway-sync");
+    expect((again as { output: Record<string, number> }).output["refund_already_applied"]).toBe(1);
+    gateway.events = [refundEvent("evt_0", T - 40, "ch_r1", 2000)];
+    const stale = await h.run("erp-core-payment-gateway-sync");
+    expect((stale as { output: Record<string, number> }).output["refund_already_applied"]).toBe(1);
+    expect(await listPayments(h)).toHaveLength(2);
+
+    // Full: the rest refunded, no replacement for zero.
+    gateway.events = [refundEvent("evt_2", T - 20, "ch_r1", 12_000)];
+    const full = await h.run("erp-core-payment-gateway-sync");
+    expect(full).toMatchObject({ status: "completed", output: { refunds_applied: 1 } });
+    payments = await listPayments(h);
+    expect(payments).toHaveLength(2);
+    expect(payments.every((p) => p["state"] === "refunded")).toBe(true);
+    // Refunded total never exceeds what Stripe refunded: the ERP holds nothing, Stripe kept nothing.
+  });
+
+  it("counts a refund on a charge it never recorded, and a refund from the other environment", async () => {
+    const gateway = new FakeGateway(GW, async () => []);
+    gateway.events = [
+      refundEvent("evt_x", T - 10, "ch_unknown", 100),
+      { ...refundEvent("evt_live", T - 5, "ch_unknown2", 100), livemode: true },
+    ];
+    const out = await harness({ paymentGateway: gateway }).run("erp-core-payment-gateway-sync");
+    expect(out).toMatchObject({
+      status: "completed",
+      output: { refund_charge_not_recorded: 1, refund_livemode_mismatch: 1 },
+    });
+  });
+
+  it("holds the refund watermark at a refused charge's earliest event, though Stripe lists newest first", async () => {
+    const gateway = new FakeGateway(GW, async () => []);
+    const h = harness({ paymentGateway: gateway });
+    const invoice = await h.seed("Invoice", INVOICE_120);
+    // A payment the replacement cannot copy: its currency is not the invoice's, so the allocation
+    // guard refuses the replacement and this charge's refund is not applied this run.
+    await h.seed("Payment", {
+      direction: "inbound",
+      method: "card",
+      account_id: "acc1",
+      invoice_id: invoice["id"],
+      amount: "120.000",
+      currency: "EUR",
+      reference: "ch_held",
+      state: "completed",
+    });
+    gateway.events = [
+      refundEvent("evt_other", T - 5, "ch_unknown", 100),
+      refundEvent("evt_b", T - 10, "ch_held", 5000),
+      refundEvent("evt_a", T - 50, "ch_held", 2000),
+    ];
+    await h.run("erp-core-payment-gateway-sync");
+    expect(gateway.recorded.at(-1)?.refundsSyncedThrough).toEqual({
+      to: new Date((T - 50) * 1000).toISOString(),
+      readFrom: GW.refundsSyncedThrough,
+    });
+  });
+
+  it("fails retryably and keeps the refund watermark when Stripe's events cannot be read", async () => {
+    const gateway = new FakeGateway(GW, async () => []);
+    gateway.refundEvents = async () => {
+      throw new StripeUnavailable("Stripe answered 503", true);
+    };
+    expect(
+      await harness({ paymentGateway: gateway }).run("erp-core-payment-gateway-sync"),
+    ).toMatchObject({
+      status: "failed",
+      retryable: true,
+      error: { code: "payment_gateway_refunds_unavailable" },
+    });
+    expect(gateway.recorded.at(-1)?.refundsSyncedThrough).toBeUndefined();
+    expect(gateway.recorded.at(-1)?.syncedThrough).toBeDefined();
+  });
+
+  it("reads refund events from every page, oldest first", async () => {
+    const event = (id: string, created: number) => ({
+      id,
+      type: "charge.refunded",
+      created,
+      livemode: false,
+      data: {
+        object: {
+          id: "ch_a",
+          created: 1,
+          amount: 100,
+          amount_captured: 100,
+          amount_refunded: 40,
+          currency: "usd",
+          status: "succeeded",
+          paid: true,
+          metadata: {},
+        },
+      },
+    });
+    const calls: string[] = [];
+    const reader = buildStripeChargeReader({
+      baseUrl: "http://127.0.0.1:9",
+      fetch: async (url) => {
+        calls.push(url);
+        const body = url.includes("starting_after")
+          ? { data: [event("evt_a", 10)], has_more: false }
+          : { data: [event("evt_c", 30), event("evt_b", 20)], has_more: true };
+        return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+      },
+    });
+    const got = await reader.refundEventsSince("rk_test_k", 5);
+    expect(calls[0]).toContain("/v1/events?");
+    expect(calls[0]).toContain("type=charge.refunded");
+    expect(got.map((e) => e.id)).toEqual(["evt_a", "evt_b", "evt_c"]);
+    expect(got[0]!.charge.amountRefunded).toBe(40);
+  });
+});
+
+class FakeAdyen implements AdyenGatewaySource {
+  recorded: unknown[] = [];
+  constructor(
+    private readonly gw: OpenedAdyenGateway | null,
+    private readonly batches: Readonly<Record<number, AdyenSettlementBatch>>,
+  ) {}
+  async open(): Promise<OpenedAdyenGateway | null> {
+    return this.gw;
+  }
+  async batch(_c: unknown, _e: unknown, n: number): Promise<AdyenSettlementBatch | null> {
+    return this.batches[n] ?? null;
+  }
+  async record(_t: string, o: unknown): Promise<void> {
+    this.recorded.push(o);
+  }
+}
+
+describe("erp-core-payment-gateway-sync: Adyen (ADR-0622)", () => {
+  it("records a settled row naming an invoice, applies its refund by modification reference, once", async () => {
+    const gateway = new FakeGateway(null, async () => []);
+    const adyen = new FakeAdyen(
+      {
+        credentials: { apiKey: "k".repeat(40), merchantAccount: "AcmeECOM" },
+        environment: "test",
+        settledBatchThrough: 4,
+      },
+      {
+        5: {
+          batch: 5,
+          rows: [
+            {
+              kind: "settled",
+              pspReference: "PSP0001",
+              merchantReference: "INV-9",
+              currency: "USD",
+              amount: "120.00",
+              fee: "1.20",
+            },
+            { kind: "other", type: "MerchantPayout" },
+          ],
+        },
+        6: {
+          batch: 6,
+          rows: [
+            {
+              kind: "refunded",
+              pspReference: "PSP0001",
+              modificationReference: "MOD0001",
+              currency: "USD",
+              amount: "20.00",
+            },
+          ],
+        },
+      },
+    );
+    gateway.adyen = adyen;
+    const h = harness({ paymentGateway: gateway });
+    await h.seed("Invoice", INVOICE_120);
+    const first = await h.run("erp-core-payment-gateway-sync");
+    expect(first).toMatchObject({
+      status: "completed",
+      output: {
+        adyen_batches_read: 2,
+        adyen_settled_rows: 1,
+        adyen_refunded_rows: 1,
+        adyen_other_rows: 1,
+        refunds_applied: 1,
+      },
+    });
+    const payments = await listPayments(h);
+    expect(payments.find((p) => p["reference"] === "PSP0001")).toMatchObject({
+      state: "refunded",
+      fee_amount: "1.200",
+    });
+    expect(payments.find((p) => p["reference"] === "PSP0001~MOD0001")).toMatchObject({
+      state: "completed",
+      amount: "100.000",
+    });
+    expect(adyen.recorded.at(-1)).toEqual({
+      settledBatchThrough: { to: 6, readFrom: 4 },
+      lastSyncError: null,
+    });
+    // The same batches again (the cursor was not moved by the fake): nothing new.
+    const again = await h.run("erp-core-payment-gateway-sync");
+    expect((again as { output: Record<string, number> }).output["already_recorded"]).toBe(1);
+    expect(await listPayments(h)).toHaveLength(2);
+  });
+
+  it("parses the settlement report strictly", () => {
+    const header = ADYEN_REQUIRED_COLUMNS.join(",");
+    const row = (type: string, gross: string, debit = "") =>
+      [
+        "AcmeECOM",
+        "PSP0001",
+        "INV-9",
+        type,
+        type === "Refunded" ? "MOD0001" : "",
+        "USD",
+        debit,
+        gross,
+        "USD",
+        "0.80",
+        "0.10",
+        "0.20",
+        "0.10",
+        "7",
+      ].join(",");
+    const ok = parseAdyenSettlementReport(
+      [header, row("Settled", "120.00"), row("Refunded", "", "20.00"), row("Fee", "")].join("\n"),
+      "AcmeECOM",
+      7,
+    );
+    expect(ok).toMatchObject({
+      ok: true,
+      rows: [
+        { kind: "settled", amount: "120.00", fee: "1.20" },
+        { kind: "refunded", amount: "20.00", modificationReference: "MOD0001" },
+        { kind: "other", type: "Fee" },
+      ],
+    });
+    expect(parseAdyenSettlementReport([header, row("Settled", "1.001")].join("\n"), "AcmeECOM", 7))
+      .toMatchObject({ ok: false });
+    expect(
+      parseAdyenSettlementReport([header, row("Settled", "1.00")].join("\n"), "OtherECOM", 7),
+    ).toMatchObject({ ok: false, detail: expect.stringMatching(/another merchant account/) });
+    expect(parseAdyenSettlementReport("Type\nSettled", "AcmeECOM", 7)).toMatchObject({
+      ok: false,
+      detail: expect.stringMatching(/lacks the column/),
+    });
+  });
+
+  it("downloads a batch with the report key, and reads a 404 as not generated yet", async () => {
+    let seen: { url: string; headers: Record<string, string> } | null = null;
+    const reader = buildAdyenReportReader({
+      baseUrl: "http://127.0.0.1:9",
+      fetch: async (url, init) => {
+        seen = { url, headers: init.headers };
+        return { ok: false, status: 404, text: async () => "" };
+      },
+    });
+    expect(
+      await reader.batch({ apiKey: "a".repeat(40), merchantAccount: "AcmeECOM" }, "test", 12),
+    ).toBeNull();
+    expect(seen!.url).toBe(
+      "http://127.0.0.1:9/reports/download/MerchantAccount/AcmeECOM/settlement_detail_report_batch_12.csv",
+    );
+    expect(seen!.headers["x-API-key"]).toBe("a".repeat(40));
+  });
+});
+
+describe("FedEx and UPS tracking clients (ADR-0622)", () => {
+  it("FedEx: mints a token once, tracks, and maps the documented codes", async () => {
+    const calls: { url: string; body?: string; headers: Record<string, string> }[] = [];
+    const client = buildFedexTrackingClient({
+      clientId: "fx-id",
+      clientSecret: "fx-secret",
+      baseUrl: "http://127.0.0.1:9",
+      now: () => 0,
+      fetch: async (url, init) => {
+        calls.push({ url, headers: init.headers, ...(init.body !== undefined ? { body: init.body } : {}) });
+        if (url.endsWith("/oauth/token"))
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ access_token: "tok", expires_in: 3600 }),
+          };
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              output: {
+                completeTrackResults: [
+                  {
+                    trackResults: [
+                      {
+                        latestStatusDetail: { code: "DL" },
+                        dateAndTimes: [
+                          { type: "ACTUAL_DELIVERY", dateTime: "2026-03-01T10:00:00-05:00" },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            }),
+        };
+      },
+    });
+    expect(await client.track("794843185271")).toEqual({
+      kind: "found",
+      status: "delivered",
+      statusAt: "2026-03-01T15:00:00.000Z",
+    });
+    await client.track("794843185272");
+    expect(calls.filter((c) => c.url.endsWith("/oauth/token"))).toHaveLength(1);
+    expect(calls[0]!.body).toContain("client_id=fx-id");
+    expect(calls[1]!.headers["authorization"]).toBe("Bearer tok");
+    expect(JSON.parse(calls[1]!.body!)).toMatchObject({
+      trackingInfo: [{ trackingNumberInfo: { trackingNumber: "794843185271" } }],
+    });
+    expect(
+      fedexAnswer({
+        output: {
+          completeTrackResults: [
+            { trackResults: [{ error: { code: "TRACKING.TRACKINGNUMBER.NOTFOUND" } }] },
+          ],
+        },
+      }),
+    ).toEqual({ kind: "not_found" });
+    expect(client.matches("FedEx Ground")).toBe(true);
+    expect(client.matches("Fed Ex")).toBe(true);
+    expect(client.matches("DHL")).toBe(false);
+  });
+
+  it("FedEx: refused client credentials are not retryable", async () => {
+    const client = buildFedexTrackingClient({
+      clientId: "x",
+      clientSecret: "y",
+      fetch: async () => ({ ok: false, status: 401, text: async () => "{}" }),
+    });
+    expect(await client.track("1")).toMatchObject({ kind: "unavailable", retryable: false });
+  });
+
+  it("UPS: basic-auth token, then a GET with transId; a local time with no zone is not recorded", async () => {
+    const calls: { url: string; headers: Record<string, string> }[] = [];
+    const client = buildUpsTrackingClient({
+      clientId: "ups-id",
+      clientSecret: "ups-secret",
+      baseUrl: "http://127.0.0.1:9",
+      transactionId: () => "t1",
+      fetch: async (url, init) => {
+        calls.push({ url, headers: init.headers });
+        if (url.endsWith("/security/v1/oauth/token"))
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ access_token: "u-tok", expires_in: "14399" }),
+          };
+        if (url.includes("NOPE")) return { ok: false, status: 404, text: async () => "{}" };
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              trackResponse: {
+                shipment: [
+                  {
+                    package: [
+                      {
+                        currentStatus: { type: "D", code: "011" },
+                        activity: [{ date: "20260301", time: "101500", status: { type: "D" } }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            }),
+        };
+      },
+    });
+    expect(await client.track("1Z999AA10123456784")).toEqual({
+      kind: "found",
+      status: "delivered",
+      statusAt: null,
+    });
+    expect(calls[0]!.headers["authorization"]).toBe(
+      `Basic ${Buffer.from("ups-id:ups-secret").toString("base64")}`,
+    );
+    expect(calls[1]!.url).toBe(
+      "http://127.0.0.1:9/api/track/v1/details/1Z999AA10123456784?locale=en_US&returnSignature=false",
+    );
+    expect(calls[1]!.headers["transId"]).toBe("t1");
+    expect(await client.track("NOPE")).toEqual({ kind: "not_found" });
+    expect(upsAnswer({ trackResponse: { shipment: [{ package: [{ currentStatus: { type: "X" } }] }] } }))
+      .toMatchObject({ status: "exception" });
+    expect(client.matches("UPS Ground")).toBe(true);
+    expect(client.matches("groups")).toBe(false);
+  });
+
+  it("asks each shipment of the carrier its text names", async () => {
+    const dhl = fakeCarrier({ d1: { kind: "found", status: "in_transit", statusAt: null } });
+    const fedexAsked: string[] = [];
+    const fedex: CarrierTrackingClient = {
+      carrier: "fedex",
+      matches: (t) => /fedex/i.test(t),
+      track: async (n) => {
+        fedexAsked.push(n);
+        return { kind: "found", status: "awaiting_pickup", statusAt: null };
+      },
+    };
+    const h = harness({ carrierTracking: { clients: [dhl, fedex], perRun: 10 } });
+    await h.seed("Shipment", {
+      sales_order_id: "so",
+      shipment_number: "S1",
+      state: "shipped",
+      carrier: "DHL",
+      tracking_number: "d1",
+    });
+    await h.seed("Shipment", {
+      sales_order_id: "so",
+      shipment_number: "S2",
+      state: "shipped",
+      carrier: "FedEx",
+      tracking_number: "f1",
+    });
+    expect(await h.run("erp-core-shipment-tracking-sync")).toMatchObject({
+      status: "completed",
+      output: { status_in_transit: 1, status_awaiting_pickup: 1 },
+    });
+    expect(dhl.asked).toEqual(["d1"]);
+    expect(fedexAsked).toEqual(["f1"]);
+  });
+
+  it("refuses a named carrier without its credentials, by the variable's name", () => {
+    expect(() => buildCarrierClientsFromEnv(["fedex"], { FEDEX_CLIENT_ID: "x" }, fetch)).toThrow(
+      /FEDEX_CLIENT_SECRET/,
+    );
+    expect(() =>
+      buildCarrierClientsFromEnv(
+        ["ups"],
+        { UPS_CLIENT_ID: "a", UPS_CLIENT_SECRET: "b", UPS_API_BASE_URL: "http://example.com" },
+        fetch,
+      ),
+    ).toThrow(/UPS_API_BASE_URL/);
+    const built = buildCarrierClientsFromEnv(
+      ["dhl", "ups"],
+      { DHL_API_KEY: "k", UPS_CLIENT_ID: "a", UPS_CLIENT_SECRET: "b" },
+      fetch,
+    );
+    expect(built.clients.map((c) => c.carrier)).toEqual(["dhl", "ups"]);
   });
 });

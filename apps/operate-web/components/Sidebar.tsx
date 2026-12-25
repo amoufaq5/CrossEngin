@@ -591,6 +591,16 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
             {tr("adminMessageSender.title")}
           </Link>
           <Link
+            href="/admin/payment-gateway"
+            className={`block rounded-lg px-3 py-1.5 text-sm transition ${
+              pathname === "/admin/payment-gateway"
+                ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+            }`}
+          >
+            {tr("adminPaymentGateway.title")}
+          </Link>
+          <Link
             href="/admin/scim"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
               pathname === "/admin/scim"

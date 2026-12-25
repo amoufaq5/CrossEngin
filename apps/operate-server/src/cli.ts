@@ -800,11 +800,11 @@ export interface ServeOptions {
   /**
    * Outside connections for two declared jobs (ADR-0604) ── begin. `paymentGatewaySync` serves
    * `erp-core-payment-gateway-sync` (each company's own Stripe restricted key, sealed under
-   * `PAYMENT_GATEWAY_SECRET`); `shipmentTracking` names the carrier `erp-core-shipment-tracking-sync`
-   * asks (`dhl`, key `DHL_API_KEY`), asking at most `shipmentTrackingPerRun` shipments a run. ── end
+   * `PAYMENT_GATEWAY_SECRET`); `shipmentTracking` names the carriers `erp-core-shipment-tracking-sync`
+   * asks (`dhl`, `fedex`, `ups`; ADR-0622), asking at most `shipmentTrackingPerRun` shipments a run. ── end
    */
   readonly paymentGatewaySync: boolean;
-  readonly shipmentTracking: "dhl" | null;
+  readonly shipmentTracking: readonly ("dhl" | "fedex" | "ups")[];
   readonly shipmentTrackingPerRun: number;
   /**
    * Bank feeds (ADR-0616): Lean, TrueLayer, Yapily, Plaid, Tink and SFTP sources whose booked lines
@@ -1339,7 +1339,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const trackTraceRoles: string[] = []; // Drug track-and-trace (ADR-0543)
   let trackTraceDrainMs = 60_000; // Drug track-and-trace (ADR-0543)
   let paymentGatewaySync = false; // ADR-0604
-  let shipmentTracking: "dhl" | null = null; // ADR-0604
+  const shipmentTracking: ("dhl" | "fedex" | "ups")[] = []; // ADR-0604, ADR-0622
   let shipmentTrackingPerRun: number | null = null; // ADR-0604
   let bankFeeds = false; // Bank feeds (ADR-0616)
   const bankFeedAdminRoles: string[] = []; // Bank feeds (ADR-0616)
@@ -2350,11 +2350,13 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       paymentGatewaySync = true; // ADR-0604
     } else if (arg === "--shipment-tracking" || arg.startsWith("--shipment-tracking=")) {
       const raw = takeValue(arg, next, "--shipment-tracking"); // ADR-0604
-      if (raw !== "dhl")
+      if (raw !== "dhl" && raw !== "fedex" && raw !== "ups")
         throw new CliUsageError(
-          `invalid --shipment-tracking: ${raw} (dhl is the one carrier with a tracking client)`,
+          `invalid --shipment-tracking: ${raw} (dhl, fedex or ups; repeat the flag for several)`,
         );
-      shipmentTracking = raw;
+      if (shipmentTracking.includes(raw))
+        throw new CliUsageError(`--shipment-tracking ${raw} is given twice`);
+      shipmentTracking.push(raw);
       i += consumed();
     } else if (
       arg === "--shipment-tracking-per-run" ||
@@ -3069,12 +3071,12 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       "--payment-gateway-sync requires a Postgres store (--store pg or pg-columns)",
     );
   }
-  if (shipmentTracking !== null && store === "memory") {
+  if (shipmentTracking.length > 0 && store === "memory") {
     throw new CliUsageError(
       "--shipment-tracking requires a Postgres store (--store pg or pg-columns)",
     );
   }
-  if (shipmentTracking === null && shipmentTrackingPerRun !== null) {
+  if (shipmentTracking.length === 0 && shipmentTrackingPerRun !== null) {
     throw new CliUsageError("--shipment-tracking-per-run needs --shipment-tracking");
   }
   // Bank feeds (ADR-0616): their connections and links are tables.
@@ -5664,18 +5666,22 @@ Options:
   --track-trace-role <role>  May read the reporting outbox and queue a failed event again (repeatable;
                        default qualified_person, regulatory_affairs, erp_admin)
   --track-trace-drain-ms <ms>  How often due events are submitted (default 60000, 1000..86400000)
-  --payment-gateway-sync  Serve erp-core-payment-gateway-sync (ADR-0604): every 15 minutes, record each
-                       company's settled Stripe card charges that name an invoice in their metadata as
-                       completed Payments against it, through the same guards and postings a person's
-                       payment takes. Each company connects its own Stripe restricted key with
-                       'operate-server payment-gateway connect'. Needs a Postgres store and
-                       PAYMENT_GATEWAY_SECRET; STRIPE_API_BASE_URL points it at a stand-in. Verified
-                       against a stand-in only, not against Stripe.
-  --shipment-tracking <carrier>  Serve erp-core-shipment-tracking-sync (ADR-0604) with this carrier's
-                       tracking client: dhl (DHL_API_KEY, DHL_API_BASE_URL for a stand-in). Every 30
-                       minutes, each shipped shipment whose carrier names DHL gets its tracking status,
-                       and a delivered one is moved to delivered. Needs a Postgres store. Verified
-                       against a stand-in only, not against DHL.
+  --payment-gateway-sync  Serve erp-core-payment-gateway-sync (ADR-0604, ADR-0622): every 15 minutes,
+                       record each company's settled Stripe charges and Adyen settled rows that name an
+                       invoice as completed Payments against it, through the same guards and postings a
+                       person's payment takes, and reverse them when the charge is refunded later. Each
+                       company connects its own account with 'operate-server payment-gateway connect';
+                       a person with an --admin-role role re-syncs a window from Settings. Needs a
+                       Postgres store and PAYMENT_GATEWAY_SECRET; STRIPE_API_BASE_URL and
+                       ADYEN_REPORTS_BASE_URL point it at stand-ins. Verified against stand-ins only,
+                       not against Stripe or Adyen.
+  --shipment-tracking <carrier>  Serve erp-core-shipment-tracking-sync (ADR-0604, ADR-0622) with this
+                       carrier's tracking client (repeatable): dhl (DHL_API_KEY), fedex
+                       (FEDEX_CLIENT_ID, FEDEX_CLIENT_SECRET) or ups (UPS_CLIENT_ID, UPS_CLIENT_SECRET);
+                       DHL_API_BASE_URL, FEDEX_API_BASE_URL and UPS_API_BASE_URL point at stand-ins.
+                       Every 30 minutes, each shipped shipment whose carrier names one of them gets its
+                       tracking status, and a delivered one is moved to delivered. Needs a Postgres
+                       store. Verified against stand-ins only, not against the carriers.
   --shipment-tracking-per-run <n>  Shipments asked about per company per run (default 5, 1..500), a
                        window that moves through them so each is asked in turn.
   --bank-feeds         Bank feeds: statement lines from Lean (Saudi Arabia, UAE), TrueLayer, Yapily,

@@ -45,8 +45,19 @@ import {
   StripeUnavailable,
   stripeAmountToDecimal,
   type StripeCharge,
+  type StripeRefundEvent,
 } from "./payment-gateway.js";
-import type { OpenedPaymentGateway, PaymentGatewaySource } from "./payment-gateway-store.js";
+import {
+  ADYEN_BATCHES_PER_RUN,
+  AdyenUnavailable,
+  type AdyenSettlementRow,
+} from "./payment-gateway-adyen.js";
+import type {
+  AdyenGatewaySource,
+  OpenedAdyenGateway,
+  OpenedPaymentGateway,
+  PaymentGatewaySource,
+} from "./payment-gateway-store.js";
 import {
   FxRatesUnavailable,
   pegDrift,
@@ -141,9 +152,9 @@ interface HandlerRequirements {
  */
 export const ERP_JOB_SOURCE_ABSENCES: Readonly<Record<string, string>> = Object.freeze({
   "erp-core-payment-gateway-sync":
-    "records a company's settled Stripe card payments against the invoices they name, and payment-gateway sync is not configured; pass --payment-gateway-sync with PAYMENT_GATEWAY_SECRET set, and connect each company's Stripe account with 'operate-server payment-gateway connect' (ADR-0604)",
+    "records a company's settled Stripe or Adyen card payments against the invoices they name, and the refunds made on them, and payment-gateway sync is not configured; pass --payment-gateway-sync with PAYMENT_GATEWAY_SECRET set, and connect each company's account with 'operate-server payment-gateway connect' (ADR-0604, ADR-0622)",
   "erp-core-shipment-tracking-sync":
-    "asks a carrier where each shipped shipment is, and carrier tracking is not configured; pass --shipment-tracking dhl with DHL_API_KEY set (ADR-0604)",
+    "asks a carrier where each shipped shipment is, and carrier tracking is not configured; pass --shipment-tracking dhl, fedex or ups (repeatable) with that carrier's credentials set (ADR-0604, ADR-0622)",
   "erp-core-fx-rate-refresh":
     "pulls daily rates from an outside source and none is configured; pass --fx-rates-source ecb to record the European Central Bank's reference rates, and --fx-rates-source openexchangerates (with OPENEXCHANGERATES_APP_ID) for the currencies the ECB does not quote",
   "erp-core-einvoice-submission":
@@ -158,7 +169,7 @@ function sourceConfigured(jobId: string, options: ErpJobCoverageOptions): boolea
   if (jobId === "erp-core-einvoice-submission") return options.einvoicing === true;
   if (jobId === "erp-core-payment-gateway-sync") return options.paymentGatewaySync === true;
   if (jobId === "erp-core-shipment-tracking-sync")
-    return (options.shipmentTracking ?? null) !== null;
+    return (options.shipmentTracking ?? []).length > 0;
   if (jobId === "erp-core-bank-statement-import") return options.bankFeeds === true;
   return false;
 }
@@ -177,9 +188,9 @@ const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
   "erp-pharma-pv-deadlines":
     "raises an in-app notice to the tenant's pharmacovigilance officers two days before a reporting deadline and again when it is missed (and to its administrators when missed) only where the deployment has a notification store; without one it counts into the run's output alone; on a deployment selling the pack per company it runs for each company holding the pack and stops while the pack is lapsed (ADR-0541)",
   "erp-core-payment-gateway-sync":
-    "reads Stripe only (Adyen has no client), records a settled charge only when its metadata names an invoice (crossengin_invoice_id or crossengin_invoice_number) in the charge's own currency, records Stripe's fee only when it is in that currency, reads each charge once — one naming an invoice that does not exist yet is counted and passed, and a person records it — and does not reverse a payment it recorded when the charge is refunded later — a person refunds the Payment; the Stripe client has been verified against a local stand-in only",
+    "records a settled Stripe charge only when its metadata names an invoice (crossengin_invoice_id or crossengin_invoice_number), and an Adyen settled row only when its merchant reference names one (its number, else its id), in the payment's own currency; records the provider's fee only when it is in that currency; reads each charge once — one naming an invoice that does not exist yet is counted and passed, and a person records it or re-syncs the window from Settings (ADR-0622); a later refund reverses the recorded payment by recording what the charge kept and refunding the rest (Stripe refunds older than Stripe's 30-day event retention are not found), carries the provider's fee onto the replacement only where it still fits, and leaves a chargeback to a person; the Stripe and Adyen clients have been verified against local stand-ins only",
   "erp-core-shipment-tracking-sync":
-    "asks DHL only (FedEx and UPS have no client), and only about shipments in 'shipped' whose carrier text names DHL; it records the carrier's status and moves a delivered shipment to 'delivered', and asks at most --shipment-tracking-per-run shipments a run against one deployment-wide DHL key, whose daily quota every company shares; the DHL client has been verified against a local stand-in only",
+    "asks the configured carriers (DHL, FedEx, UPS) only about shipments in 'shipped' whose carrier text names one of them; it records the carrier's status and moves a delivered shipment to 'delivered', and asks at most --shipment-tracking-per-run shipments a run against each carrier's deployment-wide credentials, whose quota every company shares; UPS reports a local time with no zone, so its status time is not recorded; every carrier client has been verified against a local stand-in only",
   "erp-construction-milestone-reminder":
     "tells the tenant's project managers, once per distinct set, about active projects past or within 14 days of their target completion and work orders scheduled for a past date, only where the deployment has a notification store; the subcontractor is not told (a subcontractor's contact_email is not a notification recipient), and no milestone entity exists, so the target completion date stands for one",
   "erp-education-enrollment-reminder":
@@ -398,6 +409,8 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
     transitions: [
       { entity: "Payment", transition: "submit" },
       { entity: "Payment", transition: "complete" },
+      // ADR-0622: a later refund reverses the recorded payment through the gateway's own transition.
+      { entity: "Payment", transition: "refund" },
     ],
     creates: ["Payment"],
   },
@@ -501,8 +514,11 @@ export interface ErpJobCoverageOptions {
    * direction: a run with no sealing secret could open no company's key.
    */
   readonly paymentGatewaySync?: boolean;
-  /** `--shipment-tracking`: the carrier tracking is asked of, or null/absent for none (ADR-0604). */
-  readonly shipmentTracking?: CarrierName | null;
+  /**
+   * `--shipment-tracking`: the carriers tracking is asked of (ADR-0604, ADR-0622), empty, null or
+   * absent for none.
+   */
+  readonly shipmentTracking?: readonly CarrierName[] | null;
   /** `--bank-feeds` (ADR-0616). Absent or false declines the bank-statement sync by name. */
   readonly bankFeeds?: boolean;
 }
@@ -755,9 +771,10 @@ export interface ErpJobProvidersInput {
   readonly now?: () => Date;
 }
 
-/** `--shipment-tracking`'s client and per-run budget (ADR-0604). */
+/** `--shipment-tracking`'s clients and per-run budget (ADR-0604, ADR-0622). */
 export interface CarrierTracking {
-  readonly client: CarrierTrackingClient;
+  /** One per carrier named; a shipment is asked of the first whose name its carrier text matches. */
+  readonly clients: readonly CarrierTrackingClient[];
   readonly perRun: number;
 }
 
@@ -2834,7 +2851,7 @@ async function retailLowStockReminder(run: Run): Promise<JobHandlerResult | null
   return null;
 }
 
-// ---- payment gateway sync (ADR-0604) ------------------------------------------------------------
+// ---- payment gateway sync (ADR-0604, ADR-0622) ---------------------------------------------------
 
 /** Every way a settled charge is left unrecorded on purpose, counted by this name in the run's output. */
 export const CHARGE_SKIP_REASONS = [
@@ -2850,6 +2867,30 @@ export const CHARGE_SKIP_REASONS = [
 type ChargeSkip = (typeof CHARGE_SKIP_REASONS)[number];
 
 /**
+ * Every way a refund is left unapplied on purpose (ADR-0622), counted as `refund_<reason>`. None of
+ * them moves money; each is a refund the ERP already reflects, or one it has no payment to reverse.
+ */
+export const REFUND_SKIP_REASONS = [
+  /** The ERP already records no more than the charge kept: the refund was applied, or recorded at once. */
+  "already_applied",
+  /** No Payment was recorded for the charge (it named no invoice, or a person recorded it by hand). */
+  "charge_not_recorded",
+  "livemode_mismatch",
+  "currency_unsupported",
+  /**
+   * The replacement this refund calls for exists and is `failed` (a person failed it by hand), so the
+   * job does not record a second one; a person decides. Not held — nothing the job does would change it.
+   */
+  "replacement_failed",
+  /** A replacement reference would exceed `Payment.reference`'s 120 characters. */
+  "reference_too_long",
+] as const;
+type RefundSkip = (typeof REFUND_SKIP_REASONS)[number];
+
+/** `Payment.reference`'s declared length. */
+const PAYMENT_REFERENCE_MAX = 120;
+
+/**
  * Records the company's settled Stripe charges since the watermark, each as one inbound `Payment`
  * against the invoice its metadata names (`crossengin_invoice_id`, or `crossengin_invoice_number`),
  * through the gateway's own create, submit and complete — so the allocation guard, the settlement
@@ -2858,6 +2899,10 @@ type ChargeSkip = (typeof CHARGE_SKIP_REASONS)[number];
  * run stopped, or skipped. A charge left unrecorded on purpose is counted by its reason; a write the
  * gateway refuses fails the run, and the watermark stops before that charge so the next run asks
  * again once a person has put it right.
+ *
+ * Then the refunds made since the refund watermark (ADR-0622), read from Stripe's `charge.refunded`
+ * events, are applied to the payments this sync recorded — see {@link applyStripeRefunds}. Then the
+ * company's Adyen settlement batches, where it connected Adyen — see {@link adyenSync}.
  */
 async function paymentGatewaySync(run: Run): Promise<JobHandlerResult | null> {
   const source = run.paymentGateway;
@@ -2876,20 +2921,44 @@ async function paymentGatewaySync(run: Run): Promise<JobHandlerResult | null> {
       return failed("payment_gateway_key_unopenable", err.message, false);
     throw err;
   }
-  if (gw === null) {
+  let adyen: OpenedAdyenGateway | null = null;
+  if (source.adyen !== null) {
+    try {
+      adyen = await source.adyen.open(tenantId);
+    } catch (err) {
+      if (err instanceof GatewayKeyUnopenable)
+        return failed("payment_gateway_key_unopenable", err.message, false);
+      throw err;
+    }
+  }
+  if (gw === null && adyen === null) {
     run.tally.count("not_connected");
     return null;
   }
+  if (gw !== null) {
+    const early = await stripeSync(run, source, gw);
+    if (early !== null) return early;
+  }
+  if (adyen !== null && source.adyen !== null) {
+    const early = await adyenSync(run, source.adyen, adyen);
+    if (early !== null) return early;
+  }
+  return aborted(run);
+}
+
+async function stripeSync(
+  run: Run,
+  source: PaymentGatewaySource,
+  gw: OpenedPaymentGateway,
+): Promise<JobHandlerResult | null> {
+  const tenantId = run.access.tenantId;
   const sinceMs = gw.syncedThrough !== null ? Date.parse(gw.syncedThrough) : run.at.getTime();
   let charges: readonly StripeCharge[];
   try {
     charges = await source.charges(gw.key, Math.floor(sinceMs / 1000));
   } catch (err) {
     if (err instanceof StripeUnavailable) {
-      await source.record(tenantId, {
-        syncedThrough: null,
-        lastSyncError: err.message.slice(0, 500),
-      });
+      await source.record(tenantId, { lastSyncError: err.message.slice(0, 500) });
       return failed(
         err.retryable ? "payment_gateway_unavailable" : "payment_gateway_refused",
         err.message,
@@ -2917,17 +2986,279 @@ async function paymentGatewaySync(run: Run): Promise<JobHandlerResult | null> {
     latest = latest === null ? charge.created : Math.max(latest, charge.created);
   }
   const mark = earliestHeld ?? latest;
+  const chargesRefused = run.tally.refused.length;
+
+  // ── Refunds (ADR-0622) ── the refund watermark starts where the charge watermark started on a row
+  // connected before it existed.
+  const refundsFromIso = gw.refundsSyncedThrough ?? gw.syncedThrough;
+  const refundsFromMs = refundsFromIso !== null ? Date.parse(refundsFromIso) : run.at.getTime();
+  let refundMark: number | null = null;
+  let refundError: string | null = null;
+  if (aborted(run) === null) {
+    let events: readonly StripeRefundEvent[] | null = null;
+    try {
+      events = await source.refundEvents(gw.key, Math.floor(refundsFromMs / 1000));
+    } catch (err) {
+      if (!(err instanceof StripeUnavailable)) throw err;
+      refundError = err.message;
+    }
+    if (events !== null) refundMark = await applyStripeRefunds(run, gw, events);
+  }
   await source.record(tenantId, {
-    syncedThrough: mark === null ? null : new Date(mark * 1000).toISOString(),
+    syncedThrough: {
+      to: mark === null ? null : new Date(mark * 1000).toISOString(),
+      readFrom: gw.syncedThrough,
+    },
+    ...(refundError === null
+      ? {
+          refundsSyncedThrough: {
+            to: refundMark === null ? null : new Date(refundMark * 1000).toISOString(),
+            readFrom: gw.refundsSyncedThrough ?? null,
+          },
+        }
+      : {}),
     lastSyncError:
-      run.tally.refused.length === 0
-        ? null
-        : `${run.tally.refused.length.toString()} charge write(s) refused; the run's record in meta.job_runs names each`.slice(
-            0,
-            500,
-          ),
+      refundError !== null
+        ? `refunds were not read: ${refundError}`.slice(0, 500)
+        : run.tally.refused.length === 0
+          ? null
+          : `${run.tally.refused.length.toString()} write(s) refused (${chargesRefused.toString()} for charges); the run's record in meta.job_runs names each`.slice(
+              0,
+              500,
+            ),
   });
-  return aborted(run);
+  if (refundError !== null)
+    return failed("payment_gateway_refunds_unavailable", refundError, true);
+  return null;
+}
+
+/**
+ * Applies Stripe's `charge.refunded` events (ADR-0622). Each carries the charge's **cumulative**
+ * refunded total, so for each charge only the largest total seen matters, and the ERP is brought to
+ * what the charge kept — `amount_captured − amount_refunded` — by {@link reconcileChargeRefund}. That
+ * is state, not a count of events, so an event read twice, a stale event read after a newer one, and
+ * a refund Stripe already reported when the charge was first recorded all change nothing.
+ *
+ * Returns the refund watermark: the creation time of the latest event, or of the earliest event whose
+ * charge could not be brought into line (held, so the next run asks again).
+ */
+async function applyStripeRefunds(
+  run: Run,
+  gw: OpenedPaymentGateway,
+  events: readonly StripeRefundEvent[],
+): Promise<number | null> {
+  run.tally.count("refund_events_read", events.length);
+  const latestByCharge = new Map<string, StripeRefundEvent>();
+  let latest: number | null = null;
+  for (const e of events) {
+    latest = latest === null ? e.created : Math.max(latest, e.created);
+    const prev = latestByCharge.get(e.charge.id);
+    if (prev === undefined || e.charge.amountRefunded >= prev.charge.amountRefunded)
+      latestByCharge.set(e.charge.id, e);
+  }
+  // The earliest event per charge, whatever order Stripe listed them in (newest first, in fact).
+  const firstByCharge = new Map<string, number>();
+  for (const e of events) {
+    const seen = firstByCharge.get(e.charge.id);
+    if (seen === undefined || e.created < seen) firstByCharge.set(e.charge.id, e.created);
+  }
+  let earliestHeld: number | null = null;
+  for (const [chargeId, e] of latestByCharge) {
+    if (aborted(run) !== null) break;
+    const before = run.tally.refused.length;
+    let skip: RefundSkip | null;
+    const c = e.charge;
+    if (e.livemode !== (gw.environment === "live") || c.livemode !== (gw.environment === "live"))
+      skip = "livemode_mismatch";
+    else {
+      const kept = stripeAmountToDecimal(
+        Math.max(0, c.amountCaptured - c.amountRefunded),
+        c.currency,
+      );
+      skip =
+        kept === null
+          ? "currency_unsupported"
+          : await reconcileChargeRefund(run, {
+              chargeRef: chargeId,
+              targetRef: `${chargeId}~r${c.amountRefunded.toString()}`,
+              kept: () => kept,
+            });
+    }
+    if (skip !== null) run.tally.count(`refund_${skip}`);
+    if (run.tally.refused.length > before) {
+      const first = firstByCharge.get(chargeId) ?? e.created;
+      earliestHeld = earliestHeld === null ? first : Math.min(earliestHeld, first);
+    }
+  }
+  return earliestHeld ?? latest;
+}
+
+/** A payment's amount in ledger thousandths; null when it does not read as a decimal. */
+function paymentUnits(p: EntityRecord): bigint | null {
+  return units(p["amount"], LEDGER_SCALE);
+}
+const LEDGER_SCALE = 3;
+
+/**
+ * Brings the payments recorded for one gateway charge to what the charge kept after its refunds
+ * (ADR-0622), through the gateway's own transitions — never by editing a completed payment, which is
+ * locked (ADR-0419).
+ *
+ * A charge's payments are the one recorded with `reference = chargeRef` and any replacement recorded
+ * by an earlier refund, `reference = chargeRef~<refund>`. `targetRef` names the replacement this refund
+ * calls for, and `kept(live)` the amount the charge still holds given the total `live` of its completed
+ * payments (ledger thousandths; a decimal string at the currency's unit, or null to skip).
+ *
+ * 1. A replacement already named `targetRef` that is refunded means this refund was applied and later
+ *    superseded: nothing to do. One that is draft or pending is finished first.
+ * 2. Otherwise, if what the completed payments hold is already no more than `kept`, the ERP reflects
+ *    the refund (or a later one): nothing to do. **This is what makes it impossible to refund more
+ *    than the gateway did** — the ERP is only ever brought down to `kept`, and a stale or repeated
+ *    refund finds it there.
+ * 3. Otherwise the replacement for `kept` is recorded **first** (create, submit, complete, carrying the
+ *    original's invoice, account and method, and Stripe's fee where it still fits), and only then is
+ *    every other completed payment of the charge refunded through `refund`, whose reversal posting
+ *    and the invoice's re-opening are a person's (ADR-0429, ADR-0475). Replacement first, because a
+ *    run stopped half-way then leaves the ERP holding more than the charge kept — which the next run
+ *    finishes — and never less.
+ */
+async function reconcileChargeRefund(
+  run: Run,
+  args: {
+    readonly chargeRef: string;
+    readonly targetRef: string;
+    readonly kept: (liveUnits: bigint) => string | null;
+  },
+): Promise<RefundSkip | null> {
+  if (args.targetRef.length > PAYMENT_REFERENCE_MAX) return "reference_too_long";
+  const originals = await readAll(
+    run,
+    "Payment",
+    [{ field: "reference", value: args.chargeRef }],
+    "the payment a refunded charge was recorded as",
+  );
+  const original = originals[0] ?? null;
+  if (original === null) return "charge_not_recorded";
+  const invoiceId = str(original, "invoice_id");
+  const siblings =
+    invoiceId === null
+      ? originals
+      : (
+          await readAll(
+            run,
+            "Payment",
+            [{ field: "invoice_id", value: invoiceId }],
+            "the payments recorded for a refunded charge's invoice",
+          )
+        ).filter((p) => {
+          const ref = str(p, "reference") ?? "";
+          return ref === args.chargeRef || ref.startsWith(`${args.chargeRef}~`);
+        });
+  let target = siblings.find((p) => str(p, "reference") === args.targetRef) ?? null;
+  const targetPreExisted = target !== null;
+  if (target !== null && str(target, "state") === "refunded") return "already_applied";
+  if (target !== null && str(target, "state") === "failed") return "replacement_failed";
+  // A payment of the charge an earlier run left draft or pending (a refused submit or complete) holds
+  // money too, so it is finished before anything is compared — otherwise the comparison would read it
+  // as nothing and call the refund applied, and the charge pass would then complete it at its old
+  // amount with the refund already passed.
+  const live: EntityRecord[] = [];
+  for (const p of siblings) {
+    if (p === target) continue;
+    const state = str(p, "state");
+    if (state === "completed") live.push(p);
+    else if (state === "draft" || state === "pending") {
+      const done = await finishPayment(run, p, args.chargeRef);
+      if (done === null) return null;
+      live.push(done);
+    }
+  }
+  if (target === null) {
+    let liveUnits = 0n;
+    for (const p of live) liveUnits += paymentUnits(p) ?? 0n;
+    const kept = args.kept(liveUnits);
+    if (kept === null) return "currency_unsupported";
+    const keptUnits = units(kept, LEDGER_SCALE) ?? 0n;
+    if (liveUnits <= keptUnits) return "already_applied";
+    if (keptUnits > 0n) {
+      const fee = units(original["fee_amount"], LEDGER_SCALE);
+      const feeFits = fee !== null && fee > 0n && fee < keptUnits;
+      if (fee !== null && fee > 0n && !feeFits) run.tally.count("refund_fee_not_carried");
+      const created = await run.access.create("Payment", {
+        direction: "inbound",
+        method: str(original, "method") ?? "card",
+        account_id: str(original, "account_id"),
+        invoice_id: invoiceId,
+        amount: kept,
+        currency: str(original, "currency"),
+        reference: args.targetRef,
+        ...(feeFits ? { fee_amount: renderUnits(fee, LEDGER_SCALE) } : {}),
+      });
+      if (created.kind === "refused" || created.record === null) {
+        if (created.kind === "refused")
+          run.tally.refuse(`Payment for ${args.targetRef}`, created);
+        return null;
+      }
+      target = created.record;
+      run.tally.count("refund_replacements_created");
+    }
+  }
+  if (target !== null) {
+    const done = await finishPayment(run, target, args.targetRef);
+    if (done === null) return null;
+    target = done;
+  }
+  const targetId = target === null ? null : str(target, "id");
+  // A replacement found rather than made here may have been superseded by a later refund whose own
+  // replacement a stopped run left beside it. Only what is older than it — the original, and earlier
+  // replacements — is refunded then; a newer replacement is the later refund's and is kept.
+  // (An unreadable creation time keeps every replacement: the safe direction.)
+  const targetCreated = target !== null ? Date.parse(str(target, "created_at") ?? "") : Number.NaN;
+  let refunded = 0;
+  for (const p of live) {
+    const id = str(p, "id");
+    if (id === null || id === targetId) continue;
+    if (
+      targetPreExisted &&
+      str(p, "reference") !== args.chargeRef &&
+      !(Date.parse(str(p, "created_at") ?? "") < targetCreated)
+    ) {
+      run.tally.count("refund_newer_replacement_kept");
+      continue;
+    }
+    const r = await run.access.transition("Payment", id, "refund");
+    if (r.kind === "refused") {
+      run.tally.refuse(`Payment ${id} (${str(p, "reference") ?? args.chargeRef}) refund`, r);
+      return null;
+    }
+    refunded += 1;
+  }
+  if (refunded > 0) run.tally.count("refunds_applied");
+  // A replacement found already complete with nothing older left to refund: applied by an earlier run.
+  else if (targetPreExisted) return "already_applied";
+  return null;
+}
+
+/** Submits and completes a draft or pending payment; the payment as it then stands, or null when refused. */
+async function finishPayment(
+  run: Run,
+  payment: EntityRecord,
+  label: string,
+): Promise<EntityRecord | null> {
+  const id = str(payment, "id");
+  if (id === null) return null;
+  let state = str(payment, "state") ?? "draft";
+  for (const step of ["submit", "complete"] as const) {
+    if ((step === "submit" && state !== "draft") || (step === "complete" && state !== "pending"))
+      continue;
+    const r = await run.access.transition("Payment", id, step);
+    if (r.kind === "refused") {
+      run.tally.refuse(`Payment ${id} (${label}) ${step}`, r);
+      return null;
+    }
+    state = step === "submit" ? "pending" : "completed";
+  }
+  return { ...payment, state };
 }
 
 async function recordCharge(
@@ -2943,47 +3274,78 @@ async function recordCharge(
   if (net <= 0) return "fully_refunded";
   const amount = stripeAmountToDecimal(net, charge.currency);
   if (amount === null) return "currency_unsupported";
-  const code = charge.currency.toUpperCase();
+  // Stripe's fee only when it is in the charge's own currency and below what was paid: the
+  // allocation guard refuses an inbound fee at or above the amount (ADR-0505).
+  const fee =
+    charge.fee !== null && charge.fee > 0 && charge.fee < net
+      ? stripeAmountToDecimal(charge.fee, charge.currency)
+      : null;
+  return recordGatewayPayment(run, {
+    reference: charge.id,
+    invoice: ref,
+    currency: charge.currency.toUpperCase(),
+    amount,
+    fee,
+  });
+}
 
+/**
+ * Records one gateway payment as an inbound card `Payment` on the invoice it names — Stripe's charge
+ * or Adyen's settled row — through create, submit and complete. Idempotent by `reference`: one already
+ * recorded is resumed where a previous run stopped, or counted as `already_recorded`.
+ */
+async function recordGatewayPayment(
+  run: Run,
+  p: {
+    readonly reference: string;
+    readonly invoice:
+      | { readonly kind: "id" | "number"; readonly value: string }
+      | { readonly kind: "number_or_id"; readonly value: string };
+    readonly currency: string;
+    readonly amount: string;
+    readonly fee: string | null;
+  },
+): Promise<ChargeSkip | null> {
   const existing = await readAll(
     run,
     "Payment",
-    [{ field: "reference", value: charge.id }],
+    [{ field: "reference", value: p.reference }],
     "the payment a charge was recorded as",
   );
   let payment = existing[0] ?? null;
   if (payment === null) {
+    const byNumber = async (): Promise<EntityRecord | null> =>
+      (
+        await readAll(
+          run,
+          "Invoice",
+          [{ field: "invoice_number", value: p.invoice.value }],
+          "the invoice a charge names",
+        )
+      )[0] ?? null;
     const invoice =
-      ref.kind === "id"
-        ? await run.access.read("Invoice", ref.value)
-        : ((
-            await readAll(
-              run,
-              "Invoice",
-              [{ field: "invoice_number", value: ref.value }],
-              "the invoice a charge names",
-            )
-          )[0] ?? null);
+      p.invoice.kind === "id"
+        ? await run.access.read("Invoice", p.invoice.value)
+        : p.invoice.kind === "number"
+          ? await byNumber()
+          : ((await byNumber()) ??
+            (/^[A-Za-z0-9_-]{1,64}$/.test(p.invoice.value)
+              ? await run.access.read("Invoice", p.invoice.value)
+              : null));
     if (invoice === null) return "invoice_not_found";
-    if ((str(invoice, "currency") ?? "").toUpperCase() !== code) return "currency_mismatch";
-    // Stripe's fee only when it is in the charge's own currency and below what was paid: the
-    // allocation guard refuses an inbound fee at or above the amount (ADR-0505).
-    const fee =
-      charge.fee !== null && charge.fee > 0 && charge.fee < net
-        ? stripeAmountToDecimal(charge.fee, charge.currency)
-        : null;
+    if ((str(invoice, "currency") ?? "").toUpperCase() !== p.currency) return "currency_mismatch";
     const created = await run.access.create("Payment", {
       direction: "inbound",
       method: "card",
       account_id: str(invoice, "account_id"),
       invoice_id: str(invoice, "id"),
-      amount,
-      currency: code,
-      reference: charge.id,
-      ...(fee !== null ? { fee_amount: fee } : {}),
+      amount: p.amount,
+      currency: p.currency,
+      reference: p.reference,
+      ...(p.fee !== null ? { fee_amount: p.fee } : {}),
     });
     if (created.kind === "refused" || created.record === null) {
-      if (created.kind === "refused") run.tally.refuse(`Payment for ${charge.id}`, created);
+      if (created.kind === "refused") run.tally.refuse(`Payment for ${p.reference}`, created);
       return null;
     }
     payment = created.record;
@@ -2992,7 +3354,8 @@ async function recordCharge(
   const id = str(payment, "id");
   if (id === null) return null;
   let state = str(payment, "state") ?? "draft";
-  if (state === "completed") {
+  // A payment later refunded was recorded, and its refund is the refund pass's (ADR-0622).
+  if (state === "completed" || state === "refunded") {
     run.tally.count("already_recorded");
     return null;
   }
@@ -3002,7 +3365,7 @@ async function recordCharge(
       continue;
     const r = await run.access.transition("Payment", id, step);
     if (r.kind === "refused") {
-      run.tally.refuse(`Payment ${id} (${charge.id}) ${step}`, r);
+      run.tally.refuse(`Payment ${id} (${p.reference}) ${step}`, r);
       return null;
     }
     state = step === "submit" ? "pending" : "completed";
@@ -3011,7 +3374,102 @@ async function recordCharge(
   return null;
 }
 
-// ---- carrier tracking (ADR-0604) ----------------------------------------------------------------
+/**
+ * Reads the company's Adyen settlement batches after its cursor, at most {@link ADYEN_BATCHES_PER_RUN}
+ * a run (ADR-0622). In each batch, every `Settled` row whose merchant reference names an invoice (its
+ * number, else its id) is recorded as a Payment exactly as a Stripe charge is, with Adyen's fees as
+ * `fee_amount` where they are in the payment's currency; then every `Refunded` row is applied to the
+ * payment its PSP reference was recorded as, by {@link reconcileChargeRefund}, keyed by the refund's
+ * own modification reference so it is applied once. A batch Adyen has not generated yet (404) ends
+ * the run's reading; a batch where any write was refused stops the cursor before it, so the next run
+ * reads it again — re-reading is safe, because every row is applied by reference.
+ *
+ * Counted with an `adyen_` prefix so its figures sit apart from Stripe's in one run's output.
+ */
+async function adyenSync(
+  run: Run,
+  source: AdyenGatewaySource,
+  gw: OpenedAdyenGateway,
+): Promise<JobHandlerResult | null> {
+  const tenantId = run.access.tenantId;
+  if (gw.settledBatchThrough === null) {
+    run.tally.count("adyen_no_first_batch");
+    return null;
+  }
+  let through = gw.settledBatchThrough;
+  for (let i = 0; i < ADYEN_BATCHES_PER_RUN; i++) {
+    if (aborted(run) !== null) break;
+    const n = through + 1;
+    let batch;
+    try {
+      batch = await source.batch(gw.credentials, gw.environment, n);
+    } catch (err) {
+      if (!(err instanceof AdyenUnavailable)) throw err;
+      await source.record(tenantId, {
+        lastSyncError: `settlement batch ${n.toString()}: ${err.message}`.slice(0, 500),
+        settledBatchThrough: { to: through, readFrom: gw.settledBatchThrough },
+      });
+      return failed(
+        err.retryable ? "payment_gateway_unavailable" : "payment_gateway_refused",
+        err.message,
+        err.retryable,
+      );
+    }
+    if (batch === null) break;
+    run.tally.count("adyen_batches_read");
+    const before = run.tally.refused.length;
+    await applyAdyenBatch(run, batch.rows);
+    if (run.tally.refused.length > before) break;
+    through = n;
+  }
+  await source.record(tenantId, {
+    settledBatchThrough: { to: through, readFrom: gw.settledBatchThrough },
+    lastSyncError:
+      run.tally.refused.length === 0
+        ? null
+        : `${run.tally.refused.length.toString()} write(s) refused; the run's record in meta.job_runs names each`.slice(
+            0,
+            500,
+          ),
+  });
+  return null;
+}
+
+async function applyAdyenBatch(run: Run, rows: readonly AdyenSettlementRow[]): Promise<void> {
+  for (const row of rows) {
+    if (row.kind !== "settled") continue;
+    if (row.merchantReference === "") {
+      run.tally.count("adyen_skipped_no_invoice_named");
+      continue;
+    }
+    const skip = await recordGatewayPayment(run, {
+      reference: row.pspReference,
+      invoice: { kind: "number_or_id", value: row.merchantReference },
+      currency: row.currency,
+      amount: row.amount,
+      fee: row.fee,
+    });
+    if (skip !== null) run.tally.count(`adyen_skipped_${skip}`);
+    else run.tally.count("adyen_settled_rows");
+  }
+  for (const row of rows) {
+    if (row.kind === "other") {
+      run.tally.count(`adyen_other_rows`);
+      continue;
+    }
+    if (row.kind !== "refunded") continue;
+    const refund = units(row.amount, LEDGER_SCALE) ?? 0n;
+    const skip = await reconcileChargeRefund(run, {
+      chargeRef: row.pspReference,
+      targetRef: `${row.pspReference}~${row.modificationReference}`,
+      kept: (live) => renderUnits(live > refund ? live - refund : 0n, LEDGER_SCALE),
+    });
+    if (skip !== null) run.tally.count(`adyen_refund_${skip}`);
+    else run.tally.count("adyen_refunded_rows");
+  }
+}
+
+// ---- carrier tracking (ADR-0604, ADR-0622) ------------------------------------------------------
 
 /**
  * Asks the configured carrier where each shipped shipment with a tracking number is, at most `perRun`
@@ -3033,10 +3491,15 @@ async function shipmentTrackingSync(run: Run): Promise<JobHandlerResult | null> 
     "the shipped shipments",
   );
   const ours: EntityRecord[] = [];
+  const clientOf = new Map<string, CarrierTrackingClient>();
   for (const s of shipped) {
+    const client = tracking.clients.find((c) => c.matches(str(s, "carrier") ?? ""));
     if (str(s, "tracking_number") === null) run.tally.count("without_tracking_number");
-    else if (!tracking.client.matches(str(s, "carrier") ?? "")) run.tally.count("other_carrier");
-    else ours.push(s);
+    else if (client === undefined) run.tally.count("other_carrier");
+    else {
+      ours.push(s);
+      clientOf.set(str(s, "id") as string, client);
+    }
   }
   const byId = new Map(ours.map((s) => [str(s, "id") as string, s]));
   const window = lotReconciliationWindow([...byId.keys()], run.at, tracking.perRun);
@@ -3045,11 +3508,12 @@ async function shipmentTrackingSync(run: Run): Promise<JobHandlerResult | null> 
   for (const id of window) {
     if (aborted(run) !== null) return aborted(run);
     const s = byId.get(id)!;
-    const answer = await tracking.client.track(str(s, "tracking_number") as string);
+    const client = clientOf.get(id)!;
+    const answer = await client.track(str(s, "tracking_number") as string);
     if (answer.kind === "unavailable") {
       return failed(
         answer.retryable ? "carrier_unavailable" : "carrier_refused",
-        answer.detail,
+        `${client.carrier}: ${answer.detail}`,
         answer.retryable,
       );
     }

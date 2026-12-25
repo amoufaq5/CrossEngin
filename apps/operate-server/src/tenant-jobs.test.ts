@@ -24,6 +24,7 @@ import {
   formatConfinedJobClaimLine,
   formatDesignJobReport,
   formatPackJobCoverage,
+  formatUnservableJobFinding,
   reportDesignJobs,
   surveySellablePackJobs,
   TENANT_JOB_WITHHELD_DETAIL,
@@ -515,6 +516,44 @@ describe("surveySellablePackJobs — each sold pack's own jobs at boot (ADR-0541
       servedOnlyProducers: [],
     });
     expect(coverage.find((c) => c.alias === "erp-pharma")?.survey.served).toEqual([]);
+  });
+});
+
+describe("a pack job this binary declines on purpose (ADR-0622)", () => {
+  it("prints the pharma track-and-trace reporting jobs with their reason, not as a missing handler", async () => {
+    const { core, catalog } = await deployment();
+    const coverage = surveySellablePackJobs({
+      catalog,
+      handledFor: (m) => new Set(erpJobCoverage(m, ["erp_admin"], COVERAGE_OPTIONS).handled),
+      registered: registeredFor([core, ...[...catalog.packs.values()].map((p) => p.manifest)]),
+      producibleEventNames: () => [],
+      mountedProducers: ["cron_scheduler"],
+      servedOnlyProducers: ["cron_scheduler"],
+      declinedFor: (m, jobId) =>
+        erpJobCoverage(m, ["erp_admin"], COVERAGE_OPTIONS).declined.find((d) => d.jobId === jobId)
+          ?.reason ?? null,
+    });
+    const pharma = coverage.find((c) => c.alias === "erp-pharma")!;
+    const lines = pharma.survey.findings.map((f) => formatUnservableJobFinding(f, pharma.declined));
+    for (const id of [
+      "erp-pharma-rsd-reporting",
+      "erp-pharma-tatmeen-reporting",
+      "erp-pharma-eda-reporting",
+    ]) {
+      const line = lines.find((l) => l.startsWith(`${id} `));
+      expect(line, id).toContain("declined by this binary, not a missing handler");
+      expect(line, id).toContain("--track-trace");
+      expect(line, id).not.toContain("registering");
+    }
+  });
+
+  it("falls back to the survey's own sentence for a job nobody declined", () => {
+    expect(
+      formatUnservableJobFinding(
+        { jobId: "x", verdict: "handler_missing", detail: "no handler" },
+        new Map(),
+      ),
+    ).toBe("x (handler_missing): no handler");
   });
 });
 
