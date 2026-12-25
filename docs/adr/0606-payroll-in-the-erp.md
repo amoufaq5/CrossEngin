@@ -171,11 +171,11 @@ tested, but not opened in a browser.
 
 | Question | Owner | Deadline |
 |---|---|---|
-| The one-open-run guard reads and then writes without a lock; take a lock on the run's country and period. | Engineering | 2027-03-31 |
-| An officer sets `user_id` on a profile by hand, and that decides who reads the payslip as its employee. It should be checked against the employee's own sign-in. | Engineering | 2027-03-31 |
+| The one-open-run guard reads and then writes without a lock; take a lock on the run's country and period. Closed by ADR-0617. | Engineering | 2027-03-31 |
+| An officer sets `user_id` on a profile by hand, and that decides who reads the payslip as its employee. It should be checked against the employee's own sign-in. Closed by ADR-0617. | Engineering | 2027-03-31 |
 | GB RTI submissions (FPS, EPS), Egypt and Gulf social insurance returns are not produced. | Product | 2027-06-30 |
 | A bank connection that sends the transfer file and records the payment. | Product | 2027-06-30 |
-| End-of-service settlements are calculated and approved but not posted to the ledger. | Engineering | 2027-03-31 |
+| End-of-service settlements are calculated and approved but not posted to the ledger. Closed by ADR-0617. | Engineering | 2027-03-31 |
 
 ## References
 

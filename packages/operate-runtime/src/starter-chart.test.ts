@@ -186,18 +186,18 @@ describe("the starter chart", () => {
   it("maps exactly the finance settings that name an account, read off the schema both ways", () => {
     expect(Object.keys(STARTER_ACCOUNTS_BY_SETTING).sort()).toEqual(SCHEMA_KEYS);
     expect([...FINANCE_ACCOUNT_CODE_KEYS].sort()).toEqual(SCHEMA_KEYS);
-    expect(SCHEMA_KEYS).toHaveLength(34);
+    expect(SCHEMA_KEYS).toHaveLength(35);
   });
 
-  it("holds 41 accounts with unique four-digit codes that fit the account_code column", () => {
+  it("holds 42 accounts with unique four-digit codes that fit the account_code column", () => {
     const field = ledgerAccountEntity().fields.find((f) => f.name === "account_code");
     const maxLength = field?.type.kind === "text" ? field.type.maxLength : undefined;
     expect(maxLength).toBe(32);
     expect(STARTER_CHART).toHaveLength(
       SCHEMA_KEYS.length + STARTER_ACCOUNTS_WITHOUT_SETTING.length,
     );
-    expect(STARTER_CHART).toHaveLength(41);
-    expect(new Set(CODES).size).toBe(41);
+    expect(STARTER_CHART).toHaveLength(42);
+    expect(new Set(CODES).size).toBe(42);
     for (const code of CODES) {
       expect(code).toMatch(/^[0-9]{4}$/);
       expect(code.length).toBeLessThanOrEqual(maxLength ?? 0);
@@ -239,7 +239,7 @@ describe("the starter chart", () => {
 });
 
 describe("ensureStarterChart", () => {
-  it("creates all 41 accounts for a fresh tenant and points all 34 settings at them", async () => {
+  it("creates all 42 accounts for a fresh tenant and points all 35 settings at them", async () => {
     const fake = fakeAccess();
     const settings = new InMemorySettingsStore();
     const report = await run(fake, settings);
@@ -254,7 +254,7 @@ describe("ensureStarterChart", () => {
       settingsSkipped: [],
       settingsDangling: [],
     });
-    expect(report.settingsFilled).toHaveLength(34);
+    expect(report.settingsFilled).toHaveLength(35);
     const finance = (await settings.get(TENANT)).finance ?? {};
     for (const key of FINANCE_ACCOUNT_CODE_KEYS) expect(finance[key]).toBe(codeOf(key));
     expect(fake.tenants).toEqual([TENANT]);
@@ -264,7 +264,7 @@ describe("ensureStarterChart", () => {
   it("sends the code, name and type and leaves currency to the handler's default", async () => {
     const fake = fakeAccess();
     await run(fake);
-    expect(fake.bodies).toHaveLength(41);
+    expect(fake.bodies).toHaveLength(42);
     for (const body of fake.bodies) {
       expect(Object.keys(body).sort()).toEqual(["account_code", "account_type", "name"]);
     }
@@ -287,7 +287,7 @@ describe("ensureStarterChart", () => {
     const report = await run(fake);
     expect(report.outcome).toBe("complete");
     expect(report.existing).toEqual(["1100", "4000"]);
-    expect(report.created).toHaveLength(39);
+    expect(report.created).toHaveLength(40);
     const sent = fake.bodies.map((b) => b["account_code"]);
     expect(sent).not.toContain("1100");
     expect(sent).not.toContain("4000");
@@ -303,7 +303,7 @@ describe("ensureStarterChart", () => {
     expect(report.outcome).toBe("refused");
     expect(report.created).toEqual([]);
     expect(report.existing).toEqual([]);
-    expect(report.refused).toHaveLength(41);
+    expect(report.refused).toHaveLength(42);
     expect(report.refused[0]).toEqual({ code: "1000", status: 403, error: "forbidden" });
     expect(report.settingsFilled).toEqual([]);
     expect(await settings.get(TENANT)).toEqual({});
@@ -333,9 +333,9 @@ describe("ensureStarterChart", () => {
       );
       expect(report.outcome).toBe("partial");
       expect(report.refused).toEqual([{ code: "1100", status, error }]);
-      expect(report.created).toHaveLength(40);
+      expect(report.created).toHaveLength(41);
       expect(report.settingsFilled).not.toContain("arAccountCode");
-      expect(report.settingsFilled).toHaveLength(33);
+      expect(report.settingsFilled).toHaveLength(34);
       expect((await settings.get(TENANT)).finance?.arAccountCode).toBeUndefined();
     },
   );
@@ -394,7 +394,7 @@ describe("ensureStarterChart", () => {
       expect(report.existing).toEqual(["4000"]);
       expect(report.settingsSkipped).toEqual([{ key: "revenueAccountCode", code: "4000", reason }]);
       expect(report.settingsFilled).not.toContain("revenueAccountCode");
-      expect(report.settingsFilled).toHaveLength(33);
+      expect(report.settingsFilled).toHaveLength(34);
       expect((await settings.get(TENANT)).finance?.revenueAccountCode).toBeUndefined();
     },
   );
@@ -430,7 +430,7 @@ describe("ensureStarterChart", () => {
     const report = await run(fake);
     expect(report.outcome).toBe("complete");
     expect(report.settingsSkipped).toEqual([]);
-    expect(report.settingsFilled).toHaveLength(34);
+    expect(report.settingsFilled).toHaveLength(35);
   });
 
   it("does nothing at all when the deployment serves no LedgerAccount create", async () => {
@@ -496,7 +496,7 @@ describe("ensureStarterChart", () => {
     expect(report.outcome).toBe("duplicates_present");
     expect(report.existing).toEqual(["1100"]);
     expect(report.refused).toEqual([{ code: "4000", status: 422, error: "validation_failed" }]);
-    expect(report.created).toHaveLength(39);
+    expect(report.created).toHaveLength(40);
   });
 
   it("keeps a 409 a refusal when there is no re-read to say the code exists", async () => {
@@ -570,7 +570,7 @@ describe("ensureStarterChart", () => {
     expect(report.outcome).toBe("settings_unwritten");
     expect(report.settingsError).toBe("SettingsRowUnreadable");
     expect(report.existing).toEqual(["1000"]);
-    expect(report.created).toHaveLength(39);
+    expect(report.created).toHaveLength(40);
     expect(report.refused).toEqual([{ code: "1100", status: 403, error: "forbidden" }]);
     expect(report.settingsFilled).toEqual([]);
     expect(report.settingsDangling).toBeNull();
@@ -600,7 +600,7 @@ describe("ensureStarterChart", () => {
     expect(report.outcome).toBe("complete");
     expect(report.settingsDangling).toEqual([]);
     expect(report.settingsFilled).not.toContain("arAccountCode");
-    expect(report.settingsFilled).toHaveLength(33);
+    expect(report.settingsFilled).toHaveLength(34);
     const finance = (await settings.get(TENANT)).finance;
     expect(finance?.arAccountCode).toBe("AR-CUSTOM");
     expect(finance?.rounding).toBe("half_even");
@@ -619,7 +619,7 @@ describe("ensureStarterChart", () => {
       expect(report.settingsDangling).toBeNull();
       expect(report.outcome).toBe("partial");
       expect(report.refused).toEqual([]);
-      expect(report.settingsFilled).toHaveLength(33);
+      expect(report.settingsFilled).toHaveLength(34);
     },
   );
 
@@ -704,7 +704,7 @@ describe("ensureStarterChart", () => {
     const rows = await compiled.systemEntityAccess
       .forTenant(TENANT, ACTOR)
       .readAll(STARTER_CHART_ENTITY, {}, { ceiling: 100, computing: "x" });
-    expect(rows).toHaveLength(41);
+    expect(rows).toHaveLength(42);
     expect(rows.every((r) => r["currency"] === "USD" && r["status"] === "active")).toBe(true);
     const second = await ensureStarterChart(input);
     expect(second).toMatchObject({

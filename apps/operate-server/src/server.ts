@@ -21,6 +21,7 @@ import type {
   OpenApiCoverageGap,
   OpenApiResidencyDeclaration,
   OpenApiTenantStatusDeclaration,
+  PayrollSignInDirectory,
   UiUserIdentityResolver,
 } from "@crossengin/operate-runtime";
 // A value import, not a type-only one: `decideCursorDisclosure` and `surveySortableClassifiedFields`
@@ -697,6 +698,8 @@ export interface BuildOperateHttpServerOptions {
   readonly settingsStore?: SettingsStore;
   /** Resolves the signed-in person's own name and email for the UI-schema viewer. */
   readonly userIdentity?: UiUserIdentityResolver;
+  /** Checks a payroll profile's `user_id` against the employee's own sign-in (ADR-0617). */
+  readonly payrollSignIns?: PayrollSignInDirectory;
   /** Roles permitted to manage tenant settings. */
   readonly adminRoles?: readonly string[];
   /** Optional subscription gate: denies a lapsed tenant (past_due → read-only). */
@@ -1222,6 +1225,7 @@ export function buildOperateHttpServer(
     ...(options.openApiCoverage !== undefined ? { openApiCoverage: options.openApiCoverage } : {}),
     ...(options.settingsStore !== undefined ? { settingsStore: options.settingsStore } : {}),
     ...(options.userIdentity !== undefined ? { userIdentity: options.userIdentity } : {}),
+    ...(options.payrollSignIns !== undefined ? { payrollSignIns: options.payrollSignIns } : {}),
     // `as readonly RoleName[]` and not `as never`: the widening from `readonly string[]` needs a
     // cast because `RoleName` is branded, and `as never` accepts *any* type at all — so it would
     // have validated nothing if this field's type ever changed, which is ADR-0362's

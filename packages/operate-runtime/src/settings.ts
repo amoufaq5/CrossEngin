@@ -193,8 +193,13 @@ export const FinanceSettingsSchema = z
     payrollOtherStatutoryAccountCode: z.string().max(32).optional(),
     /** LedgerAccount.account_code credited with entered deductions (a loan repayment, a union fee). */
     payrollOtherDeductionsAccountCode: z.string().max(32).optional(),
-    /** LedgerAccount.account_code credited with an end of service provision. */
+    /**
+     * LedgerAccount.account_code credited with an end of service provision: the award a posted
+     * settlement owes the leaver, debited again when it is paid (ADR-0617).
+     */
     payrollEndOfServiceAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code debited with an end of service award when it is posted. */
+    payrollEndOfServiceExpenseAccountCode: z.string().max(32).optional(),
   })
   .strict();
 

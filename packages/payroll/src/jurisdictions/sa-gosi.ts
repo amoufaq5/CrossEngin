@@ -20,7 +20,8 @@ export interface SaGosiOutcome {
  * GOSI contributions for one monthly period.
  *
  * The contributory wage is the sum of entered `insurable` earnings (basic wage plus housing
- * allowance, by GOSI's definition), raised to the floor and cut at the ceiling. A Saudi pays
+ * allowance, by GOSI's definition) less any `insurable` deduction, raised to the floor and cut at
+ * the ceiling. A Saudi pays
  * annuities and SANED and the employer pays annuities, SANED and occupational hazards; for
  * anybody else the employer pays occupational hazards alone.
  */

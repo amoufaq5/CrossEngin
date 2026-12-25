@@ -34,4 +34,5 @@ export const financeSettings = {
   "financeSettings.payrollOtherStatutoryCode": "Payroll: other statutory deductions code",
   "financeSettings.payrollOtherDeductionsCode": "Payroll: other deductions code",
   "financeSettings.payrollEndOfServiceCode": "Payroll: end-of-service provision code",
+  "financeSettings.payrollEndOfServiceExpenseCode": "Payroll: end-of-service benefits expense code",
 } as const;

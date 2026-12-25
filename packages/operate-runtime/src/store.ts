@@ -341,6 +341,20 @@ export interface EntityStore {
     id: string,
     lock: RowLock,
   ): Promise<EntityRecord | null>;
+  /**
+   * An exclusive lock on an arbitrary `key` of this tenant, held until the enclosing transaction
+   * ends (ADR-0617). For a rule over a **set** of records that has no row to lock — "only one open
+   * payroll run per country and period" — where `getLocked` cannot help because the record that
+   * would clash may not exist yet. Two writers taking the same key run one after the other, so the
+   * second reads what the first committed. Outside a transaction the lock ends with the call, which
+   * guarantees nothing, exactly as for `getLocked`.
+   *
+   * Optional, unlike every other method here, because most stores are test fakes and decorators that
+   * reach it through their prototype (`Object.create`). That makes a dropped forwarding silent, so a
+   * caller **must refuse** when it is absent rather than carry on unlocked: absence is reported, not
+   * read as "no lock needed".
+   */
+  lockKey?(tenantId: string, key: string): Promise<void>;
 }
 
 /** The row lock {@link EntityStore.getLocked} takes. */
@@ -852,6 +866,13 @@ export class InMemoryEntityStore implements EntityStore {
     if (tx !== undefined)
       await this.rowLocks.acquire(tx, `${tenantId}\u0000${entity}\u0000${id}`, lock);
     return this.get(tenantId, entity, id);
+  }
+
+  /** {@link EntityStore.lockKey}: the row lock table, on a key no record id can collide with. */
+  async lockKey(tenantId: string, key: string): Promise<void> {
+    const tx = this.transactionScope.getStore();
+    if (tx !== undefined)
+      await this.rowLocks.acquire(tx, `${tenantId}\u0000\u0001key\u0000${key}`, "exclusive");
   }
 
   private readonly transactionScope = new AsyncLocalStorage<RowLockHolder>();

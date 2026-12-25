@@ -64,7 +64,14 @@ export const END_OF_SERVICE_REASON_VALUES = [
   "death_or_disability",
   "dismissal_for_cause",
 ] as const;
-export const END_OF_SERVICE_STATES = ["draft", "calculated", "approved"] as const;
+export const END_OF_SERVICE_STATES = [
+  "draft",
+  "calculated",
+  "approved",
+  "posted",
+  "paid",
+  "reversed",
+] as const;
 
 const MONEY = { kind: "decimal", precision: 16, scale: 3, money: "transaction" } as const;
 const SALARY = "commercial_sensitive" as const;
@@ -109,6 +116,8 @@ export const PAYROLL_PROFILE_ENTITY: Entity = {
     // Pay and tax already taken this tax year with a previous employer: a starter's year-to-date.
     { name: "opening_year_to_date", type: { kind: "json" }, classification: SALARY },
     // The employee's own sign-in, which may open their payslips and is told when they are paid.
+    // Checked on every write (ADR-0617): an active member of the company whose sign-in email is the
+    // employee's work or personal email, and named by no other profile.
     { name: "user_id", type: { kind: "text", maxLength: 36 }, indexed: true },
     {
       name: "status",
@@ -392,6 +401,11 @@ export const END_OF_SERVICE_SETTLEMENT_ENTITY: Entity = {
     { name: "calculated_at", type: { kind: "datetime" } },
     { name: "approved_by", type: { kind: "text", maxLength: 64 } },
     { name: "approved_at", type: { kind: "datetime" } },
+    // Stamped by posting, paying and reversing the award (ADR-0617).
+    { name: "journal_entry_id", type: { kind: "reference", target: "JournalEntry" } },
+    { name: "payment_entry_id", type: { kind: "reference", target: "JournalEntry" } },
+    { name: "reversal_entry_id", type: { kind: "reference", target: "JournalEntry" } },
+    { name: "paid_at", type: { kind: "datetime" } },
   ],
   indexes: [{ fields: ["profile_id"] }],
 };
@@ -427,6 +441,9 @@ export const ERP_CORE_PAYROLL_RELATIONS: readonly Relation[] = [
   m2o("Payslip", "employee_id", "Employee", "restrict"),
   m2o("PayslipLine", "payslip_id", "Payslip", "cascade"),
   m2o("GratuitySettlement", "profile_id", "PayrollProfile", "restrict"),
+  m2o("GratuitySettlement", "journal_entry_id", "JournalEntry", "restrict"),
+  m2o("GratuitySettlement", "payment_entry_id", "JournalEntry", "restrict"),
+  m2o("GratuitySettlement", "reversal_entry_id", "JournalEntry", "restrict"),
 ];
 
 export const ROLE_PAYROLL_OFFICER: RoleDefinition = {
@@ -535,6 +552,9 @@ export const END_OF_SERVICE_SETTLEMENT_PERMISSIONS: EntityPermissions = {
     calculate: { roles: PAYROLL_WRITERS },
     approve: { roles: PAYROLL_WRITERS },
     reopen: { roles: PAYROLL_WRITERS },
+    post: { roles: PAYROLL_WRITERS },
+    pay: { roles: PAYROLL_WRITERS },
+    reverse: { roles: PAYROLL_WRITERS },
   },
   fields: {
     last_basic_monthly: PAY_FIELD,
@@ -624,6 +644,12 @@ export const PAYROLL_RUN_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
   ],
 };
 
+/**
+ * A settlement is calculated, approved by somebody other than whoever calculated it, posted to the
+ * ledger (Dr end of service expense, Cr the end of service provision, ADR-0617) and paid from the
+ * bank. A posted settlement that was wrong is reversed, which posts the mirrored entry; it is then
+ * settled again as a new record.
+ */
 export const END_OF_SERVICE_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
   kind: "entityLifecycle",
   entity: "GratuitySettlement",
@@ -632,7 +658,10 @@ export const END_OF_SERVICE_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
   states: [
     { name: "draft", label: { en: "Draft" }, category: "active" },
     { name: "calculated", label: { en: "Calculated" }, category: "active" },
-    { name: "approved", label: { en: "Approved" }, category: "terminal" },
+    { name: "approved", label: { en: "Approved" }, category: "active" },
+    { name: "posted", label: { en: "Posted" }, category: "active" },
+    { name: "paid", label: { en: "Paid" }, category: "terminal" },
+    { name: "reversed", label: { en: "Reversed" }, category: "terminal" },
   ],
   transitions: [
     {
@@ -655,6 +684,27 @@ export const END_OF_SERVICE_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
       to: "draft",
       trigger: { kind: "userAction" },
       guards: permit("GratuitySettlement", "reopen"),
+    },
+    {
+      name: "post",
+      from: "approved",
+      to: "posted",
+      trigger: { kind: "userAction" },
+      guards: permit("GratuitySettlement", "post"),
+    },
+    {
+      name: "pay",
+      from: "posted",
+      to: "paid",
+      trigger: { kind: "userAction" },
+      guards: permit("GratuitySettlement", "pay"),
+    },
+    {
+      name: "reverse",
+      from: "posted",
+      to: "reversed",
+      trigger: { kind: "userAction" },
+      guards: permit("GratuitySettlement", "reverse"),
     },
   ],
 };

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { resolvedFields } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import {
@@ -184,8 +186,12 @@ export const PAYROLL_REQUIREMENTS = Object.freeze({
     "calculated_at",
     "approved_by",
     "approved_at",
+    "journal_entry_id",
+    "payment_entry_id",
+    "reversal_entry_id",
+    "paid_at",
   ],
-  Employee: ["given_name", "family_name", "employee_number"],
+  Employee: ["given_name", "family_name", "employee_number", "work_email", "personal_email"],
 } satisfies Record<string, readonly string[]>);
 
 export function payrollWired(manifest: Pick<Manifest, "entities" | "traits">): boolean {
@@ -231,6 +237,10 @@ const END_OF_SERVICE_STAMPS = [
   "calculated_at",
   "approved_by",
   "approved_at",
+  "journal_entry_id",
+  "payment_entry_id",
+  "reversal_entry_id",
+  "paid_at",
 ] as const;
 
 /** What the effects below stamp: server-owned, refused from a client body (ADR-0421). */
@@ -252,6 +262,8 @@ export const PAYROLL_ACCOUNT_SETTINGS = Object.freeze({
   employerCostExpense: "payrollEmployerCostAccountCode",
   netPay: "payrollNetPayAccountCode",
   cash: "cashAccountCode",
+  /** Debited with an end of service award when its settlement is posted (ADR-0617). */
+  endOfServiceExpense: "payrollEndOfServiceExpenseAccountCode",
 } as const);
 
 /** The finance setting naming the account each liability is credited to. Total over the liabilities. */
@@ -271,6 +283,34 @@ export const PAYROLL_LIABILITY_SETTINGS: Readonly<Record<PayrollLiability, strin
 
 /** The tenant's account codes, keyed by finance setting name. */
 export type PayrollAccountCodes = Readonly<Record<string, string | undefined>>;
+
+/**
+ * What the platform knows about a sign-in, for checking a payroll profile's `user_id` (ADR-0617).
+ * `email` is the sign-in's own address; `membership` is its standing in **this** tenant.
+ */
+export interface PayrollSignIn {
+  readonly email: string;
+  readonly membership: "active" | "inactive" | "none";
+}
+
+/**
+ * Looks a sign-in up by id: `null` when no such sign-in exists. **Throws** when it cannot be read,
+ * which the guard answers with a 503 rather than reading an outage as "no such person".
+ */
+export type PayrollSignInDirectory = (
+  tenantId: string,
+  userId: string,
+) => Promise<PayrollSignIn | null>;
+
+export interface PayrollGuardOptions {
+  /**
+   * Where a profile's `user_id` is checked. Absent — a deployment with no user store, such as
+   * `--store memory` — a profile cannot name a sign-in at all (`payroll_user_unverifiable`), because
+   * the sign-in decides who reads the payslip as its employee and an unchecked one would let an
+   * officer hand anybody somebody else's pay.
+   */
+  readonly signIns?: PayrollSignInDirectory;
+}
 
 export interface PayrollConfig {
   readonly clock?: { now(): Date };
@@ -442,7 +482,10 @@ function issuePaths(issues: readonly { path: readonly (string | number)[] }[]): 
   return [...new Set(issues.map((i) => i.path.join(".") || "(root)"))];
 }
 
-function profileGuard(input: WriteGuardInput): WriteGuardBlock | null {
+async function profileGuard(
+  input: WriteGuardInput,
+  options: PayrollGuardOptions,
+): Promise<WriteGuardBlock | null> {
   if (input.operation !== "create" && input.operation !== "update") return null;
   const r = input.after;
   const jurisdiction = r["jurisdiction"];
@@ -513,8 +556,113 @@ function profileGuard(input: WriteGuardInput): WriteGuardBlock | null {
       field: "termination_date",
     });
   }
+  return typeof userId === "string" ? signInGuard(input, userId, options) : null;
+}
+
+/** An address compared as a sign-in compares it: trimmed and case-folded. */
+function foldEmail(v: unknown): string | null {
+  return typeof v === "string" && v.trim().length > 0 ? v.trim().toLowerCase() : null;
+}
+
+/**
+ * A profile's `user_id` decides who reads its payslips as their employee and who is told when they
+ * are paid (ADR-0606), so it must be **that employee's own sign-in** (ADR-0617): an active member of
+ * this company whose sign-in email is the employee's work or personal email, and named by no other
+ * profile. Checked when the sign-in or the employee changes; a profile whose sign-in already stood is
+ * not re-asked on every unrelated edit.
+ */
+async function signInGuard(
+  input: WriteGuardInput,
+  rawUserId: string,
+  options: PayrollGuardOptions,
+): Promise<WriteGuardBlock | null> {
+  const userId = rawUserId.toLowerCase();
+  const before = input.before;
+  const unchanged =
+    before !== null &&
+    typeof before["user_id"] === "string" &&
+    before["user_id"].toLowerCase() === userId &&
+    str(before, "employee_id") === str(input.after, "employee_id");
+  if (unchanged) return null;
+  if (options.signIns === undefined) {
+    return refusal(
+      503,
+      "payroll_user_unverifiable",
+      "this deployment has no directory of sign-ins to check user_id against, so a payroll profile cannot name one here",
+      { field: "user_id" },
+    );
+  }
+  let signIn: PayrollSignIn | null;
+  try {
+    signIn = await options.signIns(input.tenantId, userId);
+  } catch {
+    return refusal(
+      503,
+      "payroll_user_unverifiable",
+      "the sign-in named by user_id could not be looked up just now; try again",
+      { field: "user_id" },
+    );
+  }
+  if (signIn === null) {
+    return refusal(422, "payroll_user_unknown", "user_id names no sign-in", { field: "user_id" });
+  }
+  if (signIn.membership !== "active") {
+    return refusal(
+      422,
+      "payroll_user_not_member",
+      "user_id names a sign-in that is not an active member of this company",
+      { field: "user_id" },
+    );
+  }
+  const employeeId = str(input.after, "employee_id");
+  const employee =
+    employeeId === null
+      ? null
+      : await input.store.get(input.tenantId, PAYROLL_ENTITY.employee, employeeId);
+  const signInEmail = foldEmail(signIn.email);
+  const employeeEmails = [
+    foldEmail(employee?.["work_email"]),
+    foldEmail(employee?.["personal_email"]),
+  ];
+  if (signInEmail === null || !employeeEmails.includes(signInEmail)) {
+    return refusal(
+      422,
+      "payroll_user_not_employee",
+      "user_id names a sign-in whose email is neither the employee's work email nor their personal email; link the employee's own sign-in",
+      { field: "user_id" },
+    );
+  }
+  // One profile per sign-in, decided under a lock on the sign-in so two profiles cannot both take it.
+  if (typeof input.store.lockKey !== "function") return LOCK_UNAVAILABLE;
+  await input.store.lockKey(input.tenantId, `payroll_profile_user:${userId}`);
+  const values = [...new Set([userId, rawUserId])];
+  for (const value of values) {
+    const page = await input.store.listPage(input.tenantId, PAYROLL_ENTITY.profile, {
+      filters: [{ field: "user_id", op: "eq", value }],
+      sort: [],
+      cursor: null,
+      limit: 2,
+    });
+    const other = page.records.find((p) => input.id === null || String(p["id"]) !== input.id);
+    if (other !== undefined) {
+      return refusal(
+        409,
+        "payroll_user_linked",
+        "this sign-in is already the employee sign-in of another payroll profile",
+        { field: "user_id", payrollProfileId: String(other["id"]) },
+      );
+    }
+  }
   return null;
 }
+
+/** A store with no key lock: refused rather than run unlocked (`EntityStore.lockKey`'s rule). */
+const LOCK_UNAVAILABLE: WriteGuardBlock = {
+  status: 503,
+  error: "payroll_lock_unavailable",
+  detail:
+    "this store cannot lock a payroll rule's key, so the check that only one record may hold it cannot be made safely",
+};
 
 function componentGuard(input: WriteGuardInput): WriteGuardBlock | null {
   if (input.operation !== "create" && input.operation !== "update") return null;
@@ -527,6 +675,15 @@ function componentGuard(input: WriteGuardInput): WriteGuardBlock | null {
       {
         field: "code",
       },
+    );
+  }
+  // `PAY_LINE_FLAG_MEANINGS.basic`: basic wage is a sum of earnings, so a deduction is never part of it.
+  if (input.after["kind"] === "deduction" && input.after["basic"] === true) {
+    return refusal(
+      422,
+      "payroll_component_flags_invalid",
+      "a deduction is never part of basic wage; set basic only on an earning",
+      { field: "basic" },
     );
   }
   return null;
@@ -671,6 +828,11 @@ async function runGuard(input: WriteGuardInput): Promise<WriteGuardBlock | null>
       field: "period_end",
     });
   const frequency = str(r, "pay_frequency") ?? "monthly";
+  // Serialised per jurisdiction and frequency (ADR-0617): without the lock, two concurrent creates
+  // each read no overlapping run and both committed. The key is not the period, because overlap is
+  // over arbitrary boundaries; a later writer waits, then reads what the earlier one committed.
+  if (typeof input.store.lockKey !== "function") return LOCK_UNAVAILABLE;
+  await input.store.lockKey(input.tenantId, `payroll_run:${jurisdiction}:${frequency}`);
   const clash = await overlappingRuns(input, jurisdiction, frequency, start, end);
   if (clash.length > 0) {
     return refusal(
@@ -778,12 +940,12 @@ const PAYSLIP_READ_ONLY: WriteGuardBlock = {
     "payslips and their lines are written by calculating the payroll run; recalculate the run to change them",
 };
 
-export function payrollGuards(): readonly WriteGuard[] {
+export function payrollGuards(options: PayrollGuardOptions = {}): readonly WriteGuard[] {
   return [
     async (input) => {
       switch (input.entity) {
         case PAYROLL_ENTITY.profile:
-          return profileGuard(input);
+          return profileGuard(input, options);
         case PAYROLL_ENTITY.component:
           return componentGuard(input);
         case PAYROLL_ENTITY.employeeComponent:
@@ -1576,17 +1738,50 @@ async function reverseRun(input: WriteEffectInput, config: PayrollConfig): Promi
     )
   ).filter((l) => str(l, "journal_entry_id") === entryId);
   const now = nowIso(config);
-  const actor = str(run, "updated_by");
+  const mirrorId = await postMirror(
+    input,
+    config,
+    { original, lines, fallbackNumber: `PAY-${runId}` },
+    `Reversal of payroll ${str(run, "run_number") ?? ""}`,
+    str(run, "updated_by"),
+  );
+  const payslips = await runPayslips(input, runId);
+  await setPayslipStatus(input, payslips, "reversed", { updated_at: now });
+  await input.store.update(input.tenantId, PAYROLL_ENTITY.run, runId, {
+    reversal_entry_id: mirrorId,
+    updated_at: now,
+  });
+}
+
+/**
+ * Posts the mirror of a posted payroll entry, dated today, and marks the original reversed: every
+ * line's debit and credit swapped in both currencies, so the two entries cancel exactly. The one
+ * spelling for a run and an end of service settlement.
+ */
+async function postMirror(
+  input: WriteEffectInput,
+  config: PayrollConfig,
+  source: {
+    readonly original: EntityRecord;
+    readonly lines: readonly EntityRecord[];
+    readonly fallbackNumber: string;
+  },
+  memo: string,
+  actor: string | null,
+): Promise<string> {
+  const { original, lines } = source;
+  const entryId = String(original["id"]);
+  const now = nowIso(config);
   const stamp = actor === null ? {} : { created_by: actor, updated_by: actor };
   const mirror = await createPostedEntry(
     input,
     "JournalEntry",
     {
-      entry_number: `${str(original, "entry_number") ?? `PAY-${runId}`}-REV`,
+      entry_number: `${str(original, "entry_number") ?? source.fallbackNumber}-REV`,
       entry_date: now.slice(0, 10),
       source: "payroll",
       state: "posted",
-      memo: `Reversal of payroll ${str(run, "run_number") ?? ""}`,
+      memo,
       posted_at: now,
       created_at: now,
       updated_at: now,
@@ -1614,12 +1809,7 @@ async function reverseRun(input: WriteEffectInput, config: PayrollConfig): Promi
     state: "reversed",
     updated_at: now,
   });
-  const payslips = await runPayslips(input, runId);
-  await setPayslipStatus(input, payslips, "reversed", { updated_at: now });
-  await input.store.update(input.tenantId, PAYROLL_ENTITY.run, runId, {
-    reversal_entry_id: String(mirror["id"]),
-    updated_at: now,
-  });
+  return String(mirror["id"]);
 }
 
 async function calculateEndOfService(
@@ -1709,6 +1899,158 @@ async function calculateEndOfService(
   });
 }
 
+// ---- end of service posting (ADR-0617) -----------------------------------------------------------
+
+/**
+ * A settlement's entry number: `EOS-` and its id, unique because the id is. An id too long for the
+ * 50-character entry number (a caller may supply its own) is replaced by a digest of it, which is
+ * still one number per settlement.
+ */
+export function endOfServiceEntryNumber(id: string, suffix: "" | "-PAID"): string {
+  const plain = `EOS-${id}${suffix}`;
+  // Room for the reversal's `-REV` too.
+  if (plain.length + 4 <= 50) return plain;
+  return `EOS-${createHash("sha256").update(id).digest("hex").slice(0, 24)}${suffix}`;
+}
+
+function settlementAmount(r: EntityRecord): { currency: string; units: bigint } {
+  const currency = str(r, "currency");
+  const units = ledgerUnits(r["amount"]);
+  if (currency === null || units === null || str(r, "calculated_at") === null) {
+    throw new PostingRefused(
+      409,
+      "payroll_end_of_service_not_calculated",
+      "this settlement carries no calculated award to post; calculate and approve it first",
+    );
+  }
+  return { currency, units };
+}
+
+/**
+ * Posting a settlement (`post`, from `approved`) recognises the award: Dr end of service expense,
+ * Cr the end of service provision it is now owed from, dated the termination date, through the same
+ * posting helpers as a run (period lock, currency conversion, minor units).
+ */
+async function postEndOfService(input: WriteEffectInput, config: PayrollConfig): Promise<void> {
+  const id = input.id!;
+  const r = input.after;
+  const { currency, units } = settlementAmount(r);
+  const codes =
+    config.resolveAccountCodes !== undefined
+      ? await config.resolveAccountCodes(input.tenantId)
+      : {};
+  const expense = await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.endOfServiceExpense);
+  const provision = await accountFor(input, codes, PAYROLL_LIABILITY_SETTINGS.end_of_service);
+  const now = nowIso(config);
+  const entryId = await postSignedEntry(
+    input,
+    config,
+    {
+      number: endOfServiceEntryNumber(id, ""),
+      memo: `End of service settlement ${id} (${str(r, "reason") ?? ""})`,
+      date: day(r, "termination_date") ?? now.slice(0, 10),
+      currency,
+    },
+    [
+      { account: expense, description: "End of service award", units, natural: "debit" },
+      {
+        account: provision,
+        description: "End of service award owed",
+        units,
+        natural: "credit",
+      },
+    ],
+    str(r, "updated_by"),
+  );
+  await input.store.update(input.tenantId, PAYROLL_ENTITY.endOfService, id, {
+    journal_entry_id: entryId,
+    updated_at: now,
+  });
+}
+
+/** Paying it (`pay`, from `posted`): Dr the provision, Cr cash, dated today. */
+async function payEndOfService(input: WriteEffectInput, config: PayrollConfig): Promise<void> {
+  const id = input.id!;
+  const r = input.after;
+  if (str(r, "journal_entry_id") === null) {
+    throw new PostingRefused(
+      409,
+      "payroll_end_of_service_not_posted",
+      "this settlement has no posted entry, so there is no award owed to pay",
+    );
+  }
+  const { currency, units } = settlementAmount(r);
+  const codes =
+    config.resolveAccountCodes !== undefined
+      ? await config.resolveAccountCodes(input.tenantId)
+      : {};
+  const provision = await accountFor(input, codes, PAYROLL_LIABILITY_SETTINGS.end_of_service);
+  const cash = await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.cash);
+  const now = nowIso(config);
+  const entryId = await postSignedEntry(
+    input,
+    config,
+    {
+      number: endOfServiceEntryNumber(id, "-PAID"),
+      memo: `End of service settlement ${id} paid`,
+      date: now.slice(0, 10),
+      currency,
+    },
+    [
+      { account: provision, description: "End of service award paid", units, natural: "debit" },
+      {
+        account: cash,
+        description: "End of service award paid from bank",
+        units,
+        natural: "credit",
+      },
+    ],
+    str(r, "updated_by"),
+  );
+  await input.store.update(input.tenantId, PAYROLL_ENTITY.endOfService, id, {
+    payment_entry_id: entryId,
+    paid_at: now,
+    updated_at: now,
+  });
+}
+
+/** Reversing a posted, unpaid settlement (`reverse`): the mirror of its entry. */
+async function reverseEndOfService(input: WriteEffectInput, config: PayrollConfig): Promise<void> {
+  const id = input.id!;
+  const r = input.after;
+  const entryId = str(r, "journal_entry_id");
+  const original =
+    entryId === null ? null : await input.store.get(input.tenantId, "JournalEntry", entryId);
+  if (entryId === null || original === null) {
+    throw new PostingRefused(
+      409,
+      "payroll_end_of_service_not_posted",
+      "this settlement has no posted entry to reverse",
+    );
+  }
+  const lines = (
+    await drainAll(
+      input.store,
+      input.tenantId,
+      "JournalLine",
+      [{ field: "journal_entry_id", op: "eq", value: entryId }],
+      100,
+      "the settlement's journal lines",
+    )
+  ).filter((l) => str(l, "journal_entry_id") === entryId);
+  const mirrorId = await postMirror(
+    input,
+    config,
+    { original, lines, fallbackNumber: endOfServiceEntryNumber(id, "") },
+    `Reversal of end of service settlement ${id}`,
+    str(r, "updated_by"),
+  );
+  await input.store.update(input.tenantId, PAYROLL_ENTITY.endOfService, id, {
+    reversal_entry_id: mirrorId,
+    updated_at: nowIso(config),
+  });
+}
+
 function entered(input: WriteEffectInput, state: string): boolean {
   return input.operation === "transition" && input.transitionTo === state && input.id !== null;
 }
@@ -1748,7 +2090,11 @@ export function payrollEffects(config: PayrollConfig = {}): readonly WriteEffect
             approved_at: now,
             updated_at: now,
           });
+          return;
         }
+        if (entered(input, "posted")) return postEndOfService(input, config);
+        if (entered(input, "paid")) return payEndOfService(input, config);
+        if (entered(input, "reversed")) return reverseEndOfService(input, config);
       }
     },
   ];

@@ -258,6 +258,19 @@ export async function getLockedOp(
   return document === undefined ? null : documentRecord(document);
 }
 
+/**
+ * `EntityStore.lockKey` on Postgres (ADR-0617): a transaction-scoped advisory lock on the tenant and
+ * the key, which every store flavour takes the same way so a deployment moving between them keeps
+ * one lock space. Released when the transaction ends; hashed, so two keys colliding only costs an
+ * extra wait, never a missed one.
+ */
+export const ENTITY_KEY_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext('operate_entity_key'), hashtext($1))";
+
+export async function lockKeyOp(tx: PgConnection, tenantId: string, key: string): Promise<void> {
+  await tx.query(ENTITY_KEY_LOCK_SQL, [`${tenantId}:${key}`]);
+}
+
 export async function createOp(
   tx: PgConnection,
   table: string,

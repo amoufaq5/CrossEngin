@@ -42,7 +42,7 @@ export interface StarterAccount {
 }
 
 /** Recorded with each provisioning, so a later reader knows which chart a workspace was given. */
-export const STARTER_CHART_VERSION = "2026-12-4";
+export const STARTER_CHART_VERSION = "2026-12-5";
 
 export const STARTER_CHART_ENTITY = "LedgerAccount";
 
@@ -177,6 +177,14 @@ export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey,
     payrollEmployerCostAccountCode: {
       code: "6310",
       name: "Employer payroll contributions",
+      accountType: "expense",
+    },
+    // A leaver's end of service award (ADR-0617, chart 2026-12-5): an employee benefit owed to the
+    // person, not a contribution to an authority, so it is not 6310; kept apart from 6300 so the
+    // award is one balance to review.
+    payrollEndOfServiceExpenseAccountCode: {
+      code: "6320",
+      name: "End of service benefits",
       accountType: "expense",
     },
     depreciationExpenseAccountCode: {

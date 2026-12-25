@@ -216,6 +216,7 @@ import {
   payrollGuards,
   payrollWired,
   type PayrollAccountCodes,
+  type PayrollSignInDirectory,
 } from "./payroll.js";
 import {
   buildPayrollPaymentFileHandler,
@@ -451,6 +452,12 @@ export interface OperateRuntimeOptions {
    * `userId` — that comes from the principal and needs no store at all.
    */
   readonly userIdentity?: UiUserIdentityResolver;
+  /**
+   * Where a payroll profile's `user_id` is checked against the employee's own sign-in (ADR-0617).
+   * Optional for `userIdentity`'s reason; absent, a profile cannot name a sign-in at all, since an
+   * unchecked one decides who reads somebody's payslip.
+   */
+  readonly payrollSignIns?: PayrollSignInDirectory;
   /** Roles permitted to read/write tenant settings. Defaults to {"erp_admin"}. */
   readonly adminRoles?: readonly RoleName[];
   /** Roles permitted to read finance reports (e.g. aging). Defaults to a finance-role set. */
@@ -695,6 +702,7 @@ function defaultWriteGuards(
   stamps: readonly EffectStamp[],
   settingsStore?: SettingsStore,
   clock?: { now(): Date },
+  payrollSignIns?: PayrollSignInDirectory,
 ): readonly WriteGuard[] {
   const names = new Set((manifest.entities ?? []).map((e) => e.name));
   const guards: WriteGuard[] = [];
@@ -928,7 +936,8 @@ function defaultWriteGuards(
   // ── end recruiting ──
   // ── payroll (ADR-0606) ── facts checked by the module, one open run per period, four-eyes
   // approval, read-only payslips.
-  if (payrollWired(manifest)) guards.push(...payrollGuards());
+  if (payrollWired(manifest))
+    guards.push(...payrollGuards(payrollSignIns !== undefined ? { signIns: payrollSignIns } : {}));
   // ── end payroll ──
   return guards;
 }
@@ -2016,6 +2025,7 @@ export function compileOperateServer(
           effectWiring.stamps,
           settingsScope?.store,
           options.clock,
+          options.payrollSignIns,
         )),
       ...(options.additionalWriteGuards ?? []),
     ],
