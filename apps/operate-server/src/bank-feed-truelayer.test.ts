@@ -21,12 +21,18 @@ const ctx: BankFeedConnectContext = {
 
 /** A TrueLayer-shaped stand-in that rotates the refresh token on every refresh. */
 function standIn(
-  opts: { dataStatus?: number; dataError?: string; rejectFirstAccess?: boolean } = {},
+  opts: {
+    dataStatus?: number;
+    dataError?: string;
+    rejectFirstAccess?: boolean;
+    balance?: boolean;
+  } = {},
 ) {
   let generation = 0;
   const tokenForms: URLSearchParams[] = [];
   const valid = new Set<string>();
   let rejected = false;
+  const deletes: string[] = [];
   const fetch: BankFeedFetch = async (url, init) => {
     const u = new URL(url);
     const reply = (status: number, body: unknown) => ({
@@ -52,6 +58,12 @@ function standIn(
       });
     }
     const auth = init.headers["authorization"]?.replace(/^Bearer /, "") ?? "";
+    if (u.pathname === "/api/delete" && init.method === "DELETE") {
+      deletes.push(auth);
+      if (!valid.has(auth)) return reply(401, { error: "invalid_token" });
+      valid.delete(auth);
+      return reply(200, {});
+    }
     if (opts.rejectFirstAccess === true && !rejected) {
       rejected = true;
       return reply(401, { error: "invalid_token" });
@@ -95,9 +107,22 @@ function standIn(
         ],
       });
     }
+    if (u.pathname === "/data/v1/accounts/a1/balance" && opts.balance !== false) {
+      return reply(200, {
+        results: [
+          {
+            currency: "GBP",
+            available: 2150.8,
+            current: 1161.2,
+            overdraft: 1000,
+            update_timestamp: "2026-12-09T17:33:30.001222Z",
+          },
+        ],
+      });
+    }
     return reply(404, {});
   };
-  return { fetch, tokenForms, generation: () => generation };
+  return { fetch, tokenForms, deletes, generation: () => generation };
 }
 
 function holder(
@@ -188,7 +213,12 @@ describe("TrueLayerProvider", () => {
     });
     const page = await p.sync(
       h,
-      { providerAccountId: "a1", currency: "GBP", bankAccountIdentifier: null },
+      {
+        connectionId: "bfc_x",
+        providerAccountId: "a1",
+        currency: "GBP",
+        bankAccountIdentifier: null,
+      },
       null,
       NOW,
     );
@@ -198,7 +228,26 @@ describe("TrueLayerProvider", () => {
       ["tl:pp-2", "300"],
     ]);
     expect(page.consentExpiresAt).toBe("2027-03-01T00:00:00Z");
-    expect(page.balances).toEqual([]);
+    // ADR-0619: current and available, each as an interim balance dated by update_timestamp.
+    expect(page.balances).toEqual([
+      {
+        balanceType: "interim_booked",
+        statementReference: "tl:interim_booked:2026-12-09",
+        closingDate: "2026-12-09",
+        closingBalance: "1161.2",
+        currency: "GBP",
+        fileFormat: "open_banking",
+      },
+      {
+        balanceType: "interim_available",
+        statementReference: "tl:interim_available:2026-12-09",
+        closingDate: "2026-12-09",
+        closingBalance: "2150.8",
+        currency: "GBP",
+        fileFormat: "open_banking",
+      },
+    ]);
+    expect(page.balanceProblem).toBeUndefined();
     // The old refresh token is spent: using it again is an ended consent, not a silent success.
     const stale = holder({ accessToken: "x", refreshToken: "refresh-1", accessExpiresAt: 0 });
     await expect(p.accounts(stale)).rejects.toMatchObject({
@@ -256,5 +305,49 @@ describe("TrueLayerProvider", () => {
         kind: "consent_ended",
       });
     }
+  });
+
+  it("keeps a page's lines when the balance call is refused, naming why", async () => {
+    const s = standIn({ balance: false });
+    const p = new TrueLayerProvider({ ...opts, fetch: s.fetch });
+    await s.fetch("http://auth.test/connect/token", {
+      method: "POST",
+      headers: {},
+      body: "grant_type=authorization_code&code=x",
+    });
+    const page = await p.sync(
+      holder({
+        accessToken: "access-1",
+        refreshToken: "refresh-1",
+        accessExpiresAt: NOW.getTime() + 3_600_000,
+      }),
+      {
+        connectionId: "bfc_x",
+        providerAccountId: "a1",
+        currency: "GBP",
+        bankAccountIdentifier: null,
+      },
+      null,
+      NOW,
+    );
+    expect(page.transactions).toHaveLength(2);
+    expect(page.balances).toEqual([]);
+    expect(page.balanceProblem).toMatch(/^truelayer_http_404/);
+  });
+
+  it("deletes the credential at TrueLayer on revoke, refreshing a lapsed access token first", async () => {
+    const s = standIn();
+    const p = new TrueLayerProvider({ ...opts, fetch: s.fetch });
+    await s.fetch("http://auth.test/connect/token", {
+      method: "POST",
+      headers: {},
+      body: "grant_type=authorization_code&code=x",
+    });
+    const h = holder({ accessToken: "access-1", refreshToken: "refresh-1", accessExpiresAt: 0 });
+    await p.revoke(h);
+    expect(s.deletes).toEqual(["access-2"]);
+    // The grant TrueLayer no longer accepts reads as a consent already ended.
+    const spent = holder({ accessToken: "x", refreshToken: "refresh-1", accessExpiresAt: 0 });
+    await expect(p.revoke(spent)).rejects.toMatchObject({ kind: "consent_ended" });
   });
 });

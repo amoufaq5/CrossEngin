@@ -326,8 +326,8 @@ describe("no table carries the permissive platform arm any more", () => {
 });
 
 describe("META_TABLES", () => {
-  it("contains 182 tables", () => {
-    expect(META_TABLES).toHaveLength(182);
+  it("contains 183 tables", () => {
+    expect(META_TABLES).toHaveLength(183);
   });
 
   it("each table is in the meta schema with a unique name", () => {
@@ -371,6 +371,7 @@ describe("META_TABLES", () => {
       "backup_records",
       "bank_feed_accounts",
       "bank_feed_connections",
+      "bank_feed_webhook_deliveries",
       "billing_events",
       "billing_subscriptions",
       "billing_trial_starts",

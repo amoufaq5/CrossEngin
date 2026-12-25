@@ -8,7 +8,12 @@ import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gat
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import { z } from "zod";
 
-import { BANK_FEED_PROVIDERS, type BankFeedProvider } from "./bank-feed-model.js";
+import {
+  BANK_FEED_PROVIDERS,
+  BANK_FEED_SYNC_INTERVAL_MAX_MINUTES,
+  BANK_FEED_SYNC_INTERVAL_MIN_MINUTES,
+  type BankFeedProvider,
+} from "./bank-feed-model.js";
 import { BankFeedRefusal, type BankFeedService } from "./bank-feed-service.js";
 
 /**
@@ -28,6 +33,7 @@ export const BANK_FEED_OPERATIONS = {
   link: "bankFeeds.link",
   unlink: "bankFeeds.unlink",
   sync: "bankFeeds.sync",
+  interval: "bankFeeds.interval",
 } as const;
 
 export interface BankFeedRoutesContext {
@@ -91,6 +97,18 @@ const LinkBody = z
     connectionId: z.string().regex(/^bfc_[0-9a-f]{32}$/),
     providerAccountId: z.string().min(1).max(200),
     bankAccountId: z.string().min(1).max(64),
+  })
+  .strict();
+
+/** `minutes`: the least time between two scheduled syncs, or null for every run (ADR-0619). */
+const IntervalBody = z
+  .object({
+    minutes: z
+      .number()
+      .int()
+      .min(BANK_FEED_SYNC_INTERVAL_MIN_MINUTES)
+      .max(BANK_FEED_SYNC_INTERVAL_MAX_MINUTES)
+      .nullable(),
   })
   .strict();
 
@@ -169,11 +187,23 @@ export function buildBankFeedRoutes(ctx: BankFeedRoutesContext): readonly ExtraG
     json(200, await ctx.service.reconnect(who.tenantId, param(input, "connectionId"))),
   );
 
+  // The answer names what the provider did, so a revocation that failed is seen by the person who asked.
   const disconnect = handle(async (input, who) =>
-    json(200, {
-      connection: await ctx.service.disconnect(who.tenantId, param(input, "connectionId")),
-    }),
+    json(200, await ctx.service.disconnect(who.tenantId, param(input, "connectionId"))),
   );
+
+  const interval = handle(async (input, who) => {
+    const body = IntervalBody.safeParse(input.parsedBody ?? {});
+    if (!body.success)
+      return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
+    return json(200, {
+      link: await ctx.service.setSyncInterval(
+        who.tenantId,
+        param(input, "linkId"),
+        body.data.minutes,
+      ),
+    });
+  });
 
   const link = handle(async (input, who) => {
     const body = LinkBody.safeParse(input.parsedBody ?? {});
@@ -230,5 +260,9 @@ export function buildBankFeedRoutes(ctx: BankFeedRoutesContext): readonly ExtraG
       handler: unlink,
     },
     { route: route(O.sync, "POST", ["v1", "bank-feeds", "links", lnk, "sync"]), handler: sync },
+    {
+      route: route(O.interval, "POST", ["v1", "bank-feeds", "links", lnk, "interval"]),
+      handler: interval,
+    },
   ];
 }

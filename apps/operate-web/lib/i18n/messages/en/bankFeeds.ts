@@ -71,6 +71,13 @@ export const bankFeeds = {
   "bankFeeds.linkStopped": "Stopped",
   "bankFeeds.syncing": "Syncing…",
   "bankFeeds.never": "Never",
+  "bankFeeds.consentExpired": "Access has expired — reconnect",
+  "bankFeeds.revocationFailed":
+    "Disconnected here, but the bank feed provider did not confirm it revoked access ({code}). The consent may stay live there until it expires; you can also revoke it with your bank.",
+  "bankFeeds.interval": "Sync at most",
+  "bankFeeds.intervalEvery": "With every scheduled run",
+  "bankFeeds.intervalHours": { one: "Every hour", other: "Every {count} hours" },
+  "bankFeeds.intervalWeek": "Once a week",
   "bankFeeds.syncNow": "Sync now",
   "bankFeeds.unlink": "Unlink",
   "bankFeeds.confirmUnlink": "Unlink this account? Lines already imported stay.",

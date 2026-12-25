@@ -1,8 +1,20 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
-import { openTenantToken, rec, str, type BankFeedProviderName } from "./bank-feed-model.js";
+import {
+  bankFeedDigest,
+  openTenantToken,
+  rec,
+  str,
+  type BankFeedProviderName,
+  type BankFeedWebhookDedupProvider,
+} from "./bank-feed-model.js";
 import type { BankFeedService } from "./bank-feed-service.js";
-import { tenantTokenOfTinkExternalUserId, verifyTinkSignature } from "./bank-feed-tink.js";
+import type { BankFeedWebhookDeliveryPort } from "./bank-feed-store.js";
+import {
+  tenantTokenOfTinkExternalUserId,
+  tinkSignatureTimestamp,
+  verifyTinkSignature,
+} from "./bank-feed-tink.js";
 import type { RawHttpRequest, RawHttpResponse } from "./http.js";
 
 /**
@@ -27,10 +39,40 @@ import type { RawHttpRequest, RawHttpResponse } from "./http.js";
  *
  * A verified event is answered 200 at once and acted on after: the provider's delivery window is
  * seconds, and a sync can take longer than that.
+ *
+ * **Replays and retries** (ADR-0619). A valid signature proves who sent a body, not that this is the
+ * first time it arrived. Lean names each event with an `event_id` — "a unique ID for this event. Use it
+ * to spot repeat deliveries" — and a `timestamp` of when it happened, both inside the signed body, and
+ * retries a delivery "1, 2, 5, 10, 60 and 180 minutes after the first attempt"
+ * (https://docs.leantech.me/v2.0-KSA/docs/set-up-webhooks); so a Lean event older than four hours, or
+ * more than five minutes ahead of this clock, is refused, and one whose `event_id` was already acted on
+ * is answered 200 and dropped. Tink signs a timestamp with the body and says to keep the threshold "no
+ * less than 5 minutes to allow for retries"
+ * (https://docs.tink.com/resources/transactions/webhooks-for-transactions); the five-minute window was
+ * already enforced, and a delivery whose signed timestamp and body were already acted on is now dropped
+ * too. Delivery ids are remembered for 24 hours, longer than either window, so a replay is refused by
+ * one or the other. Plaid's verification token expires five minutes after it is issued and carries no
+ * delivery id, so a Plaid delivery is not remembered.
  */
 
 export const BANK_FEED_WEBHOOK_PREFIX = "/v1/webhooks/bank-feeds/";
 export const BANK_FEED_WEBHOOK_MAX_BYTES = 256 * 1024;
+/** How old a Lean event may be: longer than Lean's last retry, 180 minutes after the first attempt. */
+export const LEAN_WEBHOOK_MAX_AGE_MS = 4 * 60 * 60 * 1000;
+/** How far ahead of this clock a Lean event's time may be, for clock skew. */
+export const LEAN_WEBHOOK_MAX_SKEW_MS = 5 * 60 * 1000;
+
+/** A Lean event's `timestamp` as milliseconds: an ISO instant, or epoch seconds or milliseconds. */
+export function leanEventTime(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0)
+    return value < 1e12 ? value * 1000 : value;
+  if (typeof value === "string" && value.length > 0 && value.length <= 64) {
+    if (/^\d{9,13}$/.test(value)) return leanEventTime(Number(value));
+    const t = Date.parse(value);
+    return Number.isFinite(t) ? t : null;
+  }
+  return null;
+}
 
 export interface LeanWebhookConfig {
   readonly webhookSecret: string;
@@ -57,6 +99,11 @@ export interface TinkWebhookConfig {
 export interface BankFeedWebhookContext {
   readonly service: Pick<BankFeedService, "onProviderEvent">;
   readonly secret: Uint8Array;
+  /**
+   * Where Lean and Tink deliveries are remembered so a repeat is dropped (ADR-0619). The deployment
+   * always passes one; absent, every verified delivery is acted on, as before ADR-0619.
+   */
+  readonly deliveries?: BankFeedWebhookDeliveryPort;
   readonly lean?: LeanWebhookConfig;
   readonly plaid?: PlaidWebhookConfig;
   readonly tink?: TinkWebhookConfig;
@@ -137,6 +184,31 @@ export function buildBankFeedWebhookInterceptor(
     ((work: () => Promise<void>): void => {
       void work().catch((err: unknown) => ctx.onError?.(err));
     });
+  /**
+   * Remembers a verified delivery: true to act on it, false for a repeat, or a response when the
+   * memory cannot be reached — a 503, so the provider retries rather than this deployment acting on
+   * a delivery it cannot tell from a replay.
+   */
+  const firstTime = async (
+    provider: BankFeedWebhookDedupProvider,
+    deliveryKey: string,
+  ): Promise<boolean | RawHttpResponse> => {
+    if (ctx.deliveries === undefined) return true;
+    try {
+      return await ctx.deliveries.rememberOnce(
+        provider,
+        bankFeedDigest(ctx.secret, provider, deliveryKey),
+      );
+    } catch (err) {
+      ctx.onError?.(err);
+      return respond(503, {
+        error: "bank_feeds_unavailable",
+        detail: "the delivery could not be checked against those already received; send it again",
+      });
+    }
+  };
+  const duplicate = (): RawHttpResponse => respond(200, { received: true, duplicate: true });
+
   return async (raw, body) => {
     const target = bankFeedWebhookTarget(raw.url);
     if (target === null) {
@@ -172,6 +244,28 @@ export function buildBankFeedWebhookInterceptor(
       } catch {
         return respond(400, { error: "invalid_request", detail: "the body is not JSON" });
       }
+      const nowMs = (ctx.now ?? (() => new Date()))().getTime();
+      const happened = leanEventTime(event["timestamp"]);
+      if (
+        happened === null ||
+        nowMs - happened > LEAN_WEBHOOK_MAX_AGE_MS ||
+        happened - nowMs > LEAN_WEBHOOK_MAX_SKEW_MS
+      ) {
+        return respond(400, {
+          error: "webhook_stale",
+          detail:
+            "the event's timestamp is missing or outside the four hours a Lean delivery is accepted for",
+        });
+      }
+      const eventId = str(event["event_id"]);
+      const seen = await firstTime(
+        "lean",
+        eventId !== null
+          ? `event:${eventId}`
+          : `body:${createHash("sha256").update(bytes).digest("hex")}`,
+      );
+      if (typeof seen !== "boolean") return seen;
+      if (!seen) return duplicate();
       const payload = rec(event["payload"]);
       const customerId = str(payload["customer_id"]);
       const type = str(event["type"]) ?? "";
@@ -203,12 +297,20 @@ export function buildBankFeedWebhookInterceptor(
           detail: "this deployment has no Tink bank feed configured",
         });
       const nowS = Math.floor((ctx.now ?? (() => new Date()))().getTime() / 1000);
-      if (!verifyTinkSignature(bytes, header(raw, "x-tink-signature"), tink.webhookSecret, nowS)) {
+      const signature = header(raw, "x-tink-signature");
+      if (!verifyTinkSignature(bytes, signature, tink.webhookSecret, nowS)) {
         return respond(401, {
           error: "signature_invalid",
           detail: "the X-Tink-Signature header does not verify",
         });
       }
+      // The signed message is `t.body`, so the same timestamp with the same body is the same delivery.
+      const seen = await firstTime(
+        "tink",
+        `${tinkSignatureTimestamp(signature) ?? ""}.${createHash("sha256").update(bytes).digest("hex")}`,
+      );
+      if (typeof seen !== "boolean") return seen;
+      if (!seen) return duplicate();
       let event: Readonly<Record<string, unknown>>;
       try {
         event = rec(JSON.parse(new TextDecoder().decode(bytes)));

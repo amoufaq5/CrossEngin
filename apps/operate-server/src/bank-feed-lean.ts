@@ -262,6 +262,24 @@ export class LeanProvider implements BankFeedProvider {
     };
   }
 
+  /**
+   * Deletes the connection's entity at Lean (ADR-0619): `DELETE /customers/v1/{customer_id}/entities/{entity_id}`
+   * with `{"reason": "USER_REQUESTED"}`, the value Lean's reference says always to pass
+   * (https://docs.leantech.me/reference/deleteentity). A connection that never finished connecting holds
+   * no entity, so there is nothing at Lean to revoke; the customer itself is left, as it holds no consent.
+   */
+  async revoke(creds: CredentialHolder): Promise<void> {
+    const c = rec(creds.current());
+    const customerId = str(c["customerId"]);
+    const entityId = str(c["entityId"]);
+    if (customerId === null || entityId === null) return;
+    await this.call(
+      "DELETE",
+      `/customers/v1/${encodeURIComponent(customerId)}/entities/${encodeURIComponent(entityId)}`,
+      { reason: "USER_REQUESTED" },
+    );
+  }
+
   /** The `app_user_id` Lean holds for a customer, which is how a webhook is routed to its company. */
   async appUserIdOf(customerId: string): Promise<string | null> {
     const r = await this.call("GET", `/customers/v1/${encodeURIComponent(customerId)}`);

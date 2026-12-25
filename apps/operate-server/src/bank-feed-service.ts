@@ -9,6 +9,9 @@ import {
 } from "./automation-notices.js";
 import {
   BANK_FEED_LEASE_MS,
+  BANK_FEED_SYNC_INTERVAL_MAX_MINUTES,
+  BANK_FEED_SYNC_INTERVAL_MIN_MINUTES,
+  BANK_FEED_SYNC_INTERVAL_SLACK_MINUTES,
   BankFeedError,
   bankFeedDigest,
   openBankFeedValue,
@@ -127,8 +130,25 @@ export interface BankFeedConnectionView {
   readonly status: BankFeedConnection["status"];
   readonly statusReason: string | null;
   readonly consentExpiresAt: string | null;
+  /**
+   * Whether a person must give consent again before the feed can sync (ADR-0619): the provider said
+   * the consent ended, or the expiry it stated has passed even though no sync has met it yet.
+   */
+  readonly needsReconsent: boolean;
   readonly createdAt: string;
 }
+
+/**
+ * What disconnecting did at the provider (ADR-0619). `revoked`: the provider ended the consent.
+ * `already_ended`: the provider holds no live consent to end. `failed`: the provider could not be
+ * asked or refused, so the consent may still be live there until it expires or the person revokes it
+ * at their bank. `not_supported`: the source has nothing to revoke (an SFTP drop). `nothing_held`: the
+ * connection held no credentials (it never finished connecting, or was disconnected already). The
+ * credentials are forgotten here whatever the outcome.
+ */
+export type BankFeedRevocation =
+  | { readonly outcome: "revoked" | "already_ended" | "not_supported" | "nothing_held" }
+  | { readonly outcome: "failed"; readonly code: string; readonly detail: string };
 
 export interface BankFeedLinkView {
   readonly linkId: string;
@@ -140,10 +160,13 @@ export interface BankFeedLinkView {
   readonly lastSyncedAt: string | null;
   readonly lastResult: Readonly<Record<string, unknown>> | null;
   readonly syncing: boolean;
+  readonly syncIntervalMinutes: number | null;
 }
 
 export interface BankFeedSyncSummary {
   readonly links: number;
+  /** Links a scheduled run left alone because their own interval had not passed (ADR-0619). */
+  readonly deferredLinks: number;
   readonly imported: number;
   readonly alreadyImported: number;
   readonly refusedLines: number;
@@ -267,14 +290,7 @@ export class BankFeedService {
     ]);
     const at = this.now().getTime();
     return {
-      connections: connections.map((c) => ({
-        connectionId: c.connectionId,
-        provider: c.provider,
-        status: c.status,
-        statusReason: c.statusReason,
-        consentExpiresAt: c.consentExpiresAt,
-        createdAt: c.createdAt,
-      })),
+      connections: connections.map((c) => this.view(c)),
       links: links.map((l) => ({
         linkId: l.linkId,
         connectionId: l.connectionId,
@@ -285,6 +301,7 @@ export class BankFeedService {
         lastSyncedAt: l.lastSyncedAt,
         lastResult: l.lastResult,
         syncing: l.syncLeaseUntil !== null && Date.parse(l.syncLeaseUntil) > at,
+        syncIntervalMinutes: l.syncIntervalMinutes,
       })),
     };
   }
@@ -420,26 +437,86 @@ export class BankFeedService {
     return next ?? c;
   }
 
-  async disconnect(tenantId: string, connectionId: string): Promise<BankFeedConnectionView> {
-    await this.connectionOrRefuse(tenantId, connectionId);
+  /**
+   * Disconnects a feed (ADR-0619): asks the provider to end the consent where it documents a call for
+   * it, then forgets the credentials and stops the links **whatever the provider answered**. A
+   * revocation that failed is reported on the answer and in the connection's reason — never hidden —
+   * because the consent may then still be live at the provider until it expires or the person revokes
+   * it at their bank; and it does not keep the credentials, because a person who asked to disconnect
+   * asked for this deployment to stop holding them.
+   */
+  async disconnect(
+    tenantId: string,
+    connectionId: string,
+  ): Promise<{ connection: BankFeedConnectionView; revocation: BankFeedRevocation }> {
+    const c = await this.connectionOrRefuse(tenantId, connectionId);
+    const revocation = await this.revoke(c);
     await this.o.store.setLinksStatus(tenantId, connectionId, "stopped", "disconnected");
+    const reason =
+      revocation.outcome === "failed"
+        ? `disconnected by a person; the provider's revocation failed (${revocation.code}), so the consent may stay live there until it expires`
+        : "disconnected by a person";
     const next = await this.o.store.updateConnection(tenantId, connectionId, {
       status: "disabled",
-      statusReason: "disconnected by a person",
+      statusReason: reason.slice(0, 300),
       // The credentials are forgotten: a disconnected feed cannot be woken from what it held.
       credentialsSealed: this.seal(tenantId, connectionId, { active: null, pending: null }),
       lookupDigest: null,
     });
-    return this.view(next as BankFeedConnection);
+    if (revocation.outcome === "failed") {
+      this.log(
+        `[bank-feeds] ${c.provider} connection ${connectionId} disconnected; revocation at the provider failed: ${revocation.code}`,
+      );
+    }
+    return { connection: this.view(next ?? c), revocation };
+  }
+
+  private async revoke(c: BankFeedConnection): Promise<BankFeedRevocation> {
+    if (c.status === "disabled") return { outcome: "nothing_held" };
+    const provider = this.o.providers.get(c.provider);
+    if (provider === undefined) {
+      return {
+        outcome: "failed",
+        code: "bank_feed_provider_unknown",
+        detail: `this deployment no longer has a ${c.provider} bank feed configured, so the consent could not be revoked`,
+      };
+    }
+    if (provider.revoke === undefined) return { outcome: "not_supported" };
+    let active: ProviderCredentials | null;
+    try {
+      active = this.open(c).active;
+    } catch (err) {
+      if (err instanceof BankFeedError)
+        return { outcome: "failed", code: err.code, detail: err.message };
+      throw err;
+    }
+    if (active === null) return { outcome: "nothing_held" };
+    try {
+      await provider.revoke(this.holder(c, active), { connectionId: c.connectionId });
+      return { outcome: "revoked" };
+    } catch (err) {
+      if (err instanceof BankFeedError) {
+        if (err.kind === "consent_ended") return { outcome: "already_ended" };
+        return { outcome: "failed", code: err.code, detail: err.message.slice(0, 300) };
+      }
+      return {
+        outcome: "failed",
+        code: err instanceof Error ? err.name : "error",
+        detail: "the revocation call failed unexpectedly",
+      };
+    }
   }
 
   private view(c: BankFeedConnection): BankFeedConnectionView {
+    const expired =
+      c.consentExpiresAt !== null && Date.parse(c.consentExpiresAt) <= this.now().getTime();
     return {
       connectionId: c.connectionId,
       provider: c.provider,
       status: c.status,
       statusReason: c.statusReason,
       consentExpiresAt: c.consentExpiresAt,
+      needsReconsent: c.status === "consent_ended" || (c.status === "active" && expired),
       createdAt: c.createdAt,
     };
   }
@@ -615,7 +692,49 @@ export class BankFeedService {
       lastSyncedAt: l.lastSyncedAt,
       lastResult: l.lastResult,
       syncing: false,
+      syncIntervalMinutes: l.syncIntervalMinutes,
     };
+  }
+
+  /**
+   * Sets the least time between two scheduled syncs of one link (ADR-0619), or clears it. Sync now and
+   * a provider's webhook are not held to it: a person asking, or a bank saying data is ready, is the
+   * reason to read now.
+   */
+  async setSyncInterval(
+    tenantId: string,
+    linkId: string,
+    minutes: number | null,
+  ): Promise<BankFeedLinkView> {
+    if (
+      minutes !== null &&
+      (!Number.isInteger(minutes) ||
+        minutes < BANK_FEED_SYNC_INTERVAL_MIN_MINUTES ||
+        minutes > BANK_FEED_SYNC_INTERVAL_MAX_MINUTES)
+    ) {
+      throw new BankFeedRefusal(
+        422,
+        "bank_feed_source_invalid",
+        `a sync interval is whole minutes from ${BANK_FEED_SYNC_INTERVAL_MIN_MINUTES.toString()} to ${BANK_FEED_SYNC_INTERVAL_MAX_MINUTES.toString()}, or null for every run`,
+      );
+    }
+    const next = await this.o.store.setLinkSyncInterval(tenantId, linkId, minutes);
+    if (next === null)
+      throw new BankFeedRefusal(
+        404,
+        "bank_feed_link_unknown",
+        "no bank-feed link with that id in this workspace",
+      );
+    return this.linkView(next);
+  }
+
+  /** Whether a scheduled run should leave this link alone because its own interval has not passed. */
+  private deferredByInterval(l: BankFeedLink): boolean {
+    if (l.syncIntervalMinutes === null || l.lastSyncedAt === null) return false;
+    const due =
+      Date.parse(l.lastSyncedAt) +
+      (l.syncIntervalMinutes - BANK_FEED_SYNC_INTERVAL_SLACK_MINUTES) * 60_000;
+    return this.now().getTime() < due;
   }
 
   // ── Consent ending ─────────────────────────────────────────────────────────────────────────────
@@ -705,6 +824,7 @@ export class BankFeedService {
     );
     const sum = {
       links: links.length,
+      deferredLinks: 0,
       imported: 0,
       alreadyImported: 0,
       refusedLines: 0,
@@ -713,6 +833,10 @@ export class BankFeedService {
       skippedLinks: 0,
     };
     for (const l of links) {
+      if (reason === "schedule" && this.deferredByInterval(l)) {
+        sum.deferredLinks += 1;
+        continue;
+      }
       const out = await this.syncLink(access.tenantId, l.linkId, access, reason);
       if (out === "leased") {
         sum.skippedLinks += 1;
@@ -820,10 +944,16 @@ export class BankFeedService {
       for (let page = 0; page < BANK_FEED_PAGES_PER_RUN; page += 1) {
         const p: BankFeedSyncPage = await provider.sync(
           holder,
-          { providerAccountId, currency: link.currency, bankAccountIdentifier: identifier },
+          {
+            connectionId: c.connectionId,
+            providerAccountId,
+            currency: link.currency,
+            bankAccountIdentifier: identifier,
+          },
           state,
           this.now(),
         );
+        if (p.balanceProblem !== undefined) result["balanceSkipped"] = p.balanceProblem;
         const written = await this.writePage(access, link, p, result);
         if (!written) break; // refused for a reason every line shares: keep the cursor where it was
         if (p.state !== null) state = p.state;
@@ -987,6 +1117,11 @@ export class BankFeedService {
           bank_account_id: link.bankAccountId,
           statement_reference: b.statementReference,
           file_format: b.fileFormat ?? "open_banking",
+          // Only a closing balance is named: an older manifest without the field still takes one,
+          // and an interim balance it could not tell apart is not written (ADR-0619).
+          ...(b.balanceType !== undefined && b.balanceType !== "closing_booked"
+            ? { balance_type: b.balanceType }
+            : {}),
           ...(b.openingDate !== undefined && b.openingDate !== null
             ? { opening_date: b.openingDate }
             : {}),

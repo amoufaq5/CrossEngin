@@ -746,7 +746,7 @@ import { buildTrackTrace, formatTrackTrace } from "./track-trace-wiring.js"; // 
 import { buildTrackTraceRoutes, TRACK_TRACE_REQUEUED_OPERATION } from "./track-trace-routes.js"; // Drug track-and-trace (ADR-0543)
 import { buildBankFeedRoutes } from "./bank-feed-routes.js"; // Bank feeds (ADR-0616)
 import { BankFeedService } from "./bank-feed-service.js"; // Bank feeds (ADR-0616)
-import { PostgresBankFeedStore } from "./bank-feed-store.js"; // Bank feeds (ADR-0616)
+import { PostgresBankFeedStore, PostgresBankFeedWebhookDeliveries } from "./bank-feed-store.js"; // Bank feeds (ADR-0616, ADR-0619)
 import { BANK_FEED_WEBHOOK_PREFIX, buildBankFeedWebhookInterceptor } from "./bank-feed-webhooks.js"; // Bank feeds (ADR-0616)
 import { resolveBankFeedWiring } from "./bank-feed-wiring.js"; // Bank feeds (ADR-0616)
 import type { NotificationChannel } from "@crossengin/notifications";
@@ -3086,7 +3086,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             `[bank-feeds] sync: erp-core-bank-statement-import (hourly) and Sync now, as --job-actor-role ${options.jobActorRoles.join(", ")}; ` +
               `managed by --bank-feed-admin-role ${options.bankFeedAdminRoles.join(", ")}`,
           );
-          return { wiring, store, service, accessFor };
+          const deliveries = new PostgresBankFeedWebhookDeliveries(conn, schemaOpt); // ADR-0619
+          return { wiring, store, service, accessFor, deliveries };
         })()
       : null;
   // ── Bank feeds ── end
@@ -11228,6 +11229,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const webhooks = buildBankFeedWebhookInterceptor({
       service: bankFeeds.service,
       secret: bankFeeds.wiring.secret,
+      deliveries: bankFeeds.deliveries,
       ...(leanProvider !== null && leanWebhookSecret !== null
         ? {
             lean: {
@@ -11268,7 +11270,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       },
     };
     console.info(
-      `[bank-feeds] webhooks: POST ${BANK_FEED_WEBHOOK_PREFIX}{lean,plaid/<token>,tink}, each verified by the provider's own signature`,
+      `[bank-feeds] webhooks: POST ${BANK_FEED_WEBHOOK_PREFIX}{lean,plaid/<token>,tink}, each verified by the provider's own signature; ` +
+        "Lean and Tink deliveries remembered 24h so a repeat is dropped, and a Lean event older than 4h refused",
     );
   }
 

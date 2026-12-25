@@ -572,6 +572,13 @@ export const BANK_STATEMENT_FIXED_FIELDS = [
   "currency",
 ] as const;
 
+/**
+ * Fixed once written too, where the manifest declares it (ADR-0619): turning an interim reading
+ * into a closing balance would put a figure the bank stated mid-day into the statement chain. Kept
+ * out of `BANK_STATEMENT_FIXED_FIELDS` so a manifest without the field still wires the guard.
+ */
+const BANK_STATEMENT_FIXED_WHEN_DECLARED = ["balance_type"] as const;
+
 /** Whether the manifest declares statement balances with the fields the guard and the reconciliation read. */
 export function bankStatementsWired(manifest: Manifest): boolean {
   const entity = (manifest.entities ?? []).find((e) => e.name === BANK_STATEMENT_BALANCE_ENTITY);
@@ -589,7 +596,7 @@ export function bankStatementGuard(): WriteGuard {
   return async (input) => {
     if (input.entity !== BANK_STATEMENT_BALANCE_ENTITY) return null;
     if (input.operation === "update") {
-      const moved = BANK_STATEMENT_FIXED_FIELDS.filter(
+      const moved = [...BANK_STATEMENT_FIXED_FIELDS, ...BANK_STATEMENT_FIXED_WHEN_DECLARED].filter(
         (f) => JSON.stringify(input.before?.[f] ?? null) !== JSON.stringify(input.after[f] ?? null),
       );
       if (moved.length > 0) {

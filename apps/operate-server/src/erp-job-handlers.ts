@@ -773,6 +773,7 @@ export interface BankFeedSyncer {
     readonly refusedLines: number;
     readonly failedLinks: number;
     readonly stoppedLinks: number;
+    readonly deferredLinks: number;
     readonly skippedLinks: number;
   }>;
 }
@@ -1091,6 +1092,7 @@ async function bankStatementSync(run: Run): Promise<JobHandlerResult | null> {
   run.tally.count("bank_feed_links_failed", sum.failedLinks);
   run.tally.count("bank_feed_links_stopped", sum.stoppedLinks);
   run.tally.count("bank_feed_links_busy", sum.skippedLinks);
+  run.tally.count("bank_feed_links_deferred", sum.deferredLinks);
   return null;
 }
 

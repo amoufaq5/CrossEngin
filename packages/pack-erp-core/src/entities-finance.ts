@@ -271,6 +271,19 @@ export const BANK_STATEMENT_BALANCE_ENTITY: Entity = {
     // Whether the statement's own booked lines carried its opening balance to its closing one, as
     // the import read them; unset when no opening balance was stated.
     { name: "lines_add_up", type: { kind: "boolean" } },
+    // What the balance is (ADR-0619): a statement's closing booked balance, or a reading a bank
+    // feed took during the day — booked (pending items excluded) or available (pending items and
+    // any overdraft included). Only a closing balance starts or ends a statement in the chain.
+    {
+      name: "balance_type",
+      type: {
+        kind: "enum",
+        values: ["closing_booked", "interim_booked", "interim_available"],
+      },
+      // Not required: a row written before this field read back with none, and absent means a
+      // closing balance, so an upgrade adds a nullable column and moves no row.
+      default: { kind: "literal", value: "closing_booked" },
+    },
   ],
   indexes: [{ fields: ["bank_account_id", "closing_date"] }],
 };

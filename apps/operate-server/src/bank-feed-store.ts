@@ -14,6 +14,7 @@ import {
   BANK_FEED_LINK_STATUSES,
   BANK_FEED_PROVIDERS,
   type BankFeedConnectionStatus,
+  type BankFeedWebhookDedupProvider,
   type BankFeedLinkStatus,
   type BankFeedProviderName,
 } from "./bank-feed-model.js";
@@ -35,7 +36,8 @@ const CONNECTION_COLUMNS =
 
 const LINK_COLUMNS =
   "tenant_id, link_id, connection_id, bank_account_id, provider_account_digest, provider_account_sealed, currency, status," +
-  " stop_reason, sync_state, sync_lease_until, last_synced_at, last_result, created_by, created_at, updated_at";
+  " stop_reason, sync_state, sync_lease_until, last_synced_at, last_result, created_by, created_at, updated_at," +
+  " sync_interval_minutes";
 
 interface BankFeedConnectionRow {
   readonly tenant_id: unknown;
@@ -69,6 +71,7 @@ interface BankFeedAccountRow {
   readonly created_by: unknown;
   readonly created_at: unknown;
   readonly updated_at: unknown;
+  readonly sync_interval_minutes: unknown;
 }
 
 export interface BankFeedConnection {
@@ -103,6 +106,8 @@ export interface BankFeedLink {
   readonly createdBy: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** The least minutes between two scheduled syncs (ADR-0619); null syncs on every run of the job. */
+  readonly syncIntervalMinutes: number | null;
 }
 
 /** A stored row this binary cannot read, named by the field and never by a value. */
@@ -197,7 +202,14 @@ function rowToLink(row: BankFeedAccountRow): BankFeedLink {
     createdBy: optionalText(row.created_by),
     createdAt: requireIsoInstant(row.created_at, "created_at"),
     updatedAt: requireIsoInstant(row.updated_at, "updated_at"),
+    syncIntervalMinutes: optionalInteger(t, "sync_interval_minutes", row.sync_interval_minutes),
   };
+}
+
+function optionalInteger(table: string, field: string, value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number" && Number.isSafeInteger(value)) return value;
+  throw new BankFeedRowUnreadable(table, field);
 }
 
 export function newBankFeedConnectionId(): string {
@@ -278,6 +290,12 @@ export interface BankFeedStorePort {
   /** Keeps the lease a little longer while a long sync is still writing; false when it was lost. */
   renewLink(tenantId: string, linkId: string, leaseMs: number): Promise<boolean>;
   releaseLink(tenantId: string, linkId: string, release: BankFeedLinkRelease): Promise<void>;
+  /** Sets the least minutes between scheduled syncs, or null; null when the link is gone. */
+  setLinkSyncInterval(
+    tenantId: string,
+    linkId: string,
+    syncIntervalMinutes: number | null,
+  ): Promise<BankFeedLink | null>;
 }
 
 export class PostgresBankFeedStore implements BankFeedStorePort {
@@ -547,5 +565,86 @@ export class PostgresBankFeedStore implements BankFeedStorePort {
         params,
       ),
     );
+  }
+
+  async setLinkSyncInterval(
+    tenantId: string,
+    linkId: string,
+    syncIntervalMinutes: number | null,
+  ): Promise<BankFeedLink | null> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const r = await tx.query<BankFeedAccountRow>(
+        `UPDATE ${this.accountsTable} SET sync_interval_minutes = $3, updated_at = now()
+          WHERE tenant_id = $1 AND link_id = $2 RETURNING ${LINK_COLUMNS}`,
+        [tenantId, linkId, syncIntervalMinutes],
+      );
+      const row = r.rows[0];
+      return row === undefined ? null : rowToLink(row);
+    });
+  }
+}
+
+/** How long a remembered webhook delivery is kept: longer than either provider's replay window. */
+export const BANK_FEED_WEBHOOK_DELIVERY_RETENTION_MS = 24 * 60 * 60 * 1000;
+/** How often the receiver sweeps deliveries past their retention, at most. */
+export const BANK_FEED_WEBHOOK_SWEEP_EVERY_MS = 10 * 60 * 1000;
+
+/** Remembers which webhook deliveries were acted on (ADR-0619), so a retry or a replay is answered and dropped. */
+export interface BankFeedWebhookDeliveryPort {
+  /** True when this delivery was not seen before and is now remembered; false for a repeat. */
+  rememberOnce(provider: BankFeedWebhookDedupProvider, deliveryDigest: string): Promise<boolean>;
+}
+
+/**
+ * `meta.bank_feed_webhook_deliveries` (ADR-0619). Platform-wide and without RLS: a delivery is
+ * recognised before it is routed to a company, and a row holds only a keyed digest and an instant, so
+ * there is no tenant to confine it to. The sweep runs at most every ten minutes, from the receiver
+ * itself, so no scheduler is needed for a table only the receiver writes.
+ */
+export class PostgresBankFeedWebhookDeliveries implements BankFeedWebhookDeliveryPort {
+  private readonly conn: PgConnection;
+  private readonly schema: string;
+  private readonly now: () => Date;
+  private lastSweep = 0;
+
+  constructor(
+    conn: PgConnection,
+    opts: { readonly schema?: string; readonly now?: () => Date } = {},
+  ) {
+    const schema = opts.schema ?? "meta";
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    this.conn = conn;
+    this.schema = schema;
+    this.now = opts.now ?? (() => new Date());
+  }
+
+  private get table(): string {
+    return `${this.schema}.bank_feed_webhook_deliveries`;
+  }
+
+  async rememberOnce(
+    provider: BankFeedWebhookDedupProvider,
+    deliveryDigest: string,
+  ): Promise<boolean> {
+    if (!/^[0-9a-f]{64}$/.test(deliveryDigest))
+      throw new Error("a delivery digest is 64 hex digits");
+    const at = this.now().getTime();
+    if (at - this.lastSweep >= BANK_FEED_WEBHOOK_SWEEP_EVERY_MS) {
+      this.lastSweep = at;
+      // The sweep only bounds the table's size: a failed one is retried at the next sweep and must
+      // not turn this delivery into a refusal.
+      await this.conn
+        .query(`DELETE FROM ${this.table} WHERE received_at < $1::timestamptz`, [
+          new Date(at - BANK_FEED_WEBHOOK_DELIVERY_RETENTION_MS).toISOString(),
+        ])
+        .catch(() => undefined);
+    }
+    const r = await this.conn.query(
+      `INSERT INTO ${this.table} (provider, delivery_digest) VALUES ($1, $2)
+       ON CONFLICT (provider, delivery_digest) DO NOTHING`,
+      [provider, deliveryDigest],
+    );
+    return (r.rowCount ?? 0) > 0;
   }
 }

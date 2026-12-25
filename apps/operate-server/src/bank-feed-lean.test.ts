@@ -155,7 +155,12 @@ describe("LeanProvider", () => {
     const p = new LeanProvider({ ...base, fetch });
     const page = await p.sync(
       holder({ customerId: "c", entityId: "e" }),
-      { providerAccountId: "acc", currency: "SAR", bankAccountIdentifier: null },
+      {
+        connectionId: "bfc_x",
+        providerAccountId: "acc",
+        currency: "SAR",
+        bankAccountIdentifier: null,
+      },
       null,
       new Date("2026-12-04T00:00:00Z"),
     );
@@ -237,5 +242,26 @@ describe("LeanProvider", () => {
     await expect(revoked.complete({ customerId: "c" }, {})).rejects.toMatchObject({
       kind: "consent_ended",
     });
+  });
+
+  it("deletes the entity on revoke, with Lean's USER_REQUESTED reason, and revokes nothing unconnected", async () => {
+    const { fetch, seen } = fakeLean((u, init) =>
+      init.method === "DELETE" && u.pathname === "/customers/v1/cust-1/entities/ent-1"
+        ? { status: 200, body: {} }
+        : init.method === "DELETE" && u.pathname === "/customers/v1/cust-1/entities/ent-gone"
+          ? { status: 404, body: { status: "UNKNOWN_ENTITY" } }
+          : null,
+    );
+    const p = new LeanProvider({ ...base, fetch });
+    await p.revoke(holder({ customerId: "cust-1", entityId: "ent-1" }));
+    const del = seen.find((x) => x.method === "DELETE");
+    expect(del?.headers["authorization"]).toBe("Bearer tok-api");
+    expect(JSON.parse(del?.body ?? "{}")).toEqual({ reason: "USER_REQUESTED" });
+    await expect(
+      p.revoke(holder({ customerId: "cust-1", entityId: "ent-gone" })),
+    ).rejects.toMatchObject({ kind: "consent_ended" });
+    const before = seen.length;
+    await p.revoke(holder({ customerId: "cust-1" }));
+    expect(seen.length).toBe(before);
   });
 });
