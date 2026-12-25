@@ -2,6 +2,7 @@ import type { PgConnection } from "@crossengin/kernel-pg";
 import type {
   SubjectAccessRequestChange,
   SubjectErasureProofInput,
+  SubjectErasureScheduledDeletion,
   SubjectErasureWiring,
 } from "@crossengin/operate-runtime";
 import type { SubjectAccessRequest, SubjectAccessStatus } from "@crossengin/data-lineage";
@@ -32,6 +33,18 @@ export interface SubjectErasureWiringDeps {
     ): Promise<SubjectAccessRequest | null>;
   };
   /**
+   * Where the retained records whose obligation ends are scheduled for deletion (ADR-0621), in the
+   * erasure's own transaction: a record kept with no schedule would be kept for ever by default.
+   */
+  readonly retentions: {
+    scheduleWithin(
+      tx: PgConnection,
+      tenantId: string,
+      requestId: string,
+      rows: readonly SubjectErasureScheduledDeletion[],
+    ): Promise<void>;
+  };
+  /**
    * The transaction the erasure's unit of work is running inside. Every entity write the erasure
    * made is in it, and so must the proof and the request's completion be, or a failure between them
    * would leave the records erased with no proof — or a proof of an erasure that rolled back.
@@ -49,6 +62,7 @@ function manifestOf(proof: SubjectErasureProofInput): SubjectErasureManifest {
     subject: proof.subject,
     entries: proof.entries,
     referencing: proof.referencing,
+    linksRemoved: proof.linksRemoved,
   };
 }
 
@@ -64,7 +78,7 @@ export function buildSubjectErasureWiring(deps: SubjectErasureWiringDeps): Subje
       const manifestSha256 = subjectErasureManifestSha256(manifestOf(proof));
       return { manifestSha256, tombstoneId: subjectErasureTombstoneId(manifestSha256) };
     },
-    async finishWithin({ proof, from, completedAt, completedBy }) {
+    async finishWithin({ proof, scheduled, from, completedAt, completedBy }) {
       const tx = deps.currentTransaction();
       if (tx === undefined) {
         // Outside a transaction the proof would commit on its own, whatever happened to the records.
@@ -78,6 +92,7 @@ export function buildSubjectErasureWiring(deps: SubjectErasureWiringDeps): Subje
       if (stored.chainSequenceNumber === null) {
         throw new Error("the erasure's proof was stored without a chain anchor");
       }
+      await deps.retentions.scheduleWithin(tx, proof.tenantId, proof.requestId, scheduled);
       const request = await deps.requests.transitionWithin(
         tx,
         proof.tenantId,

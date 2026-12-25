@@ -5,6 +5,7 @@ import { fieldDataSubjectChanges } from "./change-detail.js";
 import {
   DATA_SUBJECT_EDGE_KINDS,
   DATA_SUBJECT_IDENTIFIER_KINDS,
+  dataSubjectAssociations,
   dataSubjectEdges,
   dataSubjectIdentifiers,
 } from "./data-subject.js";
@@ -254,5 +255,26 @@ describe("the marker travels with the manifest", () => {
       { entity: "Person", field: "email", source: "own", marked: false },
     ]);
     expect(fieldDataSubjectChanges(marked, marked)).toEqual([]);
+  });
+});
+
+describe("dataSubjectAssociations (ADR-0621)", () => {
+  it("lists each many_to_many relation once, in declaration order", () => {
+    const m = manifest({
+      entities: [
+        { name: "Person", fields: [email()] },
+        { name: "Tag", fields: [{ name: "label", type: { kind: "text" } }] },
+        { name: "Event", fields: [{ name: "title", type: { kind: "text" } }] },
+      ],
+      relations: [
+        { kind: "many_to_many", left: "Person", right: "Tag" },
+        { kind: "many_to_many", left: "Event", right: "Person" },
+        { kind: "many_to_many", left: "Person", right: "Tag" },
+      ],
+    });
+    expect(dataSubjectAssociations(m)).toEqual([
+      { left: "Person", right: "Tag" },
+      { left: "Event", right: "Person" },
+    ]);
   });
 });

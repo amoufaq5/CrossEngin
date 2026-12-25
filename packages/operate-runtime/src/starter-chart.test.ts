@@ -115,6 +115,7 @@ function fakeAccess(options: FakeOptions = {}) {
     },
     update: () => Promise.reject(new Error("the starter chart must not update")),
     transition: () => Promise.reject(new Error("the starter chart must not transition")),
+    delete: () => Promise.reject(new Error("the starter chart must not delete")),
     read: () => Promise.reject(new Error("the starter chart reads with readAll")),
     readAll(entity, query, bounds) {
       if (entity === "TaxReturn") {

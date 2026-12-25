@@ -1111,13 +1111,17 @@ describe("buildOpenApiDocument — the residency gate's responses", () => {
  * gate's own constants in `operate-server` (`tenantStatusOpenApiDeclaration`, whose test compares
  * them with the gate's bodies); this package cannot import that one, so the fixture states them.
  */
-const tenantStatusFixture = (gated: ReadonlySet<string>): OpenApiTenantStatusDeclaration => ({
+const tenantStatusFixture = (
+  gated: ReadonlySet<string>,
+  obligation: ReadonlySet<string> = new Set(),
+): OpenApiTenantStatusDeclaration => ({
   gatedOperationIds: gated,
   refused: {
     type: "https://crossengin.dev/problems/tenant-lifecycle-state",
     reasons: ["tenant_writes_blocked", "tenant_reads_blocked", "tenant_not_provisioned"],
     states: ["suspended", "archived", "pending_deletion", "deleted"],
   },
+  writeObligation: { operationIds: obligation, states: ["deleted"] },
   unavailable: {
     type: "https://crossengin.dev/problems/tenant-status-unavailable",
     reason: "tenant_status_unavailable",
@@ -1261,6 +1265,43 @@ describe("buildOpenApiDocument — the tenant-status gate's responses (ADR-0471)
     // Non-vacuity on both arms: the exempt operation is present and kept the plain role refusal.
     expect(gatedSeen).toBe(ops.length - 1);
     expect(ops.some((o) => o.operation["operationId"] === EXEMPT)).toBe(true);
+  });
+
+  it("declares a narrower 403 on an operation a read-only state does not refuse (ADR-0621)", () => {
+    // `lead.create` stands in for a subject-access request route the gate lifts the write refusal
+    // for: it can still be refused for a deleted workspace or an unprovisioned one, not a suspended one.
+    const OBLIGATION = "lead.create";
+    const d = emit(tenantStatusFixture(gated, new Set([OBLIGATION])));
+    let seen = 0;
+    for (const { operation } of opsOf(d)) {
+      const id = servedOperationId(operation);
+      if (!gated.has(id)) continue;
+      const r = responsesOf(operation);
+      if (id === OBLIGATION) {
+        seen += 1;
+        expect(r["403"]).toEqual({
+          $ref: "#/components/responses/ForbiddenOrTenantStateRefusedObligation",
+        });
+      } else {
+        expect(r["403"], id).toEqual({
+          $ref: "#/components/responses/ForbiddenOrTenantStateRefused",
+        });
+      }
+    }
+    expect(seen).toBe(1);
+    const schemas = (d["components"] as Record<string, Record<string, Record<string, unknown>>>)[
+      "schemas"
+    ]!;
+    const narrowed = schemas["TenantStateObligationProblem"] as {
+      properties: Record<string, { oneOf?: { enum?: unknown[]; type?: string }[] }>;
+    };
+    expect(narrowed.properties["tenantStatus"]!.oneOf).toEqual([
+      { type: "string", enum: ["deleted"] },
+      { type: "null" },
+    ]);
+    // With no obligation operation, the narrower schema is not emitted (no dead component).
+    const plain = (gatedDoc["components"] as Record<string, Record<string, unknown>>)["schemas"]!;
+    expect(plain["TenantStateObligationProblem"]).toBeUndefined();
   });
 
   it("declares none of it, and carries no tenant-status schema, without the gate", () => {

@@ -403,6 +403,12 @@ import { AmbientTransactions } from "./ambient-transaction.js";
 import { buildEntityAuditRecorder, type EntityAuditRecorder } from "./entity-audit-recorder.js";
 import { buildSubjectAccessOptions } from "./subject-access-recorder.js";
 import { buildSubjectErasureWiring } from "./subject-erasure-wiring.js";
+import { PostgresSubjectErasureRetentionStore } from "./subject-erasure-retention-store.js";
+import {
+  DEFAULT_SUBJECT_ERASURE_RETENTION_SWEEP_MS,
+  formatSubjectErasureRetentionItem,
+  SubjectErasureRetentionScheduler,
+} from "./subject-erasure-retention-sweep.js";
 import { PostgresSubjectAccessRequestStore } from "./subject-access-request-store.js";
 import { buildExtensionNoticeDispatch } from "./subject-access-notices.js";
 import {
@@ -3341,6 +3347,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // The dedicated-tenancy revisit (ADR-0601), built with the marketplace and started with the other
   // schedulers once the server is listening.
   let packTenancyRevisit: PackTenancyRevisit | null = null;
+  let subjectErasureRetentionScheduler: SubjectErasureRetentionScheduler | null = null;
   // GET /v1/meta/billing — the company's modules, bands and AI use (ADR-0525).
   if (moduleBilling !== null) extraRouteList.push(moduleBilling.summaryRoute);
   const packPublishers = new PackPublisherRegistry(
@@ -3779,6 +3786,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // The request store (ADR-0595), built with the export so both read one grant and one pepper; the
   // deadline sweep below reads it too.
   let subjectAccessRequests: PostgresSubjectAccessRequestStore | null = null;
+  // Where an erasure schedules the deletion of a record it kept under an obligation (ADR-0621); the
+  // sweep that makes those deletions reads it too.
+  let subjectErasureRetentions: PostgresSubjectErasureRetentionStore | null = null;
   if (
     options.subjectAccessRoles.length > 0 &&
     auditEmitter !== null &&
@@ -3851,6 +3861,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                     erasure: buildSubjectErasureWiring({
                       tombstones: new PostgresTombstoneStore(conn, auditChainProducer, schemaOpt),
                       requests: subjectAccessRequests,
+                      retentions: (subjectErasureRetentions =
+                        new PostgresSubjectErasureRetentionStore(conn, schemaOpt)),
                       currentTransaction: () => ambient.current(),
                     }),
                   }
@@ -3905,7 +3917,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ? '[subject-access] erasure: a request may be right "erasure" (GDPR Art. 17) — the verifier plans it' +
               " (POST .../{id}/erasure-plan) and executes the reviewed plan (POST .../{id}/erase); each record" +
               " is deleted, anonymised or retained as its entity declares, in one transaction, and the proof is a" +
-              " data_subject_erasure tombstone anchored in the tenant's audit chain"
+              " data_subject_erasure tombstone anchored in the tenant's audit chain; a record retained under an" +
+              " obligation with a period is scheduled for deletion when it ends (plus a year) and deleted then by" +
+              ` the entity's own delete as ${options.jobActorRoles.join(", ")}, checked every` +
+              ` ${String((options.subjectErasureRetentionSweepMs ?? DEFAULT_SUBJECT_ERASURE_RETENTION_SWEEP_MS) / 1000)}s`
           : "[subject-access] erasure NOT served: it needs the request store (a Postgres connection) and an" +
               " audit chain key (AUDIT_CHAIN_SIGNING_KEY) to anchor the proof; an erasure request is refused" +
               " subject_erasure_not_served",
@@ -8606,6 +8621,53 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const resolved = await resolveTenantServing(tenantId);
     return resolved.kind === "access" ? { kind: "access", access: resolved.access } : resolved;
   };
+  // The end of a retention obligation an erasure kept a record under (ADR-0621): each tenant's due
+  // schedule rows, deleted through the tenant's own serving gateway as the job actor. Over every
+  // company that still holds records — a suspended or archived one too, whose standing the system
+  // writer asks before each delete and which then waits.
+  if (subjectErasureRetentions !== null && conn !== undefined) {
+    const retentions = subjectErasureRetentions;
+    const tenantsWithRecords = new PostgresTenantSource(conn, {
+      ...schemaOpt,
+      statuses: ["active", "suspended", "archived", "pending_deletion"],
+    });
+    subjectErasureRetentionScheduler = new SubjectErasureRetentionScheduler({
+      deps: {
+        store: retentions,
+        tenantIds: () => tenantsWithRecords.activeTenantIds(),
+        accessFor: async (tenantId) => {
+          const resolved = await resolveTenantServing(tenantId);
+          return resolved.kind === "access" ? { kind: "access", access: resolved.access } : resolved;
+        },
+        actorRoles: options.jobActorRoles,
+        standing: systemWriteStanding,
+        now: () => new Date(),
+      },
+      intervalMs:
+        options.subjectErasureRetentionSweepMs ?? DEFAULT_SUBJECT_ERASURE_RETENTION_SWEEP_MS,
+      onReport: (report) => {
+        for (const item of report.items) {
+          const line = formatSubjectErasureRetentionItem(item);
+          if (item.outcome === "deleted" || item.outcome === "gone") console.info(line);
+          else console.warn(line);
+        }
+        for (const u of report.unreadable) {
+          console.error(
+            `[subject-erasure] tenant ${u.tenantId}: a retention schedule row ${u.identity ?? "(unidentified)"} could not be read, so its record was not deleted`,
+          );
+        }
+        for (const u of report.unavailable) {
+          console.warn(
+            `[subject-erasure] tenant ${u.tenantId}: scheduled deletions waited: ${u.reason}`,
+          );
+        }
+      },
+      onError: (err) =>
+        console.error(
+          `[subject-erasure] the retention sweep failed: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+    });
+  }
   // A job writes only into a tenant whose state admits a write (ADR-0469). Over the request-path
   // gate's own directory when it is mounted, so the two cannot disagree; otherwise over one of its
   // own on the same row; and with no Postgres store there is no tenant registry to read, which the
@@ -11316,6 +11378,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   pruneScheduler?.start();
   automationNotices?.start();
   packTenancyRevisit?.start();
+  subjectErasureRetentionScheduler?.start(); // Scheduled deletions after an erasure (ADR-0621)
   agentRunScheduler?.start();
   reportScheduleScheduler?.start();
   trackTrace?.scheduler.start(); // Drug track-and-trace (ADR-0543)
@@ -11444,6 +11507,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         pruneScheduler?.stop();
         automationNotices?.stop();
         packTenancyRevisit?.stop();
+        subjectErasureRetentionScheduler?.stop();
         agentRunScheduler?.stop();
         reportScheduleScheduler?.stop();
         trackTrace?.scheduler.stop(); // Drug track-and-trace (ADR-0543)

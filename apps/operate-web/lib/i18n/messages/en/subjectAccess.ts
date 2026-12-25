@@ -20,7 +20,7 @@ export const subjectAccess = {
     "Tick another field only if this value identifies the same person there too.",
   "subjectAccess.erasure.plan": "Plan the erasure",
   "subjectAccess.erasure.counts":
-    "{deleted} records deleted, {anonymised} anonymised, {retained} kept under a legal obligation; {referencing} other records refer to them and are left alone.",
+    "{deleted} records deleted, {anonymised} anonymised, {retained} kept under a legal obligation; {referencing} other records refer to them.",
   "subjectAccess.erasure.record": "Record",
   "subjectAccess.erasure.outcome": "What happens",
   "subjectAccess.erasure.detail": "Why",
@@ -30,8 +30,16 @@ export const subjectAccess = {
   "subjectAccess.erasure.fields": "Fields replaced: {fields}",
   "subjectAccess.erasure.obligation": "Kept under: {obligation}",
   "subjectAccess.erasure.referencingHelp":
-    "These records refer to the person's records and are not changed:",
+    "These records refer to the person's records. They are kept; a reference is emptied only where marked:",
   "subjectAccess.erasure.referenceCleared": "its link is cleared",
+  "subjectAccess.erasure.referenceClearedByErasure":
+    "its reference is emptied by the erasure, as its record type declares",
+  "subjectAccess.erasure.linkedHelp": "The person's records are linked to these records:",
+  "subjectAccess.erasure.linkRemoved": "the link is removed",
+  "subjectAccess.erasure.followUps":
+    "{links} links are removed; {scheduled} kept records get their deletion scheduled for when their obligation ends.",
+  "subjectAccess.erasure.scheduled":
+    "Deleted automatically {years} years after the erasure (the obligation plus one year)",
   "subjectAccess.erasure.planDigest": "Plan digest:",
   "subjectAccess.erasure.warning":
     "Erasing cannot be undone. Deleted records are gone, and anonymised fields keep no trace of the old values.",

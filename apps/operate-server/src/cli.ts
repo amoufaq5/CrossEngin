@@ -976,6 +976,12 @@ export interface ServeOptions {
    */
   readonly subjectErasure: boolean;
   /**
+   * How often the sweep that deletes records an erasure kept under an obligation runs once the
+   * obligation's period ends (ADR-0621), in milliseconds; `null` for the hourly default. Only with
+   * `--subject-erasure`. At least 1000.
+   */
+  readonly subjectErasureRetentionSweepMs: number | null;
+  /**
    * Roles granted the unusual-entries review, `GET /v1/meta/unusual-entries` and its AI narrative
    * (ADR-0499). Repeatable; empty mounts nothing. The grant is who may run the scan: every row it
    * reads is read through the caller's own entity and field grants, so it widens nothing.
@@ -1392,6 +1398,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const subjectAccessRoles: string[] = [];
   let subjectAccessCeiling: number | null = null;
   let subjectErasure = false;
+  let subjectErasureRetentionSweepMs: number | null = null;
   const unusualEntriesRoles: string[] = [];
   let unusualEntriesCeiling: number | null = null;
   let unusualEntriesScanHours: number | null = null;
@@ -2663,6 +2670,19 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--subject-erasure") {
       subjectErasure = true;
+    } else if (
+      arg === "--subject-erasure-retention-sweep-ms" ||
+      arg.startsWith("--subject-erasure-retention-sweep-ms=")
+    ) {
+      const raw = takeValue(arg, next, "--subject-erasure-retention-sweep-ms");
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1000) {
+        throw new CliUsageError(
+          `--subject-erasure-retention-sweep-ms must be an integer of at least 1000, got '${raw}'`,
+        );
+      }
+      subjectErasureRetentionSweepMs = n;
+      i += consumed();
     } else if (arg === "--record-import") {
       recordImport = true;
     } else if (arg === "--read-state-role" || arg.startsWith("--read-state-role=")) {
@@ -3212,6 +3232,11 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   if (subjectErasure && subjectAccessRoles.length === 0) {
     throw new CliUsageError(
       "--subject-erasure answers subject access requests no role is granted; pass --subject-access-role too",
+    );
+  }
+  if (subjectErasureRetentionSweepMs !== null && !subjectErasure) {
+    throw new CliUsageError(
+      "--subject-erasure-retention-sweep-ms paces a sweep only --subject-erasure schedules work for; pass --subject-erasure too",
     );
   }
   if (subjectAccessCeiling !== null && subjectAccessRoles.length === 0) {
@@ -4298,6 +4323,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     subjectAccessRoles,
     subjectAccessCeiling,
     subjectErasure,
+    subjectErasureRetentionSweepMs,
     unusualEntriesRoles,
     unusualEntriesCeiling,
     unusualEntriesScanHours,
@@ -5492,7 +5518,10 @@ Options:
                        it, reviews the plan and executes it, and each of the person's records is
                        deleted, anonymised or retained as its entity declares, in one transaction,
                        with a signed proof anchored in the audit chain. Needs --subject-access-role
-                       and AUDIT_CHAIN_SIGNING_KEY
+                       and AUDIT_CHAIN_SIGNING_KEY. A record kept under an obligation with a period
+                       (tax 7y, medical 10y, ...) is scheduled for deletion when it ends, plus a year
+  --subject-erasure-retention-sweep-ms <n>  How often those scheduled deletions are made, through
+                       the entity's own delete as --job-actor-role (default hourly, at least 1000)
   --unusual-entries-role <r>  Role permitted to review unusual entries: GET /v1/meta/unusual-entries
                        runs fixed rules (likely duplicate bills, manual journals posted off-hours or
                        for large round amounts, overpaid invoices and bills, over-credited invoices)

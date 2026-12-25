@@ -139,7 +139,19 @@ export interface ErasurePlanEntry {
   readonly outcome: "deleted" | "anonymised" | "retained";
   readonly fields?: readonly string[];
   readonly obligation?: string;
+  /** For a retained record: the years its obligation runs (ADR-0621); absent when it has no end. */
+  readonly retentionPeriodYears?: number;
   readonly reason: string;
+}
+
+/** A many-to-many link from one of the person's records (ADR-0621). */
+export interface ErasurePlanLink {
+  readonly association: string;
+  readonly ownEntity: string;
+  readonly ownId: string;
+  readonly linkedEntity: string;
+  readonly linkedId: string;
+  readonly afterErasure: "link_removed" | "unchanged";
 }
 
 export interface ErasurePlan {
@@ -149,13 +161,18 @@ export interface ErasurePlan {
     readonly entity: string;
     readonly recordId: string;
     readonly via: string;
-    readonly afterErasure: "unchanged" | "reference_cleared";
+    readonly afterErasure: "unchanged" | "reference_cleared" | "reference_cleared_by_erasure";
   }[];
+  readonly linked: readonly ErasurePlanLink[];
   readonly counts: {
     readonly deleted: number;
     readonly anonymised: number;
     readonly retained: number;
     readonly referencing: number;
+    readonly referencesCleared: number;
+    readonly linked: number;
+    readonly linksRemoved: number;
+    readonly deletionsScheduled: number;
   };
   readonly planSha256: string;
 }

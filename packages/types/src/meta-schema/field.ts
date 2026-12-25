@@ -121,6 +121,13 @@ export const FieldSchema = z.object({
    * through its reference to the subject's own record instead.
    */
   dataSubject: z.boolean().optional(),
+  /**
+   * What a per-person erasure does to this field when the record it references is one of the
+   * person's records and is deleted or anonymised (ADR-0621). `clear` sets the reference to null, so a
+   * record that is about something else (an activity, a note) stops pointing at the erased person.
+   * Only on an optional `reference` field; absent leaves the reference as the relation decides.
+   */
+  erasure: z.literal("clear").optional(),
 });
 
 export type Field = z.infer<typeof FieldSchema>;

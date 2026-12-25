@@ -410,6 +410,26 @@ describe("tenantStatusOpenApiDeclaration", () => {
     }
   });
 
+  it("names, for an obligation operation, exactly the states the gate still refuses it in (ADR-0621)", async () => {
+    // ADR-0600's leftover: the five request writes are wrapped, so they declare a 403, but only the
+    // states that refuse reads too reach it. Read off the real gate, not restated.
+    const ops = new Set([...DEFAULT_WRITE_OBLIGATION_OPERATION_IDS, "invoice.create"]);
+    const withObligations = tenantStatusOpenApiDeclaration(ops);
+    expect([...withObligations.writeObligation.operationIds].sort()).toEqual(
+      [...DEFAULT_WRITE_OBLIGATION_OPERATION_IDS].sort(),
+    );
+    for (const op of DEFAULT_WRITE_OBLIGATION_OPERATION_IDS) {
+      const refusedIn: TenantLifecycleState[] = [];
+      for (const st of TENANT_LIFECYCLE_STATES) {
+        const gated = withTenantStatus(ok, op, { directory: directoryOf(st) });
+        if ((await gated(input("POST"))).status === 403) refusedIn.push(st);
+      }
+      expect(refusedIn, op).toEqual([...withObligations.writeObligation.states]);
+    }
+    // An operation the gate did not wrap is never named, so the document cannot declare its 403.
+    expect(decl.writeObligation.operationIds.size).toBe(0);
+  });
+
   it("describes the 503 the gate sends, including the retry-after it always sets", () => {
     const out = tenantStatusUnavailableProblem();
     if (out.kind !== "json") throw new Error("json");

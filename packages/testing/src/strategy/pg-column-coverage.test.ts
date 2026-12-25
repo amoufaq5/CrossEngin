@@ -725,8 +725,9 @@ describe("the real workspace", () => {
     // `meta.tenant_message_senders`, a company's own email domain and SMS sender. 129 since ADR-0592
     // added `meta.scim_group_children`, which SCIM groups sit inside which. 130 since ADR-0604 added
     // `meta.tenant_payment_gateways`, a company's own Stripe connection. 132 since ADR-0616 added
-    // `meta.bank_feed_connections` and `meta.bank_feed_accounts`, a company's bank feeds.
-    expect(byTarget.get("meta.tenants.id")).toBe(132);
+    // `meta.bank_feed_connections` and `meta.bank_feed_accounts`, a company's bank feeds. 133 since
+    // ADR-0621 added `meta.subject_erasure_retentions`, the retained records an erasure scheduled.
+    expect(byTarget.get("meta.tenants.id")).toBe(133);
     // 96 and not 97 since ADR-0370 dropped `notification_templates.approved_by`'s, which is this
     // assertion doing its job rather than a figure to carry: the edit that removed the reference
     // failed here, naming the count, before anything else in the sweep noticed. 96: ADR-0490 added

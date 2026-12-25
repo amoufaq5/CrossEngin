@@ -348,9 +348,10 @@ describe("the erasable set is derived, the retention set is named", () => {
     // their members and the group-to-role mappings, and ADR-0587's `meta.tenant_message_senders`,
     // the company's own and erased with it. 145 since ADR-0592's `meta.scim_group_children`. 146 since
     // ADR-0604's `meta.tenant_payment_gateways`, the company's own Stripe connection. 148 since ADR-0616's
-    // bank-feed connections and links, the company's own and erased with it.
-    expect(tenantScoped).toHaveLength(148);
-    expect(partition.erasable).toHaveLength(148 - RETAINED_SHARED_TABLES.length);
+    // bank-feed connections and links, the company's own and erased with it. 149 since ADR-0621's
+    // `meta.subject_erasure_retentions`: the schedule goes with the records it would delete.
+    expect(tenantScoped).toHaveLength(149);
+    expect(partition.erasable).toHaveLength(149 - RETAINED_SHARED_TABLES.length);
     expect(partition.retained).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 

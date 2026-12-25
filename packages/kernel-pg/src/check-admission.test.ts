@@ -264,8 +264,9 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     // `meta.billing_trial_starts` (`next_attempt_at`, `created_at`, `updated_at`), plus ADR-0572's four
     // on `meta.user_phone_verifications` (`code_expires_at`, `last_sent_at`, `send_window_started_at`,
     // `confirmed_at`), plus ADR-0595's `subject_access_requests.deadline_extended_at`, plus ADR-0600's
-    // `subject_access_requests.extension_notice_queued_at`.
-    expect(instantRanges.length).toBe(67);
+    // `subject_access_requests.extension_notice_queued_at`, plus ADR-0621's
+    // `subject_erasure_retentions.retain_until`.
+    expect(instantRanges.length).toBe(68);
     // ADR-0464's six text-length bounds use the catalog's `char_length(x) BETWEEN …` idiom, which
     // this taxonomy leaves unclassified like the nine siblings already in the tail. Named rather
     // than absorbed into the ceiling, so the fence still holds at 25 for everything else.
@@ -537,8 +538,17 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.bank_feed_connections.created_by",
       "meta.bank_feed_connections.status_reason",
     ]);
+    // ADR-0621's scheduled deletions: the record id's and the last error's text bounds, named for the
+    // same reason.
+    const retentionChecks = unclassified.filter(
+      (d) =>
+        d.table === "meta.subject_erasure_retentions" &&
+        d.expression !== instantRangeCheck(d.column),
+    );
+    expect(retentionChecks.map((d) => d.column).sort()).toEqual(["last_error", "record_id"]);
     expect(
       unclassified.length -
+        retentionChecks.length -
         paymentGatewayChecks.length -
         bankFeedChecks.length -
         subjectAccessRequestChecks.length -

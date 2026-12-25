@@ -6,13 +6,25 @@ import type { SubjectAccessRequest, SubjectAccessStatus } from "@crossengin/data
 import { resolvedFields } from "@crossengin/kernel/ddl";
 import {
   dataSubjectIdentifiers,
+  ERASURE_RETENTION_PERIOD_YEARS,
+  erasureRetentionEndsAt,
   erasureReplacementFor,
   erasureReplacementValue,
   type DataSubjectIdentifier,
   type Manifest,
 } from "@crossengin/kernel/manifest";
-import type { Entity, EntityErasure, OnDelete } from "@crossengin/types/meta-schema";
+import type {
+  Entity,
+  EntityErasure,
+  ErasureRetentionObligation,
+  OnDelete,
+} from "@crossengin/types/meta-schema";
 
+import {
+  associationWriteRouteFromSpec,
+  manifestAssociationWriteRoutes,
+  type AssociationWriteRouteSpec,
+} from "./association.js";
 import { authPrincipal } from "./handlers.js";
 import { canonicalJson } from "./license.js";
 import { routeFromSpec, type RouteSpec } from "./operations.js";
@@ -73,26 +85,73 @@ export interface SubjectErasurePlanEntry {
   readonly obligation?: string;
   /** The entity's one-line reason, from its declaration. */
   readonly reason: string;
+  /**
+   * For `retained` under an obligation with a fixed period (ADR-0621): the years the obligation keeps
+   * the record. The erase schedules the record's deletion for that long after the erasure, plus
+   * `ERASURE_RETENTION_MARGIN_YEARS`; absent when the obligation states no period, which keeps the
+   * record until a person decides.
+   */
+  readonly retentionPeriodYears?: number;
 }
+
+/**
+ * What the erasure does to a record that only references one of the person's records:
+ * `unchanged` — nothing; `reference_cleared` — the relation's `set_null` clears it when the referenced
+ * record is deleted; `reference_cleared_by_erasure` — the referencing field declares `erasure: "clear"`
+ * and the erasure itself sets it to null (ADR-0621), as the executing person, before anything else.
+ */
+export const SUBJECT_ERASURE_REFERENCE_OUTCOMES = [
+  "unchanged",
+  "reference_cleared",
+  "reference_cleared_by_erasure",
+] as const;
+export type SubjectErasureReferenceOutcome = (typeof SUBJECT_ERASURE_REFERENCE_OUTCOMES)[number];
 
 export interface SubjectErasurePlanReference {
   readonly entity: string;
   readonly recordId: string;
   /** `<field> -> <target entity>`. */
   readonly via: string;
-  /** What the erasure does to the reference: nothing, or the relation's `set_null` clears it. */
-  readonly afterErasure: "unchanged" | "reference_cleared";
+  readonly afterErasure: SubjectErasureReferenceOutcome;
+  /** The person's record this one names (ADR-0621), and what the erasure does to it. */
+  readonly target: { readonly entity: string; readonly recordId: string } | null;
+  readonly targetOutcome: SubjectErasureOutcome | null;
+}
+
+/**
+ * A `many_to_many` link from one of the person's records (ADR-0621). `link_removed` when either end is
+ * deleted: the erasure unlinks it, as the executing person, before deleting the record, so the link's
+ * removal is a write the audit trail records on every store (a document store keeps no foreign key on
+ * its link table, so a deleted record would otherwise leave its links behind).
+ */
+export interface SubjectErasurePlanLink {
+  /** `<left>-<right>`. */
+  readonly association: string;
+  readonly left: string;
+  readonly right: string;
+  readonly leftId: string;
+  readonly rightId: string;
+  readonly ownEntity: string;
+  readonly ownId: string;
+  readonly linkedEntity: string;
+  readonly linkedId: string;
+  readonly afterErasure: "link_removed" | "unchanged";
 }
 
 export interface SubjectErasurePlan {
   readonly identifiers: readonly { readonly entity: string; readonly field: string }[];
   readonly entries: readonly SubjectErasurePlanEntry[];
   readonly referencing: readonly SubjectErasurePlanReference[];
+  readonly linked: readonly SubjectErasurePlanLink[];
   readonly counts: {
     readonly deleted: number;
     readonly anonymised: number;
     readonly retained: number;
     readonly referencing: number;
+    readonly referencesCleared: number;
+    readonly linked: number;
+    readonly linksRemoved: number;
+    readonly deletionsScheduled: number;
   };
   /** sha256 over the plan's canonical JSON: what `erase` must be given, so it runs exactly this plan. */
   readonly planSha256: string;
@@ -117,12 +176,35 @@ export interface SubjectErasureProofInput {
     readonly outcome: SubjectErasureOutcome;
     readonly fields?: readonly string[];
     readonly obligation?: string;
+    /** For a `retained` record whose deletion the erasure scheduled (ADR-0621). */
+    readonly retainUntil?: string;
   }[];
   readonly referencing: readonly {
     readonly entity: string;
     readonly recordId: string;
     readonly via: string;
+    /** Present when the erasure changes the reference (ADR-0621); absent is `unchanged`. */
+    readonly afterErasure?: "reference_cleared" | "reference_cleared_by_erasure";
   }[];
+  /** The `many_to_many` links the erasure removed (ADR-0621), by id. */
+  readonly linksRemoved: readonly {
+    readonly association: string;
+    readonly leftId: string;
+    readonly rightId: string;
+  }[];
+}
+
+/**
+ * A retained record whose deletion an erasure scheduled (ADR-0621), handed to the deployment to store
+ * in the erasure's own transaction. `depth` is where the walk found it, so the deletions run deepest
+ * first and a cascade never removes a record before its own scheduled deletion is made and recorded.
+ */
+export interface SubjectErasureScheduledDeletion {
+  readonly entity: string;
+  readonly recordId: string;
+  readonly obligation: string;
+  readonly retainUntil: string;
+  readonly depth: number;
 }
 
 /**
@@ -142,6 +224,8 @@ export interface SubjectErasureWiring {
    */
   finishWithin(input: {
     readonly proof: SubjectErasureProofInput;
+    /** The retained records whose deletion is scheduled; stored with the proof or not at all. */
+    readonly scheduled: readonly SubjectErasureScheduledDeletion[];
     readonly from: readonly SubjectAccessStatus[];
     readonly completedAt: string;
     readonly completedBy: string;
@@ -228,20 +312,25 @@ function sortedByKey<T extends { entity: string; recordId: string }>(xs: readonl
   );
 }
 
-/** The plan's digest: requestId, identifiers, entries and references, canonical, no values anywhere. */
+/**
+ * The plan's digest: requestId, identifiers, entries, references and links, canonical, no values
+ * anywhere. `v2` since ADR-0621 added the links, a reference's target and its declared clear, and a
+ * retained record's period, so a `v1` digest can never be mistaken for one of these.
+ */
 export function subjectErasurePlanSha256(
   requestId: string,
   plan: Omit<SubjectErasurePlan, "planSha256" | "counts">,
 ): string {
   return sha256(
     canonicalJson({
-      format: "crossengin.subject-erasure-plan.v1",
+      format: "crossengin.subject-erasure-plan.v2",
       requestId,
       identifiers: [...plan.identifiers].sort((a, b) =>
         `${a.entity}.${a.field}`.localeCompare(`${b.entity}.${b.field}`),
       ),
       entries: sortedByKey(plan.entries),
       referencing: sortedByKey(plan.referencing),
+      linked: sortedLinks(plan.linked),
     }),
   );
 }
@@ -293,7 +382,7 @@ export async function planSubjectErasure(
   const own: { section: SubjectAccessSection; record: EntityRecord }[] = [];
   const seen = new Set<string>();
   for (const section of sections) {
-    if (section.relation === "references") continue;
+    if (section.relation !== "subject" && section.relation !== "owned") continue;
     for (const record of section.records) {
       const key = `${section.entity}:${String(record.id)}`;
       if (seen.has(key)) continue;
@@ -304,6 +393,10 @@ export async function planSubjectErasure(
         continue;
       }
       own.push({ section, record });
+      const years =
+        erasure.action === "retain" && erasure.obligation !== undefined
+          ? ERASURE_RETENTION_PERIOD_YEARS[erasure.obligation]
+          : null;
       entries.push({
         entity: section.entity,
         recordId: String(record.id),
@@ -314,6 +407,7 @@ export async function planSubjectErasure(
           : {}),
         ...(erasure.obligation !== undefined ? { obligation: erasure.obligation } : {}),
         reason: erasure.reason,
+        ...(years !== null ? { retentionPeriodYears: years } : {}),
       });
     }
   }
@@ -333,15 +427,13 @@ export async function planSubjectErasure(
     };
   }
 
-  const writeRefusals = writeGrantRefusals(ctx, auth, own);
-  if (writeRefusals.length > 0) return { kind: "refused", output: grantRefused(writeRefusals) };
-
-  const deleted = new Set(entries.filter((e) => e.outcome === "deleted").map(entryKey));
+  const outcomeByKey = new Map(entries.map((e) => [entryKey(e), e.outcome] as const));
   // A record the walk reached both as the person's own and as a referrer (an interview referencing the
   // application it is owned through) is decided by its own declaration, not left alone as a referrer.
-  const ownKeys = new Set(entries.map(entryKey));
   const referencing: SubjectErasurePlanReference[] = [];
   const restricted: { entity: string; recordId: string; via: string }[] = [];
+  const clears: { entity: string; record: EntityRecord; field: string }[] = [];
+  const clearFields = clearReferenceFields(ctx.manifest);
   for (const section of sections) {
     if (section.relation !== "references" || section.via.target === null) continue;
     const target = section.via.target;
@@ -349,21 +441,35 @@ export async function planSubjectErasure(
       const named = record[section.via.field];
       const via = `${section.via.field} -> ${target}`;
       const recordId = String(record.id);
-      if (ownKeys.has(`${section.entity}:${recordId}`)) continue;
-      const targetDeleted = typeof named === "string" && deleted.has(`${target}:${named}`);
-      if (!targetDeleted) {
-        referencing.push({ entity: section.entity, recordId, via, afterErasure: "unchanged" });
-        continue;
-      }
-      const rule = onDeleteFor(ctx.manifest, section.entity, section.via.field, target);
-      if (rule === "restrict") restricted.push({ entity: section.entity, recordId, via });
-      else
+      if (outcomeByKey.has(`${section.entity}:${recordId}`)) continue;
+      const targetKey = typeof named === "string" ? `${target}:${named}` : null;
+      const targetOutcome = targetKey === null ? null : (outcomeByKey.get(targetKey) ?? null);
+      const targetRef = typeof named === "string" ? { entity: target, recordId: named } : null;
+      const declaresClear = clearFields.get(section.entity)?.has(section.via.field) === true;
+      const push = (afterErasure: SubjectErasureReferenceOutcome): void => {
         referencing.push({
           entity: section.entity,
           recordId,
           via,
-          afterErasure: "reference_cleared",
+          afterErasure,
+          target: targetRef,
+          targetOutcome,
         });
+      };
+      // A declared clear answers for a record the erasure deletes or anonymises; a retained record
+      // is still there, kept lawfully, so the reference to it stays.
+      if (declaresClear && (targetOutcome === "deleted" || targetOutcome === "anonymised")) {
+        clears.push({ entity: section.entity, record, field: section.via.field });
+        push("reference_cleared_by_erasure");
+        continue;
+      }
+      if (targetOutcome !== "deleted") {
+        push("unchanged");
+        continue;
+      }
+      const rule = onDeleteFor(ctx.manifest, section.entity, section.via.field, target);
+      if (rule === "restrict") restricted.push({ entity: section.entity, recordId, via });
+      else push("reference_cleared");
     }
   }
   if (restricted.length > 0) {
@@ -375,18 +481,23 @@ export async function planSubjectErasure(
         body: {
           error: "subject_erasure_delete_restricted",
           detail:
-            "records that the person's records are referenced by would block their deletion (the relation is restrict); declare anonymise on the referenced entity, or deal with these records first",
+            'records that the person\'s records are referenced by would block their deletion (the relation is restrict); declare anonymise on the referenced entity, declare erasure: "clear" on the referencing field, or deal with these records first',
           references: sortedByKey(restricted),
         },
       },
     };
   }
 
+  const linked = planLinks(sections, outcomeByKey);
+  const writeRefusals = writeGrantRefusals(ctx, auth, own, clears, linked, outcomeByKey);
+  if (writeRefusals.length > 0) return { kind: "refused", output: grantRefused(writeRefusals) };
+
   const identifierRefs = identifiers.map((i) => ({ entity: i.entity, field: i.field }));
   const planSha256 = subjectErasurePlanSha256(requestId, {
     identifiers: identifierRefs,
     entries,
     referencing,
+    linked,
   });
   return {
     kind: "planned",
@@ -395,15 +506,100 @@ export async function planSubjectErasure(
       identifiers: identifierRefs,
       entries: sortedByKey(entries),
       referencing: sortedByKey(referencing),
+      linked: sortedLinks(linked),
       counts: {
         deleted: entries.filter((e) => e.outcome === "deleted").length,
         anonymised: entries.filter((e) => e.outcome === "anonymised").length,
         retained: entries.filter((e) => e.outcome === "retained").length,
         referencing: referencing.length,
+        referencesCleared: referencing.filter(
+          (r) => r.afterErasure === "reference_cleared_by_erasure",
+        ).length,
+        linked: linked.length,
+        linksRemoved: linked.filter((l) => l.afterErasure === "link_removed").length,
+        deletionsScheduled: entries.filter((e) => e.retentionPeriodYears !== undefined).length,
       },
       planSha256,
     },
   };
+}
+
+/** Each entity's reference fields that declare `erasure: "clear"` (ADR-0621), over its served fields. */
+export function clearReferenceFields(manifest: Manifest): ReadonlyMap<string, ReadonlySet<string>> {
+  const out = new Map<string, Set<string>>();
+  const traits = manifest.traits ?? [];
+  for (const entity of manifest.entities ?? []) {
+    for (const f of resolvedFields(entity, traits)) {
+      if (f.erasure !== "clear" || f.type.kind !== "reference") continue;
+      const set = out.get(entity.name) ?? new Set<string>();
+      set.add(f.name);
+      out.set(entity.name, set);
+    }
+  }
+  return out;
+}
+
+function linkKey(l: { association: string; leftId: string; rightId: string }): string {
+  return `${l.association}:${l.leftId}:${l.rightId}`;
+}
+
+function sortedLinks<T extends { association: string; leftId: string; rightId: string }>(
+  xs: readonly T[],
+): T[] {
+  return [...xs].sort((a, b) => (linkKey(a) < linkKey(b) ? -1 : linkKey(a) > linkKey(b) ? 1 : 0));
+}
+
+/**
+ * Every link from one of the person's records, once (ADR-0621). A link between two of the person's own
+ * records is found from both ends and listed once, from the end the walk reached first; it is removed
+ * when either end is deleted.
+ */
+function planLinks(
+  sections: readonly SubjectAccessSection[],
+  outcomeByKey: ReadonlyMap<string, SubjectErasureOutcome>,
+): SubjectErasurePlanLink[] {
+  const out = new Map<string, SubjectErasurePlanLink>();
+  for (const section of sections) {
+    if (section.relation !== "linked") continue;
+    for (const link of section.links ?? []) {
+      const key = linkKey(link);
+      if (out.has(key)) continue;
+      const ownEntity = link.ownSide === "left" ? link.left : link.right;
+      const ownId = link.ownSide === "left" ? link.leftId : link.rightId;
+      const linkedEntity = link.ownSide === "left" ? link.right : link.left;
+      const linkedId = link.ownSide === "left" ? link.rightId : link.leftId;
+      const removed =
+        outcomeByKey.get(`${ownEntity}:${ownId}`) === "deleted" ||
+        outcomeByKey.get(`${linkedEntity}:${linkedId}`) === "deleted";
+      out.set(key, {
+        association: link.association,
+        left: link.left,
+        right: link.right,
+        leftId: link.leftId,
+        rightId: link.rightId,
+        ownEntity,
+        ownId,
+        linkedEntity,
+        linkedId,
+        afterErasure: removed ? "link_removed" : "unchanged",
+      });
+    }
+  }
+  return [...out.values()];
+}
+
+/**
+ * The entity a link's removal is dispatched through: the end the erasure deletes, so the unlink is
+ * authorised as an update of the record that is going anyway (`update` on the owner, as the link route
+ * authorises every link). The person's own end first, which is the one the walk found the link from.
+ */
+function unlinkOwner(
+  link: SubjectErasurePlanLink,
+  outcomeOf: (entity: string, id: string) => SubjectErasureOutcome | undefined,
+): { readonly entity: string; readonly id: string } {
+  if (outcomeOf(link.ownEntity, link.ownId) === "deleted")
+    return { entity: link.ownEntity, id: link.ownId };
+  return { entity: link.linkedEntity, id: link.linkedId };
 }
 
 function grantRefused(refusals: readonly SubjectErasureGrantRefusal[]): HandlerOutput {
@@ -423,38 +619,74 @@ export type SubjectErasureGrantRefusal =
   | SubjectAccessRefusal
   | {
       readonly entity: string;
-      readonly reason: "entity_delete_not_granted" | "entity_update_not_granted";
+      readonly reason:
+        | "entity_delete_not_granted"
+        | "entity_update_not_granted"
+        /** A referencing record's field declares `erasure: "clear"` and the executor may not update it. */
+        | "reference_clear_not_granted"
+        /** A link must be removed and the executor may not update the record it is removed through. */
+        | "association_unlink_not_granted";
     };
 
 function writeGrantRefusals(
   ctx: SubjectAccessContext,
   principal: Principal,
   own: readonly { section: SubjectAccessSection; record: EntityRecord }[],
+  clears: readonly { entity: string; record: EntityRecord; field: string }[],
+  links: readonly SubjectErasurePlanLink[],
+  outcomeByKey: ReadonlyMap<string, SubjectErasureOutcome>,
 ): readonly SubjectErasureGrantRefusal[] {
   const out = new Map<string, SubjectErasureGrantRefusal>();
   const byName = new Map<string, Entity>((ctx.manifest.entities ?? []).map((e) => [e.name, e]));
+  const allowed = (
+    entity: string,
+    operation: "delete" | "update",
+    record: EntityRecord | undefined,
+  ): boolean =>
+    rbacCheck({
+      principal,
+      permissions: ctx.permissions,
+      roles: ctx.roles,
+      entity,
+      operation,
+      ...(record !== undefined ? { record } : {}),
+      ...(ctx.abacEvaluator !== undefined ? { abacEvaluator: ctx.abacEvaluator } : {}),
+    }).allowed;
+  const refuse = (entity: string, reason: SubjectErasureGrantRefusalReason): void => {
+    const key = `${entity}:${reason}`;
+    if (!out.has(key)) out.set(key, { entity, reason });
+  };
   for (const { section, record } of own) {
     const action = byName.get(section.entity)?.erasure?.action;
     if (action === undefined || action === "retain") continue;
     const operation = action === "delete" ? "delete" : "update";
-    const decision = rbacCheck({
-      principal,
-      permissions: ctx.permissions,
-      roles: ctx.roles,
-      entity: section.entity,
-      operation,
-      record,
-      ...(ctx.abacEvaluator !== undefined ? { abacEvaluator: ctx.abacEvaluator } : {}),
-    });
-    if (!decision.allowed && !out.has(section.entity)) {
-      out.set(section.entity, {
-        entity: section.entity,
-        reason: action === "delete" ? "entity_delete_not_granted" : "entity_update_not_granted",
-      });
+    if (!allowed(section.entity, operation, record)) {
+      refuse(
+        section.entity,
+        action === "delete" ? "entity_delete_not_granted" : "entity_update_not_granted",
+      );
     }
   }
-  return [...out.values()].sort((a, b) => a.entity.localeCompare(b.entity));
+  for (const c of clears) {
+    if (!allowed(c.entity, "update", c.record)) refuse(c.entity, "reference_clear_not_granted");
+  }
+  for (const link of links) {
+    if (link.afterErasure !== "link_removed") continue;
+    const owner = unlinkOwner(link, (e, id) => outcomeByKey.get(`${e}:${id}`));
+    // The link route authorises on the owner entity without a record (`association.ts`), so this asks
+    // the same question it will.
+    if (!allowed(owner.entity, "update", undefined))
+      refuse(owner.entity, "association_unlink_not_granted");
+  }
+  return [...out.values()].sort((a, b) =>
+    a.entity === b.entity ? a.reason.localeCompare(b.reason) : a.entity.localeCompare(b.entity),
+  );
 }
+
+type SubjectErasureGrantRefusalReason = Exclude<
+  SubjectErasureGrantRefusal,
+  SubjectAccessRefusal
+>["reason"];
 
 /** The token a record's anonymised field is marked with: 12 hex characters, deterministic per record. */
 export function subjectErasureToken(
@@ -505,7 +737,7 @@ export class SubjectErasureWriteRefused extends Error {
   constructor(
     readonly entity: string,
     readonly recordId: string,
-    readonly operation: "update" | "delete",
+    readonly operation: "update" | "delete" | "unlink",
     readonly output: HandlerOutput,
   ) {
     super(`the ${operation} of ${entity} ${recordId} was refused`);
@@ -527,6 +759,31 @@ export async function applySubjectErasure(
   plan: SubjectErasurePlan,
   discoveryOrder: ReadonlyMap<string, number>,
 ): Promise<void> {
+  const call = async (
+    entity: string,
+    operation: "update" | "delete" | "unlink",
+    recordId: string,
+    operationId: string,
+    route: ReturnType<typeof routeFromSpec>,
+    method: string,
+    params: Readonly<Record<string, string>>,
+    body: Readonly<Record<string, unknown>> | null,
+  ): Promise<void> => {
+    const handler = ops.handlers.resolve(operationId);
+    if (handler === null) throw notServed(entity, recordId, operation);
+    const path = `/${route.pathSegments.map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? (params[s.name] ?? "") : "*")).join("/")}`;
+    const output = await handler({
+      request: { ...outer, method: method as IncomingRequest["method"], path, query: {} },
+      route,
+      principal,
+      params: { ...params },
+      parsedBody: body === null ? null : { ...body },
+    });
+    // A delete or an unlink answers 204 with no body; anything at or past 400, of any kind, is a refusal.
+    if (output.status >= 400) {
+      throw new SubjectErasureWriteRefused(entity, recordId, operation, output);
+    }
+  };
   const dispatch = async (
     entity: string,
     action: "update" | "delete",
@@ -534,31 +791,25 @@ export async function applySubjectErasure(
     body: Readonly<Record<string, unknown>> | null,
   ): Promise<void> => {
     const spec = ops.routeSpecs.find((s) => s.entity === entity && s.action === action);
-    const handler = spec === undefined ? null : ops.handlers.resolve(spec.operationId);
-    if (spec === undefined || handler === null) {
-      throw new SubjectErasureWriteRefused(entity, recordId, action, {
-        kind: "json",
-        status: 503,
-        body: {
-          error: "subject_erasure_not_served",
-          detail: `this deployment serves no ${action} for ${entity}`,
-        },
-      });
-    }
-    const route = routeFromSpec(spec);
-    const path = `/${route.pathSegments.map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? recordId : "*")).join("/")}`;
-    const output = await handler({
-      request: { ...outer, method: spec.method, path, query: {} },
-      route,
-      principal,
-      params: { id: recordId },
-      parsedBody: body === null ? null : { ...body },
-    });
-    // A delete answers 204 with no body; anything at or past 400, of any kind, is a refusal.
-    if (output.status >= 400) {
-      throw new SubjectErasureWriteRefused(entity, recordId, action, output);
-    }
+    if (spec === undefined) throw notServed(entity, recordId, action);
+    await call(
+      entity,
+      action,
+      recordId,
+      spec.operationId,
+      routeFromSpec(spec),
+      spec.method,
+      { id: recordId },
+      body,
+    );
   };
+  const outcomeByKey = new Map(plan.entries.map((e) => [entryKey(e), e.outcome] as const));
+  // References first: a declared clear is what lets a record referenced over `restrict` be deleted.
+  for (const r of plan.referencing) {
+    if (r.afterErasure !== "reference_cleared_by_erasure") continue;
+    const field = r.via.split(" -> ")[0] ?? "";
+    await dispatch(r.entity, "update", r.recordId, { [field]: null });
+  }
   for (const e of plan.entries) {
     if (e.outcome !== "anonymised") continue;
     await dispatch(
@@ -568,12 +819,86 @@ export async function applySubjectErasure(
       anonymiseBody(manifest, tenantId, e.entity, e.recordId, e.fields ?? []),
     );
   }
+  const writeRoutes = manifestAssociationWriteRoutes(manifest);
+  for (const link of plan.linked) {
+    if (link.afterErasure !== "link_removed") continue;
+    const owner = unlinkOwner(link, (entity, id) => outcomeByKey.get(`${entity}:${id}`));
+    const related = owner.entity === link.left ? link.right : link.left;
+    const spec: AssociationWriteRouteSpec | undefined = writeRoutes.find(
+      (w) =>
+        w.action === "unlink" &&
+        w.left === link.left &&
+        w.right === link.right &&
+        w.ownerEntity === owner.entity &&
+        w.relatedEntity === related,
+    );
+    if (spec === undefined) throw notServed(owner.entity, owner.id, "unlink");
+    await call(
+      owner.entity,
+      "unlink",
+      owner.id,
+      spec.operationId,
+      associationWriteRouteFromSpec(spec),
+      spec.method,
+      {
+        id: spec.ownerIsLeft ? link.leftId : link.rightId,
+        relatedId: spec.ownerIsLeft ? link.rightId : link.leftId,
+      },
+      null,
+    );
+  }
   const deletes = plan.entries
     .filter((e) => e.outcome === "deleted")
     .sort(
       (a, b) => (discoveryOrder.get(entryKey(b)) ?? 0) - (discoveryOrder.get(entryKey(a)) ?? 0),
     );
   for (const e of deletes) await dispatch(e.entity, "delete", e.recordId, null);
+}
+
+function notServed(
+  entity: string,
+  recordId: string,
+  operation: "update" | "delete" | "unlink",
+): SubjectErasureWriteRefused {
+  return new SubjectErasureWriteRefused(entity, recordId, operation, {
+    kind: "json",
+    status: 503,
+    body: {
+      error: "subject_erasure_not_served",
+      detail: `this deployment serves no ${operation} for ${entity}`,
+    },
+  });
+}
+
+/**
+ * The retained records an erasure at `executedAt` schedules for deletion (ADR-0621): each `retained`
+ * entry with a fixed period, at `erasureRetentionEndsAt`, deepest first by where the walk found it.
+ */
+export function scheduledDeletionsOf(
+  plan: SubjectErasurePlan,
+  executedAt: string,
+  discoveryOrder: ReadonlyMap<string, number>,
+): readonly SubjectErasureScheduledDeletion[] {
+  const out: SubjectErasureScheduledDeletion[] = [];
+  for (const e of plan.entries) {
+    if (e.outcome !== "retained" || e.retentionPeriodYears === undefined) continue;
+    const obligation = e.obligation;
+    if (obligation === undefined || !isErasureRetentionObligation(obligation)) continue;
+    const retainUntil = erasureRetentionEndsAt(obligation, executedAt);
+    if (retainUntil === null) continue;
+    out.push({
+      entity: e.entity,
+      recordId: e.recordId,
+      obligation,
+      retainUntil,
+      depth: discoveryOrder.get(entryKey(e)) ?? 0,
+    });
+  }
+  return out;
+}
+
+function isErasureRetentionObligation(o: string): o is ErasureRetentionObligation {
+  return Object.prototype.hasOwnProperty.call(ERASURE_RETENTION_PERIOD_YEARS, o);
 }
 
 /** Where each record was found, in walk order: deeper owned records come later. */

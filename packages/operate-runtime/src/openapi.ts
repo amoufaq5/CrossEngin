@@ -445,6 +445,16 @@ export interface OpenApiTenantStatusDeclaration {
     /** Every state a 403 can name in `tenantStatus`; `null` (not provisioned) is added here. */
     readonly states: readonly string[];
   };
+  /**
+   * The operations a read-only state does not refuse (ADR-0600's write obligations), and the states
+   * their 403 can still name: only those that refuse reads too (`deleted`), beside a workspace that is
+   * not provisioned (ADR-0621). Their 403 is declared with these states, not `refused.states`, so the
+   * document does not promise a `suspended` refusal the gate never sends them.
+   */
+  readonly writeObligation: {
+    readonly operationIds: ReadonlySet<string>;
+    readonly states: readonly string[];
+  };
   /** The 503: the workspace's state could not be established, so nothing was run. */
   readonly unavailable: {
     readonly type: string;
@@ -818,6 +828,8 @@ const RESIDENCY_UNAVAILABLE_ARM: ResponseArm = {
 };
 
 export const TENANT_STATE_PROBLEM_COMPONENT = "TenantStateProblem";
+/** The same 403 on an operation a read-only state does not refuse (ADR-0621): fewer states. */
+export const TENANT_STATE_OBLIGATION_PROBLEM_COMPONENT = "TenantStateObligationProblem";
 export const TENANT_STATUS_UNAVAILABLE_PROBLEM_COMPONENT = "TenantStatusUnavailableProblem";
 
 /**
@@ -826,7 +838,10 @@ export const TENANT_STATUS_UNAVAILABLE_PROBLEM_COMPONENT = "TenantStatusUnavaila
  * `extensions` object — the gate predates ADR-0457's registry convention, and the document describes
  * the bytes it sends rather than the convention it might have used.
  */
-const tenantStateProblemSchema = (decl: OpenApiTenantStatusDeclaration): JsonSchema => ({
+const tenantStateProblemSchema = (
+  decl: OpenApiTenantStatusDeclaration,
+  states: readonly string[] = decl.refused.states,
+): JsonSchema => ({
   type: "object",
   description:
     "The tenant-status gate refused the request (ADR-0334): the workspace's lifecycle state forbids " +
@@ -839,7 +854,7 @@ const tenantStateProblemSchema = (decl: OpenApiTenantStatusDeclaration): JsonSch
     detail: { type: "string" },
     // `null` is a not-provisioned workspace. A union rather than `enum` with a `null` member, which
     // `JsonSchema` cannot type and which reads the same to a validator.
-    tenantStatus: { oneOf: [{ type: "string", enum: [...decl.refused.states] }, { type: "null" }] },
+    tenantStatus: { oneOf: [{ type: "string", enum: [...states] }, { type: "null" }] },
     reason: { type: "string", enum: [...decl.refused.reasons] },
   },
   required: ["type", "title", "status", "detail", "tenantStatus", "reason"],
@@ -869,6 +884,24 @@ const tenantStateForbiddenArm = (decl: OpenApiTenantStatusDeclaration): Response
     "the workspace's lifecycle state forbids this request, or the workspace is not provisioned. " +
     "Not retryable.",
   problem: [TENANT_STATE_PROBLEM_COMPONENT],
+  json: [],
+});
+
+/**
+ * The gate's 403 on an operation a read-only state does not refuse (ADR-0600, ADR-0621): only a state
+ * that refuses reads too, or a workspace that is not provisioned. A component of its own, so the
+ * operations that can be refused in every blocking state keep the wider enum.
+ */
+const tenantStateObligationForbiddenArm = (
+  decl: OpenApiTenantStatusDeclaration,
+): ResponseArm => ({
+  key: "OrTenantStateRefusedObligation",
+  sentence:
+    `Or the tenant-status gate refused it (${decl.refused.reasons.map((r) => `\`${r}\``).join(", ")}): ` +
+    `a suspended, archived or pending-deletion workspace may still run this operation, so only a ` +
+    `workspace in ${decl.writeObligation.states.map((s) => `\`${s}\``).join(", ")} or one that is not ` +
+    "provisioned is refused. Not retryable.",
+  problem: [TENANT_STATE_OBLIGATION_PROBLEM_COMPONENT],
   json: [],
 });
 
@@ -1379,6 +1412,8 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
     ...(tenantStatusDecl !== null
       ? {
           [TENANT_STATE_PROBLEM_COMPONENT]: () => tenantStateProblemSchema(tenantStatusDecl),
+          [TENANT_STATE_OBLIGATION_PROBLEM_COMPONENT]: () =>
+            tenantStateProblemSchema(tenantStatusDecl, tenantStatusDecl.writeObligation.states),
           [TENANT_STATUS_UNAVAILABLE_PROBLEM_COMPONENT]: () =>
             tenantStatusUnavailableProblemSchema(tenantStatusDecl),
         }
@@ -1503,7 +1538,13 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
     const forbiddenArms: ResponseArm[] = [
       ROLE_REFUSAL_ARM,
       ...(input.residency !== null ? [RESIDENCY_FORBIDDEN_ARM] : []),
-      ...(tenantStatus !== null ? [tenantStateForbiddenArm(tenantStatus)] : []),
+      ...(tenantStatus !== null
+        ? [
+            tenantStatus.writeObligation.operationIds.has(route.operationId)
+              ? tenantStateObligationForbiddenArm(tenantStatus)
+              : tenantStateForbiddenArm(tenantStatus),
+          ]
+        : []),
       ...declaredArms("403"),
     ];
     responses["403"] = useResponse(

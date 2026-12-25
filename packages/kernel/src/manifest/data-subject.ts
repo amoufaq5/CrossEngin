@@ -125,3 +125,29 @@ export function dataSubjectEdges(manifest: Manifest): readonly DataSubjectEdge[]
   }
   return out;
 }
+
+/**
+ * A `many_to_many` association between two entities (ADR-0621): the export and a person's erasure
+ * follow it from the person's own records to the records they are linked to, exactly as they follow a
+ * plain reference one hop. A linked record is about something else (a project a person is on, a group
+ * they belong to), so it is listed and never expanded or erased; the link itself goes when the
+ * person's record is deleted.
+ */
+export interface DataSubjectAssociation {
+  readonly left: string;
+  readonly right: string;
+}
+
+/** Every `many_to_many` relation, in declaration order, without duplicates. */
+export function dataSubjectAssociations(manifest: Manifest): readonly DataSubjectAssociation[] {
+  const out: DataSubjectAssociation[] = [];
+  const seen = new Set<string>();
+  for (const rel of manifest.relations ?? []) {
+    if (rel.kind !== "many_to_many") continue;
+    const key = `${rel.left}<->${rel.right}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ left: rel.left, right: rel.right });
+  }
+  return out;
+}

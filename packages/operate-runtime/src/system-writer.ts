@@ -65,6 +65,19 @@ export type SystemWriteOrigin =
     }
   | {
       /**
+       * The end of a retention obligation a person's erasure kept a record under (ADR-0621): the
+       * record's scheduled deletion. Its own kind because the row must say neither a job run nor a
+       * person made the write — a schedule an erasure stored did, and `requestId` names that erasure.
+       */
+      readonly kind: "retention";
+      readonly operation: "scheduled_deletion";
+      /** The erasure request that kept the record, so the deletion joins to the erasure's proof. */
+      readonly requestId: string;
+      /** The schedule row, so every write one scheduled deletion made joins to it. */
+      readonly scheduleId: string;
+    }
+  | {
+      /**
        * A bank feed writing the statement lines its provider returned (ADR-0616), when a person asked
        * for a sync now or a provider's webhook said something changed. Its own kind because neither is
        * a job run (the scheduled sync writes under `job`) and the row must say which caused the write.
@@ -88,6 +101,8 @@ function originToken(origin: SystemWriteOrigin): string {
       return origin.intakeId;
     case "bank_feed":
       return origin.syncId;
+    case "retention":
+      return origin.scheduleId;
   }
 }
 
@@ -97,6 +112,7 @@ const ORIGIN_REQUEST_PREFIX: Readonly<Record<SystemWriteOrigin["kind"], string>>
   maintenance: "req_maint",
   intake: "req_intake",
   bank_feed: "req_feed",
+  retention: "req_ret",
 };
 
 /**
@@ -249,6 +265,11 @@ export interface TenantEntityAccess {
     patch: Readonly<Record<string, unknown>>,
   ): Promise<SystemWriteResult>;
   transition(entity: string, id: string, transition: string): Promise<SystemWriteResult>;
+  /**
+   * Deletes a record through the entity's own delete handler (ADR-0621), so its guards, its lock, its
+   * relations' `onDelete` and its audit row apply as they would to a person's delete.
+   */
+  delete(entity: string, id: string): Promise<SystemWriteResult>;
   read(entity: string, id: string): Promise<EntityRecord | null>;
   /**
    * Every row matching the query, or a `ReadCeilingExceeded` when there are more than `ceiling`.
@@ -265,7 +286,10 @@ export interface TenantEntityAccess {
 export interface SystemEntityAccess {
   forTenant(tenantId: string, actor: SystemActor): TenantEntityAccess;
   /** Whether this compiled server serves the operation at all — an entity action or a transition. */
-  serves(entity: string, operation: "create" | "update" | { readonly transition: string }): boolean;
+  serves(
+    entity: string,
+    operation: "create" | "update" | "delete" | { readonly transition: string },
+  ): boolean;
 }
 
 export interface SystemEntityAccessInput {
@@ -313,7 +337,7 @@ export function systemRequestId(origin: SystemWriteOrigin, sequence: number): st
 export function buildSystemEntityAccess(input: SystemEntityAccessInput): SystemEntityAccess {
   const find = (
     entity: string,
-    operation: "create" | "update" | { readonly transition: string },
+    operation: "create" | "update" | "delete" | { readonly transition: string },
   ): RouteSpec | undefined => {
     for (const spec of input.routeSpecs) {
       if (spec.entity !== entity) continue;
@@ -428,6 +452,8 @@ export function buildSystemEntityAccess(input: SystemEntityAccessInput): SystemE
         create: (entity, body) => dispatch(find(entity, "create"), `create on ${entity}`, {}, body),
         update: (entity, id, patch) =>
           dispatch(find(entity, "update"), `update on ${entity}`, { id }, patch),
+        delete: (entity, id) =>
+          dispatch(find(entity, "delete"), `delete on ${entity}`, { id }, null),
         transition: (entity, id, transition) =>
           dispatch(
             find(entity, { transition }),
