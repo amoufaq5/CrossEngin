@@ -76,8 +76,13 @@ export async function fetchPayslipDocument(id: string): Promise<PayslipDocument>
 }
 
 /** Downloads a run's salary transfer file, or throws the server's refusal (named, e.g. for GB and EG). */
-export async function downloadPaymentFile(runId: string): Promise<void> {
-  const res = await fetch(`/api/v1/payroll/runs/${encodeURIComponent(runId)}/payment-file`);
+/**
+ * The run's salary transfer file, or with `format` one of its country's other documents (the UK
+ * `rti_fps`, ADR-0618) — a document to keep or hand to payroll software, never sent anywhere.
+ */
+export async function downloadPaymentFile(runId: string, format?: string): Promise<void> {
+  const query = format === undefined ? "" : `?format=${encodeURIComponent(format)}`;
+  const res = await fetch(`/api/v1/payroll/runs/${encodeURIComponent(runId)}/payment-file${query}`);
   if (!res.ok) return failure(res);
   const disposition = res.headers.get("content-disposition") ?? "";
   const match = /filename="([^"]+)"/.exec(disposition);

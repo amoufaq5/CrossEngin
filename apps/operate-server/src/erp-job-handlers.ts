@@ -93,7 +93,7 @@ export const ERP_JOB_ABSENCES: Readonly<Record<string, string>> = Object.freeze(
   "erp-core-crm-lead-enrichment":
     "would send each new lead's company and contact to a firmographics provider (Clearbit/ZoomInfo) and write back what it answers; no enrichment client exists in this repository, and sending a lead's personal data to a third party is a tenant's consent decision no setting records, so a person fills those fields",
   "erp-core-payroll-disbursement":
-    "pushes net pay to a banking provider; no banking client exists in this repository — payroll itself is served (ADR-0606): an approved run's salary transfer file (Saudi WPS, Emirati SIF) is downloaded from GET /v1/payroll/runs/{id}/payment-file and uploaded to the bank by a person, who then records it with the run's pay transition; the declared event erp.payroll_approved also has no producer (a run's approval is the payrollrun transition, not that name)",
+    "pushes net pay to a banking provider; no banking client exists in this repository — payroll itself is served (ADR-0606): an approved run's salary transfer file (Saudi WPS, Emirati SIF, UK Bacs Standard 18 since ADR-0618) is downloaded from GET /v1/payroll/runs/{id}/payment-file and uploaded to the bank by a person, who then records it with the run's pay transition; the declared event erp.payroll_approved also has no producer (a run's approval is the payrollrun transition, not that name)",
   // ── pack-erp-pharma (ADR-0533, ADR-0543) ── the reporting these three name is done, but not by a
   // job: `--track-trace` queues each serialised event in the document's own transaction and drains
   // the outbox on a server scheduler across every tenant, because a pack sold per company gets no

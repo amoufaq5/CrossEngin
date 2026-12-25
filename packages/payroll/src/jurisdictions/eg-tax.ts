@@ -44,16 +44,58 @@ export interface EgSalaryTax {
   readonly monthlyTaxPiastres: number;
 }
 
+/** Annual tax on an annual taxable amount (after social insurance), piastres. */
+export function annualSalaryTax(annualTaxablePiastres: number): {
+  readonly annualNetPounds: number;
+  readonly annualTaxPiastres: number;
+} {
+  const net = Math.max(0, annualTaxablePiastres) - EG_PERSONAL_EXEMPTION_POUNDS * PIASTRES;
+  const annualPounds = Math.max(0, Math.floor(net / PIASTRES));
+  const rounded = Math.floor(annualPounds / EG_TAX_ROUNDING_POUNDS) * EG_TAX_ROUNDING_POUNDS;
+  return { annualNetPounds: rounded, annualTaxPiastres: annualTaxPiastres(rounded) };
+}
+
 /** Tax for one month from the month's taxable pay after social insurance, piastres. */
 export function monthlySalaryTax(monthlyTaxablePiastres: number): EgSalaryTax {
-  const annualPiastres =
-    Math.max(0, monthlyTaxablePiastres) * 12 - EG_PERSONAL_EXEMPTION_POUNDS * PIASTRES;
-  const annualPounds = Math.max(0, Math.floor(annualPiastres / PIASTRES));
-  const rounded = Math.floor(annualPounds / EG_TAX_ROUNDING_POUNDS) * EG_TAX_ROUNDING_POUNDS;
-  const annual = annualTaxPiastres(rounded);
+  const annual = annualSalaryTax(Math.max(0, monthlyTaxablePiastres) * 12);
   return {
-    annualNetPounds: rounded,
-    annualTaxPiastres: annual,
-    monthlyTaxPiastres: Math.floor((annual * 2 + 12) / 24),
+    annualNetPounds: annual.annualNetPounds,
+    annualTaxPiastres: annual.annualTaxPiastres,
+    monthlyTaxPiastres: Math.floor((annual.annualTaxPiastres * 2 + 12) / 24),
+  };
+}
+
+export interface EgIrregularPayTax {
+  /** Tax on the month's regular pay, annualised as {@link monthlySalaryTax} does. */
+  readonly regular: EgSalaryTax;
+  /** Annual tax on the regular pay annualised plus the irregular pay once. */
+  readonly annualWithIrregular: {
+    readonly annualNetPounds: number;
+    readonly annualTaxPiastres: number;
+  };
+  /** The irregular pay's tax, charged in full this month: the difference of the two annual taxes. */
+  readonly irregularTaxPiastres: number;
+}
+
+/**
+ * The difference method for irregular pay (a one-off bonus): the month's regular pay is annualised
+ * as usual and taxed by twelfths; the irregular pay is added to the annualised regular pay once,
+ * not twelve times, and its tax is the annual tax with it less the annual tax without it, withheld
+ * in full in the month it is paid. Annualising a one-off amount with the month instead charges it
+ * as if it recurred every month, which overstates the month's tax until the year-end settlement
+ * (Income Tax Law No. 91 of 2005, art. 14) gives it back. See ADR-0618 for the source and its limits.
+ */
+export function irregularPayTax(
+  regularMonthlyPiastres: number,
+  irregularPiastres: number,
+): EgIrregularPayTax {
+  const regular = monthlySalaryTax(regularMonthlyPiastres);
+  const annualWithIrregular = annualSalaryTax(
+    Math.max(0, regularMonthlyPiastres) * 12 + Math.max(0, irregularPiastres),
+  );
+  return {
+    regular,
+    annualWithIrregular,
+    irregularTaxPiastres: annualWithIrregular.annualTaxPiastres - regular.annualTaxPiastres,
   };
 }

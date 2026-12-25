@@ -91,6 +91,10 @@ export const EG_2026_RULE_SET: RuleSetDescriptor = {
       url: "https://enterpriseam.com/egypt/2025/12/01/national-organization-for-social-ins-raises-minimum-insurable-wage-to-egp-2-7k/",
     },
     {
+      title: "Income Tax Law No. 91 of 2005 (English text, WIPO Lex): articles 9, 10 and 14",
+      url: "https://www.wipo.int/wipolex/en/text/569877",
+    },
+    {
       title: "KPMG: Egypt new tax laws (Law No. 151 of 2026 does not change salary brackets)",
       url: "https://kpmg.com/us/en/taxnewsflash/news/2026/09/egypt-new-tax-laws-introduce-vat-income-tax-dispute-resolution-stamp-tax-changes.html",
     },
@@ -104,5 +108,8 @@ export const EG_2026_RULE_SET: RuleSetDescriptor = {
     "personal exemption; rounding annual net income down to ten pounds; the 2026 insurable wage bounds " +
     "(EGP 2,700 / 16,700); the 11% / 18.75% shares; and the 0.05% Martyrs' Fund rate and base. The " +
     "monthly tax is the annualised month's tax divided by twelve, rounded half up to the piastre; that " +
-    "rounding and the half-up rounding of contributions are this module's choices, not published rules.",
+    "rounding and the half-up rounding of contributions are this module's choices, not published rules. " +
+    "Irregular pay is annualised with the month unless an employee's facts choose the difference method " +
+    "(ADR-0618); that method is common practice consistent with Law No. 91 of 2005 arts. 10 and 14 (annual " +
+    "revenue, year-end settlement of differences), and was not found in an ETA publication.",
 };

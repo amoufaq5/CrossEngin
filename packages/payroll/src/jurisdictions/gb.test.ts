@@ -78,7 +78,8 @@ describe("gbPayroll module", () => {
     expect(gbPayroll.implemented).toBe(true);
     expect(gbPayroll.ruleSets.map((r) => r.id)).toEqual(["GB-2026-27"]);
     expect(gbPayroll.ruleSets[0]!.sources.every((s) => s.url.startsWith("https://"))).toBe(true);
-    expect(gbPayroll.paymentFile).toBeUndefined();
+    expect(gbPayroll.paymentFile).toBeDefined();
+    expect(Object.keys(gbPayroll.filings ?? {})).toEqual(["rti_fps"]);
   });
 
   it("pays a £3,000 month on 1257L, category A", () => {
@@ -380,7 +381,12 @@ describe("refusals", () => {
     ],
     ["empty payroll ID", { taxCode: "1257L", niCategory: "A", payrollId: "" }],
     ["unknown fact", { taxCode: "1257L", niCategory: "A", niNumber: "QQ123456C" }],
-    ["director", { taxCode: "1257L", niCategory: "A", director: true }],
+    [
+      "director appointment without director",
+      { taxCode: "1257L", niCategory: "A", directorSince: "2026-06-01" },
+    ],
+    ["unknown RTI fact", { taxCode: "1257L", niCategory: "A", rti: { niNumber: "x" } }],
+    ["malformed NINO", { taxCode: "1257L", niCategory: "A", rti: { nino: "QQ123456C" } }],
   ];
   for (const [name, facts] of malformed) {
     it(`refuses facts: ${name}`, () => {

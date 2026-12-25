@@ -1,0 +1,101 @@
+import {
+  GB_2026_27_NIC_ANNUAL,
+  GB_2026_27_NIC_THRESHOLDS,
+  type NicThresholds,
+} from "./gb-rules.js";
+import { taxWeekOf } from "./gb-period.js";
+
+/**
+ * A company director's Class 1 NICs are worked out on an annual earnings period, or a pro-rata
+ * annual one from the week of appointment, whatever the interval between payments (HMRC, National
+ * Insurance guidance for software developers 2026-27, section 6). Each payment: NICs due on the
+ * cumulative earnings in the director's earnings period, at the annual (or pro-rata) thresholds,
+ * less NICs already paid in it.
+ *
+ * Pro-rata thresholds (6.7, 6.8): annual ST, PT, FUST and UEL × weeks remaining ÷ 52, rounded up to
+ * the next whole pound (to the nearest pound when one week remains); LEL is the weekly LEL × weeks.
+ * The weeks run from and including the tax week of appointment to the end of the tax year, with an
+ * appointment in week 53 treated as week 52.
+ *
+ * Only the standard method is implemented. The "alternative arrangements" (regulation 8(6): NICs
+ * per pay period, recalculated on the annual basis at the last payment) are not.
+ */
+
+const pounds = (n: number): number => n * 100;
+
+export const GB_2026_27_DIRECTOR_ANNUAL_THRESHOLDS: NicThresholds = {
+  st: pounds(GB_2026_27_NIC_ANNUAL.st),
+  lel: pounds(GB_2026_27_NIC_ANNUAL.lel),
+  pt: pounds(GB_2026_27_NIC_ANNUAL.pt),
+  fust: pounds(GB_2026_27_NIC_ANNUAL.fust),
+  uel: pounds(GB_2026_27_NIC_ANNUAL.uel),
+};
+
+/** Weeks in a pro-rata earnings period from the tax week of appointment (1..52). */
+export function proRataWeeks(appointmentWeek: number): number {
+  return 53 - Math.min(Math.max(appointmentWeek, 1), 52);
+}
+
+function proRataPounds(annualPounds: number, weeks: number): number {
+  const numerator = annualPounds * weeks;
+  const whole = Math.floor(numerator / 52);
+  const rem = numerator % 52;
+  if (rem === 0) return whole;
+  if (weeks === 1) return rem * 2 >= 52 ? whole + 1 : whole;
+  return whole + 1;
+}
+
+export function proRataDirectorThresholds(weeks: number): NicThresholds {
+  const a = GB_2026_27_NIC_ANNUAL;
+  return {
+    st: pounds(proRataPounds(a.st, weeks)),
+    lel: GB_2026_27_NIC_THRESHOLDS.weekly.lel * weeks,
+    pt: pounds(proRataPounds(a.pt, weeks)),
+    fust: pounds(proRataPounds(a.fust, weeks)),
+    uel: pounds(proRataPounds(a.uel, weeks)),
+  };
+}
+
+export interface DirectorEarningsPeriod {
+  readonly kind: "annual" | "pro_rata";
+  readonly thresholds: NicThresholds;
+  /** Tax week of appointment when the appointment falls in this tax year, else `null`. */
+  readonly appointmentWeek: number | null;
+  readonly weeks: number;
+}
+
+/**
+ * The earnings period for a director paid on `payDate`, or `null` when they are not yet a director
+ * on that date (their pay is then an ordinary employee's).
+ */
+export function directorEarningsPeriod(
+  directorSince: string | undefined,
+  payDate: string,
+  taxYearStart: string,
+): DirectorEarningsPeriod | null {
+  if (directorSince === undefined || directorSince < taxYearStart) {
+    return {
+      kind: "annual",
+      thresholds: GB_2026_27_DIRECTOR_ANNUAL_THRESHOLDS,
+      appointmentWeek: null,
+      weeks: 52,
+    };
+  }
+  if (directorSince > payDate) return null;
+  const week = taxWeekOf(directorSince, taxYearStart);
+  if (week <= 1) {
+    return {
+      kind: "annual",
+      thresholds: GB_2026_27_DIRECTOR_ANNUAL_THRESHOLDS,
+      appointmentWeek: week,
+      weeks: 52,
+    };
+  }
+  const weeks = proRataWeeks(week);
+  return {
+    kind: "pro_rata",
+    thresholds: proRataDirectorThresholds(weeks),
+    appointmentWeek: week,
+    weeks,
+  };
+}

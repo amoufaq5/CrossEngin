@@ -228,3 +228,67 @@ describe("refusals", () => {
     });
   }
 });
+
+describe("irregular pay (ADR-0618)", () => {
+  const lines = [earning("basic", 1_000_000, false), earning("bonus", 3_000_000, false)];
+  const facts = (method?: string) => ({
+    insurable: false,
+    irregularPayCodes: ["bonus"],
+    ...(method !== undefined ? { irregularPayMethod: method } : {}),
+  });
+
+  it("by default annualises a bonus with the month, and warns that it overstates the tax", () => {
+    // (10,000 + 30,000) × 12 − 20,000 = 460,000 → 89,750 a year → 7,479.17 this month.
+    const r = egPayroll.calculate(input({ facts: facts(), lines }));
+    expect(line(r, "salary_tax")!.amountMinor).toBe(747_917);
+    expect(r.warnings.some((w) => w.includes("overstates"))).toBe(true);
+  });
+
+  it("taxes a listed bonus by the difference method when chosen", () => {
+    // Regular: 10,000 × 12 − 20,000 = 100,000 → 9,750 a year → 812.50 a month.
+    // With the bonus once: 130,000 → 15,750; the bonus's tax is 15,750 − 9,750 = 6,000.
+    const r = egPayroll.calculate(input({ facts: facts("difference"), lines }));
+    expect(line(r, "salary_tax")!.amountMinor).toBe(81_250 + 600_000);
+    expect(line(r, "salary_tax")!.basis).toContain("difference method");
+    expect(r.yearToDate.figures["tax_paid"]).toBe(681_250);
+    expect(r.warnings.some((w) => w.includes("overstates"))).toBe(false);
+  });
+
+  it("leaves a month with no listed pay exactly as before", () => {
+    const plain = egPayroll.calculate(input({ facts: { insurable: false }, lines: [lines[0]!] }));
+    const listed = egPayroll.calculate(input({ facts: facts("difference"), lines: [lines[0]!] }));
+    expect(line(listed, "salary_tax")!.amountMinor).toBe(line(plain, "salary_tax")!.amountMinor);
+  });
+
+  it("takes social insurance off the regular pay first", () => {
+    const insured = {
+      insurable: true,
+      insuranceNumber: "1",
+      irregularPayCodes: ["bonus"],
+      irregularPayMethod: "difference",
+    };
+    // Insurable wage 10,000: employee share 1,100 comes off the regular 10,000.
+    const r = egPayroll.calculate(
+      input({
+        facts: insured,
+        lines: [earning("basic", 1_000_000), earning("bonus", 3_000_000, false)],
+      }),
+    );
+    expect(line(r, "salary_tax")!.basis).toContain("regular pay EGP 8,900.00");
+  });
+
+  it("refuses a malformed irregular pay code or method", () => {
+    expect(
+      refusal(() =>
+        egPayroll.calculate(input({ facts: { insurable: false, irregularPayCodes: ["Bonus!"] } })),
+      ),
+    ).toBe("facts_invalid");
+    expect(
+      refusal(() =>
+        egPayroll.calculate(
+          input({ facts: { insurable: false, irregularPayMethod: "cumulative" } }),
+        ),
+      ),
+    ).toBe("facts_invalid");
+  });
+});

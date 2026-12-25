@@ -2767,6 +2767,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The employee's payroll details are not valid for this country's rules.",
     "Correct the payroll profile's country details named below, then calculate again.",
   ),
+  payroll_file_format_unknown: e(
+    "This payroll country has no document by that name.",
+    "Choose one of the documents the response lists, or ask for the payment file without a format.",
+  ),
   payroll_file_needs_full_read: e(
     "Producing the salary transfer file needs read access to every salary figure.",
     ASK_ROLE,

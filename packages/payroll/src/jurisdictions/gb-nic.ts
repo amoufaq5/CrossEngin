@@ -99,3 +99,24 @@ export function derivedNicThresholdPence(annualPounds: number, frequency: PayFre
   if (rem !== 0) pounds = k === 1 ? (rem * 2 >= divisor ? whole + 1 : whole) : whole + 1;
   return pounds * 100;
 }
+
+/**
+ * The earnings bands an RTI Full Payment Submission reports (RTI data item guide 2026-27, items
+ * 82, 82A and 169), pence: earnings **at** the LEL (the LEL itself when earnings reach it, else
+ * nothing), above the LEL up to and including the PT, and above the PT up to and including the UEL.
+ */
+export interface FpsNicBands {
+  readonly atLel: number;
+  readonly lelToPt: number;
+  readonly ptToUel: number;
+}
+
+export function fpsNicBands(earningsPence: number, t: NicThresholds): FpsNicBands {
+  const e = Math.max(0, earningsPence);
+  if (e < t.lel) return { atLel: 0, lelToPt: 0, ptToUel: 0 };
+  return {
+    atLel: t.lel,
+    lelToPt: Math.max(0, Math.min(e, t.pt) - t.lel),
+    ptToUel: Math.max(0, Math.min(e, t.uel) - t.pt),
+  };
+}

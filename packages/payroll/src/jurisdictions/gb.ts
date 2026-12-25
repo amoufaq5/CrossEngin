@@ -8,8 +8,10 @@ import {
   type PayrollCalculationInput,
   type PayrollCalculationResult,
 } from "../contract.js";
+import { gbBacsStandard18File } from "./gb-bacs.js";
+import { directorEarningsPeriod } from "./gb-director.js";
 import { formatBp, formatGbp } from "./gb-format.js";
-import { calculateNic } from "./gb-nic.js";
+import { calculateNic, fpsNicBands, type FpsNicBands } from "./gb-nic.js";
 import { calculatePaye, isUsableCode } from "./gb-paye.js";
 import { calculatePension, PERCENT_PATTERN } from "./gb-pension.js";
 import { payeTableFor } from "./gb-period.js";
@@ -24,13 +26,17 @@ import {
   STUDENT_LOAN_PLANS,
 } from "./gb-rules.js";
 import { loanDeductionPence, operatedPlan, periodicThresholdPence } from "./gb-student-loan.js";
+import { GbRtiFactsSchema } from "./gb-rti-facts.js";
+import { GB_RTI_FPS_FORMAT, gbRtiFpsDocument } from "./gb-rti-fps.js";
 import { formatTaxCode, parseTaxCode } from "./gb-tax-code.js";
 
 /**
  * GB payroll for 2026-27: PAYE income tax (cumulative and week 1/month 1, every HMRC code form,
  * Scottish and Welsh bands), Class 1 NICs for every category letter, student and postgraduate
- * loans, and workplace pension contributions. RTI submission (FPS/EPS) and BACS files are out of
- * scope; a caller asking for a payment file is refused `payment_file_not_supported`.
+ * loans, workplace pension contributions, and a company director's NICs on an annual or pro-rata
+ * annual earnings period. The payment file is a Bacs Standard 18 credit file, and the `rti_fps`
+ * filing builds the run's RTI Full Payment Submission as a document to download (ADR-0618);
+ * nothing here submits anything to HMRC or a bank.
  *
  * Pay lines: an earning's `taxable` / `insurable` / `pensionable` flags put it in the PAYE, NIC and
  * pension bases. On a deduction the same flags mean the deduction comes off that base before it is
@@ -41,6 +47,15 @@ import { formatTaxCode, parseTaxCode } from "./gb-tax-code.js";
  *   ni_earnings, ni_employee, ni_employer, student_loan, postgraduate_loan,
  *   pension_employee, pension_employer.
  * A cumulative code in any period numbered after the first needs `taxable_pay` and `tax_paid` present.
+ *
+ * The FPS's NI bands to date are carried too: ni_at_lel, ni_lel_to_pt, ni_pt_to_uel. They are
+ * written only when the previous figures are known (present, or nothing earned for NI yet this year),
+ * so a mid-year start with no opening figures leaves them absent and the FPS refuses rather than
+ * reporting bands that count from the first payslip. A director's earnings period also carries
+ * director_ni_earnings, director_ni_employee and director_ni_employer.
+ *
+ * Two information lines show this period's taxable pay and earnings for NI, as a UK payslip does;
+ * the FPS reads them for its in-period figures.
  */
 
 const TAX_CODE_PATTERN = /^[A-Za-z0-9 ]{2,12}$/;
@@ -76,10 +91,21 @@ export const GbPayrollFactsSchema = z
       }),
     /** RTI payroll ID; up to 35 characters. */
     payrollId: z.string().min(1).max(35).optional(),
-    /** Company director: NICs on an annual earnings period, which this module does not implement. */
+    /** Company director: Class 1 NICs on an annual (or pro-rata annual) earnings period. */
     director: z.boolean().default(false),
+    /** Date of appointment as director; one in the tax year gives a pro-rata earnings period. */
+    directorSince: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+    /** Facts the RTI Full Payment Submission carries; see {@link GbRtiFactsSchema}. */
+    rti: GbRtiFactsSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((f) => f.directorSince === undefined || f.director, {
+    message: "directorSince is set but director is not",
+    path: ["directorSince"],
+  });
 export type GbPayrollFacts = z.infer<typeof GbPayrollFactsSchema>;
 
 function refuse(code: ConstructorParameters<typeof PayrollRefusal>[0], message: string): never {
@@ -124,12 +150,6 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   const parsedFacts = GbPayrollFactsSchema.safeParse(employee.jurisdictionFacts);
   if (!parsedFacts.success) refuse("facts_invalid", `GB facts: ${issuePaths(parsedFacts.error)}`);
   const facts = parsedFacts.data;
-  if (facts.director) {
-    refuse(
-      "facts_invalid",
-      "directors' NICs use an annual earnings period, which the GB module does not implement",
-    );
-  }
   const code = parseTaxCode(facts.taxCode);
   if (code === null || !isUsableCode(code, GB_2026_27_PAYE))
     refuse("facts_invalid", "taxCode is not a code HMRC issues");
@@ -198,8 +218,39 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   }
 
   const nicRates = GB_2026_27_NIC_RATES[facts.niCategory];
-  const nicThresholds = GB_2026_27_NIC_THRESHOLDS[period.frequency];
-  const nic = calculateNic(niEarnings, nicThresholds, nicRates);
+  const directorPeriod = facts.director
+    ? directorEarningsPeriod(facts.directorSince, period.payDate, GB_TAX_YEAR_2026_27.start)
+    : null;
+  const nicThresholds =
+    directorPeriod === null
+      ? GB_2026_27_NIC_THRESHOLDS[period.frequency]
+      : directorPeriod.thresholds;
+  let nic: ReturnType<typeof calculateNic>;
+  let nicEmployee: number;
+  let nicEmployer: number;
+  let directorEarningsBefore = 0;
+  let directorEarningsAfter = 0;
+  if (directorPeriod === null) {
+    nic = calculateNic(niEarnings, nicThresholds, nicRates);
+    nicEmployee = nic.employeePence;
+    nicEmployer = nic.employerPence;
+  } else {
+    // A director appointed this tax year starts the earnings period with nothing; anyone else
+    // needs the figures to date, since NICs due this period are due to date less paid to date.
+    const appointedThisYear = directorPeriod.appointmentWeek !== null;
+    const known = ytd["director_ni_earnings"] !== undefined;
+    if (!known && !appointedThisYear && prev("ni_earnings") > 0) {
+      refuse(
+        "period_invalid",
+        "a director's NICs need director_ni_earnings, director_ni_employee and director_ni_employer to date after their first payment of the year",
+      );
+    }
+    directorEarningsBefore = prev("director_ni_earnings");
+    directorEarningsAfter = sumMinor([directorEarningsBefore, niEarnings]);
+    nic = calculateNic(directorEarningsAfter, nicThresholds, nicRates);
+    nicEmployee = nic.employeePence - prev("director_ni_employee");
+    nicEmployer = nic.employerPence - prev("director_ni_employer");
+  }
 
   const plan = operatedPlan(facts.studentLoanPlans);
   if (facts.studentLoanPlans.length > 1) {
@@ -247,14 +298,23 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
       "income_tax",
     ),
   );
+  const bandText =
+    `${formatBp(nicRates.employeeMainBp)} on ${formatGbp(nic.bands.ptToFust + nic.bands.fustToUel)} ` +
+    `above ${formatGbp(nicThresholds.pt)}, ${formatBp(nicRates.employeeUpperBp)} on ${formatGbp(nic.bands.aboveUel)} above ${formatGbp(nicThresholds.uel)}`;
+  const directorText =
+    directorPeriod === null
+      ? ""
+      : `director, ${directorPeriod.kind === "annual" ? "annual" : `pro-rata annual (${directorPeriod.weeks} weeks)`} earnings period: ` +
+        `due to date on ${formatGbp(directorEarningsAfter)} is `;
   out.push(
     statutory(
       "ni_employee",
       "National Insurance",
       "deduction",
-      nic.employeePence,
-      `category ${facts.niCategory}: ${formatBp(nicRates.employeeMainBp)} on ${formatGbp(nic.bands.ptToFust + nic.bands.fustToUel)} ` +
-        `above ${formatGbp(nicThresholds.pt)}, ${formatBp(nicRates.employeeUpperBp)} on ${formatGbp(nic.bands.aboveUel)} above ${formatGbp(nicThresholds.uel)}`,
+      nicEmployee,
+      directorPeriod === null
+        ? `category ${facts.niCategory}: ${bandText}`
+        : `category ${facts.niCategory}, ${directorText}${formatGbp(nic.employeePence)} (${bandText}), less ${formatGbp(prev("director_ni_employee"))} paid to date`,
       "social_insurance_employee",
     ),
   );
@@ -303,8 +363,11 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
       "ni_employer",
       "Employer National Insurance",
       "employer_contribution",
-      nic.employerPence,
-      `category ${facts.niCategory}: on ${formatGbp(nic.bands.stToFust + nic.bands.fustToUel + nic.bands.aboveUel)} above ${formatGbp(nicThresholds.st)}`,
+      nicEmployer,
+      `category ${facts.niCategory}: on ${formatGbp(nic.bands.stToFust + nic.bands.fustToUel + nic.bands.aboveUel)} above ${formatGbp(nicThresholds.st)}` +
+        (directorPeriod === null
+          ? ""
+          : `, ${directorText}${formatGbp(nic.employerPence)}, less ${formatGbp(prev("director_ni_employer"))} paid to date`),
       "social_insurance_employer",
     ),
   );
@@ -333,6 +396,27 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
     }
   }
 
+  out.push(
+    statutory(
+      "taxable_pay",
+      "Taxable pay this period",
+      "information",
+      taxablePay,
+      facts.pension.scheme === "net_pay"
+        ? "pay subject to tax after the net pay arrangement pension contribution"
+        : "pay subject to tax",
+      null,
+    ),
+    statutory(
+      "ni_earnings",
+      "Earnings for National Insurance this period",
+      "information",
+      niEarnings,
+      "pay subject to Class 1 National Insurance",
+      null,
+    ),
+  );
+
   const deductionTotal = sumMinor(
     out.filter((l) => l.kind === "deduction").map((l) => l.amountMinor),
   );
@@ -354,8 +438,32 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   figures["taxable_pay"] = paye.payToDatePence;
   figures["tax_paid"] = paye.taxPaidToDatePence;
   add("ni_earnings", niEarnings);
-  add("ni_employee", nic.employeePence);
-  add("ni_employer", nic.employerPence);
+  add("ni_employee", nicEmployee);
+  add("ni_employer", nicEmployer);
+  if (directorPeriod !== null) {
+    figures["director_ni_earnings"] = directorEarningsAfter;
+    add("director_ni_employee", nicEmployee);
+    add("director_ni_employer", nicEmployer);
+  }
+  // The FPS's NI bands to date: this payment's share, which for a director is the change in the
+  // bands of the cumulative earnings at the earnings period's thresholds.
+  const bandsKnown = ytd["ni_at_lel"] !== undefined || prev("ni_earnings") === 0;
+  if (bandsKnown) {
+    const delta: FpsNicBands =
+      directorPeriod === null
+        ? fpsNicBands(niEarnings, nicThresholds)
+        : bandDelta(
+            fpsNicBands(directorEarningsBefore, nicThresholds),
+            fpsNicBands(directorEarningsAfter, nicThresholds),
+          );
+    add("ni_at_lel", delta.atLel);
+    add("ni_lel_to_pt", delta.lelToPt);
+    add("ni_pt_to_uel", delta.ptToUel);
+  } else {
+    warnings.push(
+      "NI earnings bands to date are unknown (earlier pay this year has no ni_at_lel, ni_lel_to_pt or ni_pt_to_uel); set them in the opening year-to-date before an RTI Full Payment Submission can be built",
+    );
+  }
   add("student_loan", studentLoan);
   add("postgraduate_loan", postgraduate);
   add("pension_employee", pension.employeeDeductionPence);
@@ -374,6 +482,14 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   };
 }
 
+function bandDelta(before: FpsNicBands, after: FpsNicBands): FpsNicBands {
+  return {
+    atLel: after.atLel - before.atLel,
+    lelToPt: after.lelToPt - before.lelToPt,
+    ptToUel: after.ptToUel - before.ptToUel,
+  };
+}
+
 /** GB payroll rules for tax year 2026-27. */
 export const gbPayroll: JurisdictionModule = {
   jurisdiction: "GB",
@@ -382,4 +498,6 @@ export const gbPayroll: JurisdictionModule = {
   ruleSets: [GB_2026_27_RULE_SET],
   factsSchema: GbPayrollFactsSchema,
   calculate,
+  paymentFile: gbBacsStandard18File,
+  filings: { [GB_RTI_FPS_FORMAT]: gbRtiFpsDocument },
 };
