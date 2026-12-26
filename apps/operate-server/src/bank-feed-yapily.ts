@@ -220,7 +220,7 @@ export class YapilyProvider implements BankFeedProvider {
    * or a stop when its status says it can no longer read data. Null when the consent cannot be found
    * among the user's (nothing then is known ahead of a refused call).
    */
-  private async consentState(
+  private async consentStateOf(
     creds: CredentialHolder,
     connectionId: string,
   ): Promise<FeedConsentState | null> {
@@ -253,6 +253,19 @@ export class YapilyProvider implements BankFeedProvider {
         ? new Date(Date.parse(v)).toISOString()
         : null;
     return { expiresAt: instant(data["expiresAt"]), reconfirmBy: instant(data["reconfirmBy"]) };
+  }
+
+  /**
+   * The consent as Yapily states it now (ADR-0641), for a sync that meets a stored expiry already
+   * passed: a connection stored before ADR-0631 may hold `reconfirmBy` in that column, so the stored
+   * date is confirmed here before the feed is stopped. A consent that has ended throws `consent_ended`;
+   * one not found answers null; a read that fails for another reason throws that reason.
+   */
+  async readConsentState(
+    creds: CredentialHolder,
+    ctx: { readonly connectionId: string },
+  ): Promise<FeedConsentState | null> {
+    return this.consentStateOf(creds, ctx.connectionId);
   }
 
   async revoke(creds: CredentialHolder, ctx: { readonly connectionId: string }): Promise<void> {
@@ -291,7 +304,7 @@ export class YapilyProvider implements BankFeedProvider {
     connectionId: string,
   ): Promise<FeedConsentState | null | undefined> {
     try {
-      return await this.consentState(creds, connectionId);
+      return await this.consentStateOf(creds, connectionId);
     } catch (err) {
       if (err instanceof BankFeedError && err.kind !== "consent_ended") return undefined;
       throw err;

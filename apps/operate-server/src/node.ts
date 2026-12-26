@@ -769,6 +769,7 @@ import { buildTrackTrace, formatTrackTrace } from "./track-trace-wiring.js"; // 
 import { buildTrackTraceRoutes, TRACK_TRACE_REQUEUED_OPERATION } from "./track-trace-routes.js"; // Drug track-and-trace (ADR-0543)
 import { buildBankFeedRoutes } from "./bank-feed-routes.js"; // Bank feeds (ADR-0616)
 import { BankFeedService } from "./bank-feed-service.js"; // Bank feeds (ADR-0616)
+import { BankFeedRevocationTimers, armPendingRevocations } from "./bank-feed-revocation-timers.js"; // ADR-0641
 import { PostgresBankFeedStore, PostgresBankFeedWebhookDeliveries } from "./bank-feed-store.js"; // Bank feeds (ADR-0616, ADR-0619)
 import { BANK_FEED_WEBHOOK_PREFIX, buildBankFeedWebhookInterceptor } from "./bank-feed-webhooks.js"; // Bank feeds (ADR-0616)
 import { resolveBankFeedWiring } from "./bank-feed-wiring.js"; // Bank feeds (ADR-0616)
@@ -3128,7 +3129,22 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               }),
             };
           };
+          // A pending revocation retries when its next attempt is due, not at the next hourly job
+          // (ADR-0641); armed at disconnect, after each retry, and once below at boot.
+          let retryRevocationsOf: (tenantId: string) => Promise<unknown> = async () => undefined;
+          const revocationTimers = new BankFeedRevocationTimers({
+            retry: (tenantId) => retryRevocationsOf(tenantId),
+            onError: (tenantId, err) =>
+              console.error(
+                `[bank-feeds] a timed revocation retry for tenant ${tenantId} failed (the hourly job retries it): ${err instanceof Error ? err.name : "error"}`,
+              ),
+            onCapacity: (armed) =>
+              console.warn(
+                `[bank-feeds] ${armed.toString()} revocation timers are armed, the most this process keeps; further pending revocations wait for the hourly job`,
+              ),
+          });
           const service = new BankFeedService({
+            revocationTimers,
             store,
             secret: wiring.secret,
             providers: wiring.providers,
@@ -3148,8 +3164,36 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             `[bank-feeds] sync: erp-core-bank-statement-import (hourly) and Sync now, as --job-actor-role ${options.jobActorRoles.join(", ")}; ` +
               `managed by --bank-feed-admin-role ${options.bankFeedAdminRoles.join(", ")}`,
           );
+          retryRevocationsOf = (tenantId) => service.retryRevocations(tenantId);
+          // Every tenant but a deleted one: ending a consent writes no business record, so a company
+          // suspended for its tenant state still has a revocation it asked for retried (ADR-0641).
+          void armPendingRevocations(
+            {
+              tenantIds: () =>
+                new PostgresTenantSource(conn, {
+                  ...schemaOpt,
+                  statuses: ["active", "suspended", "archived", "pending_deletion"],
+                }).activeTenantIds(),
+              pending: async (tenantId) =>
+                (await store.connections(tenantId)).flatMap((c) =>
+                  c.revocationStatus === "pending" && c.revocationNextAt !== null
+                    ? [{ connectionId: c.connectionId, nextAt: c.revocationNextAt }]
+                    : [],
+                ),
+            },
+            revocationTimers,
+            (tenantId, err) =>
+              console.error(
+                `[bank-feeds] pending revocations ${tenantId === null ? "could not be listed" : `for tenant ${tenantId} could not be read`} at boot (the hourly job retries them): ${err instanceof Error ? err.name : "error"}`,
+              ),
+          ).then((armed) => {
+            if (armed > 0)
+              console.info(
+                `[bank-feeds] ${armed.toString()} pending revocation(s) armed to retry when due`,
+              );
+          });
           const deliveries = new PostgresBankFeedWebhookDeliveries(conn, schemaOpt); // ADR-0619
-          return { wiring, store, service, accessFor, deliveries };
+          return { wiring, store, service, accessFor, deliveries, revocationTimers };
         })()
       : null;
   // ── Bank feeds ── end
@@ -5941,22 +5985,31 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             provider: nativePush,
             userStatus: async (userId) => (await deviceUsers.getById(userId))?.status ?? null,
             // A token moving from another person tells them, in the move's own transaction (ADR-0633).
-            onTakenOver: async (tx, move): Promise<void> => {
+            // The email copy's language is read here, before the move's transaction (ADR-0641).
+            onTakenOver: async (tenantId) => {
               const notices = automationNoticeStore();
-              if (notices === null) throw new Error("a device-moved notice needs the notification store");
-              await notices.recordWithin(
-                tx,
-                buildDeviceTokenMovedDispatch(
-                  move.tenantId,
-                  {
-                    deviceId: move.deviceId,
-                    provider: move.provider,
-                    tokenEnding: move.token.slice(-6),
-                    previousUserId: move.previousUserId,
-                  },
-                  new Date().toISOString(),
-                ),
-              );
+              // Refused only when a token actually moves, as before: a registration with no
+              // previous holder needs no notice store.
+              if (notices === null)
+                return async () => {
+                  throw new Error("a device-moved notice needs the notification store");
+                };
+              const record = await notices.prepareForTenant(tenantId);
+              return async (tx, move): Promise<void> => {
+                await record(
+                  tx,
+                  buildDeviceTokenMovedDispatch(
+                    move.tenantId,
+                    {
+                      deviceId: move.deviceId,
+                      provider: move.provider,
+                      tokenEnding: move.token.slice(-6),
+                      previousUserId: move.previousUserId,
+                    },
+                    new Date().toISOString(),
+                  ),
+                );
+              };
             },
             audit: async (event): Promise<void> => {
               await requireEmitter("--preference-routes").emit(
@@ -6625,6 +6678,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           tenantConsole: options.platformAdmin && conn !== undefined,
           designs: manifestStore !== null,
           stripeWebhook: webhookRoute !== undefined,
+          // The integrity proof's verdict rows and the access-review seals (ADR-0641), each mounted
+          // under the same conditions as its block below.
+          integrityProof:
+            (options.integrityProofConfig !== null || options.integrityProof) &&
+            conn !== undefined &&
+            auditConfig !== null &&
+            (options.integrityProofConfig === null ||
+              (await loadIntegrityProofConfig(options.integrityProofConfig)).recordVerdict),
+          accessReviews: options.accessReviewsConfig !== null && conn !== undefined,
         }),
         // A declared report's scheduled webhook delivery is sent as `report.delivered` (ADR-0628).
         ...(options.reportSchedules && options.reportBuilder
@@ -8081,6 +8143,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               `[access-reviews] started=${r.startedCampaigns.length.toString()} items=${r.generatedItems.toString()} revoke-decisions=${r.autoRevocations.length.toString()} (recorded, not applied: the reviewed grants are read from configuration, so removing access is an operator edit)`,
             ),
           onError: (err) => console.error("[access-reviews] tick error", err),
+          // A sealed pack is `compliance.attestation_recorded`, in the seal's transaction (ADR-0641).
+          ...(integrations !== null ? { onEvidenceSealed: integrations.onEvidenceSealed } : {}),
         },
       );
     }
@@ -8413,6 +8477,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         signer: ed25519ChainSigner(auditConfig),
         registry: requirePinnedChainKeys(chainTrust),
         ...liveScopes,
+        // A tenant's trail first found compromised is `audit.high_severity_event`, in the verdict
+        // row's transaction (ADR-0641).
+        ...(integrations !== null
+          ? { onCompromiseRecorded: integrations.onIntegrityCompromise }
+          : {}),
         // The mode and its reason ride on the hourly line, not only on `onFinding`'s COMPROMISED
         // one: a deployment whose anchors cannot be trusted folds from genesis on every pass and
         // still answers `verdict=verified`, so without the reason the one standing condition an
@@ -12056,6 +12125,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         reportScheduleScheduler?.stop();
         trackTrace?.scheduler.stop(); // Drug track-and-trace (ADR-0543)
         integrations?.scheduler.stop(); // Outbound integrations (ADR-0567)
+        bankFeeds?.revocationTimers.stop(); // Bank-feed revocation retries (ADR-0641)
         idempotencyPrune?.stop();
         operationalRetention?.stop();
         // The aggregate, once, at the one moment it is actionable. Every swallowed write is already

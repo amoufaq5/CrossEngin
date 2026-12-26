@@ -141,8 +141,21 @@ function assertQuantized(evidence: AccessReviewEvidence): void {
  * platform arm, so a scope's rows are a closed set and there is no platform row a tenant is meant to
  * be shown. One deployment's review is never evidence about another's.
  */
+export interface AccessReviewEvidenceStoreOptions {
+  /**
+   * Run inside the seal's own transaction once a pack is sealed (ADR-0641), so whatever it records —
+   * an outbound `compliance.attestation_recorded` event — commits with the seal or not at all. A throw
+   * rolls the seal back. Called once per pack: a seal lands only on a `compiled` row, so a second seal
+   * of the same pack is refused before it runs.
+   */
+  readonly onSealedWithin?: (tx: PgConnection, evidence: AccessReviewEvidence) => Promise<void>;
+}
+
 export class PostgresAccessReviewEvidenceStore {
-  constructor(private readonly conn: PgConnection) {}
+  constructor(
+    private readonly conn: PgConnection,
+    private readonly options: AccessReviewEvidenceStoreOptions = {},
+  ) {}
 
   /**
    * Writes a compiled pack, or re-compiles one for a period that is not yet sealed.
@@ -298,6 +311,8 @@ ${rateChecks}`,
           "it is either not `compiled` or holds different figures than the digest was computed " +
           "over, and a seal may only land on the row it commits to",
       });
+      if (this.options.onSealedWithin !== undefined)
+        await this.options.onSealedWithin(tx, evidence);
     });
   }
 

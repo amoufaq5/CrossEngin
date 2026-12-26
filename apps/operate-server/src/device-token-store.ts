@@ -81,6 +81,26 @@ export interface DeviceTokenMove {
  */
 export type DeviceTokenTakeoverHook = (tx: PgConnection, move: DeviceTokenMove) => Promise<void>;
 
+/**
+ * Prepares a takeover hook for one tenant **before** the registration's transaction opens (ADR-0641):
+ * whatever the hook needs from the pool (the tenant's notice language, for the email copy) is read
+ * here, because a read on the pool inside the held transaction is ADR-0422's deadlock. The hook it
+ * answers then does no I/O but on the transaction it is handed.
+ */
+export type DeviceTokenTakeoverPreparer = (tenantId: string) => Promise<DeviceTokenTakeoverHook>;
+
+/**
+ * A registration that raced removals of the same token twice in one transaction (ADR-0641): the
+ * insert found a row, the row was gone by the time it was read, twice. Nothing was written. A fresh
+ * attempt normally settles it, so the route retries before answering.
+ */
+export class DeviceTokenContended extends Error {
+  constructor() {
+    super("the device token could not be settled against concurrent removals");
+    this.name = "DeviceTokenContended";
+  }
+}
+
 /** The most phone apps one person keeps registered in one tenant (Web Push's limit, ADR-0579). */
 export const MAX_DEVICE_TOKENS_PER_PERSON = 10;
 
@@ -282,7 +302,7 @@ export class PostgresDeviceTokenStore implements OwnDeviceTokenStore, DeviceToke
       }
       // Twice inserted nothing and twice found no row: removals racing this registration. Saying
       // `registered` here would claim a row that is not there.
-      if (!settled) throw new Error("the device token could not be settled against concurrent removals");
+      if (!settled) throw new DeviceTokenContended();
       const evicted = await tx.query(
         `DELETE FROM ${this.table} WHERE tenant_id = $1::uuid AND user_id = $2::uuid AND id NOT IN (` +
           `SELECT id FROM ${this.table} WHERE tenant_id = $1::uuid AND user_id = $2::uuid` +

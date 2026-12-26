@@ -318,6 +318,16 @@ export interface BankFeedProvider {
    * (an SFTP drop). A `consent_ended` error means the provider already holds no live consent.
    */
   revoke?(creds: CredentialHolder, ctx: { readonly connectionId: string }): Promise<void>;
+  /**
+   * The consent's instants as the provider states them now, where it documents a consent resource
+   * (Yapily, ADR-0641). Asked only when a stored expiry has passed, so a date stored wrongly before
+   * ADR-0631 is confirmed with the provider before the feed stops. Throws `consent_ended` for a
+   * consent that has ended; null when the provider cannot find it.
+   */
+  readConsentState?(
+    creds: CredentialHolder,
+    ctx: { readonly connectionId: string },
+  ): Promise<FeedConsentState | null>;
 }
 
 // ── Sealing ─────────────────────────────────────────────────────────────────────────────────────────

@@ -31,6 +31,7 @@ import {
   attestedWitnessFrom,
   integrityVerdictInputFor,
   storedVerdictCensusFrom,
+  type PostgresIntegrityVerdictStoreOptions,
 } from "./integrity-verdict-store.js";
 import {
   storedVerdictCensusDisproves,
@@ -1395,6 +1396,8 @@ export interface IntegrityProofLifecycleOptions {
   /** Required here too, so the compile error reaches the one non-test construction site. */
   readonly onPassSkipped: (reason: IntegrityPassSkipReason) => void;
   readonly onPassComplete?: (scopes: readonly (string | null)[]) => void;
+  /** Run in a verdict row's transaction when a tenant's trail is first found compromised (ADR-0641). */
+  readonly onCompromiseRecorded?: PostgresIntegrityVerdictStoreOptions["onCompromiseRecorded"];
   readonly now?: () => Date;
 }
 
@@ -1423,7 +1426,12 @@ export function buildIntegrityProofLifecycle(
   // nothing — and, more to the point, so there is no store sitting here that nothing calls, which
   // is the state this whole table was in.
   const verdicts = config.recordVerdict
-    ? new PostgresIntegrityVerdictStore(conn, { schema: config.schema })
+    ? new PostgresIntegrityVerdictStore(conn, {
+        schema: config.schema,
+        ...(opts.onCompromiseRecorded !== undefined
+          ? { onCompromiseRecorded: opts.onCompromiseRecorded }
+          : {}),
+      })
     : null;
   const scopes: IntegrityScopeSource = opts.tenants ?? (() => integrityConfigScopes(config));
   const now = opts.now ?? ((): Date => new Date());

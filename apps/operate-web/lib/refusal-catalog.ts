@@ -945,6 +945,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Your app handed over a device token this server cannot use.",
     "Sign out of the app and sign in again; if it keeps happening, reinstall the app.",
   ),
+  device_token_contended: e(
+    "This phone's token was being removed at the moment it was registered.",
+    "Open the app again so it registers the phone once more.",
+  ),
   self_not_permitted: e(
     "You cannot reset your own password from the administration page.",
     "Use Account → Change password instead.",

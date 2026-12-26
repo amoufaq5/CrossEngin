@@ -422,6 +422,54 @@ describe("notification-store — recordWithin (ADR-0571)", () => {
   });
 });
 
+describe("notification-store — prepareForTenant (ADR-0641)", () => {
+  it("plans before the transaction and records the notice and its copies on the held one", async () => {
+    const { conn, all } = fakeNotificationDb();
+    let reads = 0;
+    const copies = Object.assign(async () => [], {
+      prepare: async (tenantId: string) => {
+        reads += 1;
+        return (primary: DispatchInput) =>
+          primary.tenantId === tenantId
+            ? [
+                {
+                  ...primary,
+                  id: "disp_copy_email_00000001",
+                  channel: "email" as const,
+                  idempotencyKey: `${primary.idempotencyKey}#email`,
+                },
+                {
+                  ...primary,
+                  id: "disp_copy_other_00000001",
+                  tenantId: TENANT_B,
+                  idempotencyKey: "x",
+                },
+              ]
+            : [];
+      },
+    });
+    const store = new PostgresNotificationStore(conn, { copies });
+    const write = await store.prepareForTenant(TENANT_A);
+    expect(reads).toBe(1);
+    const input = dispatchInput({ channel: "in_app" });
+    expect(await write(conn, input)).toBe(true);
+    expect(await write(conn, input)).toBe(false);
+    expect(reads).toBe(1);
+    expect(all().map((r) => r["channel"])).toEqual(["in_app", "email"]);
+    await expect(write(conn, dispatchInput({ tenantId: TENANT_B }))).rejects.toThrow(
+      "the tenant it was prepared for",
+    );
+  });
+
+  it("writes the notice alone when the planner cannot be prepared", async () => {
+    const { conn, all } = fakeNotificationDb();
+    const store = new PostgresNotificationStore(conn, { copies: async () => [] });
+    const write = await store.prepareForTenant(TENANT_A);
+    expect(await write(conn, dispatchInput({ channel: "in_app" }))).toBe(true);
+    expect(all()).toHaveLength(1);
+  });
+});
+
 describe("notification-store — idempotency", () => {
   it("returns false and writes no second row for a repeated (tenant, idempotencyKey)", async () => {
     const { conn, all } = fakeNotificationDb();

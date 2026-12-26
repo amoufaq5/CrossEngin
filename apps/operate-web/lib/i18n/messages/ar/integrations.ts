@@ -24,7 +24,7 @@ export const integrations: TranslationOf<typeof en> = {
   "integrations.descriptionPlaceholder": "الغرض من هذا الاتصال (اختياري)",
   "integrations.channelPlaceholder": "اسم القناة، للرجوع إليه (اختياري)",
   "integrations.addConnection": "إضافة اتصال",
-  "integrations.peopleEvents": "الأشخاص",
+  "integrations.platformEvents": "مساحة العمل والأشخاص والفوترة والامتثال",
   "integrations.recordEvents": "السجلات",
   "integrations.filterEvents": "صفِّ الأحداث، مثل invoice",
   "integrations.chosenCount": {

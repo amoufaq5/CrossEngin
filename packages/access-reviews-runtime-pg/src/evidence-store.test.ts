@@ -453,3 +453,34 @@ describe("PostgresAccessReviewEvidenceStore reads", () => {
     expect(rendered).not.toContain("audit-packs");
   });
 });
+
+describe("PostgresAccessReviewEvidenceStore.seal — the seal's own hook (ADR-0641)", () => {
+  it("runs the hook in the seal's transaction, after the guarded update landed", async () => {
+    const conn = new FakeConn(responder());
+    const seen: string[] = [];
+    const s = new PostgresAccessReviewEvidenceStore(conn, {
+      onSealedWithin: async (tx, evidence) => {
+        expect(tx).toBe(conn);
+        seen.push(`${evidence.id}:${String(conn.calls.length)}`);
+      },
+    });
+    const ev = makeSealedEvidence();
+    await s.seal(ev);
+    const update = conn.calls.findIndex((c) =>
+      c.sql.includes("UPDATE meta.access_review_evidence"),
+    );
+    expect(seen).toEqual([`${ev.id}:${String(update + 1)}`]);
+  });
+
+  it("does not run the hook when the guard refuses the seal", async () => {
+    const conn = new FakeConn(responder([], 0));
+    let ran = false;
+    const s = new PostgresAccessReviewEvidenceStore(conn, {
+      onSealedWithin: async () => {
+        ran = true;
+      },
+    });
+    await expect(s.seal(makeSealedEvidence())).rejects.toBeInstanceOf(ScopedWriteRefusedError);
+    expect(ran).toBe(false);
+  });
+});

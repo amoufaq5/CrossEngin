@@ -23,7 +23,7 @@ export const integrations = {
   "integrations.descriptionPlaceholder": "What this connection is for (optional)",
   "integrations.channelPlaceholder": "Channel name, for your own reference (optional)",
   "integrations.addConnection": "Add a connection",
-  "integrations.peopleEvents": "People",
+  "integrations.platformEvents": "Workspace, people, billing and compliance",
   "integrations.recordEvents": "Records",
   "integrations.filterEvents": "Filter events, e.g. invoice",
   "integrations.chosenCount": { one: "{count} event chosen", other: "{count} events chosen" },

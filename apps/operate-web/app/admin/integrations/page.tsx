@@ -103,7 +103,7 @@ function EventPicker({
   return (
     <div className="space-y-2">
       <div className="text-xs font-semibold uppercase tracking-wider text-ink-faint">
-        {tr("integrations.peopleEvents")}
+        {tr("integrations.platformEvents")}
       </div>
       <div className="grid grid-cols-1 gap-1 sm:grid-cols-3">{events.platform.map(box)}</div>
       <div className="text-xs font-semibold uppercase tracking-wider text-ink-faint">

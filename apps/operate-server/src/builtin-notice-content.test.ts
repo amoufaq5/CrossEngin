@@ -384,11 +384,9 @@ describe("the built-in notice kinds", () => {
     const members = BUILTIN_NOTICE_TEMPLATE_IDS.filter(
       (id) => BUILTIN_NOTICE_KINDS[id].reader.kind === "member",
     );
-    // The one exception: a device-moved notice is written in the registration's own transaction,
-    // where no copy is planned (ADR-0633), so it declares none rather than one never written.
-    expect(
-      members.filter((id) => !BUILTIN_NOTICE_KINDS[id].copies.email),
-    ).toEqual([AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved]);
+    // No exception since ADR-0641: a device-moved notice is written in the registration's own
+    // transaction, and its email copy is planned before that transaction opens.
+    expect(members.filter((id) => !BUILTIN_NOTICE_KINDS[id].copies.email)).toEqual([]);
   });
 
   it("tells the previous holder of a phone in both languages, with the token ending and no other person (ADR-0633)", () => {

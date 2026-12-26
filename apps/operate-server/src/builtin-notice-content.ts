@@ -704,15 +704,18 @@ const PAYSLIP_READY_KIND: BuiltinNoticeKind = {
 };
 
 /**
- * A phone's push token moved to another person in the company (ADR-0633): in-app only. It is recorded
- * in the registration's own transaction, so the move and the notice commit together, and a dispatch
- * written on a held transaction plans no copies (a copy plan reads the tenant's settings on the pool,
- * ADR-0422) — so declaring an email or push copy here would claim one that is never written.
+ * A phone's push token moved to another person in the company (ADR-0633), in-app and by email
+ * (ADR-0641). It is recorded in the registration's own transaction, so the move and the notice commit
+ * together; the email copy is planned before that transaction opens (the plan reads the tenant's
+ * language on the pool, ADR-0422) and written beside the notice in it. Email because the phone that
+ * moved is the one place the previous holder would have seen an in-app notice, and a person who lost
+ * a phone may not be signed in anywhere else. No push copy: it would reach only the holder's other
+ * phones, and none if the moved one was their only one.
  */
 const DEVICE_TOKEN_MOVED_KIND: BuiltinNoticeKind = {
   producer: "device_token_moved",
   reader: MEMBER,
-  copies: { email: false, sms: false, push_mobile: false },
+  copies: { email: true, sms: false, push_mobile: false },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved, correlationId, ctx);
     if (en === null || language === "en") return en;

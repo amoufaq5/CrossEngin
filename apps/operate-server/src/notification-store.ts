@@ -107,9 +107,15 @@ export interface PostgresNotificationStoreOptions {
   /**
    * The email and text copies to record beside an in-app notice (ADR-0568,
    * `notification-channel-copies.ts`). Absent, a notice is recorded on its own channel only, which
-   * is what every store did before.
+   * is what every store did before. `prepare`, when present, answers a pure planner for one tenant
+   * after doing the plan's pool reads up front (ADR-0641), for `prepareForTenant`.
    */
-  readonly copies?: (primary: DispatchInput) => Promise<readonly DispatchInput[]>;
+  readonly copies?: {
+    (primary: DispatchInput): Promise<readonly DispatchInput[]>;
+    readonly prepare?: (
+      tenantId: string,
+    ) => Promise<(primary: DispatchInput) => readonly DispatchInput[]>;
+  };
 }
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
@@ -305,6 +311,34 @@ export class PostgresNotificationStore implements NotificationStore {
       await setTenantContextWithin(tx, input.tenantId);
       const isNew = await this.insertWithin(tx, input);
       if (isNew) for (const copy of copies) await this.insertWithin(tx, copy);
+      return isNew;
+    };
+  }
+
+  /**
+   * For a producer that records its notice on a transaction it already holds **and** wants the
+   * notice's email and text copies (ADR-0641): the copy plan's one pool read (the tenant's language)
+   * is done now, before that transaction opens, and the answered writer records the notice and its
+   * copies on the held transaction with no read of its own. A notice for another tenant is refused,
+   * because the language read is that tenant's. A copy planner with no `prepare` plans no copies here,
+   * which is what `recordWithin` does. Unlike `prepareWithin`, the notice itself need not be known
+   * yet — a device move learns the previous holder only inside the transaction that moves the token.
+   */
+  async prepareForTenant(
+    tenantId: string,
+  ): Promise<(tx: PgConnection, input: DispatchInput) => Promise<boolean>> {
+    const plan = this.copies?.prepare === undefined ? null : await this.copies.prepare(tenantId);
+    return async (tx, input) => {
+      if (input.tenantId !== tenantId) {
+        throw new Error(
+          "a prepared notice writer records notices for the tenant it was prepared for",
+        );
+      }
+      await setTenantContextWithin(tx, input.tenantId);
+      const isNew = await this.insertWithin(tx, input);
+      if (isNew && plan !== null)
+        for (const copy of plan(input).filter((c) => c.tenantId === input.tenantId))
+          await this.insertWithin(tx, copy);
       return isNew;
     };
   }

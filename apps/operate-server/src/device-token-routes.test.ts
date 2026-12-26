@@ -3,6 +3,7 @@ import type { Handler, HandlerInput, HandlerOutput } from "@crossengin/api-gatew
 import { describe, expect, it } from "vitest";
 
 import {
+  DEVICE_REGISTER_ATTEMPTS,
   DEVICE_REGISTERED_OPERATION,
   DEVICE_REMOVED_OPERATION,
   buildDeviceTokenRoutes,
@@ -10,7 +11,11 @@ import {
   type DeviceTokenAuditEvent,
   type DeviceTokenRoutesContext,
 } from "./device-token-routes.js";
-import type { DeviceTokenInput, OwnDeviceTokenStore } from "./device-token-store.js";
+import {
+  DeviceTokenContended,
+  type DeviceTokenInput,
+  type OwnDeviceTokenStore,
+} from "./device-token-store.js";
 import { EVERY_PERSON } from "./preference-routes.js";
 
 const TENANT = "11111111-1111-1111-1111-111111111111";
@@ -42,7 +47,7 @@ interface Fake {
 }
 
 function fakeStore(
-  over: { readonly throws?: boolean; readonly heldBy?: string } = {},
+  over: { readonly throws?: boolean; readonly heldBy?: string; contendedTimes?: number } = {},
 ): Fake {
   const fake: Fake = {
     registered: [],
@@ -66,6 +71,11 @@ function fakeStore(
       },
       register: async (_t, _u, input, onTakenOver) => {
         if (over.throws === true) throw new Error("db down");
+        if ((over.contendedTimes ?? 0) > 0) {
+          over.contendedTimes = (over.contendedTimes ?? 0) - 1;
+          fake.order.push("contended");
+          throw new DeviceTokenContended();
+        }
         fake.order.push("write");
         fake.registered.push(input);
         if (over.heldBy !== undefined) {
@@ -305,7 +315,7 @@ describe("the phone device routes (ADR-0624)", () => {
     const fake = fakeStore({ heldBy: OTHER });
     const told: unknown[] = [];
     const { ctx } = ctxFor(fake, {
-      onTakenOver: async (_tx, move) => {
+      onTakenOver: async () => async (_tx, move) => {
         told.push(move);
       },
     });
@@ -317,14 +327,20 @@ describe("the phone device routes (ADR-0624)", () => {
     expect(body(out)).toEqual({ outcome: "refreshed", evicted: 0 });
     expect(JSON.stringify(body(out))).not.toContain(OTHER);
     expect(told).toEqual([
-      { tenantId: TENANT, deviceId: DEVICE_ID, provider: "expo", token: EXPO, previousUserId: OTHER },
+      {
+        tenantId: TENANT,
+        deviceId: DEVICE_ID,
+        provider: "expo",
+        token: EXPO,
+        previousUserId: OTHER,
+      },
     ]);
   });
 
   it("answers 503 when the previous holder cannot be told, because the move rolls back with it", async () => {
     const fake = fakeStore({ heldBy: OTHER });
     const { ctx } = ctxFor(fake, {
-      onTakenOver: async () => {
+      onTakenOver: async () => async () => {
         throw new Error("notice store down");
       },
     });
@@ -333,6 +349,49 @@ describe("the phone device routes (ADR-0624)", () => {
       "account.devices.register",
     )(input({ parsedBody: { provider: "expo", token: EXPO } }));
     expect(status(out)).toBe(503);
+  });
+
+  it("tries a registration that raced removals again, and answers it by name if it never settles (ADR-0641)", async () => {
+    const settles = fakeStore({ contendedTimes: 2 });
+    const once = await handler(
+      ctxFor(settles).ctx,
+      "account.devices.register",
+    )(input({ parsedBody: { provider: "expo", token: EXPO } }));
+    expect(status(once)).toBe(200);
+    expect(settles.order.filter((o) => o === "contended")).toHaveLength(2);
+    expect(settles.registered).toHaveLength(1);
+    const never = fakeStore({ contendedTimes: DEVICE_REGISTER_ATTEMPTS + 5 });
+    const out = await handler(
+      ctxFor(never).ctx,
+      "account.devices.register",
+    )(input({ parsedBody: { provider: "expo", token: EXPO } }));
+    expect(status(out)).toBe(409);
+    expect(body(out)["error"]).toBe("device_token_contended");
+    expect(never.order.filter((o) => o === "contended")).toHaveLength(DEVICE_REGISTER_ATTEMPTS);
+    // Any other failure is still the store being unavailable.
+    const down = await handler(
+      ctxFor(fakeStore({ throws: true })).ctx,
+      "account.devices.register",
+    )(input({ parsedBody: { provider: "expo", token: EXPO } }));
+    expect(status(down)).toBe(503);
+  });
+
+  it("prepares the takeover hook once per registration, before the store is asked (ADR-0641)", async () => {
+    const fake = fakeStore({ heldBy: OTHER, contendedTimes: 1 });
+    const prepared: string[] = [];
+    const { ctx } = ctxFor(fake, {
+      onTakenOver: async (tenantId) => {
+        prepared.push(tenantId);
+        fake.order.push("prepare");
+        return async () => undefined;
+      },
+    });
+    await handler(
+      ctx,
+      "account.devices.register",
+    )(input({ parsedBody: { provider: "expo", token: EXPO } }));
+    expect(prepared).toEqual([TENANT]);
+    expect(fake.order.indexOf("prepare")).toBeLessThan(fake.order.indexOf("contended"));
   });
 
   it("sends a test notification at most once per half minute", async () => {

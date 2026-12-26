@@ -37,13 +37,15 @@ export function isIntegrationEndpointKind(value: unknown): value is IntegrationE
  * - `billing.subscription_changed` — the stored Stripe subscription changed; `billing.invoice_issued`,
  *   `billing.invoice_paid`, `billing.invoice_failed` — Stripe's `invoice.finalized`, `invoice.paid`
  *   and `invoice.payment_failed`, attributed to the company by the same metadata keys as a
- *   subscription.
+ *   subscription;
+ * - `audit.high_severity_event` — the hourly integrity proof found the company's own audit trail
+ *   `compromised`, once per episode (ADR-0641);
+ * - `compliance.attestation_recorded` — a periodic access-review evidence pack sealed (ADR-0641).
  *
- * The other seven are events nothing here performs for a tenant subscriber — a tenant cannot have an
- * endpoint before it exists (`tenant.created`), deployments and the CLI Architect are not tenant acts,
- * nothing defines a "high-severity" audit event, and nothing writes a compliance attestation — and an
- * endpoint may not subscribe to one, because a subscription to an event that never fires reads as a
- * quiet integration rather than a dead one.
+ * The other five are events nothing here performs for a tenant subscriber — a tenant cannot have an
+ * endpoint before it exists (`tenant.created`), and deployments and the CLI Architect are not tenant
+ * acts — and an endpoint may not subscribe to one, because a subscription to an event that never fires
+ * reads as a quiet integration rather than a dead one.
  */
 export const PRODUCED_PLATFORM_EVENTS = [
   "tenant.updated",
@@ -57,6 +59,8 @@ export const PRODUCED_PLATFORM_EVENTS = [
   "billing.invoice_paid",
   "billing.invoice_failed",
   "billing.subscription_changed",
+  "audit.high_severity_event",
+  "compliance.attestation_recorded",
 ] as const satisfies readonly WebhookEvent[];
 export type ProducedPlatformEvent = (typeof PRODUCED_PLATFORM_EVENTS)[number];
 
