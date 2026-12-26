@@ -639,6 +639,131 @@ describe("a GB run: calculate, approve by a second person, post, pay", () => {
       "reversed",
     );
   });
+
+  it("ADR-0625: stores the filing facts and each line's treatment, and the FPS reads the snapshot", async () => {
+    const h = await harness("GBP");
+    const { runId, profileId, employeeId } = await gbRun(h, false, {
+      period: ["2027-01-06", "2027-02-05", "2027-01-29"],
+    });
+    await h.store.update(TENANT, "Employee", employeeId, {
+      given_name: "Jane",
+      family_name: "Doe",
+    });
+    const loan = await h.component("staff_loan", "deduction", {});
+    await h.ok("employeePayComponent.create", {
+      body: {
+        profile_id: profileId,
+        component_id: loan,
+        amount: "90.000",
+        currency: "GBP",
+        effective_from: "2026-01-01",
+      },
+    });
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    const [slip] = await h.list("Payslip");
+    expect(slip!["filing_facts"]).toMatchObject({
+      v: 1,
+      taxCode: "1257L M1",
+      niCategory: "A",
+      starter: false,
+      rehire: false,
+      niLetters: { known: true, inPeriod: [{ letter: "A" }] },
+    });
+    const lines = (await h.list("PayslipLine")).filter((l) => l["payslip_id"] === slip!["id"]);
+    expect(lines.find((l) => l["code"] === "basic")).toMatchObject({
+      taxable: true,
+      insurable: true,
+    });
+    // An entered deduction flagged neither: taken from net pay, outside tax and NI.
+    expect(lines.find((l) => l["code"] === "staff_loan")).toMatchObject({
+      taxable: false,
+      insurable: false,
+    });
+    await h.ok("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
+    const current = await h.settingsStore.get(TENANT);
+    await h.settingsStore.put(TENANT, {
+      ...current,
+      payroll: { employerFacts: { ...current.payroll?.employerFacts, GB: GB_EMPLOYER } },
+    } as TenantSettings);
+
+    // The profile changes after the calculation; the FPS still files what was calculated.
+    const profile = await h.get("PayrollProfile", profileId);
+    await h.store.update(TENANT, "PayrollProfile", profileId, {
+      jurisdiction_facts: {
+        ...(profile["jurisdiction_facts"] as Record<string, unknown>),
+        taxCode: "BR",
+      },
+    });
+    const fps = await h.call(PAYROLL_PAYMENT_FILE_OPERATION_ID, {
+      params: { id: runId },
+      query: { format: "rti_fps" },
+    });
+    expect(fps.kind).toBe("bytes");
+    if (fps.kind !== "bytes") return;
+    const xml = new TextDecoder().decode(fps.bodyBytes);
+    expect(xml).toContain('<TaxCode BasisNonCumulative="yes">1257L</TaxCode>');
+    expect(xml).not.toContain(">BR<");
+    expect(xml).toContain("<DednsFromNetPay>90.00</DednsFromNetPay>");
+
+    // A payslip calculated before the snapshot existed is refused by name.
+    await h.store.update(TENANT, "Payslip", String(slip!["id"]), { filing_facts: null });
+    const legacy = await h.refused(PAYROLL_PAYMENT_FILE_OPERATION_ID, {
+      params: { id: runId },
+      query: { format: "rti_fps" },
+    });
+    expect(legacy).toMatchObject({ status: 422, error: "payroll_filing_facts_missing" });
+  });
+
+  it("ADR-0625: a re-hire in the same tax year starts a new employment's figures and needs a new payroll ID", async () => {
+    const h = await harness("GBP");
+    const { runId, profileId } = await gbRun(h);
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    await h.ok("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
+    await h.ok("payrollRun.post", { params: { id: runId }, as: OFFICER_B });
+
+    // Re-hired in July: the hire date moves past the posted April payslip.
+    const profile = await h.get("PayrollProfile", profileId);
+    await h.store.update(TENANT, "PayrollProfile", profileId, { hire_date: "2026-07-01" });
+    const first = String(
+      (
+        await h.ok("payrollRun.create", {
+          body: {
+            jurisdiction: "GB",
+            pay_frequency: "monthly",
+            period_start: "2026-07-06",
+            period_end: "2026-08-05",
+            pay_date: "2026-07-25",
+          },
+        })
+      )["id"],
+    );
+    await h.ok("payrollRun.calculate", { params: { id: first } });
+    const refusedSlip = (await h.list("Payslip")).find((p) => p["run_id"] === first);
+    expect(refusedSlip!["status"]).toBe("refused");
+    expect(String(refusedSlip!["refusal_detail"] ?? refusedSlip!["detail"] ?? "")).toContain(
+      "payrollId",
+    );
+
+    await h.store.update(TENANT, "PayrollProfile", profileId, {
+      jurisdiction_facts: {
+        ...(profile["jurisdiction_facts"] as Record<string, unknown>),
+        payrollId: "EMP-1-B",
+      },
+    });
+    // Calculating again replaces the refused payslip.
+    await h.ok("payrollRun.calculate", { params: { id: first } });
+    const slip = (await h.list("Payslip")).find((p) => p["run_id"] === first);
+    expect(slip!["status"]).toBe("calculated");
+    expect(slip!["filing_facts"]).toMatchObject({
+      payrollId: "EMP-1-B",
+      starter: true,
+      rehire: true,
+    });
+    const figures = (slip!["year_to_date"] as { figures: Record<string, number> }).figures;
+    // This employment's pay restarts; the earlier employment's is carried as previous pay.
+    expect(figures["taxable_pay"]).toBe(300000);
+    expect(figures["previous_employment_taxable_pay"]).toBe(300000);
+  });
 });
 
 describe("a Saudi run and its WPS file", () => {

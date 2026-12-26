@@ -159,6 +159,21 @@ export const YearToDateSchema = z
   .strict();
 export type YearToDate = z.infer<typeof YearToDateSchema>;
 
+/**
+ * The employee's earlier employment with this employer in the same tax year, for a module whose
+ * year-to-date figures run per employment ({@link JurisdictionModule.yearToDatePerEmployment}): the
+ * figures and filing facts its last posted payslip carried. A re-hire starts its own figures again
+ * (ADR-0625), and the module reads these to carry the earlier employment's pay and tax forward as a
+ * previous employment's and to refuse a reused identifier.
+ */
+export const EarlierEmploymentSchema = z
+  .object({
+    yearToDate: YearToDateSchema,
+    filingFacts: z.record(z.unknown()).nullable(),
+  })
+  .strict();
+export type EarlierEmployment = z.infer<typeof EarlierEmploymentSchema>;
+
 export const PayrollCalculationInputSchema = z
   .object({
     employee: PayrollEmployeeFactsSchema,
@@ -166,6 +181,7 @@ export const PayrollCalculationInputSchema = z
     currency: z.string().regex(/^[A-Z]{3}$/),
     lines: z.array(PayLineInputSchema).max(200),
     yearToDate: YearToDateSchema,
+    earlierEmployment: EarlierEmploymentSchema.nullable().optional(),
   })
   .strict();
 export type PayrollCalculationInput = z.infer<typeof PayrollCalculationInputSchema>;
@@ -203,6 +219,13 @@ export interface CalculatedPayLine {
   readonly basis: string;
   /** For a deduction or employer contribution; `null` for earnings and information lines. */
   readonly liability: PayrollLiability | null;
+  /**
+   * For an entered line, the income-tax and social-insurance bases it was in (an earning) or came
+   * off (a deduction), as the person entered them. Kept on the stored payslip line so a filing can
+   * tell pay that is neither taxed nor insured, and a deduction from net pay, after the fact
+   * (ADR-0625). Absent on a statutory line.
+   */
+  readonly treatment?: { readonly taxable: boolean; readonly insurable: boolean } | null;
 }
 
 export interface PayrollCalculationResult {
@@ -216,6 +239,12 @@ export interface PayrollCalculationResult {
   readonly employerCostMinor: number;
   readonly yearToDate: YearToDate;
   readonly warnings: readonly string[];
+  /**
+   * The facts a statutory filing reads, frozen as they were at calculation (the UK FPS's tax code,
+   * NI letter and RTI facts, ADR-0625). Module-defined; stored on the payslip and handed back to the
+   * module's filings, which read it instead of the employee's current facts.
+   */
+  readonly filingFacts?: Readonly<Record<string, unknown>>;
 }
 
 export interface RuleSetSource {
@@ -308,10 +337,12 @@ export interface PayrollFilingEntry {
   readonly netMinor: number;
   readonly lines: readonly Pick<
     CalculatedPayLine,
-    "code" | "kind" | "amountMinor" | "statutory" | "liability"
+    "code" | "kind" | "amountMinor" | "statutory" | "liability" | "treatment"
   >[];
   /** The payslip's year-to-date figures after this payment, keyed as the module wrote them. */
   readonly yearToDate: Readonly<Record<string, number>>;
+  /** The filing facts the payslip stored at calculation; `null` for a payslip calculated before them. */
+  readonly filingFacts: Readonly<Record<string, unknown>> | null;
 }
 
 export interface PayrollFilingInput {
@@ -334,6 +365,12 @@ export interface JurisdictionModule {
   readonly factsSchema: z.ZodType<Record<string, unknown>>;
   /** Throws {@link PayrollRefusal} for an input it cannot calculate. */
   calculate(input: PayrollCalculationInput): PayrollCalculationResult;
+  /**
+   * The module's year-to-date figures run per employment, so a payslip of an employment that ended
+   * before the employee's current hire date is not carried into the next (a UK re-hire, ADR-0625);
+   * the caller hands its figures over as {@link EarlierEmployment} instead.
+   */
+  readonly yearToDatePerEmployment?: boolean;
   endOfService?(input: EndOfServiceInput): EndOfServiceResult;
   paymentFile?(input: PaymentFileInput): PayrollPaymentFile;
   /**
@@ -355,6 +392,7 @@ export const PAYROLL_REFUSAL_CODES = [
   "payment_facts_invalid",
   "bank_holidays_unknown",
   "bank_account_invalid",
+  "filing_facts_missing",
 ] as const;
 export type PayrollRefusalCode = (typeof PAYROLL_REFUSAL_CODES)[number];
 

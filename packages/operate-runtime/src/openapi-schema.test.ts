@@ -262,9 +262,10 @@ describe("entitySchemas over the real erp-core pack", () => {
     // since ADR-0606's seven payroll entities (+99 own, each with four auditable fields); 682 and 954
     // since ADR-0617's four settlement posting stamps; 684 and 956 with ADR-0619's
     // `BankStatementBalance.balance_type` and ADR-0624's `opening_balance_basis`; 687 and 959 with
-    // ADR-0626's three settlement reversal stamps.
-    expect(own).toBe(687);
-    expect(resolved).toBe(959);
+    // ADR-0626's three settlement reversal stamps; 690 and 962 with ADR-0625's `Payslip.filing_facts`
+    // and `PayslipLine.taxable` / `insurable`.
+    expect(own).toBe(690);
+    expect(resolved).toBe(962);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });

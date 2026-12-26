@@ -5,10 +5,10 @@ import {
   type PayrollFilingInput,
   type PayrollPaymentFile,
 } from "../contract.js";
-import { directorEarningsPeriod } from "./gb-director.js";
 import { payeTableFor } from "./gb-period.js";
-import { GB_TAX_YEAR_2026_27, NI_CATEGORIES, STUDENT_LOAN_PLANS } from "./gb-rules.js";
-import { GbRtiFactsSchema } from "./gb-rti-facts.js";
+import { GbFilingFactsSchema, type GbFilingFacts } from "./gb-filing-facts.js";
+import { lettersPresent, readLetterFigures } from "./gb-ni-letters.js";
+import { GB_TAX_YEAR_2026_27, NI_CATEGORIES, type NiCategory } from "./gb-rules.js";
 import { operatedPlan } from "./gb-student-loan.js";
 import { parseTaxCode, type ParsedTaxCode } from "./gb-tax-code.js";
 
@@ -26,14 +26,17 @@ import { parseTaxCode, type ParsedTaxCode } from "./gb-tax-code.js";
  *
  * What the FPS carries from the payslip: taxable pay and earnings for NI this period (the two
  * information lines the GB calculation writes), tax, NI, student and postgraduate loan figures
- * from the statutory lines, the year-to-date figures the payslip stored, and pension contributions
- * split by arrangement. What it leaves out: `PayAfterStatDedns`, `DednsFromNetPay` and
- * `NonTaxOrNICPmt`, which are "if applicable" items that need each entered line's tax and NI
- * treatment, which a stored payslip line does not keep; benefits in kind, statutory payments,
- * pensions in payment and secondments, which this build does not model.
+ * from the statutory lines, the year-to-date figures the payslip stored (NI figures per category
+ * letter), pension contributions split by arrangement, and from each entered line's stored tax and
+ * NI treatment the payments neither taxed nor insured (`NonTaxOrNICPmt`), the deductions from net
+ * pay (`DednsFromNetPay`) and the pay after statutory deductions (`PayAfterStatDedns`). What it
+ * leaves out: benefits in kind, statutory payments, pensions in payment and secondments, which this
+ * build does not model.
  *
- * The employee's tax code, NI letter and RTI facts are read when the document is built, not as
- * they were when the run was calculated.
+ * The tax code, NI letter, RTI facts, starter and director details are read from the filing facts the
+ * payslip froze at calculation (ADR-0625), never from the employee's current facts; a payslip
+ * calculated before those were kept is refused by name (`filing_facts_missing`). The name is read
+ * as it is now.
  */
 export const GB_RTI_FPS_FORMAT = "rti_fps";
 export const GB_RTI_FPS_NAMESPACE =
@@ -150,22 +153,170 @@ function taxCodeElement(code: ParsedTaxCode): { body: string; attrs: string } {
   return { body, attrs };
 }
 
-const FactsForFps = z
-  .object({
-    taxCode: z.string(),
-    niCategory: z.enum(NI_CATEGORIES),
-    studentLoanPlans: z.array(z.enum(STUDENT_LOAN_PLANS)).default([]),
-    postgraduateLoan: z.boolean().default(false),
-    pension: z
-      .object({ scheme: z.enum(["none", "relief_at_source", "net_pay"]) })
-      .passthrough()
-      .default({ scheme: "none" }),
-    payrollId: z.string().optional(),
-    director: z.boolean().default(false),
-    directorSince: z.string().optional(),
-    rti: GbRtiFactsSchema.optional(),
-  })
-  .passthrough();
+interface NiLetterBlock {
+  readonly letter: NiCategory;
+  readonly earningsInPeriod: number;
+  readonly employeeInPeriod: number;
+  readonly employerInPeriod: number;
+  readonly earnings: number;
+  readonly employee: number;
+  readonly employer: number;
+  readonly atLel: number;
+  readonly lelToPt: number;
+  readonly ptToUel: number;
+}
+
+/** The schema allows four `NIlettersAndValues` blocks in an employment. */
+const MAX_NI_LETTER_BLOCKS = 4;
+
+/**
+ * One `NIlettersAndValues` block per letter used in the tax year (ADR-0625): the figures to date
+ * under each letter, and this payment's figures under each letter it moved (zero under a letter it
+ * did not). When the figures to date carry no split by letter (pay calculated before letters were
+ * kept), one block under the payment's letter carries the totals, and figures that cannot belong to
+ * that letter are refused rather than reported under it.
+ */
+function niLetterBlocks(
+  f: GbFilingFacts,
+  ytd: Readonly<Record<string, number>>,
+  niEarnings: number,
+  entry: PayrollFilingEntry,
+  missing: (what: string) => void,
+): NiLetterBlock[] {
+  if (!f.niLetters.known) {
+    const letter = f.niCategory;
+    const employeePaysNone = NO_EMPLOYEE_NIC_LETTERS.has(letter);
+    if (
+      (letter === "X" &&
+        ["ni_at_lel", "ni_lel_to_pt", "ni_pt_to_uel", "ni_employer"].some(
+          (k) => (ytd[k] ?? 0) !== 0,
+        )) ||
+      (employeePaysNone && (ytd["ni_employee"] ?? 0) !== 0)
+    ) {
+      missing(
+        `NI category ${letter} with figures to date from another letter, and this year's figures were calculated before they were kept per letter`,
+      );
+    }
+    return [
+      {
+        letter,
+        earningsInPeriod: niEarnings,
+        employeeInPeriod: lineAmount(entry, "ni_employee", "deduction") ?? 0,
+        employerInPeriod: lineAmount(entry, "ni_employer", "employer_contribution") ?? 0,
+        earnings: ytd["ni_earnings"] ?? 0,
+        employee: ytd["ni_employee"] ?? 0,
+        employer: ytd["ni_employer"] ?? 0,
+        atLel: ytd["ni_at_lel"] ?? 0,
+        lelToPt: ytd["ni_lel_to_pt"] ?? 0,
+        ptToUel: ytd["ni_pt_to_uel"] ?? 0,
+      },
+    ];
+  }
+  const letters = new Set<NiCategory>(lettersPresent(ytd, "ni_letter_"));
+  for (const p of f.niLetters.inPeriod) letters.add(p.letter);
+  letters.add(f.niCategory);
+  const ordered = NI_CATEGORIES.filter((l) => letters.has(l));
+  if (ordered.length > MAX_NI_LETTER_BLOCKS) {
+    missing(
+      `NI figures under ${ordered.length.toString()} category letters this year (${ordered.join(", ")}); an FPS carries at most ${MAX_NI_LETTER_BLOCKS.toString()}`,
+    );
+  }
+  const blocks = ordered.map((letter): NiLetterBlock => {
+    const y = readLetterFigures(ytd, "ni_letter_", letter);
+    const p = f.niLetters.inPeriod.find((x) => x.letter === letter);
+    return {
+      letter,
+      earningsInPeriod: p?.earnings ?? 0,
+      employeeInPeriod: p?.employee ?? 0,
+      employerInPeriod: p?.employer ?? 0,
+      earnings: y.earnings,
+      employee: y.employee,
+      employer: y.employer,
+      atLel: y.atLel,
+      lelToPt: y.lelToPt,
+      ptToUel: y.ptToUel,
+    };
+  });
+  const sum = (k: "earnings" | "employee" | "employer" | "atLel" | "lelToPt" | "ptToUel"): number =>
+    blocks.reduce((a, b) => a + b[k], 0);
+  if (
+    sum("earnings") !== (ytd["ni_earnings"] ?? 0) ||
+    sum("employee") !== (ytd["ni_employee"] ?? 0) ||
+    sum("employer") !== (ytd["ni_employer"] ?? 0) ||
+    sum("atLel") !== (ytd["ni_at_lel"] ?? 0) ||
+    sum("lelToPt") !== (ytd["ni_lel_to_pt"] ?? 0) ||
+    sum("ptToUel") !== (ytd["ni_pt_to_uel"] ?? 0)
+  ) {
+    missing(
+      "the NI figures to date under each letter do not add up to the totals the payslip carries",
+    );
+  }
+  for (const b of blocks) {
+    if (
+      b.earnings < 0 ||
+      b.employee < 0 ||
+      b.employer < 0 ||
+      b.atLel < 0 ||
+      b.lelToPt < 0 ||
+      b.ptToUel < 0
+    ) {
+      missing(`negative NI figures to date under letter ${b.letter}`);
+    }
+    // HMRC's business rules: no employer NICs under X, no employee NICs under X, C, K, S or W.
+    if (b.letter === "X" && (b.employer !== 0 || b.employerInPeriod !== 0)) {
+      missing("employer NI under letter X");
+    }
+    if (NO_EMPLOYEE_NIC_LETTERS.has(b.letter) && (b.employee !== 0 || b.employeeInPeriod !== 0)) {
+      missing(`employee NI under letter ${b.letter}`);
+    }
+  }
+  return blocks;
+}
+
+interface NetPayFigures {
+  readonly nonTaxOrNic: number;
+  readonly fromNetPay: number;
+  readonly payAfterStatutory: number;
+}
+
+/**
+ * The three net-pay items (RTI data item guide 2026-27, items 58A, 58B and 59), from each entered
+ * line's stored tax and NI treatment (ADR-0625):
+ * - payments neither taxed nor insured: entered earnings in neither base;
+ * - deductions from net pay: entered deductions that came off neither base (a post-tax deduction),
+ *   and a relief-at-source pension contribution, which is taken from net pay;
+ * - pay after statutory deductions: net pay with the first taken out and the second put back, so
+ *   that net pay = item 59 + item 58A − item 58B.
+ * A net-pay-arrangement pension and a salary sacrifice come off pay before tax or NI, so they are in
+ * neither of the first two.
+ */
+function netPayFigures(
+  entry: PayrollFilingEntry,
+  scheme: GbFilingFacts["pensionScheme"],
+  missing: (what: string) => void,
+): NetPayFigures {
+  let nonTaxOrNic = 0;
+  let fromNetPay = 0;
+  for (const l of entry.lines) {
+    if (l.statutory) continue;
+    const t = l.treatment;
+    if (t === undefined || t === null) {
+      missing(`entered line ${l.code} carries no tax and NI treatment; calculate the run again`);
+      continue;
+    }
+    if (t.taxable || t.insurable) continue;
+    if (l.kind === "earning") nonTaxOrNic += l.amountMinor;
+    else if (l.kind === "deduction") fromNetPay += l.amountMinor;
+  }
+  if (scheme === "relief_at_source") {
+    fromNetPay += lineAmount(entry, "pension_employee", "deduction") ?? 0;
+  }
+  return {
+    nonTaxOrNic,
+    fromNetPay,
+    payAfterStatutory: entry.netMinor + fromNetPay - nonTaxOrNic,
+  };
+}
 
 export function gbRtiFpsDocument(input: PayrollFilingInput): PayrollPaymentFile {
   if (input.currency !== "GBP") {
@@ -203,6 +354,16 @@ export function gbRtiFpsDocument(input: PayrollFilingInput): PayrollPaymentFile 
   const [officeNo, payeRef] = employerParse.data.payeReference.split("/") as [string, string];
   const table = payeTableFor(period.frequency, period.payDate, GB_TAX_YEAR_2026_27.start);
 
+  const unfrozen = input.entries
+    .filter((e) => e.filingFacts === null)
+    .map((e) => e.employee.employeeId);
+  if (unfrozen.length > 0) {
+    throw new PayrollRefusal(
+      "filing_facts_missing",
+      `the FPS reads the tax code, NI letter and RTI facts as they were at calculation, and the payslips of these employees were calculated before those were kept: ${unfrozen.slice(0, 20).join(", ")}${unfrozen.length > 20 ? ` and ${(unfrozen.length - 20).toString()} more` : ""}; calculate the run again (a run already posted is reversed and run again)`,
+    );
+  }
+
   const problems: string[] = [];
   const employees: ((x: Xml) => void)[] = [];
   for (const entry of input.entries) {
@@ -214,13 +375,15 @@ export function gbRtiFpsDocument(input: PayrollFilingInput): PayrollPaymentFile 
       missing("not a GB employee");
       continue;
     }
-    const parsed = FactsForFps.safeParse(entry.employee.jurisdictionFacts);
+    const parsed = GbFilingFactsSchema.safeParse(entry.filingFacts);
     if (!parsed.success) {
-      missing(`facts invalid at ${parsed.error.issues.map((i) => i.path.join(".")).join(", ")}`);
+      missing(
+        `the payslip's filing facts are unreadable at ${parsed.error.issues.map((i) => i.path.join(".") || "(root)").join(", ")}; calculate the run again`,
+      );
       continue;
     }
     const f = parsed.data;
-    const rti = f.rti ?? {};
+    const rti = f.rti;
     const code = parseTaxCode(f.taxCode);
     const given = fpsName(entry.givenName);
     const family = fpsName(entry.familyName);
@@ -230,21 +393,12 @@ export function gbRtiFpsDocument(input: PayrollFilingInput): PayrollPaymentFile 
     if (family === null) missing("family name (letters, space, hyphen and apostrophe only)");
     if (rti.gender === undefined) missing("rti.gender");
     if (rti.hoursWorked === undefined) missing("rti.hoursWorked");
-    if (entry.employee.birthDate === null) missing("birth date");
+    if (f.birthDate === null) missing("birth date");
     const addressLines = rti.address?.lines.length ?? 0;
     if (rti.nino === undefined && addressLines < 2) {
       missing(
         "rti.nino, or at least two rti.address lines when there is no National Insurance number",
       );
-    }
-    if (WORKPLACE_LETTERS.has(f.niCategory) && rti.workplacePostcode === undefined) {
-      missing(`rti.workplacePostcode (NI category ${f.niCategory})`);
-    }
-    if (REDUCED_RATE_LETTERS.has(f.niCategory)) {
-      if (rti.gender === "M") missing(`NI category ${f.niCategory} with gender M`);
-      if (entry.employee.birthDate !== null && entry.employee.birthDate > "1961-04-05") {
-        missing(`NI category ${f.niCategory} with a birth date after 5 April 1961`);
-      }
     }
     const taxablePay = lineAmount(entry, "taxable_pay", "information");
     const niEarnings = lineAmount(entry, "ni_earnings", "information");
@@ -262,41 +416,33 @@ export function gbRtiFpsDocument(input: PayrollFilingInput): PayrollPaymentFile 
       missing("year-to-date NI bands (ni_at_lel, ni_lel_to_pt, ni_pt_to_uel)");
     }
     if ((ytd["taxable_pay"] ?? 0) < 0) missing("year-to-date taxable pay is negative");
-    // The FPS reports year-to-date NI figures per category letter, and the business rules want
-    // them zero for a letter that pays none. Figures carried from another letter mean the letter
-    // changed this year, and per-letter figures are not kept.
-    const employeePaysNone = NO_EMPLOYEE_NIC_LETTERS.has(f.niCategory);
-    if (
-      (f.niCategory === "X" &&
-        ["ni_at_lel", "ni_lel_to_pt", "ni_pt_to_uel", "ni_employer"].some(
-          (k) => (ytd[k] ?? 0) !== 0,
-        )) ||
-      (employeePaysNone && (ytd["ni_employee"] ?? 0) !== 0)
-    ) {
-      missing(
-        `NI category ${f.niCategory} with figures to date from another letter; an FPS needs year-to-date NI figures per letter, which this build does not keep`,
-      );
+
+    const blocks = niLetterBlocks(f, ytd, niEarnings ?? 0, entry, missing);
+    for (const b of blocks) {
+      if (WORKPLACE_LETTERS.has(b.letter) && rti.workplacePostcode === undefined) {
+        missing(`rti.workplacePostcode (NI category ${b.letter})`);
+      }
+      if (REDUCED_RATE_LETTERS.has(b.letter)) {
+        if (rti.gender === "M") missing(`NI category ${b.letter} with gender M`);
+        if (f.birthDate !== null && f.birthDate > "1961-04-05") {
+          missing(`NI category ${b.letter} with a birth date after 5 April 1961`);
+        }
+      }
+      // The schema caps the band totals: earnings at the LEL to 9999 pounds, LEL to PT to 9999.99.
+      if (b.atLel > 999_900 || b.lelToPt > 999_999 || b.ptToUel > 9_999_999) {
+        missing(`year-to-date NI bands under letter ${b.letter} exceed what an FPS can carry`);
+      }
     }
-    // The schema caps the band totals: earnings at the LEL to 9999 pounds, LEL to PT to 9999.99.
-    if ((ytd["ni_at_lel"] ?? 0) > 999_900 || (ytd["ni_lel_to_pt"] ?? 0) > 999_999) {
-      missing("year-to-date NI bands exceed what an FPS can carry");
-    }
-    const hireInYear = entry.employee.hireDate >= GB_TAX_YEAR_2026_27.start;
-    const firstPayment = (ytd["gross_pay"] ?? 0) === entry.grossMinor;
-    const starter = hireInYear && firstPayment;
-    if (starter) {
+
+    const netPayItems = netPayFigures(entry, f.pensionScheme, missing);
+    if (f.starter) {
       if (rti.starterDeclaration === undefined)
         missing("rti.starterDeclaration (a starter's first FPS)");
       if (addressLines < 2) missing("at least two rti.address lines (a starter's first FPS)");
     }
     if (problems.length > before || code === null || given === null || family === null) continue;
 
-    const director = f.director
-      ? directorEarningsPeriod(f.directorSince, period.payDate, GB_TAX_YEAR_2026_27.start)
-      : null;
-    const directorFirstPayment =
-      director !== null && (ytd["director_ni_earnings"] ?? 0) === (niEarnings ?? 0);
-    const termination = entry.employee.terminationDate;
+    const termination = f.terminationDate;
     const leaving =
       termination !== null &&
       termination >= GB_TAX_YEAR_2026_27.start &&
@@ -305,12 +451,10 @@ export function gbRtiFpsDocument(input: PayrollFilingInput): PayrollPaymentFile 
         : null;
     const plan = operatedPlan(f.studentLoanPlans);
     const tax = lineAmount(entry, "income_tax", "deduction") ?? 0;
-    const niEe = lineAmount(entry, "ni_employee", "deduction") ?? 0;
-    const niEr = lineAmount(entry, "ni_employer", "employer_contribution") ?? 0;
     const studentLoan = lineAmount(entry, "student_loan", "deduction");
     const postgrad = lineAmount(entry, "postgraduate_loan", "deduction");
     const pension = lineAmount(entry, "pension_employee", "deduction");
-    const scheme = f.pension.scheme;
+    const scheme = f.pensionScheme;
     const tc = taxCodeElement(code);
 
     employees.push((x) => {
@@ -325,24 +469,20 @@ export function gbRtiFpsDocument(input: PayrollFilingInput): PayrollPaymentFile 
         if (rti.address.postcode !== undefined) x.leaf("UKPostcode", rti.address.postcode);
         x.close("Address");
       }
-      x.leaf("BirthDate", entry.employee.birthDate ?? "");
+      x.leaf("BirthDate", f.birthDate ?? "");
       x.leaf("Gender", rti.gender ?? "");
       x.close("EmployeeDetails");
 
       x.open("Employment");
-      if (director !== null) {
-        x.leaf("DirectorsNIC", "AN");
-        if (
-          director.appointmentWeek !== null &&
-          director.appointmentWeek > 1 &&
-          directorFirstPayment
-        ) {
-          x.leaf("TaxWkOfApptOfDirector", director.appointmentWeek.toString());
+      if (f.directorsNic !== null) {
+        x.leaf("DirectorsNIC", f.directorsNic);
+        if (f.taxWeekOfAppointment !== null) {
+          x.leaf("TaxWkOfApptOfDirector", f.taxWeekOfAppointment.toString());
         }
       }
-      if (starter) {
+      if (f.starter) {
         x.open("Starter")
-          .leaf("StartDate", entry.employee.hireDate)
+          .leaf("StartDate", f.hireDate)
           .leaf("StartDec", rti.starterDeclaration ?? "");
         if (f.studentLoanPlans.length > 0) x.leaf("StudentLoan", "yes");
         if (f.postgraduateLoan) x.leaf("PostgradLoan", "yes");
@@ -350,7 +490,7 @@ export function gbRtiFpsDocument(input: PayrollFilingInput): PayrollPaymentFile 
       }
       if (rti.workplacePostcode !== undefined)
         x.leaf("EmployeeWorkplacePostcode", rti.workplacePostcode);
-      if (f.payrollId !== undefined) x.leaf("PayId", f.payrollId);
+      if (f.payrollId !== null) x.leaf("PayId", f.payrollId);
       if (leaving !== null) x.leaf("LeavingDate", leaving);
 
       x.open("FiguresToDate")
@@ -378,6 +518,10 @@ export function gbRtiFpsDocument(input: PayrollFilingInput): PayrollPaymentFile 
       x.leaf("HoursWorked", rti.hoursWorked ?? "")
         .leaf("TaxCode", tc.body, tc.attrs)
         .leaf("TaxablePay", fpsMoney(taxablePay ?? 0));
+      if (netPayItems.nonTaxOrNic !== 0)
+        x.leaf("NonTaxOrNICPmt", fpsMoney(netPayItems.nonTaxOrNic));
+      if (netPayItems.fromNetPay !== 0) x.leaf("DednsFromNetPay", fpsMoney(netPayItems.fromNetPay));
+      x.leaf("PayAfterStatDedns", fpsMoney(netPayItems.payAfterStatutory));
       if (pension !== null && scheme === "net_pay")
         x.leaf("EmpeePenContribnsPaid", fpsMoney(pension));
       if (pension !== null && scheme === "relief_at_source") {
@@ -390,18 +534,20 @@ export function gbRtiFpsDocument(input: PayrollFilingInput): PayrollPaymentFile 
       x.leaf("TaxDeductedOrRefunded", fpsMoney(tax));
       x.close("Payment");
 
-      x.open("NIlettersAndValues")
-        .leaf("NIletter", f.niCategory)
-        .leaf("GrossEarningsForNICsInPd", fpsMoney(niEarnings ?? 0))
-        .leaf("GrossEarningsForNICsYTD", fpsMoney(ytd["ni_earnings"] ?? 0))
-        .leaf("AtLELYTD", fpsMoney(ytd["ni_at_lel"] ?? 0))
-        .leaf("LELtoPTYTD", fpsMoney(ytd["ni_lel_to_pt"] ?? 0))
-        .leaf("PTtoUELYTD", fpsMoney(ytd["ni_pt_to_uel"] ?? 0))
-        .leaf("TotalEmpNICInPd", fpsMoney(niEr))
-        .leaf("TotalEmpNICYTD", fpsMoney(ytd["ni_employer"] ?? 0))
-        .leaf("EmpeeContribnsInPd", fpsMoney(niEe))
-        .leaf("EmpeeContribnsYTD", fpsMoney(ytd["ni_employee"] ?? 0))
-        .close("NIlettersAndValues");
+      for (const b of blocks) {
+        x.open("NIlettersAndValues")
+          .leaf("NIletter", b.letter)
+          .leaf("GrossEarningsForNICsInPd", fpsMoney(b.earningsInPeriod))
+          .leaf("GrossEarningsForNICsYTD", fpsMoney(b.earnings))
+          .leaf("AtLELYTD", fpsMoney(b.atLel))
+          .leaf("LELtoPTYTD", fpsMoney(b.lelToPt))
+          .leaf("PTtoUELYTD", fpsMoney(b.ptToUel))
+          .leaf("TotalEmpNICInPd", fpsMoney(b.employerInPeriod))
+          .leaf("TotalEmpNICYTD", fpsMoney(b.employer))
+          .leaf("EmpeeContribnsInPd", fpsMoney(b.employeeInPeriod))
+          .leaf("EmpeeContribnsYTD", fpsMoney(b.employee))
+          .close("NIlettersAndValues");
+      }
       x.close("Employment").close("Employee");
     });
   }
