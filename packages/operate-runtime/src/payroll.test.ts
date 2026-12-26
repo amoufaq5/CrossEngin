@@ -792,7 +792,7 @@ describe("an end-of-service settlement", () => {
         Number(l["debit"]) > 0 ? "2470" : "1000",
       );
     }
-    // A paid award is not reversed here (it is settled again as a new record).
+    // A paid award is not reversed in one step: a reversal is asked for first (ADR-0626).
     expect((await h.call("gratuitySettlement.reverse", { params: { id } })).kind).toBe("json");
     expect((await h.get("GratuitySettlement", id))["status"]).toBe("paid");
 
@@ -1085,5 +1085,256 @@ describe("ADR-0617: reversing a posted end of service settlement", () => {
     expect(out).toMatchObject({ status: 422, error: "payroll_account_unset" });
     expect((await h.get("GratuitySettlement", id))["status"]).toBe("approved");
     expect(await h.list("JournalEntry")).toHaveLength(0);
+  });
+});
+
+describe("ADR-0626: one live settlement per profile, and a paid one reversed by two people", () => {
+  const SA_FACTS = {
+    gosiNumber: "123456789",
+    gosiRegistrationDate: "2016-01-01",
+    housingAllowanceInContributoryWage: true,
+    iqamaOrNationalId: "1012345678",
+  };
+  async function saProfile(h: Awaited<ReturnType<typeof harness>>, n: number): Promise<string> {
+    const emp = await h.employee(n);
+    const p = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "SA",
+        nationality: "SA",
+        hire_date: "2016-01-01",
+        jurisdiction_facts: SA_FACTS,
+      },
+    });
+    return String(p["id"]);
+  }
+  const SETTLEMENT = {
+    termination_date: "2026-11-30",
+    reason: "end_of_fixed_term",
+    last_basic_monthly: "8000.000",
+    last_monthly_wage: "10000.000",
+    currency: "SAR",
+  };
+
+  it("lets exactly one of many concurrent creates for one profile through", async () => {
+    const h = await harness("SAR");
+    const profileId = await saProfile(h, 11);
+    const outs = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        h.call("gratuitySettlement.create", { body: { ...SETTLEMENT, profile_id: profileId } }),
+      ),
+    );
+    const statuses = outs.map((o) => (o.kind === "json" ? o.status : 0));
+    expect(statuses.filter((st) => st === 201)).toHaveLength(1);
+    expect(statuses.filter((st) => st === 409)).toHaveLength(5);
+    for (const o of outs) {
+      if (o.kind === "json" && o.status === 409) {
+        expect((o.body as Record<string, unknown>)["error"]).toBe("payroll_end_of_service_exists");
+      }
+    }
+    expect(await h.list("GratuitySettlement")).toHaveLength(1);
+    // Another profile is unaffected.
+    const other = await saProfile(h, 12);
+    await h.ok("gratuitySettlement.create", { body: { ...SETTLEMENT, profile_id: other } });
+  });
+
+  it("frees the profile when a draft is deleted or a posted settlement reversed", async () => {
+    const h = await harness("SAR");
+    const profileId = await saProfile(h, 13);
+    const first = await h.ok("gratuitySettlement.create", {
+      body: { ...SETTLEMENT, profile_id: profileId },
+    });
+    const deleted = await h.call("gratuitySettlement.delete", {
+      params: { id: String(first["id"]) },
+    });
+    expect(deleted.kind).toBe("empty");
+    const second = await h.ok("gratuitySettlement.create", {
+      body: { ...SETTLEMENT, profile_id: profileId },
+    });
+    const id = String(second["id"]);
+    await h.ok("gratuitySettlement.calculate", { params: { id } });
+    await h.ok("gratuitySettlement.approve", { params: { id }, as: OFFICER_B });
+    await h.ok("gratuitySettlement.post", { params: { id }, as: OFFICER_B });
+    const blocked = await h.refused("gratuitySettlement.create", {
+      body: { ...SETTLEMENT, profile_id: profileId },
+    });
+    expect(blocked).toMatchObject({ status: 409, error: "payroll_end_of_service_exists" });
+    expect(blocked.body["endOfServiceId"]).toBe(id);
+    await h.ok("gratuitySettlement.reverse", { params: { id }, as: OFFICER_B });
+    await h.ok("gratuitySettlement.create", { body: { ...SETTLEMENT, profile_id: profileId } });
+  });
+
+  it("refuses moving a draft onto a profile that already has a live settlement", async () => {
+    const h = await harness("SAR");
+    const a = await saProfile(h, 14);
+    const b = await saProfile(h, 15);
+    await h.ok("gratuitySettlement.create", { body: { ...SETTLEMENT, profile_id: a } });
+    const draft = await h.ok("gratuitySettlement.create", {
+      body: { ...SETTLEMENT, profile_id: b },
+    });
+    const moved = await h.refused("gratuitySettlement.update", {
+      params: { id: String(draft["id"]) },
+      body: { profile_id: a },
+    });
+    expect(moved.error).toBe("payroll_end_of_service_exists");
+  });
+
+  it("reverses a paid award in two steps by two people, mirroring the payment and the award", async () => {
+    const h = await harness("SAR");
+    const profileId = await saProfile(h, 16);
+    const eos = await h.ok("gratuitySettlement.create", {
+      body: { ...SETTLEMENT, profile_id: profileId },
+    });
+    const id = String(eos["id"]);
+    await h.ok("gratuitySettlement.calculate", { params: { id } });
+    await h.ok("gratuitySettlement.approve", { params: { id }, as: OFFICER_B });
+    await h.ok("gratuitySettlement.post", { params: { id }, as: OFFICER_B });
+    await h.ok("gratuitySettlement.pay", { params: { id }, as: OFFICER_B });
+
+    // Ask, then withdraw: back to paid, and nothing is paid twice.
+    await h.ok("gratuitySettlement.request_reversal", { params: { id } });
+    expect(await h.get("GratuitySettlement", id)).toMatchObject({
+      status: "reversal_requested",
+      reversal_requested_by: OFFICER_A,
+      reversal_requested_at: NOW,
+    });
+    const entriesBefore = (await h.list("JournalEntry")).length;
+    await h.ok("gratuitySettlement.withdraw_reversal", { params: { id }, as: OFFICER_B });
+    const withdrawn = await h.get("GratuitySettlement", id);
+    expect(withdrawn["status"]).toBe("paid");
+    expect(withdrawn["reversal_requested_by"] ?? null).toBeNull();
+    expect(withdrawn["reversal_requested_at"] ?? null).toBeNull();
+    expect(await h.list("JournalEntry")).toHaveLength(entriesBefore);
+
+    // Ask again; the asker may not carry it out.
+    await h.ok("gratuitySettlement.request_reversal", { params: { id } });
+    const self = await h.refused("gratuitySettlement.reverse", { params: { id } });
+    expect(self).toMatchObject({ status: 422, error: "payroll_four_eyes" });
+    expect((await h.get("GratuitySettlement", id))["status"]).toBe("reversal_requested");
+    await h.ok("gratuitySettlement.reverse", { params: { id }, as: OFFICER_B });
+
+    const done = await h.get("GratuitySettlement", id);
+    expect(done["status"]).toBe("reversed");
+    const accountOf = async (ledgerId: unknown) =>
+      String((await h.get("LedgerAccount", String(ledgerId)))["account_code"]);
+    // Each original entry has its mirror and is marked reversed.
+    for (const [original, mirror] of [
+      [done["payment_entry_id"], done["payment_reversal_entry_id"]],
+      [done["journal_entry_id"], done["reversal_entry_id"]],
+    ] as const) {
+      expect(await h.entryImbalance(String(mirror))).toBe(0);
+      expect((await h.get("JournalEntry", String(original)))["state"]).toBe("reversed");
+      const o = await h.lines(String(original));
+      const m = await h.lines(String(mirror));
+      expect(m).toHaveLength(o.length);
+      for (const line of m) {
+        const twin = o.find((x) => x["ledger_account_id"] === line["ledger_account_id"])!;
+        expect(line["debit"]).toBe(twin["credit"]);
+        expect(line["credit"]).toBe(twin["debit"]);
+      }
+    }
+    // The provision, the expense and cash each net to nothing across the four entries.
+    const net = new Map<string, number>();
+    for (const entry of [
+      done["journal_entry_id"],
+      done["payment_entry_id"],
+      done["reversal_entry_id"],
+      done["payment_reversal_entry_id"],
+    ]) {
+      for (const l of await h.lines(String(entry))) {
+        const code = await accountOf(l["ledger_account_id"]);
+        net.set(
+          code,
+          (net.get(code) ?? 0) +
+            Math.round(Number(l["debit"]) * 1000) -
+            Math.round(Number(l["credit"]) * 1000),
+        );
+      }
+    }
+    expect([...net.keys()].sort()).toEqual(["1000", "2470", "6320"]);
+    for (const v of net.values()) expect(v).toBe(0);
+    expect(
+      (await h.get("JournalEntry", String(done["payment_reversal_entry_id"])))["entry_number"],
+    ).toBe(`${endOfServiceEntryNumber(id, "-PAID")}-REV`);
+
+    // The profile may be settled again.
+    await h.ok("gratuitySettlement.create", { body: { ...SETTLEMENT, profile_id: profileId } });
+  });
+});
+
+describe("ADR-0626: an employee's email change re-checks a linked payroll sign-in", () => {
+  async function linked(h: Awaited<ReturnType<typeof harness>>) {
+    const emp = await h.employee(1);
+    const profile = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "GB",
+        nationality: "GB",
+        hire_date: "2024-01-15",
+        jurisdiction_facts: GB_FACTS,
+        user_id: EMPLOYEE_USER,
+      },
+    });
+    return { emp, profileId: String(profile["id"]) };
+  }
+
+  it("refuses a change that takes away the linking email, naming the profile", async () => {
+    const h = await harness("GBP");
+    const { emp, profileId } = await linked(h);
+    const out = await h.refused("employee.update", {
+      params: { id: emp },
+      body: { work_email: "someone.else@example.test" },
+      role: "erp_admin",
+    });
+    expect(out).toMatchObject({ status: 409, error: "payroll_user_link_broken" });
+    expect(out.body["payrollProfileId"]).toBe(profileId);
+    expect((await h.get("Employee", emp))["work_email"]).toBe("e1@example.test");
+  });
+
+  it("allows a change that keeps the linking email, and one made after the link is cleared", async () => {
+    const h = await harness("GBP");
+    const { emp, profileId } = await linked(h);
+    // The sign-in's email moves to the personal address while the work address changes: still linked.
+    await h.ok("employee.update", {
+      params: { id: emp },
+      body: { work_email: "new.work@example.test", personal_email: "E1@example.TEST" },
+      role: "erp_admin",
+    });
+    await h.ok("payrollProfile.update", { params: { id: profileId }, body: { user_id: null } });
+    await h.ok("employee.update", {
+      params: { id: emp },
+      body: { personal_email: "gone@example.test" },
+      role: "erp_admin",
+    });
+  });
+
+  it("refuses rather than guesses when no directory can be asked", async () => {
+    const h = await harness("GBP");
+    const { emp } = await linked(h);
+    const none = await harness("GBP", { signIns: null, store: h.store });
+    const out = await none.refused("employee.update", {
+      params: { id: emp },
+      body: { work_email: "x@example.test" },
+      role: "erp_admin",
+    });
+    expect(out).toMatchObject({ status: 503, error: "payroll_user_unverifiable" });
+  });
+
+  it("does not ask anybody when no email changes", async () => {
+    let asked = 0;
+    const h = await harness("GBP", {
+      signIns: async (_t, userId) => {
+        asked += 1;
+        return SIGN_INS[userId] ?? null;
+      },
+    });
+    const { emp } = await linked(h);
+    asked = 0;
+    await h.ok("employee.update", {
+      params: { id: emp },
+      body: { given_name: "Renamed", work_email: "E1@EXAMPLE.test" },
+      role: "erp_admin",
+    });
+    expect(asked).toBe(0);
   });
 });

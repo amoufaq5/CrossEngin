@@ -2742,6 +2742,14 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   // ── end pack-erp-pharma ──
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ──
   // ── payroll (ADR-0606) ──
+  payroll_bank_account_invalid: e(
+    "A sort code and account number fail the UK modulus check, so they cannot be a real account.",
+    "Correct the employer's account in the settings or the employee's bank details named below, then make the file again.",
+  ),
+  payroll_bank_holidays_unknown: e(
+    "This pay date is outside the years of UK bank holidays this system knows, so the Bacs processing day cannot be worked out.",
+    "Pay this run another way, or ask the operator to update the system.",
+  ),
   payroll_account_unresolved: e(
     "A payroll account code in the finance settings names no usable ledger account.",
     `Point the payroll account codes in ${SETTINGS_FINANCE} at active, postable accounts.`,
@@ -2774,6 +2782,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   payroll_employer_facts_unset: e(
     "The company's details for this salary transfer file are not set.",
     `Ask ${ADMIN} to add the employer details for this country under payroll.employerFacts in the settings.`,
+  ),
+  payroll_end_of_service_exists: e(
+    "This payroll profile already has an end-of-service settlement that is not reversed.",
+    "Reverse the existing settlement, or delete it while it is a draft, before settling again.",
   ),
   payroll_end_of_service_fixed: e(
     "This settlement is calculated or approved and can no longer be edited.",
@@ -2884,6 +2896,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   payroll_run_not_calculated: e("This run has not been calculated.", "Calculate the run first."),
   payroll_run_not_posted: e("This run has no posted entry.", "Post the run first."),
   payroll_run_too_large: e("This run has more payslips than one file holds.", DEPLOYMENT),
+  payroll_user_link_broken: e(
+    "This email change would break the link between the employee's payroll profile and their sign-in.",
+    "Change or clear the sign-in on the payroll profile first, then change the email.",
+  ),
   payroll_user_linked: e(
     "This sign-in is already linked to another payroll profile.",
     "Link each employee's own sign-in once; remove it from the other profile first if it was wrong.",

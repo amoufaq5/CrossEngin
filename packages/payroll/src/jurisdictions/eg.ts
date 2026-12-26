@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   applyRate,
+  enteredBase,
+  enteredNet,
   PayrollRefusal,
   ruleSetFor,
   sumMinor,
@@ -127,15 +129,13 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   const facts = parsed.data;
 
   const earnings = lines.filter((l) => l.kind === "earning");
-  const deductions = lines.filter((l) => l.kind === "deduction");
-  const base = (flag: "taxable" | "insurable"): number =>
-    sumMinor(earnings.filter((l) => l[flag]).map((l) => l.amountMinor)) -
-    sumMinor(deductions.filter((l) => l[flag]).map((l) => l.amountMinor));
   const gross = sumMinor(earnings.map((l) => l.amountMinor));
   const warnings: string[] = [];
 
   const si = EG_2026_SOCIAL_INSURANCE;
-  const wage = Math.max(0, base("insurable"));
+  // The contract's spellings of a flagged base (ADR-0626): the insurable wage floored at zero,
+  // taxable pay before social insurance as entered.
+  const wage = enteredBase(lines, "insurable");
   let insurableWage = 0;
   if (facts.insurable && wage > 0) {
     insurableWage = Math.min(
@@ -154,7 +154,7 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   const siEmployer = applyRate(insurableWage, si.employerRate);
   const martyrs = applyRate(gross, EG_MARTYRS_FUND_RATE);
 
-  const taxable = base("taxable") - siEmployee;
+  const taxable = enteredNet(lines, "taxable") - siEmployee;
   const irregularCodes = new Set(facts.irregularPayCodes);
   const irregularGross = sumMinor(
     earnings.filter((l) => l.taxable && irregularCodes.has(l.code)).map((l) => l.amountMinor),

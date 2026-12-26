@@ -92,17 +92,28 @@ export const PAY_LINE_FLAG_MEANINGS: Readonly<
 });
 
 /**
- * An entered base: the flagged earnings less the flagged deductions, never below zero. The one
- * spelling of {@link PAY_LINE_FLAG_MEANINGS} for a module that does not clamp the base itself.
+ * An entered base before any floor: the flagged earnings less the flagged deductions, which may be
+ * negative. The one spelling of {@link PAY_LINE_FLAG_MEANINGS} for a module whose base carries a
+ * negative figure on (the UK's cumulative taxable pay, which a negative period reduces to date, and
+ * pensionable pay as `calculatePension` reads it; Egypt's taxable pay before social insurance).
+ * ADR-0626 routed those modules through it, which moved no figure: each had spelled this sum itself.
  */
-export function enteredBase(lines: readonly PayLineInput[], flag: PayLineBaseFlag): number {
+export function enteredNet(lines: readonly PayLineInput[], flag: PayLineBaseFlag): number {
   const earned = sumMinor(
     lines.filter((l) => l.kind === "earning" && l[flag]).map((l) => l.amountMinor),
   );
   const taken = sumMinor(
     lines.filter((l) => l.kind === "deduction" && l[flag]).map((l) => l.amountMinor),
   );
-  return Math.max(0, earned - taken);
+  return earned - taken;
+}
+
+/**
+ * An entered base: the flagged earnings less the flagged deductions, never below zero. The one
+ * spelling of {@link PAY_LINE_FLAG_MEANINGS} for a module that does not clamp the base itself.
+ */
+export function enteredBase(lines: readonly PayLineInput[], flag: PayLineBaseFlag): number {
+  return Math.max(0, enteredNet(lines, flag));
 }
 
 export const PayPeriodSchema = z
@@ -342,6 +353,8 @@ export const PAYROLL_REFUSAL_CODES = [
   "end_of_service_not_supported",
   "payment_file_not_supported",
   "payment_facts_invalid",
+  "bank_holidays_unknown",
+  "bank_account_invalid",
 ] as const;
 export type PayrollRefusalCode = (typeof PAYROLL_REFUSAL_CODES)[number];
 

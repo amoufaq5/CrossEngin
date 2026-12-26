@@ -2479,6 +2479,14 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   // ── end pack-erp-pharma ──
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ──
   // ── payroll (ADR-0606) ──
+  payroll_bank_account_invalid: e(
+    "رمز الفرع ورقم الحساب لا يجتازان فحص المعامل البريطاني، فلا يمكن أن يكونا حسابًا حقيقيًا.",
+    "صحّح حساب صاحب العمل في الإعدادات أو البيانات البنكية للموظف المذكور أدناه، ثم أنشئ الملف مجددًا.",
+  ),
+  payroll_bank_holidays_unknown: e(
+    "تاريخ الدفع هذا خارج السنوات التي يعرف النظام عطلاتها المصرفية البريطانية، فلا يمكن تحديد يوم معالجة Bacs.",
+    "ادفع هذا المسيّر بطريقة أخرى، أو اطلب من المشغّل تحديث النظام.",
+  ),
   payroll_account_unresolved: e(
     "رمز حساب رواتب في إعدادات المالية لا يشير إلى حساب صالح في دفتر الأستاذ.",
     `وجّه رموز حسابات الرواتب في ${SETTINGS_FINANCE} إلى حسابات نشطة قابلة للترحيل.`,
@@ -2508,6 +2516,10 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   payroll_employer_facts_unset: e(
     "بيانات الشركة لملف تحويل الرواتب هذا غير معيّنة.",
     `اطلب من ${ADMIN} إضافة بيانات صاحب العمل لهذه الدولة في payroll.employerFacts ضمن الإعدادات.`,
+  ),
+  payroll_end_of_service_exists: e(
+    "لملف الرواتب هذا تسوية نهاية خدمة غير معكوسة.",
+    "اعكس التسوية الحالية، أو احذفها ما دامت مسودة، قبل التسوية مجددًا.",
   ),
   payroll_end_of_service_fixed: e(
     "هذه التسوية محتسبة أو معتمدة ولا يمكن تعديلها.",
@@ -2606,6 +2618,10 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   payroll_run_not_calculated: e("لم يُحتسب هذا المسيّر.", "احتسب المسيّر أولًا."),
   payroll_run_not_posted: e("لا قيد مرحّل لهذا المسيّر.", "رحّل المسيّر أولًا."),
   payroll_run_too_large: e("في هذا المسيّر قسائم أكثر مما يحمله ملف واحد.", DEPLOYMENT),
+  payroll_user_link_broken: e(
+    "تغيير البريد هذا يقطع الربط بين ملف رواتب الموظف وحساب دخوله.",
+    "غيّر حساب الدخول في ملف الرواتب أو امسحه أولًا، ثم غيّر البريد.",
+  ),
   payroll_user_linked: e(
     "حساب الدخول هذا مرتبط بملف رواتب آخر.",
     "اربط حساب كل موظف به مرة واحدة؛ وإن كان الربط الآخر خطأً فأزله أولًا.",

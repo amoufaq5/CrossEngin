@@ -5,6 +5,18 @@ import {
   type PaymentFileInput,
   type PayrollPaymentFile,
 } from "../contract.js";
+import {
+  GB_BANK_HOLIDAY_FIRST_YEAR,
+  GB_BANK_HOLIDAY_LAST_YEAR,
+  gbBankHoliday,
+  gbBankHolidaysCover,
+} from "./gb-bank-holidays.js";
+import {
+  MODULUS_OUTCOME_ADMITS,
+  checkUkAccount,
+  gbModulusTable,
+  type ModulusTable,
+} from "./gb-modulus.js";
 
 /**
  * A Bacs Standard 18 direct credit file for a UK payroll run: one single-processing-day submission
@@ -20,8 +32,15 @@ import {
  * is followed (it covers the full label set). No bank or bureau has accepted a file built here.
  *
  * Choices this builder makes, each stated where a bank's own rules may differ:
- * - The Bacs processing day is the banking day before the pay date (the value day). Weekends are
- *   skipped; UK bank holidays are not known here, so `bacs.processingDay` overrides it.
+ * - The Bacs processing day is the banking day before the pay date (the value day). Weekends and
+ *   England and Wales bank holidays are skipped (`gb-bank-holidays.ts`, GOV.UK's list for 2025 to
+ *   2028); a pay date, processing day or day between them outside the years that list covers is
+ *   refused `bank_holidays_unknown` rather than guessed (ADR-0626). `bacs.processingDay` still
+ *   overrides the computed day, and must itself be a banking day.
+ * - Every sorting code and account number, the employer's and each employee's, is modulus checked
+ *   against Vocalink's tables (`gb-modulus.ts`); one that fails is refused `bank_account_invalid`,
+ *   naming the employee, before any file is produced. A sorting code the tables do not cover cannot
+ *   be checked and is let through, as the specification says.
  * - Text fields use the Bacs character set (A–Z, 0–9, space, `.`, `&`, `/`, `-`). An employee's
  *   name is upper-cased, accents dropped and anything else replaced by a space, as banks do; the
  *   employer's own fields are refused rather than rewritten.
@@ -101,6 +120,23 @@ function dayNumber(iso: string): number {
 
 const weekday = (day: number): number => new Date(day * 86_400_000).getUTCDay();
 const isWeekend = (day: number): boolean => weekday(day) === 0 || weekday(day) === 6;
+const isoOf = (day: number): string => new Date(day * 86_400_000).toISOString().slice(0, 10);
+
+/** Refuses a day the bank holiday table does not cover: a missing holiday is a late payment. */
+function requireCovered(day: number, what: string): void {
+  const iso = isoOf(day);
+  if (!gbBankHolidaysCover(iso)) {
+    throw new PayrollRefusal(
+      "bank_holidays_unknown",
+      `${what} ${iso} is outside the England and Wales bank holidays this build knows (${GB_BANK_HOLIDAY_FIRST_YEAR.toString()} to ${GB_BANK_HOLIDAY_LAST_YEAR.toString()}), so whether it is a banking day cannot be told; pay this run another way until the table is extended`,
+    );
+  }
+}
+
+/** A day Bacs processes on: not a weekend and not an England and Wales bank holiday. */
+function isBankingDay(day: number): boolean {
+  return !isWeekend(day) && gbBankHoliday(isoOf(day)) === null;
+}
 
 /** ` YYDDD`: a space, the year's last two digits and the day of the year. */
 export function bacsJulian(day: number): string {
@@ -110,10 +146,17 @@ export function bacsJulian(day: number): string {
   return ` ${yy}${String(day - start + 1).padStart(3, "0")}`;
 }
 
-/** The banking day before `payDay`, skipping weekends only. */
+/**
+ * The banking day before `payDay`, skipping weekends and England and Wales bank holidays. Every day
+ * it steps over must be one the holiday table covers, or it refuses `bank_holidays_unknown`.
+ */
 export function bacsProcessingDay(payDay: number): number {
   let d = payDay - 1;
-  while (isWeekend(d)) d -= 1;
+  requireCovered(d, "the Bacs processing day");
+  while (!isBankingDay(d)) {
+    d -= 1;
+    requireCovered(d, "the Bacs processing day");
+  }
   return d;
 }
 
@@ -159,7 +202,18 @@ function line(parts: readonly string[], width: number): string {
   return out;
 }
 
-export function gbBacsStandard18File(input: PaymentFileInput): PayrollPaymentFile {
+/** Refuses an account that fails its modulus check, naming whose it is and never the digits. */
+function accountRefusal(who: string): never {
+  throw new PayrollRefusal(
+    "bank_account_invalid",
+    `${who}: the sort code and account number fail the UK modulus check, so they cannot be an account at that sort code; correct them before the file is made`,
+  );
+}
+
+export function gbBacsStandard18File(
+  input: PaymentFileInput,
+  modulusTable: ModulusTable = gbModulusTable(),
+): PayrollPaymentFile {
   if (input.currency !== "GBP") {
     throw new PayrollRefusal(
       "currency_mismatch",
@@ -176,17 +230,35 @@ export function gbBacsStandard18File(input: PaymentFileInput): PayrollPaymentFil
   const employer = parsed.data;
 
   const payDay = dayNumber(input.period.payDate);
+  requireCovered(payDay, "the pay date");
   if (isWeekend(payDay)) {
     refuse(
       `the pay date ${input.period.payDate} is a weekend day; a Bacs credit arrives on a banking day`,
+    );
+  }
+  const holiday = gbBankHoliday(input.period.payDate);
+  if (holiday !== null) {
+    refuse(
+      `the pay date ${input.period.payDate} is a bank holiday (${holiday}); a Bacs credit arrives on a banking day`,
     );
   }
   const processingDay =
     employer.processingDay === undefined
       ? bacsProcessingDay(payDay)
       : dayNumber(employer.processingDay);
-  if (processingDay >= payDay || isWeekend(processingDay)) {
-    refuse("the Bacs processing day must be a weekday before the pay date");
+  if (employer.processingDay !== undefined)
+    requireCovered(processingDay, "the Bacs processing day");
+  if (processingDay >= payDay || !isBankingDay(processingDay)) {
+    refuse(
+      "the Bacs processing day must be a banking day (not a weekend or bank holiday) before the pay date",
+    );
+  }
+  if (
+    !MODULUS_OUTCOME_ADMITS[
+      checkUkAccount(employer.originatingSortCode, employer.originatingAccountNumber, modulusTable)
+    ]
+  ) {
+    accountRefusal("the employer's originating account (payroll.employerFacts.GB.bacs)");
   }
   const created = /^(\d{4}-\d{2}-\d{2})T/.exec(input.createdAt)?.[1];
   if (created === undefined) refuse("createdAt must be an ISO date-time");
@@ -210,6 +282,7 @@ export function gbBacsStandard18File(input: PaymentFileInput): PayrollPaymentFil
 
   const records: string[] = [];
   const invalid: string[] = [];
+  const failing: string[] = [];
   let total = 0;
   for (const entry of input.entries) {
     if (entry.netMinor === 0) continue;
@@ -221,6 +294,14 @@ export function gbBacsStandard18File(input: PaymentFileInput): PayrollPaymentFil
     const bank = GbBacsBankFactsSchema.safeParse(entry.bankFacts);
     if (!bank.success) {
       invalid.push(`${entry.employee.employeeId} (${paths(bank.error)})`);
+      continue;
+    }
+    if (
+      !MODULUS_OUTCOME_ADMITS[
+        checkUkAccount(bank.data.sortCode, bank.data.accountNumber, modulusTable)
+      ]
+    ) {
+      failing.push(entry.employee.employeeId);
       continue;
     }
     const name = bacsName(bank.data.accountName ?? entry.displayName);
@@ -250,6 +331,9 @@ export function gbBacsStandard18File(input: PaymentFileInput): PayrollPaymentFil
   }
   if (invalid.length > 0) {
     refuse(`bank facts are invalid for employee(s): ${invalid.slice(0, 20).join(", ")}`);
+  }
+  if (failing.length > 0) {
+    accountRefusal(`employee(s) ${failing.slice(0, 20).join(", ")}`);
   }
   if (records.length === 0) refuse("no employee in this run has net pay to send");
 

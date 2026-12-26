@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -6,6 +9,7 @@ import {
   PAY_LINE_FLAG_MEANINGS,
   PAYROLL_JURISDICTIONS,
   enteredBase,
+  enteredNet,
   type PayLineBaseFlag,
   type PayLineInput,
   type PayrollCalculationInput,
@@ -239,6 +243,24 @@ describe("PAY_LINE_FLAG_MEANINGS", () => {
     expect(enteredBase(lines, "taxable")).toBe(500);
     expect(enteredBase(lines, "pensionable")).toBe(0);
     expect(enteredBase([payLine("c", "deduction", 300, { insurable: true })], "insurable")).toBe(0);
+  });
+
+  it("keeps a negative entered base in enteredNet, which enteredBase floors (ADR-0626)", () => {
+    const lines = [
+      payLine("a", "earning", 200, { taxable: true }),
+      payLine("c", "deduction", 300, { taxable: true }),
+    ];
+    expect(enteredNet(lines, "taxable")).toBe(-100);
+    expect(enteredBase(lines, "taxable")).toBe(0);
+  });
+
+  it("has every module compute its flagged bases through the contract, none by its own sum", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    for (const file of ["gb.ts", "eg.ts", "gulf-common.ts"]) {
+      const source = readFileSync(join(here, "jurisdictions", file), "utf8");
+      expect(source).toMatch(/entered(Base|Net)\(/);
+      expect(source).not.toMatch(/filter\(\(l\) => l\[flag\]\)/);
+    }
   });
 });
 

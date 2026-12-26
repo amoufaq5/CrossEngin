@@ -123,6 +123,8 @@ const PAYROLL_MODULE_REFUSALS: readonly string[] = [
   "end_of_service_not_supported",
   "payment_file_not_supported",
   "payment_facts_invalid",
+  "bank_holidays_unknown",
+  "bank_account_invalid",
 ].map((c) => `payroll_${c}`);
 
 /** ADR-0577: the codes a received e-invoice's reading, buyer and content refusals carry. */

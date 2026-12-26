@@ -162,15 +162,16 @@ describe("entityEventEffect ↔ producibleEntityEventNames", () => {
     );
   });
 
-  it("is 314 names for erp-core = 68 entities × 3 verbs + 110 distinct transition targets", async () => {
+  it("is 315 names for erp-core = 68 entities × 3 verbs + 111 distinct transition targets", async () => {
     const emitted = await namesEmittedFor(resolvedCore);
     // 243 = 54 × 3 + 81 until ADR-0565's Activity (one entity, three targets) and ADR-0564's
     // recruiting (four entities, fourteen targets); 275 until ADR-0594's two entities, no lifecycle;
     // 281 and 98 until ADR-0606's seven payroll entities (nine targets across two lifecycles); 311 and
-    // 107 until ADR-0617 posted, paid and reversed an end of service settlement.
+    // 107 until ADR-0617 posted, paid and reversed an end of service settlement; 314 and 110 until
+    // ADR-0626 let a paid settlement's reversal be requested.
     expect(resolvedCore.entities).toHaveLength(68);
-    expect(emitted.size).toBe(314);
-    expect(emitted.size - (resolvedCore.entities ?? []).length * 3).toBe(110);
+    expect(emitted.size).toBe(315);
+    expect(emitted.size - (resolvedCore.entities ?? []).length * 3).toBe(111);
   });
 
   it("names a lifecycle target only where that pack declares it", async () => {

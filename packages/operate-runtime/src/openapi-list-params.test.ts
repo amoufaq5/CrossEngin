@@ -125,8 +125,9 @@ describe("listQueryParameters — every emitted parameter is one the parser serv
     // recruiting four; 2,403 over 59 until ADR-0594's BankStatementBalance and InventoryOpeningBalance;
     // 2,447 until ADR-0599 described `id`, `id[eq]` and `id[in]` on every one, 2,630 over 61 until
     // ADR-0606's seven payroll entities, 3,089 until ADR-0617's three settlement entry references,
-    // 3,116 until ADR-0624 gave BankStatementBalance a list view (its columns filterable).
-    expect(examined).toBe(3181);
+    // 3,116 until ADR-0624 gave BankStatementBalance a list view (its columns filterable), 3,181
+    // until ADR-0626's `GratuitySettlement.payment_reversal_entry_id` added nine.
+    expect(examined).toBe(3190);
     expect(CONFIGS.length).toBe(68);
   });
 
@@ -154,8 +155,9 @@ describe("listQueryParameters — every emitted parameter is one the parser serv
     // 1,755 before ADR-0539's `Invoice.debit_note_of`, 1,764 before ADR-0556's
     // `Invoice.preceding_invoice_id`, 1,773 before ADR-0565's Activity and ADR-0564's recruiting,
     // 2,124 before ADR-0594's two entities, 2,160 before ADR-0606's payroll, 2,556 before ADR-0617's
-    // three settlement entry references, 2,583 before ADR-0624's BankStatementBalance list view).
-    expect(examined).toBe(2646);
+    // three settlement entry references, 2,583 before ADR-0624's BankStatementBalance list view, 2,646
+    // before ADR-0626's payment reversal entry reference).
+    expect(examined).toBe(2655);
   });
 
   it("emits only field names `FILTER_KEY_RE` can parse, so no listed filter is inert", () => {
@@ -429,7 +431,7 @@ describe("a filter parameter's schema is a string and never the field's declared
         expect(p.schema, `${entity}.${p.name}`).toEqual({ type: "string" });
       }
     }
-    expect(examined).toBe(2646);
+    expect(examined).toBe(2655);
   });
 
   it("gives a numeric field's filter a string schema, with the type in the description only", () => {

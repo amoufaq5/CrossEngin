@@ -64,11 +64,12 @@ describe("buildErpCorePack — counts", () => {
     expect(buildErpCorePack().entities).toHaveLength(68);
   });
 
-  it("has 110 relations", () => {
+  it("has 111 relations", () => {
     // +8 with ADR-0565 (three lead-conversion links, five activity links), +16 with ADR-0564, +4 with
     // ADR-0594 (a statement's account; an opening stock value's item, warehouse and entry), +11 with
-    // ADR-0606's payroll, +3 with ADR-0617's end of service settlement entries.
-    expect(buildErpCorePack().relations).toHaveLength(110);
+    // ADR-0606's payroll, +3 with ADR-0617's end of service settlement entries, +1 with ADR-0626's
+    // payment reversal entry.
+    expect(buildErpCorePack().relations).toHaveLength(111);
   });
 
   it("has 17 roles", () => {
