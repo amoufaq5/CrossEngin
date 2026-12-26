@@ -78,21 +78,32 @@ export function guardedDateText(expr: string): string {
 /**
  * What `toTimeWire` accepts, as a pattern Postgres can test before a cast that would otherwise
  * raise: an hour of one or two digits up to 23, two-digit minutes and optional two-digit seconds,
- * and a fraction. The fraction is held to six digits, the `TIME` type's precision: a longer one
- * would be rounded by the cast where the wire form keeps every digit, so it reads as no time rather
- * than as a different one. Nothing the write path accepts carries more than the wire form, which is
- * what every stored value written through the API is.
+ * and a fraction of any length.
+ *
+ * The fraction was held to six digits here until ADR-0633, so a longer one read as no time on the
+ * database path while the record path kept its string — two answers to one row. It is unbounded
+ * now and {@link guardedTimeText} truncates it to six before the cast, which is exactly what
+ * `toTimeWire` does to the same value: both paths read a seven-digit stored fraction as its first
+ * six digits. Truncating before the cast matters because `::time` itself **rounds** a seventh digit.
  */
 export const SQL_TIME_TEXT_PATTERN =
-  "^([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,6})?)?$";
+  "^([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]+)?)?$";
+
+/** Drops every fraction digit past the sixth, the `TIME` type's precision (`TIME_WIRE_FRACTION_DIGITS`). */
+const SQL_TIME_FRACTION_TRUNCATE = "(\\.[0-9]{6})[0-9]+$";
 
 /**
  * The canonical time-of-day text of a text expression, or NULL. `::time::text` is Postgres's `TIME`
  * output, which is the wire spelling `toTimeWire` produces (a fraction with its trailing zeros
- * stripped); the pattern guards the cast so a stored word reads as no time rather than raising.
+ * stripped); the pattern guards the cast so a stored word reads as no time rather than raising, and
+ * the `regexp_replace` truncates a fraction past six digits so the cast never rounds it.
  */
 export function guardedTimeText(expr: string): string {
-  return `CASE WHEN btrim(${expr}) ~ '${SQL_TIME_TEXT_PATTERN}' THEN (btrim(${expr}))::time::text END`;
+  const t = `btrim(${expr})`;
+  return (
+    `CASE WHEN ${t} ~ '${SQL_TIME_TEXT_PATTERN}'` +
+    ` THEN (regexp_replace(${t}, '${SQL_TIME_FRACTION_TRUNCATE}', '\\1'))::time::text END`
+  );
 }
 
 const DECLINE_FOR: { readonly [K in ColumnUnavailableReason]: AggregateDeclineReason } = {

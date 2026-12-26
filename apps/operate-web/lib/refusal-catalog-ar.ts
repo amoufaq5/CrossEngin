@@ -1293,6 +1293,9 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   param_not_allowed: askAgain("حاول فهم الذكاء الاصطناعي لسؤالك تعيين شيء لا يجوز للسؤال تعيينه."),
   field_unknown: askAgain("ذكر فهم الذكاء الاصطناعي لسؤالك حقلًا غير موجود."),
   operator_not_for_field: askAgain("قارن الذكاء الاصطناعي حقلًا بطريقة لا يدعمها ذلك الحقل."),
+  filter_too_many_values: askAgain(
+    "ذكر فهم الذكاء الاصطناعي لسؤالك قيمًا في شرط واحد أكثر مما تقبله القائمة.",
+  ),
   value_invalid: askAgain("استخدم فهم الذكاء الاصطناعي لسؤالك قيمة لا يقبلها الحقل."),
   value_not_in_question: askAgain("استخدم الذكاء الاصطناعي معرّف سجل لم تذكره، فلم يُوثق بفهمه."),
   sort_not_served: askAgain("طلب الذكاء الاصطناعي الترتيب حسب حقل لا يمكن ترتيب هذه القائمة به."),

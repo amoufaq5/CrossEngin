@@ -8,6 +8,7 @@ import { compileOperateServer } from "./compile.js";
 import {
   RECORD_QUERY_MAX_PARAMS,
   RECORD_QUERY_REFUSALS,
+  RECORD_QUERY_UNSERVED_REFUSAL,
   recordQueryPrompt,
   resolveRecordQueryClock,
   resolveRelativeDate,
@@ -456,7 +457,8 @@ describe("the refusal vocabulary", () => {
   it("has a producer for every member but the parser-disagreement backstop", () => {
     // `parse_disagreement` answers the list parser reading a query differently from this module's
     // own checks, which every rule above is a stricter restatement of — so it is a backstop with no
-    // input that reaches it today, and is the one member left out here on purpose.
+    // input that reaches it today. `filter_too_many_values` is reached only through that same arbiter,
+    // for an `id[in]` no translation is offered (ADR-0633). Both are left out here on purpose.
     const unsearchable = admin.find((e) => e.listConfig.searchableFields.length === 0)!;
     const produced = new Set([
       refusalOf("not json"),
@@ -478,8 +480,21 @@ describe("the refusal vocabulary", () => {
       refusalOf({ entity: unsearchable.entity, params: { q: "x" } }),
     ]);
     expect([...produced].sort()).toEqual(
-      RECORD_QUERY_REFUSALS.filter((r) => r !== "parse_disagreement").sort(),
+      RECORD_QUERY_REFUSALS.filter(
+        (r) => r !== "parse_disagreement" && r !== "filter_too_many_values",
+      ).sort(),
     );
+  });
+
+  it("gives the list parser's too-many-values its own refusal, not the generic one (ADR-0633)", () => {
+    expect(RECORD_QUERY_UNSERVED_REFUSAL.too_many_values).toBe("filter_too_many_values");
+    expect(RECORD_QUERY_UNSERVED_REFUSAL.not_filterable).toBe("filter_not_served");
+    expect(new Set(Object.values(RECORD_QUERY_UNSERVED_REFUSAL)).size).toBe(
+      Object.keys(RECORD_QUERY_UNSERVED_REFUSAL).length,
+    );
+    for (const refusal of Object.values(RECORD_QUERY_UNSERVED_REFUSAL)) {
+      expect(RECORD_QUERY_REFUSALS).toContain(refusal);
+    }
   });
 });
 

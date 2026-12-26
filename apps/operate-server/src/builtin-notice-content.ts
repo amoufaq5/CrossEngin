@@ -9,6 +9,8 @@ import {
   AUTOMATION_NOTICE_TEMPLATES,
   automationNoticeContent,
   type AutomationNoticeContent,
+  DEVICE_TOKEN_PROVIDER_LABEL,
+  deviceTokenMovedParts,
   isPackReminderKey,
   type PackReminderKey,
 } from "./automation-notices.js";
@@ -86,7 +88,8 @@ export type NoticeProducer =
   | "marketplace_tenancy_revisit"
   | "subject_access_deadline"
   | "subject_access_extension"
-  | "payroll_paid";
+  | "payroll_paid"
+  | "device_token_moved";
 
 /*
  * The design-review ids are spelled out because `DESIGN_NOTIFICATION_TEMPLATES` is typed `string`,
@@ -116,6 +119,7 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice,
   AUTOMATION_NOTICE_TEMPLATES.bankFeed,
   AUTOMATION_NOTICE_TEMPLATES.payslipReady,
+  AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved,
   RECRUITING_NOTICE_TEMPLATES.applicationReceived,
   APPLICANT_NOTICE_TEMPLATES.acknowledgement,
   APPLICANT_NOTICE_TEMPLATES.interview,
@@ -628,6 +632,33 @@ const PAYSLIP_READY_KIND: BuiltinNoticeKind = {
 };
 
 /**
+ * A phone's push token moved to another person in the company (ADR-0633): in-app only. It is recorded
+ * in the registration's own transaction, so the move and the notice commit together, and a dispatch
+ * written on a held transaction plans no copies (a copy plan reads the tenant's settings on the pool,
+ * ADR-0422) — so declaring an email or push copy here would claim one that is never written.
+ */
+const DEVICE_TOKEN_MOVED_KIND: BuiltinNoticeKind = {
+  producer: "device_token_moved",
+  reader: MEMBER,
+  copies: { email: false, sms: false, push_mobile: false },
+  read: (correlationId, language, ctx) => {
+    const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved, correlationId, ctx);
+    if (en === null || language === "en") return en;
+    const moved = deviceTokenMovedParts(correlationId);
+    if (moved === null) return null;
+    return {
+      title: "هاتف توقف عن تلقي إشعاراتك",
+      detail:
+        `هاتف مسجّل باسمك لتلقي الإشعارات عبر ${DEVICE_TOKEN_PROVIDER_LABEL[moved.provider]} ` +
+        `(رمز ينتهي بـ ${moved.ending}) سجّله شخص آخر في هذه الشركة، فصار يتلقى إشعاراته بدلًا من إشعاراتك. ` +
+        "إن كان شخص آخر يستخدم ذلك الهاتف الآن فلا حاجة إلى أي إجراء. وإن كان لا يزال هاتفك فسجّل الدخول عليه " +
+        "مرة أخرى لاستعادته، وأبلغ المسؤول.",
+      href: en.href,
+    };
+  },
+};
+
+/**
  * A scheduled saved report's result (ADR-0582). Email and in-app, no push: a report is something a
  * person reads when they choose to, not something that asks them to act.
  */
@@ -1035,6 +1066,7 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice]: SUBJECT_ACCESS_EXTENSION_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.bankFeed]: BANK_FEED_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.payslipReady]: PAYSLIP_READY_KIND,
+  [AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved]: DEVICE_TOKEN_MOVED_KIND,
   [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: APPLICATION_RECEIVED_KIND,
   [APPLICANT_NOTICE_TEMPLATES.acknowledgement]: ACKNOWLEDGEMENT_KIND,
   [APPLICANT_NOTICE_TEMPLATES.interview]: INTERVIEW_KIND,

@@ -14,6 +14,8 @@ import {
   toDateWire,
   toDatetimeWire,
   toTemporalWire,
+  TIME_WIRE_FRACTION_DIGITS,
+  timeSubmicrosecondExceeded,
   toTimeWire,
 } from "./datetime.js";
 
@@ -280,6 +282,22 @@ describe("toDateWire", () => {
   });
 });
 
+describe("timeSubmicrosecondExceeded", () => {
+  it("is true only for a non-zero digit past the sixth", () => {
+    expect(timeSubmicrosecondExceeded("10:00:00.1234567")).toBe(true);
+    expect(timeSubmicrosecondExceeded("10:00:00.0000001")).toBe(true);
+    expect(timeSubmicrosecondExceeded("10:00:00.123456")).toBe(false);
+    expect(timeSubmicrosecondExceeded("10:00:00.1234560000")).toBe(false);
+    expect(timeSubmicrosecondExceeded("9:05")).toBe(false);
+  });
+
+  it("answers false for a value that is not a time of day, which is a type error instead", () => {
+    expect(timeSubmicrosecondExceeded("25:00:00.1234567")).toBe(false);
+    expect(timeSubmicrosecondExceeded("noon")).toBe(false);
+    expect(timeSubmicrosecondExceeded(7)).toBe(false);
+  });
+});
+
 describe("toTimeWire", () => {
   it("normalises the unambiguous shorter spellings", () => {
     expect(toTimeWire("9:05")).toEqual({ ok: true, wire: "09:05:00" });
@@ -322,8 +340,16 @@ describe("toTimeWire", () => {
     expect(toTimeWire(new Date())).toEqual({ ok: false, reason: "not_a_time_of_day" });
   });
 
+  it("truncates a fraction past six digits, never rounding it (ADR-0633)", () => {
+    expect(TIME_WIRE_FRACTION_DIGITS).toBe(6);
+    expect(toTimeWire("10:00:00.1234569")).toEqual({ ok: true, wire: "10:00:00.123456" });
+    expect(toTimeWire("10:00:00.9999999")).toEqual({ ok: true, wire: "10:00:00.999999" });
+    expect(toTimeWire("10:00:00.1000009")).toEqual({ ok: true, wire: "10:00:00.1" });
+    expect(toTimeWire("10:00:00.0000001")).toEqual({ ok: true, wire: "10:00:00" });
+  });
+
   it("is idempotent, which is what keeps a cursor agreeing with the stored text", () => {
-    for (const v of ["09:05:00", "10:00:00.5", "23:59:59"]) {
+    for (const v of ["09:05:00", "10:00:00.5", "23:59:59", "10:00:00.1234569"]) {
       const once = toTimeWire(v);
       expect(once.ok && toTimeWire(once.wire)).toEqual(once);
     }

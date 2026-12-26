@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { DisplayPreferences } from "@/components/DisplayPreferences";
+import { PhoneDevicesPanel } from "@/components/PhoneDevicesPanel";
 import { Topbar } from "@/components/Topbar";
 import { detailNamesNoRoute } from "@/lib/request-failure";
 import { roleLabel, useSchema, viewerIsPerson, viewerName, viewerRoles } from "@/lib/schema";
@@ -220,6 +221,9 @@ export default function AccountPage() {
             </span>
           </Link>
         )}
+
+        {/* ADR-0633: the phone apps registered to this person, removable from here. */}
+        {viewerIsPerson(schema) && <PhoneDevicesPanel />}
 
         <div className="rounded-xl border border-line bg-white p-6">
           <h2 className="text-sm font-bold tracking-tight text-ink">{tr("common.signed")}</h2>

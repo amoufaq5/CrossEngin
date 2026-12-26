@@ -1494,6 +1494,9 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   ),
   field_unknown: askAgain("The AI's reading of your question named a field that does not exist."),
   operator_not_for_field: askAgain("The AI compared a field in a way that field does not support."),
+  filter_too_many_values: askAgain(
+    "The AI's reading of your question named more values in one condition than a list accepts.",
+  ),
   value_invalid: askAgain("The AI's reading of your question used a value the field cannot hold."),
   value_not_in_question: askAgain(
     "The AI used a record id you did not mention, so its reading was not trusted.",

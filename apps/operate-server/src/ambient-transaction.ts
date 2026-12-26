@@ -44,4 +44,54 @@ export class AmbientTransactions {
   current(): PgConnection | undefined {
     return this.storage.getStore();
   }
+
+  /**
+   * A connection that **joins** the transaction the caller is already inside, for a read a write
+   * guard makes mid-write (ADR-0633). Outside every transaction it is `conn` itself.
+   *
+   * Inside one, a read on the pool would take a second pooled connection while the write holds the
+   * first — ADR-0422's deadlock shape, and the reason ADR-0617's payroll sign-in lookup was an open
+   * question. Joining reads on the write's own connection instead, and wraps every statement (and
+   * every `transaction` body, which becomes a nested step rather than a second `BEGIN`) in a
+   * **savepoint**, so a read that fails leaves the write's transaction exactly as healthy as a failed
+   * read on another connection would have: the caller sees the same throw, and nothing after it meets
+   * `25P02 current transaction is aborted`. A `set_config(…, true)` a joined body issues (tenant
+   * context) lasts until the write's transaction ends — callers join only under the write's own
+   * tenant, so the setting it re-asserts is the one already in force.
+   */
+  joining(conn: PgConnection): PgConnection {
+    let seq = 0;
+    const inSavepoint = async <T>(tx: PgConnection, fn: () => Promise<T>): Promise<T> => {
+      seq += 1;
+      const name = `ce_join_${seq.toString()}`;
+      await tx.query(`SAVEPOINT ${name}`);
+      try {
+        const out = await fn();
+        await tx.query(`RELEASE SAVEPOINT ${name}`);
+        return out;
+      } catch (err) {
+        await tx.query(`ROLLBACK TO SAVEPOINT ${name}`);
+        await tx.query(`RELEASE SAVEPOINT ${name}`);
+        throw err;
+      }
+    };
+    return {
+      query: (sql, params) => {
+        const tx = this.current();
+        return tx === undefined
+          ? conn.query(sql, params)
+          : inSavepoint(tx, () => tx.query(sql, params));
+      },
+      transaction: (fn, options) => {
+        const tx = this.current();
+        if (tx === undefined) {
+          return options === undefined ? conn.transaction(fn) : conn.transaction(fn, options);
+        }
+        // A joined body cannot have a snapshot of its own: it is one step of the write's transaction.
+        return inSavepoint(tx, () => fn(tx));
+      },
+      withAdvisoryLock: (key, fn) => conn.withAdvisoryLock(key, fn),
+      close: () => conn.close(),
+    };
+  }
 }

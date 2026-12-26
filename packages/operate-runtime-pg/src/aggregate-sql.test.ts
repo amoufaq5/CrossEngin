@@ -130,7 +130,9 @@ describe("buildAggregateSql: a time of day and the order groups are cut in (ADR-
       "substr((CASE WHEN btrim((document ->> 'opens_at')) ~ '^([01]?[0-9]|2[0-3]):[0-5][0-9]",
     );
     expect(built.sql).toContain("::time::text END), 1, 2) AS g0");
-    expect(built.sql).toContain("(btrim((document ->> 'closes_at')))::time::text END) AS g1");
+    expect(built.sql).toContain(
+      "(regexp_replace(btrim((document ->> 'closes_at')), '(\\.[0-9]{6})[0-9]+$', '\\1'))::time::text END) AS g1",
+    );
     // A bucketed time counts the present values that are no time; an unbucketed one does not.
     expect(built.sql).toContain("count(*) FILTER (WHERE g0p AND g0 IS NULL) AS b0");
     expect(built.sql).toContain("0 AS b1");

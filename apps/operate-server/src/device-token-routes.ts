@@ -11,7 +11,11 @@ import {
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 
 import { selfGranted, type PreferenceSelfGrant } from "./preference-routes.js";
-import type { DeviceTokenRecord, OwnDeviceTokenStore } from "./device-token-store.js";
+import type {
+  DeviceTokenRecord,
+  DeviceTokenTakeoverHook,
+  OwnDeviceTokenStore,
+} from "./device-token-store.js";
 
 /**
  * A signed-in phone app registers the device token its platform push service gave it, and removes it
@@ -27,6 +31,13 @@ import type { DeviceTokenRecord, OwnDeviceTokenStore } from "./device-token-stor
  * - **The token never reaches the audit row or a response.** It addresses one device; the row says
  *   which provider it is for, and a listing shows its last six characters so a person can tell two
  *   phones apart.
+ *
+ * - **A token another person in the company holds moves to the caller, and that person is told**
+ *   (ADR-0633): `onTakenOver` records an in-app notice to the previous holder inside the move's own
+ *   transaction. The caller's answer is `refreshed` either way, so nothing about the other person
+ *   reaches them.
+ * - **A device is removed by its token (a phone app signing out) or by the id its listing shows (the
+ *   console's device list, ADR-0633)**, never by both in one request.
  *
  * A token is accepted only for the provider this deployment sends push through: one provider per
  * channel (ADR-0605), so a token for another would be a row nothing ever reads. Removing works
@@ -75,6 +86,12 @@ export interface DeviceTokenRoutesContext {
   /** Required: adding a destination must be recordable before it lands. */
   readonly audit: (event: DeviceTokenAuditEvent) => Promise<void>;
   readonly testSend: DeviceTestSender | null;
+  /**
+   * Tells the previous holder when a registration moves a token from them (ADR-0633). Required, so a
+   * wiring that forgets it is a compile error; `null` is the stated claim that this deployment has no
+   * notification store to tell them through.
+   */
+  readonly onTakenOver: DeviceTokenTakeoverHook | null;
   readonly clock?: () => Date;
 }
 
@@ -311,11 +328,16 @@ function buildRegisterHandler(ctx: DeviceTokenRoutesContext): Handler {
       });
     }
     try {
-      const result = await ctx.store.register(person.tenantId, person.userId, {
-        provider: decided.provider,
-        token: decided.token,
-        label: decided.label,
-      });
+      const result = await ctx.store.register(
+        person.tenantId,
+        person.userId,
+        {
+          provider: decided.provider,
+          token: decided.token,
+          label: decided.label,
+        },
+        ctx.onTakenOver ?? undefined,
+      );
       return json(200, { outcome: result.outcome, evicted: result.evicted });
     } catch {
       return unavailable();
@@ -331,36 +353,56 @@ function buildRemoveHandler(ctx: DeviceTokenRoutesContext): Handler {
       return json(400, { error: "invalid_request", detail: "a JSON body is required" });
     const refused = refuseSubjectKeys(parsedBody);
     if (refused !== null) return refused;
+    const id = parsedBody["id"];
     const provider = parsedBody["provider"];
     const token = parsedBody["token"];
-    if (typeof provider !== "string" || !isNativePushProvider(provider)) {
-      return json(400, {
-        error: "invalid_request",
-        detail: `provider must be one of ${NATIVE_PUSH_PROVIDERS.join(", ")}`,
-      });
+    let removedProvider: NativePushProvider | null;
+    if (id !== undefined) {
+      if (provider !== undefined || token !== undefined) {
+        return json(400, {
+          error: "invalid_request",
+          detail: "name a device by its id or by its provider and token, not both",
+        });
+      }
+      if (typeof id !== "string" || !UUID_RE.test(id)) {
+        return json(400, { error: "invalid_request", detail: "id must be a device id from the listing" });
+      }
+      try {
+        removedProvider = await ctx.store.removeById(person.tenantId, person.userId, id.toLowerCase());
+      } catch {
+        return unavailable();
+      }
+    } else {
+      if (typeof provider !== "string" || !isNativePushProvider(provider)) {
+        return json(400, {
+          error: "invalid_request",
+          detail: `provider must be one of ${NATIVE_PUSH_PROVIDERS.join(", ")}`,
+        });
+      }
+      if (typeof token !== "string" || token.length === 0 || token.length > MAX_DEVICE_TOKEN_LENGTH) {
+        return json(400, { error: "invalid_request", detail: "token is required" });
+      }
+      try {
+        removedProvider = (await ctx.store.remove(person.tenantId, person.userId, provider, token))
+          ? provider
+          : null;
+      } catch {
+        return unavailable();
+      }
     }
-    if (typeof token !== "string" || token.length === 0 || token.length > MAX_DEVICE_TOKEN_LENGTH) {
-      return json(400, { error: "invalid_request", detail: "token is required" });
-    }
-    let removed: boolean;
-    try {
-      removed = await ctx.store.remove(person.tenantId, person.userId, provider, token);
-    } catch {
-      return unavailable();
-    }
-    if (removed) {
+    if (removedProvider !== null) {
       await ctx
         .audit({
           operation: DEVICE_REMOVED_OPERATION,
           tenantId: person.tenantId,
           userId: person.userId,
           roles: rolesOf(ctx, principal),
-          provider,
+          provider: removedProvider,
           at: (ctx.clock ?? ((): Date => new Date()))().toISOString(),
         })
         .catch(() => undefined);
     }
-    return json(200, { outcome: removed ? "removed" : "absent" });
+    return json(200, { outcome: removedProvider !== null ? "removed" : "absent" });
   };
 }
 

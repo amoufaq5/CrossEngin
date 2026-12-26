@@ -79,6 +79,8 @@ const RECORD_QUERY_REFUSAL_SENTENCES: Readonly<Record<RecordQueryRefusal, string
     "The translation filtered on a field the list does not serve a filter on; no query is returned.",
   filter_operator_not_served:
     "The translation used an operator this API does not serve; no query is returned.",
+  filter_too_many_values:
+    "The translation named more values in one `[in]` filter than the list accepts; no query is returned.",
   operator_not_for_field:
     "The translation used an operator that does not apply to that field's kind; no query is returned.",
   value_invalid: "A value in the translation is not one the field accepts; no query is returned.",

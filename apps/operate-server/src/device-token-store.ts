@@ -18,7 +18,9 @@ import { withTenantContext } from "@crossengin/operate-runtime-pg";
  *   tenant isolation and an unscoped statement matches nothing with no error (ADR-0389).
  * - **A token is unique per tenant and provider**, and registering one a different person holds moves
  *   it to the caller: a phone handed on follows whoever signed in on it last, which is the direction
- *   that discloses nothing to the previous holder.
+ *   that discloses nothing to the previous holder. The previous holder is told (ADR-0633): the move
+ *   hands the caller's hook the transaction it happened in, so the notice commits with it or not at
+ *   all.
  * - **A person keeps at most `MAX_DEVICE_TOKENS_PER_PERSON`**, the least recently refreshed removed
  *   first, because the drain sends to every row and an unbounded list is an unbounded fan-out.
  *
@@ -55,7 +57,29 @@ export interface DeviceRegisterResult {
   readonly outcome: DeviceRegisterOutcome;
   /** How many of the caller's oldest tokens were removed to stay within the limit. */
   readonly evicted: number;
+  /**
+   * Whether the token was registered to a different person until this call. Not said to the caller
+   * (the route answers `refreshed` either way); it is what the takeover hook was called for.
+   */
+  readonly movedFromAnotherPerson: boolean;
 }
+
+/** A token that was registered to someone else in the tenant until this registration (ADR-0633). */
+export interface DeviceTokenMove {
+  readonly tenantId: string;
+  /** The device row's id, which the move keeps. */
+  readonly deviceId: string;
+  readonly provider: NativePushProvider;
+  readonly token: string;
+  /** The person it was registered to; never told to the caller. */
+  readonly previousUserId: string;
+}
+
+/**
+ * Called inside the registration's transaction when the token moves from another person, with that
+ * transaction — so whatever it records commits with the move, and a throw rolls the move back.
+ */
+export type DeviceTokenTakeoverHook = (tx: PgConnection, move: DeviceTokenMove) => Promise<void>;
 
 /** The most phone apps one person keeps registered in one tenant (Web Push's limit, ADR-0579). */
 export const MAX_DEVICE_TOKENS_PER_PERSON = 10;
@@ -82,6 +106,7 @@ export interface OwnDeviceTokenStore {
     tenantId: string,
     userId: string,
     input: DeviceTokenInput,
+    onTakenOver?: DeviceTokenTakeoverHook,
   ): Promise<DeviceRegisterResult>;
   /** Removes the caller's own row for a token; `true` when one was removed. */
   remove(
@@ -90,6 +115,12 @@ export interface OwnDeviceTokenStore {
     provider: NativePushProvider,
     token: string,
   ): Promise<boolean>;
+  /**
+   * Removes the caller's own row by its id — what the console's device list sends, since a listing
+   * shows only a token's last characters (ADR-0633). `null` when no row of the caller's has that id;
+   * otherwise the provider of the row removed, for the audit row.
+   */
+  removeById(tenantId: string, userId: string, id: string): Promise<NativePushProvider | null>;
 }
 
 export interface DeviceTokenStoreOptions {
@@ -185,35 +216,96 @@ export class PostgresDeviceTokenStore implements OwnDeviceTokenStore, DeviceToke
   }
 
   /**
-   * Records one device for the caller. One statement decides new-versus-refreshed (`xmax = 0` is
-   * Postgres's own answer for "inserted by this statement"), and the eviction runs in the same
-   * transaction, so the limit holds against an app registering on two threads at once. The limit is
-   * over every provider the person holds, because each row is a destination the drain may reach.
+   * Records one device for the caller.
+   *
+   * The insert is `ON CONFLICT DO NOTHING`, and only when it inserts nothing is the existing row read
+   * `FOR UPDATE` and then updated — so the person the token belonged to is known before the update,
+   * which a single upsert cannot say (`RETURNING` answers with the new row, and Postgres 16 has no
+   * `RETURNING OLD`). Under READ COMMITTED the `DO NOTHING` waits for a concurrent insert of the same
+   * token to commit, and the following read is a new snapshot that sees it, so a takeover racing a
+   * first registration is still seen. If the row vanished between the two (a concurrent removal), the
+   * token is inserted again; that answers `registered`, which is what it now is.
+   *
+   * The eviction runs in the same transaction, so the limit holds against an app registering on two
+   * threads at once. The limit is over every provider the person holds, because each row is a
+   * destination the drain may reach.
    */
   async register(
     tenantId: string,
     userId: string,
     input: DeviceTokenInput,
+    onTakenOver?: DeviceTokenTakeoverHook,
   ): Promise<DeviceRegisterResult> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
-      const upserted = await tx.query<{ readonly inserted: unknown }>(
-        `INSERT INTO ${this.table} (tenant_id, user_id, provider, token, label)` +
-          " VALUES ($1::uuid, $2::uuid, $3, $4, $5)" +
-          " ON CONFLICT (tenant_id, provider, token) DO UPDATE SET user_id = EXCLUDED.user_id," +
-          " label = EXCLUDED.label, updated_at = now()" +
-          " RETURNING (xmax = 0) AS inserted",
-        [tenantId, userId, input.provider, input.token, input.label],
-      );
+      let outcome: DeviceRegisterOutcome = "registered";
+      let movedFromAnotherPerson = false;
+      let settled = false;
+      for (let attempt = 0; attempt < 2 && !settled; attempt += 1) {
+        const inserted = await tx.query<{ readonly id: unknown }>(
+          `INSERT INTO ${this.table} (tenant_id, user_id, provider, token, label)` +
+            " VALUES ($1::uuid, $2::uuid, $3, $4, $5)" +
+            " ON CONFLICT (tenant_id, provider, token) DO NOTHING RETURNING id",
+          [tenantId, userId, input.provider, input.token, input.label],
+        );
+        if (inserted.rows.length > 0) {
+          settled = true;
+          break;
+        }
+        const held = await tx.query<{ readonly id: unknown; readonly user_id: unknown }>(
+          `SELECT id, user_id FROM ${this.table}` +
+            " WHERE tenant_id = $1::uuid AND provider = $2 AND token = $3 FOR UPDATE",
+          [tenantId, input.provider, input.token],
+        );
+        const row = held.rows[0];
+        if (row === undefined) continue;
+        const deviceId = String(row.id);
+        const previousUserId = String(row.user_id).toLowerCase();
+        await tx.query(
+          `UPDATE ${this.table} SET user_id = $2::uuid, label = $3, updated_at = now()` +
+            " WHERE tenant_id = $1::uuid AND id = $4::uuid",
+          [tenantId, userId, input.label, deviceId],
+        );
+        outcome = "refreshed";
+        settled = true;
+        if (previousUserId !== userId.toLowerCase()) {
+          movedFromAnotherPerson = true;
+          if (onTakenOver !== undefined) {
+            await onTakenOver(tx, {
+              tenantId,
+              deviceId,
+              provider: input.provider,
+              token: input.token,
+              previousUserId,
+            });
+          }
+        }
+      }
+      // Twice inserted nothing and twice found no row: removals racing this registration. Saying
+      // `registered` here would claim a row that is not there.
+      if (!settled) throw new Error("the device token could not be settled against concurrent removals");
       const evicted = await tx.query(
         `DELETE FROM ${this.table} WHERE tenant_id = $1::uuid AND user_id = $2::uuid AND id NOT IN (` +
           `SELECT id FROM ${this.table} WHERE tenant_id = $1::uuid AND user_id = $2::uuid` +
           " ORDER BY updated_at DESC, id DESC LIMIT $3)",
         [tenantId, userId, this.maxPerPerson],
       );
-      return {
-        outcome: upserted.rows[0]?.inserted === true ? "registered" : "refreshed",
-        evicted: evicted.rowCount ?? 0,
-      };
+      return { outcome, evicted: evicted.rowCount ?? 0, movedFromAnotherPerson };
+    });
+  }
+
+  async removeById(
+    tenantId: string,
+    userId: string,
+    id: string,
+  ): Promise<NativePushProvider | null> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const r = await tx.query<{ readonly provider: unknown }>(
+        `DELETE FROM ${this.table} WHERE tenant_id = $1::uuid AND user_id = $2::uuid AND id = $3::uuid` +
+          " RETURNING provider",
+        [tenantId, userId, id],
+      );
+      const provider = r.rows[0]?.provider;
+      return typeof provider === "string" && isNativePushProvider(provider) ? provider : null;
     });
   }
 

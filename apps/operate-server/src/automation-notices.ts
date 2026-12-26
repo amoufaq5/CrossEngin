@@ -55,6 +55,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   subjectAccessDeadline: "automation.subject_access_deadline",
   bankFeed: "automation.bank_feed",
   payslipReady: "automation.payslip_ready",
+  deviceTokenMoved: "automation.device_token_moved",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -130,6 +131,8 @@ function baseDispatch(input: {
   readonly audience: Record<string, unknown>;
   readonly priority: "high" | "normal";
   readonly queuedAt: string;
+  /** `system_notice` unless the notice is about the reader's own account's security (ADR-0633). */
+  readonly category?: "system_notice" | "security_alert";
 }): DispatchInput {
   return {
     // Deterministic, like the design notice's: the ledger's UNIQUE (tenant_id, idempotency_key) is
@@ -140,7 +143,7 @@ function baseDispatch(input: {
     templateVersion: AUTOMATION_NOTICE_TEMPLATE_VERSION,
     locale: "en",
     channel: "in_app",
-    category: "system_notice",
+    category: input.category ?? "system_notice",
     priority: input.priority,
     audienceJson: input.audience,
     variablesSha256: sha256(JSON.stringify([input.templateId, input.correlationId])),
@@ -534,6 +537,81 @@ export function buildPayslipReadyDispatch(
     priority: "normal",
     queuedAt: now,
   });
+}
+
+/**
+ * A phone's push token moving to another person in the same company (ADR-0633). A token is unique
+ * per tenant and provider, so when someone else signs in on a phone and registers it, the row moves
+ * to them and the phone stops receiving the previous holder's notices (ADR-0624). That is the right
+ * outcome for a phone handed on, and the wrong one when somebody copied the token — so the previous
+ * holder is told, in their own inbox, and can sign in on the phone again to take it back.
+ *
+ * The notice names the provider and the token's last characters, which the previous holder's own
+ * device list showed them, and nothing about who took it over: the new holder's identity is theirs.
+ * The ending travels hex-encoded because an FCM token may contain the correlation id's separator.
+ * It is a `security_alert`, so no preference switches it off.
+ */
+export const DEVICE_TOKEN_MOVED_PROVIDERS = ["apns", "expo", "fcm"] as const;
+const DEVICE_TOKEN_ENDING_HEX = /^(?:[0-9a-f]{2}){1,24}$/;
+
+export interface DeviceTokenMovedNotice {
+  /** The device row's id, which the move keeps. */
+  readonly deviceId: string;
+  readonly provider: (typeof DEVICE_TOKEN_MOVED_PROVIDERS)[number];
+  /** The token's last six characters, as the device list shows them. */
+  readonly tokenEnding: string;
+  /** The `meta.users` id of the person the token was registered to before. */
+  readonly previousUserId: string;
+}
+
+export function buildDeviceTokenMovedDispatch(
+  tenantId: string,
+  notice: DeviceTokenMovedNotice,
+  now: string,
+): DispatchInput {
+  const endingHex = Buffer.from(notice.tokenEnding, "utf8").toString("hex");
+  if (
+    !RUN_ID.test(notice.deviceId) ||
+    !RUN_ID.test(notice.previousUserId) ||
+    !(DEVICE_TOKEN_MOVED_PROVIDERS as readonly string[]).includes(notice.provider) ||
+    !DEVICE_TOKEN_ENDING_HEX.test(endingHex) ||
+    !ISO_INSTANT.test(now)
+  ) {
+    throw new Error(
+      "a device-moved notice needs the device id, a provider, the token's ending and the previous holder's user id",
+    );
+  }
+  return baseDispatch({
+    tenantId,
+    templateId: AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved,
+    // One notice per move: the same phone moving away twice is two things to be told.
+    idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved}:${notice.deviceId}:${notice.previousUserId}:${now}`,
+    correlationId: `${notice.provider}:${endingHex}`,
+    audience: { kind: "specific_user", userId: notice.previousUserId },
+    priority: "high",
+    queuedAt: now,
+    category: "security_alert",
+  });
+}
+
+/** The provider's name as a person knows it, for the device-moved notice. */
+export const DEVICE_TOKEN_PROVIDER_LABEL: Readonly<
+  Record<(typeof DEVICE_TOKEN_MOVED_PROVIDERS)[number], string>
+> = Object.freeze({ apns: "Apple (APNs)", expo: "Expo", fcm: "Firebase (FCM)" });
+
+/** The token ending a device-moved notice carries, or null when the correlation id does not parse. */
+export function deviceTokenMovedParts(
+  correlationId: string | null,
+): { readonly provider: (typeof DEVICE_TOKEN_MOVED_PROVIDERS)[number]; readonly ending: string } | null {
+  const fields = (correlationId ?? "").split(":");
+  if (fields.length !== 2) return null;
+  const [provider, endingHex] = fields as [string, string];
+  if (!(DEVICE_TOKEN_MOVED_PROVIDERS as readonly string[]).includes(provider)) return null;
+  if (!DEVICE_TOKEN_ENDING_HEX.test(endingHex)) return null;
+  return {
+    provider: provider as (typeof DEVICE_TOKEN_MOVED_PROVIDERS)[number],
+    ending: Buffer.from(endingHex, "hex").toString("utf8"),
+  };
 }
 
 /**
@@ -1068,6 +1146,20 @@ export function automationNoticeContent(
           detail: `An activity you own is due today (${dueOn}). Open it to log the outcome when it is done.`,
           href,
         };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved) {
+    const moved = deviceTokenMovedParts(correlationId);
+    if (moved === null) return null;
+    return {
+      title: "A phone stopped receiving your notifications",
+      detail:
+        `A phone registered to you for notifications through ${DEVICE_TOKEN_PROVIDER_LABEL[moved.provider]} ` +
+        `(token ending ${moved.ending}) was registered by another person in this company, so it now ` +
+        "receives their notifications instead of yours. If someone else now uses that phone, nothing " +
+        "needs doing. If it is still your phone, sign in on it again to take it back, and tell your " +
+        "administrator.",
+      href: "/account",
+    };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.payslipReady) {
     if (parts.length !== 2) return null;

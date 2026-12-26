@@ -32,6 +32,7 @@ import { login } from "./login";
 import { notifications } from "./notifications";
 import { notificationSettings } from "./notificationSettings";
 import { webPush } from "./webPush";
+import { phoneDevices } from "./phoneDevices";
 import { oidcNotice } from "./oidcNotice";
 import { ownIndustryPack } from "./ownIndustryPack";
 import { platform } from "./platform";
@@ -146,6 +147,7 @@ export const EN = {
   ...notifications,
   ...notificationSettings,
   ...webPush,
+  ...phoneDevices,
   ...oidcNotice,
   ...ownIndustryPack,
   ...platform,
@@ -262,6 +264,7 @@ export const EN_AREAS = {
   reportSchedule,
   adminSaml,
   webPush,
+  phoneDevices,
   receivedEinvoice,
   adminMessageSender,
   adminPaymentGateway,
