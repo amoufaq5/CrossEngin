@@ -16108,6 +16108,32 @@ export const META_BANK_FEED_CONNECTIONS: TableDefinition = {
     { name: "consent_expires_at", type: "TIMESTAMPTZ" },
     { name: "status_reason", type: "TEXT", check: "char_length(status_reason) BETWEEN 1 AND 300" },
     { name: "status_changed_at", type: "TIMESTAMPTZ" },
+    // When the bank asks the person to reconfirm the consent (Yapily's `reconfirmBy`, ADR-0631):
+    // kept apart from `consent_expires_at`, because a regulated provider may keep reading past it,
+    // while past the expiry nothing is read.
+    { name: "consent_reconfirm_by", type: "TIMESTAMPTZ" },
+    // A revocation at the provider that failed when the connection was disconnected and is retried
+    // (ADR-0631): `pending` while it is, `given_up` after the last attempt failed, `abandoned` when a
+    // person stopped the retries. Null when no revocation is owed. While `pending`, the credentials
+    // are kept sealed for that one call and nothing else; they are forgotten in every other state.
+    {
+      name: "revocation_status",
+      type: "TEXT",
+      check: "revocation_status IN ('pending', 'given_up', 'abandoned')",
+    },
+    {
+      name: "revocation_attempts",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "revocation_attempts BETWEEN 0 AND 100",
+    },
+    { name: "revocation_next_at", type: "TIMESTAMPTZ" },
+    {
+      name: "revocation_last_error",
+      type: "TEXT",
+      check: "char_length(revocation_last_error) BETWEEN 1 AND 300",
+    },
     // Who connected it: a record of the past, so no foreign key (ADR-0335).
     { name: "created_by", type: "TEXT", check: "char_length(created_by) BETWEEN 1 AND 200" },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
@@ -16134,7 +16160,8 @@ export const META_BANK_FEED_CONNECTIONS: TableDefinition = {
  * money twice under two sets of external ids.
  *
  * `sync_state` is the provider's own cursor, opaque here: a date for Lean and TrueLayer, an offset
- * window for Yapily, Plaid's `/transactions/sync` cursor, and for an SFTP drop the files already
+ * window for Yapily, Plaid's `/transactions/sync` cursor for that one account (ADR-0631: the stream
+ * is asked per `account_id`, so each linked account has its own), and for an SFTP drop the files already
  * picked up (name, size and modification time) with their outcomes. `sync_lease_until` is held while a
  * sync runs, so the hourly job, a webhook and a person's "Sync now" never run one account at once.
  */

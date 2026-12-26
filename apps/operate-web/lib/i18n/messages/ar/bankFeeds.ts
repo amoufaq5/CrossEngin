@@ -76,6 +76,25 @@ export const bankFeeds: TranslationOf<typeof en> = {
   "bankFeeds.consentExpired": "انتهت مدة الإذن — أعد الربط",
   "bankFeeds.revocationFailed":
     "فُصل الاتصال هنا، لكن مزوّد الربط المصرفي لم يؤكد إلغاء الإذن ({code}). قد يبقى الإذن ساريًا لديه حتى تنتهي مدته، ويمكنك أيضًا إلغاؤه لدى مصرفك.",
+  "bankFeeds.revocationRetrying":
+    "فُصل الاتصال هنا ولا يُقرأ شيء بعد الآن من هذا المصرف. لم يؤكد مزوّد الربط المصرفي إلغاء الإذن ({code})، فسيُطلب منه ذلك مجددًا في التشغيلات المجدولة القادمة. ويمكنك أيضًا إلغاء الإذن لدى مصرفك.",
+  "bankFeeds.revocationPending":
+    "ما زال يُطلب من المزوّد إلغاء الإذن: فشلت المحاولة {attempts} من {max}، والمحاولة التالية {date}.",
+  "bankFeeds.revocationGivenUp": {
+    zero: "لم يؤكد المزوّد إلغاء الإذن بعد أي محاولة. ألغِ الإذن لدى مصرفك.",
+    one: "لم يؤكد المزوّد إلغاء الإذن بعد محاولة واحدة. ألغِ الإذن لدى مصرفك.",
+    two: "لم يؤكد المزوّد إلغاء الإذن بعد محاولتين. ألغِ الإذن لدى مصرفك.",
+    few: "لم يؤكد المزوّد إلغاء الإذن بعد {count} محاولات. ألغِ الإذن لدى مصرفك.",
+    many: "لم يؤكد المزوّد إلغاء الإذن بعد {count} محاولة. ألغِ الإذن لدى مصرفك.",
+    other: "لم يؤكد المزوّد إلغاء الإذن بعد {count} محاولة. ألغِ الإذن لدى مصرفك.",
+  },
+  "bankFeeds.revocationAbandoned":
+    "أُوقفت إعادة محاولة الإلغاء ونُسيت بيانات الاعتماد. ألغِ الإذن لدى مصرفك.",
+  "bankFeeds.stopRevocation": "أوقف المحاولة",
+  "bankFeeds.confirmStopRevocation":
+    "أتوقف مطالبة المزوّد بإلغاء الإذن وتنسى بيانات الاعتماد المحفوظة لذلك؟ سيلزمك إلغاء الإذن لدى مصرفك.",
+  "bankFeeds.reconfirmBy": "يجب التأكيد قبل {date}",
+  "bankFeeds.reconfirmOverdue": "طلب المصرف تأكيد هذا الإذن قبل {date} — أعد الربط للإبقاء عليه",
   "bankFeeds.interval": "زامن كل",
   "bankFeeds.intervalEvery": "مع كل تشغيل مجدول",
   "bankFeeds.intervalHours": {
@@ -121,6 +140,14 @@ export const bankFeeds: TranslationOf<typeof en> = {
     few: "سُجّلت {count} أرصدة",
     many: "سُجّل {count} رصيدًا",
     other: "سُجّل {count} رصيد",
+  },
+  "bankFeeds.resultBalancesRefreshed": {
+    zero: "لم يُحدَّث أي رصيد",
+    one: "حُدّث رصيد واحد إلى أحدث قراءة",
+    two: "حُدّث رصيدان إلى أحدث قراءة",
+    few: "حُدّثت {count} أرصدة إلى أحدث قراءة",
+    many: "حُدّث {count} رصيدًا إلى أحدث قراءة",
+    other: "حُدّث {count} رصيد إلى أحدث قراءة",
   },
   "bankFeeds.resultFilesRefused": {
     zero: "لم يُرفض أي ملف",

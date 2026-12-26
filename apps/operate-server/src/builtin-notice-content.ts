@@ -541,6 +541,14 @@ const BANK_FEED_KIND: BuiltinNoticeKind = {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.bankFeed, correlationId, ctx);
     if (en === null || language === "en") return en;
     const [provider = "", event = ""] = parts(correlationId);
+    if (event === "revocation_failed") {
+      return {
+        title: "ألغِ إذن الوصول المصرفي لدى مصرفك",
+        detail:
+          "فُصلت هذه التغذية المصرفية ولا يُقرأ منها شيء بعد الآن، لكن مزوّد الربط لم يؤكد إنهاء إذن الوصول إلى المصرف رغم تكرار الطلب. قد يبقى الإذن ساريًا لدى المصرف حتى تنتهي مدته: ألغِه من الخدمات المصرفية عبر الإنترنت، في قسم التطبيقات المتصلة أو وصول الأطراف الثالثة.",
+        href: en.href,
+      };
+    }
     return event === "file_refused"
       ? {
           title: "رُفض ملف كشف حساب في مجلد SFTP",

@@ -9,17 +9,21 @@ import {
 } from "./automation-notices.js";
 import {
   BANK_FEED_LEASE_MS,
+  BANK_FEED_REVOCATION_LEASE_MS,
+  BANK_FEED_REVOCATION_MAX_ATTEMPTS,
   BANK_FEED_SYNC_INTERVAL_MAX_MINUTES,
   BANK_FEED_SYNC_INTERVAL_MIN_MINUTES,
   BANK_FEED_SYNC_INTERVAL_SLACK_MINUTES,
   BankFeedError,
   bankFeedDigest,
   openBankFeedValue,
+  revocationRetryDelayMinutes,
   sealBankFeedValue,
   sealTenantToken,
   type BankFeedConnectContext,
   type BankFeedProvider,
   type BankFeedProviderName,
+  type BankFeedRevocationStatus,
   type BankFeedSyncPage,
   type CredentialHolder,
   type FeedAccount,
@@ -135,7 +139,29 @@ export interface BankFeedConnectionView {
    * the consent ended, or the expiry it stated has passed even though no sync has met it yet.
    */
   readonly needsReconsent: boolean;
+  /**
+   * When the bank asks the person to reconfirm the consent (Yapily's `reconfirmBy`, ADR-0631), kept
+   * apart from `consentExpiresAt`: a provider may keep reading past it, so passing it does not stop the
+   * sync, while passing the expiry does.
+   */
+  readonly consentReconfirmBy: string | null;
+  /** The reconfirmation date has passed on a connection that is still active (ADR-0631). */
+  readonly needsReconfirm: boolean;
+  /** A revocation at the provider owed after a disconnect, and where it stands (ADR-0631). */
+  readonly revocation: BankFeedRevocationState | null;
   readonly createdAt: string;
+}
+
+/** Where a revocation that failed at disconnect stands (ADR-0631). Never a credential. */
+export interface BankFeedRevocationState {
+  readonly status: BankFeedRevocationStatus;
+  /** Attempts made so far, the one at disconnect included. */
+  readonly attempts: number;
+  readonly maxAttempts: number;
+  /** When the next attempt is due; null once it is no longer pending. */
+  readonly nextAttemptAt: string | null;
+  /** The last attempt's error code. */
+  readonly lastError: string | null;
 }
 
 /**
@@ -164,6 +190,10 @@ export interface BankFeedLinkView {
 }
 
 export interface BankFeedSyncSummary {
+  /** Revocations retried on this run (ADR-0631), and how many of them ended or were given up. */
+  readonly revocationsRetried: number;
+  readonly revocationsCompleted: number;
+  readonly revocationsGivenUp: number;
   readonly links: number;
   /** Links a scheduled run left alone because their own interval had not passed (ADR-0619). */
   readonly deferredLinks: number;
@@ -178,9 +208,47 @@ export interface BankFeedSyncSummary {
 interface SealedConnection {
   readonly active: ProviderCredentials | null;
   readonly pending: ProviderCredentials | null;
+  /**
+   * A disconnected connection's credentials, kept for one call only — the revocation that failed at
+   * disconnect and is retried (ADR-0631). Never used to read data; forgotten once the retry ends.
+   */
+  readonly revoking?: ProviderCredentials | null;
 }
 
+/** One attempt to revoke at the provider: what happened, and the credentials as they stand after it. */
+interface RevocationAttempt {
+  readonly revocation: BankFeedRevocation;
+  /** Whether a later attempt could succeed where this one failed (an outage, a provider not configured now). */
+  readonly retryable: boolean;
+  /** The credentials after the attempt (a provider may have rotated a token while trying). */
+  readonly credentials: ProviderCredentials | null;
+}
+
+const FORGOTTEN: SealedConnection = { active: null, pending: null, revoking: null };
+
 const normalIdentifier = (s: string): string => s.replace(/\s+/g, "").toUpperCase();
+
+/** Two decimal figures that are the same amount however many trailing zeros each was written with. */
+function sameDecimal(a: unknown, b: string): boolean {
+  const norm = (v: unknown): string | null => {
+    const t = typeof v === "number" ? String(v) : typeof v === "string" ? v.trim() : null;
+    if (t === null || !/^-?\d+(\.\d+)?$/.test(t)) return null;
+    const neg = t.startsWith("-");
+    const [whole = "0", frac = ""] = (neg ? t.slice(1) : t).split(".");
+    const w = whole.replace(/^0+(?=\d)/, "");
+    const f = frac.replace(/0+$/, "");
+    const body = f.length > 0 ? `${w}.${f}` : w;
+    return neg && body !== "0" ? `-${body}` : body;
+  };
+  const x = norm(a);
+  return x !== null && x === norm(b);
+}
+
+/** Two instants, or two nulls, that name the same moment however each was written. */
+function sameInstant(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return a === b;
+  return Date.parse(a) === Date.parse(b);
+}
 
 export class BankFeedService {
   private readonly now: () => Date;
@@ -225,6 +293,7 @@ export class BankFeedService {
     return {
       active: (r["active"] as ProviderCredentials | null | undefined) ?? null,
       pending: (r["pending"] as ProviderCredentials | null | undefined) ?? null,
+      revoking: (r["revoking"] as ProviderCredentials | null | undefined) ?? null,
     };
   }
 
@@ -251,15 +320,30 @@ export class BankFeedService {
     return handle === null ? null : bankFeedDigest(this.o.secret, provider, handle);
   }
 
-  /** The credentials a provider holds while it works, persisted the moment a provider rotates them. */
-  private holder(c: BankFeedConnection, active: ProviderCredentials): CredentialHolder {
+  /**
+   * The credentials a provider holds while it works, persisted the moment a provider rotates them —
+   * as the connection's active credentials, or, for a revocation retried after a disconnect
+   * (ADR-0631), as the credentials kept for that call, and only while the revocation is still pending.
+   */
+  private holder(
+    c: BankFeedConnection,
+    active: ProviderCredentials,
+    field: "active" | "revoking" = "active",
+  ): CredentialHolder {
     let current = active;
     return {
       current: () => current,
       replace: async (next) => {
         current = next;
         await this.o.store.updateConnection(c.tenantId, c.connectionId, {
-          credentialsSealed: this.seal(c.tenantId, c.connectionId, { active: next, pending: null }),
+          credentialsSealed: this.seal(
+            c.tenantId,
+            c.connectionId,
+            field === "active"
+              ? { active: next, pending: null }
+              : { active: null, pending: null, revoking: next },
+          ),
+          ...(field === "revoking" ? { onlyWhileRevocationPending: true } : {}),
         });
       },
     };
@@ -428,6 +512,7 @@ export class BankFeedService {
         pending: null,
       }),
       consentExpiresAt: done.consentExpiresAt,
+      consentReconfirmBy: done.consentReconfirmBy ?? null,
       ...(done.lookupHandle !== null
         ? { lookupDigest: this.digestOf(c.provider, done.lookupHandle) }
         : {}),
@@ -438,73 +523,266 @@ export class BankFeedService {
   }
 
   /**
-   * Disconnects a feed (ADR-0619): asks the provider to end the consent where it documents a call for
-   * it, then forgets the credentials and stops the links **whatever the provider answered**. A
-   * revocation that failed is reported on the answer and in the connection's reason — never hidden —
-   * because the consent may then still be live at the provider until it expires or the person revokes
-   * it at their bank; and it does not keep the credentials, because a person who asked to disconnect
-   * asked for this deployment to stop holding them.
+   * Disconnects a feed (ADR-0619, ADR-0631): asks the provider to end the consent where it documents a
+   * call for it, then stops the links and stops reading data **whatever the provider answered**.
+   *
+   * A revocation that failed for a reason a later attempt could clear (the provider down, or not
+   * configured here now) is retried on the bank-feed job's runs, with growing waits, up to
+   * `BANK_FEED_REVOCATION_MAX_ATTEMPTS` attempts in all; the credentials are kept sealed until then
+   * for that one call and for nothing else. One that failed for a reason a retry would meet again, or
+   * whose last attempt failed, is given up: the credentials are forgotten and the company is told to
+   * revoke the access at its bank. The failure is on the answer and in the connection's reason either
+   * way, never hidden.
    */
   async disconnect(
     tenantId: string,
     connectionId: string,
   ): Promise<{ connection: BankFeedConnectionView; revocation: BankFeedRevocation }> {
     const c = await this.connectionOrRefuse(tenantId, connectionId);
-    const revocation = await this.revoke(c);
+    // Disconnected already: nothing more is asked of the provider, and a revocation still being
+    // retried keeps its state (rewriting the row here would cancel it).
+    if (c.status === "disabled")
+      return { connection: this.view(c), revocation: { outcome: "nothing_held" } };
+    const attempt = await this.attemptRevocation(c, this.openActive(c), "active");
     await this.o.store.setLinksStatus(tenantId, connectionId, "stopped", "disconnected");
+    const revocation = attempt.revocation;
+    const retry =
+      revocation.outcome === "failed" && attempt.retryable && attempt.credentials !== null;
+    const givenUp = revocation.outcome === "failed" && !retry;
     const reason =
-      revocation.outcome === "failed"
-        ? `disconnected by a person; the provider's revocation failed (${revocation.code}), so the consent may stay live there until it expires`
-        : "disconnected by a person";
+      revocation.outcome !== "failed"
+        ? "disconnected by a person"
+        : retry
+          ? `disconnected by a person; the provider's revocation failed (${revocation.code}) and is being retried`
+          : `disconnected by a person; the provider's revocation failed (${revocation.code}), so the consent may stay live there until it expires`;
     const next = await this.o.store.updateConnection(tenantId, connectionId, {
       status: "disabled",
       statusReason: reason.slice(0, 300),
-      // The credentials are forgotten: a disconnected feed cannot be woken from what it held.
-      credentialsSealed: this.seal(tenantId, connectionId, { active: null, pending: null }),
+      // Nothing more can be read: the active credentials are forgotten. Only a revocation still owed
+      // keeps them, under their own field, for that one call.
+      credentialsSealed: this.seal(
+        tenantId,
+        connectionId,
+        retry ? { active: null, pending: null, revoking: attempt.credentials } : FORGOTTEN,
+      ),
       lookupDigest: null,
+      revocationAttempts: revocation.outcome === "failed" ? 1 : 0,
+      revocationStatus: retry ? "pending" : givenUp ? "given_up" : null,
+      revocationNextAt: retry ? this.after(revocationRetryDelayMinutes(1)) : null,
+      revocationLastError: revocation.outcome === "failed" ? revocation.code.slice(0, 300) : null,
     });
     if (revocation.outcome === "failed") {
       this.log(
-        `[bank-feeds] ${c.provider} connection ${connectionId} disconnected; revocation at the provider failed: ${revocation.code}`,
+        `[bank-feeds] ${c.provider} connection ${connectionId} disconnected; revocation at the provider failed: ${revocation.code}` +
+          (retry ? " (retried on the bank-feed job's runs)" : ""),
       );
     }
+    if (givenUp) await this.notify(c, "revocation_failed", `${connectionId}:given_up`);
     return { connection: this.view(next ?? c), revocation };
   }
 
-  private async revoke(c: BankFeedConnection): Promise<BankFeedRevocation> {
-    if (c.status === "disabled") return { outcome: "nothing_held" };
-    const provider = this.o.providers.get(c.provider);
-    if (provider === undefined) {
-      return {
-        outcome: "failed",
-        code: "bank_feed_provider_unknown",
-        detail: `this deployment no longer has a ${c.provider} bank feed configured, so the consent could not be revoked`,
-      };
-    }
-    if (provider.revoke === undefined) return { outcome: "not_supported" };
-    let active: ProviderCredentials | null;
+  /** The connection's active credentials for a revocation, or why they cannot be had. */
+  private openActive(c: BankFeedConnection): ProviderCredentials | BankFeedError | null {
     try {
-      active = this.open(c).active;
+      return this.open(c).active;
     } catch (err) {
-      if (err instanceof BankFeedError)
-        return { outcome: "failed", code: err.code, detail: err.message };
+      if (err instanceof BankFeedError) return err;
       throw err;
     }
-    if (active === null) return { outcome: "nothing_held" };
-    try {
-      await provider.revoke(this.holder(c, active), { connectionId: c.connectionId });
-      return { outcome: "revoked" };
-    } catch (err) {
-      if (err instanceof BankFeedError) {
-        if (err.kind === "consent_ended") return { outcome: "already_ended" };
-        return { outcome: "failed", code: err.code, detail: err.message.slice(0, 300) };
-      }
+  }
+
+  private after(minutes: number): string {
+    return new Date(this.now().getTime() + minutes * 60_000).toISOString();
+  }
+
+  /** One call to the provider's revocation, classified by whether a later attempt could do better. */
+  private async attemptRevocation(
+    c: BankFeedConnection,
+    creds: ProviderCredentials | BankFeedError | null,
+    field: "active" | "revoking",
+  ): Promise<RevocationAttempt> {
+    if (creds instanceof BankFeedError) {
+      // Credentials that do not open under this deployment's secret open under no later attempt.
       return {
-        outcome: "failed",
-        code: err instanceof Error ? err.name : "error",
-        detail: "the revocation call failed unexpectedly",
+        revocation: { outcome: "failed", code: creds.code, detail: creds.message },
+        retryable: false,
+        credentials: null,
       };
     }
+    if (creds === null)
+      return { revocation: { outcome: "nothing_held" }, retryable: false, credentials: null };
+    const provider = this.o.providers.get(c.provider);
+    if (provider === undefined) {
+      // Retryable: an operator who removed the provider's settings by mistake may put them back.
+      return {
+        revocation: {
+          outcome: "failed",
+          code: "bank_feed_provider_unknown",
+          detail: `this deployment no longer has a ${c.provider} bank feed configured, so the consent could not be revoked`,
+        },
+        retryable: true,
+        credentials: creds,
+      };
+    }
+    if (provider.revoke === undefined)
+      return { revocation: { outcome: "not_supported" }, retryable: false, credentials: null };
+    const holder = this.holder(c, creds, field);
+    try {
+      await provider.revoke(holder, { connectionId: c.connectionId });
+      return { revocation: { outcome: "revoked" }, retryable: false, credentials: null };
+    } catch (err) {
+      if (err instanceof BankFeedError) {
+        if (err.kind === "consent_ended")
+          return { revocation: { outcome: "already_ended" }, retryable: false, credentials: null };
+        return {
+          revocation: { outcome: "failed", code: err.code, detail: err.message.slice(0, 300) },
+          // A request the provider refused (`rejected`) is refused again next time.
+          retryable: err.kind === "retryable",
+          credentials: holder.current(),
+        };
+      }
+      return {
+        revocation: {
+          outcome: "failed",
+          code: err instanceof Error ? err.name : "error",
+          detail: "the revocation call failed unexpectedly",
+        },
+        retryable: true,
+        credentials: holder.current(),
+      };
+    }
+  }
+
+  /**
+   * Retries the company's revocations that are due (ADR-0631), on the bank-feed job's scheduled run.
+   * Each is taken with a conditional claim, so two runs never call one provider twice for it. One
+   * that succeeds, or finds the consent already gone, forgets the credentials; one whose last allowed
+   * attempt fails is given up, forgets them too, and tells the company to revoke the access at its bank.
+   */
+  async retryRevocations(
+    tenantId: string,
+  ): Promise<{ retried: number; completed: number; givenUp: number }> {
+    const out = { retried: 0, completed: 0, givenUp: 0 };
+    const at = this.now().getTime();
+    const due = (await this.o.store.connections(tenantId)).filter(
+      (c) =>
+        c.revocationStatus === "pending" &&
+        c.revocationNextAt !== null &&
+        Date.parse(c.revocationNextAt) <= at,
+    );
+    for (const candidate of due) {
+      const c = await this.o.store.claimRevocation(
+        tenantId,
+        candidate.connectionId,
+        BANK_FEED_REVOCATION_LEASE_MS,
+      );
+      if (c === null) continue;
+      out.retried += 1;
+      let creds: ProviderCredentials | BankFeedError | null;
+      try {
+        creds = this.open(c).revoking ?? null;
+      } catch (err) {
+        if (!(err instanceof BankFeedError)) throw err;
+        creds = err;
+      }
+      const attempt =
+        creds === null
+          ? ({
+              revocation: {
+                outcome: "failed",
+                code: "bank_feed_credentials_absent",
+                detail: "no credentials were kept for the revocation",
+              },
+              retryable: false,
+              credentials: null,
+            } satisfies RevocationAttempt)
+          : await this.attemptRevocation(c, creds, "revoking");
+      const attempts = c.revocationAttempts + 1;
+      const r = attempt.revocation;
+      if (r.outcome === "revoked" || r.outcome === "already_ended") {
+        out.completed += 1;
+        await this.o.store.updateConnection(tenantId, c.connectionId, {
+          credentialsSealed: this.seal(tenantId, c.connectionId, FORGOTTEN),
+          statusReason:
+            r.outcome === "revoked"
+              ? `disconnected by a person; the provider confirmed the revocation on attempt ${attempts.toString()}`
+              : `disconnected by a person; the provider reported the consent already ended, on attempt ${attempts.toString()}`,
+          revocationStatus: null,
+          revocationAttempts: attempts,
+          revocationNextAt: null,
+          revocationLastError: null,
+          onlyWhileRevocationPending: true,
+        });
+        continue;
+      }
+      // A provider that no longer documents a revocation call (`not_supported`) cannot be asked again:
+      // that is given up like a refusal, with its own code.
+      const code = r.outcome === "failed" ? r.code : "bank_feed_revocation_not_supported";
+      if (
+        r.outcome === "failed" &&
+        attempt.retryable &&
+        attempt.credentials !== null &&
+        attempts < BANK_FEED_REVOCATION_MAX_ATTEMPTS
+      ) {
+        await this.o.store.updateConnection(tenantId, c.connectionId, {
+          credentialsSealed: this.seal(tenantId, c.connectionId, {
+            active: null,
+            pending: null,
+            revoking: attempt.credentials,
+          }),
+          revocationAttempts: attempts,
+          revocationNextAt: this.after(revocationRetryDelayMinutes(attempts)),
+          revocationLastError: code.slice(0, 300),
+          onlyWhileRevocationPending: true,
+        });
+        continue;
+      }
+      out.givenUp += 1;
+      const done = await this.o.store.updateConnection(tenantId, c.connectionId, {
+        credentialsSealed: this.seal(tenantId, c.connectionId, FORGOTTEN),
+        statusReason:
+          `disconnected by a person; the provider's revocation failed ${attempts.toString()} time(s) (${code}), so the consent may stay live there until it expires — revoke it with the bank`.slice(
+            0,
+            300,
+          ),
+        revocationStatus: "given_up",
+        revocationAttempts: attempts,
+        revocationNextAt: null,
+        revocationLastError: code.slice(0, 300),
+        onlyWhileRevocationPending: true,
+      });
+      // A person who stopped the retries meanwhile was already told; nothing more is said.
+      if (done !== null) {
+        this.log(
+          `[bank-feeds] ${c.provider} connection ${c.connectionId}: revocation given up after ${attempts.toString()} attempt(s): ${code}`,
+        );
+        await this.notify(c, "revocation_failed", `${c.connectionId}:given_up`);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Stops retrying a revocation and forgets the credentials kept for it (ADR-0631): ADR-0619's promise
+   * that a disconnect stops this deployment holding the credentials, kept for a person who would rather
+   * revoke the access at the bank than wait for the provider. A connection with no revocation pending
+   * is answered as it stands.
+   */
+  async stopRevocation(tenantId: string, connectionId: string): Promise<BankFeedConnectionView> {
+    const c = await this.connectionOrRefuse(tenantId, connectionId);
+    if (c.revocationStatus !== "pending") return this.view(c);
+    const next = await this.o.store.updateConnection(tenantId, connectionId, {
+      credentialsSealed: this.seal(tenantId, connectionId, FORGOTTEN),
+      statusReason:
+        `disconnected by a person; retrying the provider's revocation was stopped (${c.revocationLastError ?? "failed"}) — revoke the access with the bank`.slice(
+          0,
+          300,
+        ),
+      revocationStatus: "abandoned",
+      revocationNextAt: null,
+      onlyWhileRevocationPending: true,
+    });
+    return this.view(next ?? (await this.connectionOrRefuse(tenantId, connectionId)));
   }
 
   private view(c: BankFeedConnection): BankFeedConnectionView {
@@ -517,6 +795,21 @@ export class BankFeedService {
       statusReason: c.statusReason,
       consentExpiresAt: c.consentExpiresAt,
       needsReconsent: c.status === "consent_ended" || (c.status === "active" && expired),
+      consentReconfirmBy: c.consentReconfirmBy,
+      needsReconfirm:
+        c.status === "active" &&
+        c.consentReconfirmBy !== null &&
+        Date.parse(c.consentReconfirmBy) <= this.now().getTime(),
+      revocation:
+        c.revocationStatus === null
+          ? null
+          : {
+              status: c.revocationStatus,
+              attempts: c.revocationAttempts,
+              maxAttempts: BANK_FEED_REVOCATION_MAX_ATTEMPTS,
+              nextAttemptAt: c.revocationStatus === "pending" ? c.revocationNextAt : null,
+              lastError: c.revocationLastError,
+            },
       createdAt: c.createdAt,
     };
   }
@@ -822,7 +1115,22 @@ export class BankFeedService {
       (l) =>
         l.status === "active" && (connectionId === undefined || l.connectionId === connectionId),
     );
+    // A revocation owed after a disconnect is retried on the scheduled run only: a webhook names one
+    // connection that is live, and "Sync now" one link.
+    let revocations = { retried: 0, completed: 0, givenUp: 0 };
+    if (reason === "schedule" && connectionId === undefined) {
+      try {
+        revocations = await this.retryRevocations(access.tenantId);
+      } catch (err) {
+        this.log(
+          `[bank-feeds] retrying revocations for a company failed: ${err instanceof Error ? err.name : "error"}`,
+        );
+      }
+    }
     const sum = {
+      revocationsRetried: revocations.retried,
+      revocationsCompleted: revocations.completed,
+      revocationsGivenUp: revocations.givenUp,
       links: links.length,
       deferredLinks: 0,
       imported: 0,
@@ -958,7 +1266,18 @@ export class BankFeedService {
         if (!written) break; // refused for a reason every line shares: keep the cursor where it was
         if (p.state !== null) state = p.state;
         synced = true;
-        if (
+        if (p.consentState !== undefined) {
+          // The provider read its consent resource: both instants are what it states, nulls included.
+          if (
+            !sameInstant(p.consentState.expiresAt, c.consentExpiresAt) ||
+            !sameInstant(p.consentState.reconfirmBy, c.consentReconfirmBy)
+          ) {
+            await this.o.store.updateConnection(tenantId, c.connectionId, {
+              consentExpiresAt: p.consentState.expiresAt,
+              consentReconfirmBy: p.consentState.reconfirmBy,
+            });
+          }
+        } else if (
           p.consentExpiresAt !== undefined &&
           p.consentExpiresAt !== null &&
           p.consentExpiresAt !== c.consentExpiresAt
@@ -1106,13 +1425,35 @@ export class BankFeedService {
         { filters: [{ field: "bank_account_id", value: link.bankAccountId }] },
         { ceiling: BANK_FEED_HELD_READ_CEILING, computing: "the account's recorded statements" },
       );
-      const held = new Set(
-        existing
-          .map((e) => e["statement_reference"])
-          .filter((x): x is string => typeof x === "string"),
-      );
+      const held = new Map<string, Readonly<Record<string, unknown>>>();
+      for (const e of existing) {
+        const ref = e["statement_reference"];
+        if (typeof ref === "string") held.set(ref, e);
+      }
       for (const b of page.balances) {
-        if (held.has(b.statementReference)) continue;
+        const stored = held.get(b.statementReference);
+        if (stored !== undefined) {
+          // A closing balance is what a statement stated and stays as first written. An interim
+          // reading of the same day keeps the latest figure a sync read (ADR-0631): the day's row is
+          // refreshed when the bank now states a different balance, and left alone when it does not.
+          if (
+            b.balanceType !== undefined &&
+            b.balanceType !== "closing_booked" &&
+            stored["balance_type"] === b.balanceType &&
+            typeof stored["id"] === "string" &&
+            !sameDecimal(stored["closing_balance"], b.closingBalance)
+          ) {
+            const out = await access.update("BankStatementBalance", stored["id"], {
+              closing_balance: b.closingBalance,
+            });
+            if (out.kind === "written") {
+              result["balancesRefreshed"] = Number(result["balancesRefreshed"] ?? 0) + 1;
+            } else {
+              result["balanceRefused"] = out.error;
+            }
+          }
+          continue;
+        }
         const out = await access.create("BankStatementBalance", {
           bank_account_id: link.bankAccountId,
           statement_reference: b.statementReference,
@@ -1135,7 +1476,10 @@ export class BankFeedService {
         });
         if (out.kind === "written") {
           result["balancesRecorded"] = Number(result["balancesRecorded"]) + 1;
-          held.add(b.statementReference);
+          held.set(b.statementReference, {
+            ...(b.balanceType !== undefined ? { balance_type: b.balanceType } : {}),
+            closing_balance: b.closingBalance,
+          });
         } else if (out.error !== "unique_violation" && out.error !== "operation_not_served") {
           result["balanceRefused"] = out.error;
         }

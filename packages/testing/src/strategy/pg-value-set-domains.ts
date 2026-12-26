@@ -892,6 +892,12 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
     ref: "@crossengin/operate-server:BANK_FEED_CONNECTION_STATUSES",
   },
   {
+    table: "bank_feed_connections",
+    column: "revocation_status",
+    link: "mirrors",
+    ref: "@crossengin/operate-server:BANK_FEED_REVOCATION_STATUSES",
+  },
+  {
     table: "bank_feed_accounts",
     column: "status",
     link: "mirrors",

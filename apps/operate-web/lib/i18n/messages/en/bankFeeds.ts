@@ -74,6 +74,23 @@ export const bankFeeds = {
   "bankFeeds.consentExpired": "Access has expired — reconnect",
   "bankFeeds.revocationFailed":
     "Disconnected here, but the bank feed provider did not confirm it revoked access ({code}). The consent may stay live there until it expires; you can also revoke it with your bank.",
+  "bankFeeds.revocationRetrying":
+    "Disconnected here: nothing more is read from this bank. The bank feed provider did not confirm it revoked access ({code}), so it will be asked again on the next scheduled runs. You can also revoke the access with your bank.",
+  "bankFeeds.revocationPending":
+    "Still asking the provider to revoke access: attempt {attempts} of {max} failed; next try {date}.",
+  "bankFeeds.revocationGivenUp": {
+    one: "The provider did not confirm it revoked access after {count} attempt. Revoke the access with your bank.",
+    other:
+      "The provider did not confirm it revoked access after {count} attempts. Revoke the access with your bank.",
+  },
+  "bankFeeds.revocationAbandoned":
+    "Retrying the revocation was stopped and the credentials were forgotten. Revoke the access with your bank.",
+  "bankFeeds.stopRevocation": "Stop trying",
+  "bankFeeds.confirmStopRevocation":
+    "Stop asking the provider to revoke access and forget the credentials kept for it? You will need to revoke the access with your bank.",
+  "bankFeeds.reconfirmBy": "Reconfirm by {date}",
+  "bankFeeds.reconfirmOverdue":
+    "The bank asked for this access to be reconfirmed by {date} — reconnect to keep it",
   "bankFeeds.interval": "Sync at most",
   "bankFeeds.intervalEvery": "With every scheduled run",
   "bankFeeds.intervalHours": { one: "Every hour", other: "Every {count} hours" },
@@ -87,6 +104,10 @@ export const bankFeeds = {
   "bankFeeds.resultBalances": {
     one: "{count} balance recorded",
     other: "{count} balances recorded",
+  },
+  "bankFeeds.resultBalancesRefreshed": {
+    one: "{count} balance updated to the latest reading",
+    other: "{count} balances updated to the latest reading",
   },
   "bankFeeds.resultFilesRefused": { one: "{count} file refused", other: "{count} files refused" },
   "bankFeeds.resultRemoved": {

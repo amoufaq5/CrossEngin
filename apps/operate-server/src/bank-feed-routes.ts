@@ -30,6 +30,7 @@ export const BANK_FEED_OPERATIONS = {
   accounts: "bankFeeds.accounts",
   reconnect: "bankFeeds.reconnect",
   disconnect: "bankFeeds.disconnect",
+  stopRevocation: "bankFeeds.stopRevocation",
   link: "bankFeeds.link",
   unlink: "bankFeeds.unlink",
   sync: "bankFeeds.sync",
@@ -192,6 +193,13 @@ export function buildBankFeedRoutes(ctx: BankFeedRoutesContext): readonly ExtraG
     json(200, await ctx.service.disconnect(who.tenantId, param(input, "connectionId"))),
   );
 
+  // Stops retrying a revocation that failed at disconnect and forgets what was kept for it (ADR-0631).
+  const stopRevocation = handle(async (input, who) =>
+    json(200, {
+      connection: await ctx.service.stopRevocation(who.tenantId, param(input, "connectionId")),
+    }),
+  );
+
   const interval = handle(async (input, who) => {
     const body = IntervalBody.safeParse(input.parsedBody ?? {});
     if (!body.success)
@@ -253,6 +261,16 @@ export function buildBankFeedRoutes(ctx: BankFeedRoutesContext): readonly ExtraG
     {
       route: route(O.disconnect, "POST", ["v1", "bank-feeds", "connections", conn, "disconnect"]),
       handler: disconnect,
+    },
+    {
+      route: route(O.stopRevocation, "POST", [
+        "v1",
+        "bank-feeds",
+        "connections",
+        conn,
+        "stop-revocation",
+      ]),
+      handler: stopRevocation,
     },
     { route: route(O.link, "POST", ["v1", "bank-feeds", "links"]), handler: link },
     {

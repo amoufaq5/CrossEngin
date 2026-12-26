@@ -5,7 +5,12 @@ import {
   type BankFeedFetch,
   type CredentialHolder,
 } from "./bank-feed-model.js";
-import { PLAID_COUNTRY_CODES, PlaidProvider } from "./bank-feed-plaid.js";
+import {
+  PLAID_ACCOUNT_CURSOR_PREFIX,
+  PLAID_COUNTRY_CODES,
+  PlaidProvider,
+  plaidAccountCursor,
+} from "./bank-feed-plaid.js";
 
 const NOW = new Date("2026-12-10T12:00:00Z");
 
@@ -167,5 +172,78 @@ describe("PlaidProvider (ADR-0619)", () => {
     await expect(
       new PlaidProvider({ ...opts, fetch: gone.fetch }).revoke(holder({ accessToken: "x" })),
     ).rejects.toMatchObject({ kind: "consent_ended" });
+  });
+
+  it("reads each account's own stream with its own cursor (ADR-0631)", async () => {
+    // A stand-in holding one stream per account_id, as `/transactions/sync` does when it is named:
+    // each cursor is an offset into that account's own list, and naming no account is refused.
+    const streams: Record<string, { transaction_id: string; date: string; amount: number }[]> = {
+      "acc-a": [
+        { transaction_id: "a1", date: "2026-12-01", amount: 10 },
+        { transaction_id: "a2", date: "2026-12-02", amount: 20 },
+      ],
+      "acc-b": [{ transaction_id: "b1", date: "2026-12-03", amount: 5 }],
+    };
+    const bodies: Record<string, unknown>[] = [];
+    const fetch: BankFeedFetch = async (url, init) => {
+      const path = new URL(url).pathname;
+      const body = JSON.parse(init.body ?? "{}") as Record<string, unknown>;
+      const reply = (st: number, b: unknown) => ({
+        status: st,
+        text: async () => JSON.stringify(b),
+      });
+      if (path === "/accounts/get") return reply(200, { accounts: [] });
+      if (path !== "/transactions/sync") return reply(404, {});
+      bodies.push(body);
+      const accountId = (body["options"] as Record<string, unknown> | undefined)?.["account_id"];
+      if (typeof accountId !== "string") return reply(400, { error_code: "INVALID_FIELD" });
+      const list = streams[accountId];
+      if (list === undefined) return reply(400, { error_code: "INVALID_ACCOUNT_ID" });
+      const from = typeof body["cursor"] === "string" ? Number(body["cursor"].slice(1)) : 0;
+      return reply(200, {
+        added: list.slice(from).map((t) => ({ ...t, account_id: accountId, pending: false })),
+        modified: [],
+        removed: [],
+        next_cursor: `n${list.length.toString()}`,
+        has_more: false,
+      });
+    };
+    const p = new PlaidProvider({ ...opts, fetch });
+    const acct = (id: string) => ({
+      connectionId: ctx.connectionId,
+      providerAccountId: id,
+      currency: "USD",
+      bankAccountIdentifier: null,
+    });
+    const first = await p.sync(holder({ accessToken: "a" }), acct("acc-a"), null, NOW);
+    expect(bodies[0]).toMatchObject({ options: { account_id: "acc-a" } });
+    expect(bodies[0]?.["cursor"]).toBeUndefined();
+    expect(first.transactions.map((t) => t.externalId)).toEqual(["plaid:a1", "plaid:a2"]);
+    expect(first.state).toBe(`${PLAID_ACCOUNT_CURSOR_PREFIX}n2`);
+
+    // A new transaction on account A, and account B linked later: B's first sync reads only B's,
+    // and A's next sync starts from its own cursor, reading only what is new.
+    streams["acc-a"]?.push({ transaction_id: "a3", date: "2026-12-04", amount: 30 });
+    const b = await p.sync(holder({ accessToken: "a" }), acct("acc-b"), null, NOW);
+    expect(b.transactions.map((t) => t.externalId)).toEqual(["plaid:b1"]);
+    const again = await p.sync(holder({ accessToken: "a" }), acct("acc-a"), first.state, NOW);
+    expect(bodies.at(-1)).toMatchObject({ cursor: "n2", options: { account_id: "acc-a" } });
+    expect(again.transactions.map((t) => t.externalId)).toEqual(["plaid:a3"]);
+
+    // An item-wide cursor stored before is set aside: the account's stream starts afresh.
+    await p.sync(holder({ accessToken: "a" }), acct("acc-a"), "item-wide-cursor", NOW);
+    expect(bodies.at(-1)?.["cursor"]).toBeUndefined();
+
+    // An account taken out of the item is named as such.
+    await expect(
+      p.sync(holder({ accessToken: "a" }), acct("acc-gone"), null, NOW),
+    ).rejects.toMatchObject({ kind: "rejected", code: "plaid_account_not_in_item" });
+  });
+
+  it("reads only a prefixed cursor as the account's own", () => {
+    expect(plaidAccountCursor(null)).toBeNull();
+    expect(plaidAccountCursor("old-item-cursor")).toBeNull();
+    expect(plaidAccountCursor(PLAID_ACCOUNT_CURSOR_PREFIX)).toBeNull();
+    expect(plaidAccountCursor(`${PLAID_ACCOUNT_CURSOR_PREFIX}abc`)).toBe("abc");
   });
 });

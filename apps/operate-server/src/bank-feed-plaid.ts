@@ -38,8 +38,8 @@ import type { PlaidWebhookVerdict } from "./bank-feed-webhooks.js";
  * (cited in the ADR): the client id and secret travel in each request body; `/link/token/create`
  * (the deployment's countries, `PLAID_COUNTRY_CODES`, `GB` by default; product `transactions`) gives the console a token to open Plaid Link with; Link hands back a public token
  * exchanged at `/item/public_token/exchange` for the item's access token; accounts and the item's
- * consent expiry from `/accounts/get`; transactions from `/transactions/sync`, a cursor over the item
- * returning what was added, modified and removed. Plaid's amount is positive for money **out**, so it
+ * consent expiry from `/accounts/get`; transactions from `/transactions/sync`, asked per linked account
+ * (ADR-0631) so each account has its own cursor, returning what was added, modified and removed. Plaid's amount is positive for money **out**, so it
  * is negated. A pending transaction is skipped; a removed or modified one that was already written is
  * reported on the link's result and never deleted or changed — the line is the company's record of
  * what the bank booked, and a person decides what a bank's later correction means.
@@ -57,6 +57,25 @@ export const PLAID_ENVIRONMENTS = {
 export const PLAID_SYNC_COUNT = 500;
 export const PLAID_SYNC_PAGES_PER_CALL = 20;
 export const PLAID_WEBHOOK_MAX_AGE_SECONDS = 5 * 60;
+
+/**
+ * The prefix a link's stored cursor carries once it is an account's own (ADR-0631). `/transactions/sync`
+ * with `options.account_id` "effectively creates a separate incremental update stream — and therefore a
+ * separate cursor — for that account", and a stream begun without it must not be continued with it:
+ * "start fresh with a null cursor … Do not reuse any previously saved cursors"
+ * (https://plaid.com/docs/api/products/transactions/). A stored cursor without the prefix is an
+ * item-wide one from before, and is set aside once: the account's stream starts again from null, and
+ * the lines it re-reads are the ones already held, which their `external_id` keeps from being written
+ * twice.
+ */
+export const PLAID_ACCOUNT_CURSOR_PREFIX = "plaid-account-v1:";
+
+/** The account's own cursor from a link's stored state, or null to start its stream afresh. */
+export function plaidAccountCursor(state: string | null): string | null {
+  if (state === null || !state.startsWith(PLAID_ACCOUNT_CURSOR_PREFIX)) return null;
+  const cursor = state.slice(PLAID_ACCOUNT_CURSOR_PREFIX.length);
+  return cursor.length > 0 ? cursor : null;
+}
 
 /**
  * The country codes `/link/token/create` accepts (https://plaid.com/docs/api/link/, `country_codes`:
@@ -153,6 +172,15 @@ export class PlaidProvider implements BankFeedProvider {
         "consent_ended",
         `plaid_${code.toLowerCase()}`,
         `Plaid says the item needs to be reconnected (${code})`,
+      );
+    }
+    if (code === "INVALID_ACCOUNT_ID") {
+      // Plaid: "An error will be returned if a provided account_id is not associated with the Item" —
+      // the person took the account out of the item at their bank. Reported on the link each run.
+      throw new BankFeedError(
+        "rejected",
+        "plaid_account_not_in_item",
+        "Plaid no longer offers this account through the connection; reconnect and choose it, or unlink it",
       );
     }
     if (code === "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION")
@@ -325,7 +353,7 @@ export class PlaidProvider implements BankFeedProvider {
       const transactions: FeedTransaction[] = [];
       const removed: string[] = [];
       const modified: string[] = [];
-      let cursor = state;
+      let cursor = plaidAccountCursor(state);
       let more = false;
       try {
         for (let page = 0; page < PLAID_SYNC_PAGES_PER_CALL; page += 1) {
@@ -333,7 +361,11 @@ export class PlaidProvider implements BankFeedProvider {
             access_token: accessToken,
             count: PLAID_SYNC_COUNT,
             ...(cursor !== null ? { cursor } : {}),
+            // The account's own stream (ADR-0631): adding or removing another account on the item
+            // neither replays nor skips this one's transactions, and none of theirs is read here.
+            options: { account_id: account.providerAccountId },
           });
+          // Kept as a backstop: the stream is this account's, so this filters nothing it was asked for.
           const mine = (key: string): Readonly<Record<string, unknown>>[] =>
             (Array.isArray(body[key]) ? (body[key] as unknown[]).map(rec) : []).filter(
               (t) => t["account_id"] === account.providerAccountId,
@@ -374,7 +406,7 @@ export class PlaidProvider implements BankFeedProvider {
         return {
           transactions,
           ...b,
-          state: cursor,
+          state: cursor === null ? null : `${PLAID_ACCOUNT_CURSOR_PREFIX}${cursor}`,
           more,
           removedExternalIds: removed,
           modifiedExternalIds: modified,
