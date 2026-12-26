@@ -35,6 +35,10 @@ function row(id: string, entity = "Patient", recordId = `rec_${id}`): SubjectEra
     remindersSent: 0,
     lastError: null,
     completedAt: null,
+    periodYears: 10,
+    closedBy: null,
+    closedAt: null,
+    closeReason: null,
   };
 }
 
@@ -111,6 +115,7 @@ function deps(
     now: () => NOW,
     claimant: "replica-a:1",
     announceReviews: async () => async () => undefined,
+    reviewIntervalsFor: null,
   };
 }
 
@@ -319,5 +324,50 @@ describe("sweepSubjectErasureRetentions (ADR-0621)", () => {
     release();
     await first;
     expect(reports).toHaveLength(1);
+  });
+});
+
+describe("the company's review interval in the sweep (ADR-0638)", () => {
+  const review = (): SubjectErasureRetention => ({
+    ...row("pv"),
+    obligation: "pharmacovigilance_records",
+    action: "review",
+    periodYears: null,
+  });
+  const ok = () => access(async () => ({ kind: "written", status: 204, record: null })).a;
+
+  it("moves a review on by the company's own interval in months", async () => {
+    const { s, marks } = store([review()]);
+    const asked: string[] = [];
+    await sweepSubjectErasureRetentions({
+      ...deps(s, ok()),
+      reviewIntervalsFor: async (tenantId) => {
+        asked.push(tenantId);
+        return new Map([["pharmacovigilance_records", 3]]);
+      },
+    });
+    expect(asked).toEqual([T]);
+    expect(marks).toEqual(["review:pv:2037-06-02T10:00:00.000Z"]);
+  });
+
+  it("uses the kernel's interval when the company set none for the obligation", async () => {
+    const { s, marks } = store([review()]);
+    await sweepSubjectErasureRetentions({
+      ...deps(s, ok()),
+      reviewIntervalsFor: async () => new Map([["tax_records_7y", 3]]),
+    });
+    expect(marks).toEqual(["review:pv:2038-03-02T10:00:00.000Z"]);
+  });
+
+  it("postpones the reviews rather than dating them with an interval the company did not choose", async () => {
+    const { s, marks } = store([review()]);
+    const report = await sweepSubjectErasureRetentions({
+      ...deps(s, ok()),
+      reviewIntervalsFor: async () => {
+        throw new Error("down");
+      },
+    });
+    expect(report.items.map((i) => i.outcome)).toEqual(["retried"]);
+    expect(marks).toEqual(["retry:pv:review_interval_unreadable: down"]);
   });
 });

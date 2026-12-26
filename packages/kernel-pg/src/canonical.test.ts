@@ -487,8 +487,9 @@ describe("policy role canonicalization", () => {
     // **111 since ADR-0577**: `received_einvoices_no_tenant_delete`, the same fence on a received one.
     // **112 since ADR-0595**: `subject_access_requests_no_tenant_delete`, a tenant-undeletable fence.
     // **113 since ADR-0629**: `subject_erasure_retentions_no_tenant_delete`, the same fence on the
-    // deletions an erasure promised.
-    expect(narrowed).toBe(113);
+    // deletions an erasure promised. **114 since ADR-0638**:
+    // `subject_erasure_retention_periods_no_tenant_delete`, the same fence on a company's own periods.
+    expect(narrowed).toBe(114);
   });
 });
 
@@ -725,7 +726,8 @@ describe("declaredPolicyPermissive", () => {
     // slice added six declared-undeletable tables, twenty-five since ADR-0538 retained
     // `meta.einvoice_documents`, twenty-six since ADR-0577 retained `meta.received_einvoices`,
     // twenty-seven since ADR-0595 fenced `meta.subject_access_requests` against a tenant delete,
-    // twenty-eight since ADR-0629 fenced `meta.subject_erasure_retentions` the same way.
+    // twenty-eight since ADR-0629 fenced `meta.subject_erasure_retentions` the same way, twenty-nine
+    // since ADR-0638 fenced `meta.subject_erasure_retention_periods`.
     const restrictive: string[] = [];
     for (const t of META_TABLES) {
       for (const policy of t.rls?.policies ?? []) {
@@ -738,6 +740,6 @@ describe("declaredPolicyPermissive", () => {
         .map((t) => `${t}.${t}_no_tenant_delete`)
         .sort(),
     );
-    expect(restrictive).toHaveLength(28);
+    expect(restrictive).toHaveLength(29);
   });
 });

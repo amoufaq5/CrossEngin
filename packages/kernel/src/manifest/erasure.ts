@@ -241,6 +241,62 @@ export function erasureReviewDueAfter(
 }
 
 /**
+ * The shortest review interval a company may set (ADR-0638), in months. No law states a floor for how
+ * often a record kept under an obligation with no fixed end is looked at — the kernel's one year is a
+ * judgement — and a shorter interval only means more reminders, which is the safe direction. One
+ * month is the floor because the sweep runs at most hourly and a review notice per record per day
+ * would bury the officer it is meant to reach.
+ */
+export const ERASURE_REVIEW_INTERVAL_MIN_MONTHS = 1;
+
+/**
+ * The longest review interval a company may set (ADR-0638), in months. Not a legal figure: a longer
+ * interval lets a record kept without an end go unlooked-at for longer, and three years is a bound so
+ * a company cannot set a review it will in practice never meet.
+ */
+export const ERASURE_REVIEW_INTERVAL_MAX_MONTHS = 36;
+
+/**
+ * Why a company may not review records kept under `obligation` every `months` months, or `null` when
+ * it may (ADR-0638). Only an obligation with no fixed period is reviewed; one with a period is deleted
+ * when the period ends, and its period is set instead.
+ */
+export function erasureReviewIntervalRefusal(obligation: string, months: unknown): string | null {
+  if (!isErasureRetentionObligation(obligation)) {
+    return `'${obligation}' is not a retention obligation; the obligations are ${Object.keys(ERASURE_RETENTION_PERIOD_YEARS).join(", ")}`;
+  }
+  if (ERASURE_RETENTION_REVIEW_INTERVAL_YEARS[obligation] === null) {
+    return `${obligation} has a fixed period, so its records are deleted when it ends rather than reviewed; set its period instead`;
+  }
+  if (typeof months !== "number" || !Number.isInteger(months)) {
+    return "months must be a whole number of months";
+  }
+  if (months < ERASURE_REVIEW_INTERVAL_MIN_MONTHS) {
+    return `a review interval is at least ${ERASURE_REVIEW_INTERVAL_MIN_MONTHS.toString()} month`;
+  }
+  if (months > ERASURE_REVIEW_INTERVAL_MAX_MONTHS) {
+    return `a review interval is at most ${ERASURE_REVIEW_INTERVAL_MAX_MONTHS.toString()} months`;
+  }
+  return null;
+}
+
+/**
+ * When a record is next due for review `months` after `from` (ADR-0638), for a company that set its
+ * own interval. Calendar months in UTC: a day the target month lacks rolls into the next month (31
+ * January plus one month is 3 March), which puts the review a few days later, never earlier.
+ */
+export function erasureReviewDueAfterMonths(months: number, from: string): string {
+  if (!Number.isInteger(months) || months < 1) {
+    throw new Error(`a review interval is a positive whole number of months: ${String(months)}`);
+  }
+  const at = new Date(from);
+  if (Number.isNaN(at.getTime())) throw new Error(`review time is not an instant: ${from}`);
+  const next = new Date(at.getTime());
+  next.setUTCMonth(next.getUTCMonth() + months);
+  return next.toISOString();
+}
+
+/**
  * The longest period a company may set for an obligation (ADR-0629). Not a legal figure: a bound so a
  * typing slip (700 for 7) is refused rather than keeping a person's data for centuries.
  */

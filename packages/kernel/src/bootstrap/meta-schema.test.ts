@@ -3368,6 +3368,8 @@ describe("the platform's record of a tenant outlives the tenant", () => {
 const INSTANT_RANGE_CHECKED_COLUMNS: readonly string[] = [
   "subject_erasure_retention_periods.set_at",
   "subject_erasure_retentions.retain_until",
+  // ADR-0638: when a person closed a schedule row.
+  "subject_erasure_retentions.closed_at",
   "subject_access_requests.deadline_extended_at",
   "subject_access_requests.extension_notice_queued_at",
   "user_phone_verifications.code_expires_at",
@@ -3446,6 +3448,8 @@ const INSTANT_RANGE_CHECKED_COLUMNS: readonly string[] = [
 
 const UUID_SHAPE_CHECKED_COLUMNS: readonly string[] = [
   "subject_erasure_retention_periods.set_by",
+  // ADR-0638: who closed a schedule row.
+  "subject_erasure_retentions.closed_by",
   "notification_templates.created_by",
   "notification_templates.approved_by",
   "access_review_campaigns.created_by",

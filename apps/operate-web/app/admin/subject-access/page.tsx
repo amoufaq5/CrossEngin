@@ -10,10 +10,13 @@ import {
   eraseSubject,
   extendSubjectAccessRequest,
   fulfilSubjectAccessRequest,
+  closeScheduleRow,
   getRetentionPeriods,
   listErasureSchedule,
+  retryScheduleRow,
   listSubjectAccessRequests,
   setRetentionPeriod,
+  setReviewInterval,
   planSubjectErasure,
   rejectSubjectAccessRequest,
   submitSubjectAccessRequest,
@@ -21,6 +24,7 @@ import {
   type ErasureDone,
   type ErasurePlan,
   type ErasureSchedule,
+  type ErasureScheduleEntry,
   type ErasureScheduleStatus,
   type RetentionPeriods,
   type SubjectAccessRequestList,
@@ -115,14 +119,30 @@ const SCHEDULE_STATUS_KEYS: Readonly<Record<ErasureScheduleStatus, MessageKey>> 
   deleted: "subjectAccess.schedule.status.deleted",
   gone: "subjectAccess.schedule.status.gone",
   failed: "subjectAccess.schedule.status.failed",
+  closed: "subjectAccess.schedule.status.closed",
 };
+
+/**
+ * Which rows a person may close (ADR-0638): a failed deletion, which the company will handle
+ * another way, and a review that is waiting or failed, which ends once the review is done. A waiting
+ * deletion is not closable here; the server refuses it too.
+ */
+function closable(row: ErasureScheduleEntry): boolean {
+  if (row.action === "review") return row.status === "scheduled" || row.status === "failed";
+  return row.status === "failed";
+}
 
 /** What erasures scheduled: each kept record, when it is deleted or reviewed, and how that went. */
 function ErasureSchedulePanel() {
   const [open, setOpen] = useState(true);
   const [schedule, setSchedule] = useState<ErasureSchedule | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const [hidden, setHidden] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
 
   useEffect(() => {
     listErasureSchedule(open ? ["scheduled", "failed"] : [])
@@ -134,7 +154,22 @@ function ErasureSchedulePanel() {
         if (erasureNotServed(e)) setHidden(true);
         else setError(sentence(e));
       });
-  }, [open]);
+  }, [open, reload]);
+
+  const act = (run: () => Promise<unknown>, done: string): void => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    run()
+      .then(() => {
+        setMessage(done);
+        setClosing(null);
+        setReason("");
+        setReload((n) => n + 1);
+      })
+      .catch((e: unknown) => setError(sentence(e)))
+      .finally(() => setBusy(false));
+  };
 
   if (hidden) return null;
   return (
@@ -153,6 +188,7 @@ function ErasureSchedulePanel() {
         </select>
       </label>
       {error !== null && <p className="text-sm text-red-700">{error}</p>}
+      {message !== null && <p className="text-sm text-green-800">{message}</p>}
       {schedule !== null && schedule.unreadable > 0 && (
         <p className="text-sm text-red-700">
           {tr("subjectAccess.schedule.unreadable", { count: String(schedule.unreadable) })}
@@ -194,7 +230,7 @@ function ErasureSchedulePanel() {
                     )}
                   </td>
                   <td className="p-1">{when(row.retainUntil)}</td>
-                  <td className="p-1">
+                  <td className="space-y-1 p-1">
                     <span
                       className={row.status === "failed" ? "block text-red-700" : "block text-ink"}
                     >
@@ -222,6 +258,86 @@ function ErasureSchedulePanel() {
                         {tr("subjectAccess.schedule.completed", { at: when(row.completedAt) })}
                       </span>
                     )}
+                    {row.status === "closed" && (
+                      <span className="block text-ink-muted">
+                        {tr("subjectAccess.schedule.closed", {
+                          at: when(row.closedAt ?? null),
+                          reason: row.closeReason ?? "—",
+                        })}
+                      </span>
+                    )}
+                    {row.status === "failed" || closable(row) ? (
+                      <div className="flex flex-wrap gap-2">
+                        {row.status === "failed" && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className="rounded-lg bg-brand px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
+                            onClick={() =>
+                              act(
+                                () => retryScheduleRow(row.id),
+                                tr("subjectAccess.schedule.retried"),
+                              )
+                            }
+                          >
+                            {tr("subjectAccess.schedule.retry")}
+                          </button>
+                        )}
+                        {closable(row) && closing !== row.id && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className="rounded-lg border border-line px-3 py-1 text-xs disabled:opacity-50"
+                            onClick={() => {
+                              setClosing(row.id);
+                              setReason("");
+                            }}
+                          >
+                            {tr("subjectAccess.schedule.close")}
+                          </button>
+                        )}
+                      </div>
+                    ) : null}
+                    {closing === row.id && (
+                      <div className="space-y-1 rounded-lg border border-line p-2">
+                        <p className="text-ink-muted">{tr("subjectAccess.schedule.closeHelp")}</p>
+                        <label className="block">
+                          <span className="me-1 text-ink-muted">
+                            {tr("subjectAccess.schedule.closeReason")}
+                          </span>
+                          <input
+                            type="text"
+                            maxLength={500}
+                            className="w-full rounded-lg border border-line px-2 py-1 text-xs"
+                            value={reason}
+                            onChange={(ev) => setReason(ev.target.value)}
+                          />
+                        </label>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={busy || reason.trim() === ""}
+                            className="rounded-lg bg-brand px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
+                            onClick={() =>
+                              act(
+                                () => closeScheduleRow(row.id, reason.trim()),
+                                tr("subjectAccess.schedule.closedNotice"),
+                              )
+                            }
+                          >
+                            {tr("subjectAccess.schedule.closeConfirm")}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className="rounded-lg border border-line px-3 py-1 text-xs disabled:opacity-50"
+                            onClick={() => setClosing(null)}
+                          >
+                            {tr("subjectAccess.schedule.cancel")}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -238,12 +354,16 @@ function ErasureSchedulePanel() {
   );
 }
 
-/** Each obligation's period, and the company's own longer one where it set one (ADR-0629). */
+/**
+ * Each obligation's period, and the company's own longer one where it set one (ADR-0629); for an
+ * obligation kept with no fixed end, how often it is reviewed (ADR-0638).
+ */
 function RetentionPeriodsPanel() {
   const [periods, setPeriods] = useState<RetentionPeriods | null>(null);
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+  const [redate, setRedate] = useState<Readonly<Record<string, boolean>>>({});
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [messages, setMessages] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
   const [hidden, setHidden] = useState(false);
 
@@ -256,18 +376,52 @@ function RetentionPeriodsPanel() {
       });
   }, []);
 
-  const apply = (obligation: string, years: number | null): void => {
+  const run = (
+    obligation: string,
+    send: () => Promise<RetentionPeriods>,
+    notice: (p: RetentionPeriods) => readonly string[],
+  ): void => {
     setBusy(true);
     setError(null);
-    setMessage(null);
-    setRetentionPeriod(obligation, years)
+    setMessages([]);
+    send()
       .then((p) => {
         setPeriods(p);
         setDrafts((d) => ({ ...d, [obligation]: "" }));
-        setMessage(tr("subjectAccess.periods.savedNotice", { obligation }));
+        setRedate((r) => ({ ...r, [obligation]: false }));
+        setMessages(notice(p));
       })
       .catch((e: unknown) => setError(sentence(e)))
       .finally(() => setBusy(false));
+  };
+
+  const applyYears = (obligation: string, years: number | null): void => {
+    const asked = years !== null && redate[obligation] === true;
+    run(
+      obligation,
+      () => setRetentionPeriod(obligation, years, asked),
+      (p) => {
+        const out = [tr("subjectAccess.periods.savedNotice", { obligation })];
+        if (p.redate !== undefined && p.redate !== null) {
+          out.push(tr("subjectAccess.periods.redated", { count: String(p.redate.redated) }));
+          if (p.redate.skippedClaimed > 0)
+            out.push(
+              tr("subjectAccess.periods.redateSkipped", {
+                count: String(p.redate.skippedClaimed),
+              }),
+            );
+        }
+        return out;
+      },
+    );
+  };
+
+  const applyMonths = (obligation: string, months: number | null): void => {
+    run(
+      obligation,
+      () => setReviewInterval(obligation, months),
+      () => [tr("subjectAccess.periods.reviewSavedNotice", { obligation })],
+    );
   };
 
   if (hidden) return null;
@@ -281,7 +435,11 @@ function RetentionPeriodsPanel() {
         </p>
       )}
       {error !== null && <p className="text-sm text-red-700">{error}</p>}
-      {message !== null && <p className="text-sm text-green-800">{message}</p>}
+      {messages.map((m) => (
+        <p key={m} className="text-sm text-green-800">
+          {m}
+        </p>
+      ))}
       {periods !== null && (
         <div className="overflow-x-auto">
           <table className="w-full text-start text-xs">
@@ -306,7 +464,62 @@ function RetentionPeriodsPanel() {
                         })}
                   </td>
                   <td className="p-1">
-                    {p.statutoryYears === null ? null : (
+                    {p.statutoryYears === null ? (
+                      <div className="space-y-1">
+                        <span className="block">
+                          {p.companyReviewEveryMonths !== undefined &&
+                          p.companyReviewEveryMonths !== null
+                            ? tr("subjectAccess.periods.reviewEvery", {
+                                months: String(p.companyReviewEveryMonths),
+                              })
+                            : tr("subjectAccess.periods.reviewDefault")}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="text-xs">
+                            <span className="me-1 text-ink-muted">
+                              {tr("subjectAccess.periods.reviewInput")}
+                            </span>
+                            <input
+                              type="number"
+                              dir="ltr"
+                              min={periods.reviewIntervalMinMonths ?? 1}
+                              max={periods.reviewIntervalMaxMonths ?? 36}
+                              step={1}
+                              className="w-20 rounded-lg border border-line px-2 py-1 text-xs"
+                              value={drafts[p.obligation] ?? ""}
+                              onChange={(ev) =>
+                                setDrafts((d) => ({ ...d, [p.obligation]: ev.target.value }))
+                              }
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            disabled={busy || (drafts[p.obligation] ?? "").trim() === ""}
+                            className="rounded-lg bg-brand px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
+                            onClick={() => applyMonths(p.obligation, Number(drafts[p.obligation]))}
+                          >
+                            {tr("subjectAccess.periods.save")}
+                          </button>
+                          {p.companyReviewEveryMonths !== undefined &&
+                            p.companyReviewEveryMonths !== null && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                className="rounded-lg border border-line px-3 py-1 text-xs disabled:opacity-50"
+                                onClick={() => applyMonths(p.obligation, null)}
+                              >
+                                {tr("subjectAccess.periods.reviewDefault")}
+                              </button>
+                            )}
+                        </div>
+                        <span className="block text-ink-muted">
+                          {tr("subjectAccess.periods.reviewRange", {
+                            min: String(periods.reviewIntervalMinMonths ?? 1),
+                            max: String(periods.reviewIntervalMaxMonths ?? 36),
+                          })}
+                        </span>
+                      </div>
+                    ) : (
                       <div className="space-y-1">
                         <span className="block">
                           {p.companyYears !== null
@@ -335,7 +548,7 @@ function RetentionPeriodsPanel() {
                             type="button"
                             disabled={busy || (drafts[p.obligation] ?? "").trim() === ""}
                             className="rounded-lg bg-brand px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
-                            onClick={() => apply(p.obligation, Number(drafts[p.obligation]))}
+                            onClick={() => applyYears(p.obligation, Number(drafts[p.obligation]))}
                           >
                             {tr("subjectAccess.periods.save")}
                           </button>
@@ -344,12 +557,22 @@ function RetentionPeriodsPanel() {
                               type="button"
                               disabled={busy}
                               className="rounded-lg border border-line px-3 py-1 text-xs disabled:opacity-50"
-                              onClick={() => apply(p.obligation, null)}
+                              onClick={() => applyYears(p.obligation, null)}
                             >
                               {tr("subjectAccess.periods.reset")}
                             </button>
                           )}
                         </div>
+                        <label className="flex items-start gap-1 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={redate[p.obligation] === true}
+                            onChange={(ev) =>
+                              setRedate((r) => ({ ...r, [p.obligation]: ev.target.checked }))
+                            }
+                          />
+                          <span>{tr("subjectAccess.periods.redate")}</span>
+                        </label>
                       </div>
                     )}
                   </td>

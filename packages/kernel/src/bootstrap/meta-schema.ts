@@ -16368,7 +16368,7 @@ export const META_SUBJECT_ERASURE_RETENTIONS: TableDefinition = {
       type: "TEXT",
       notNull: true,
       default: "'scheduled'",
-      check: "status IN ('scheduled', 'deleted', 'gone', 'failed')",
+      check: "status IN ('scheduled', 'deleted', 'gone', 'failed', 'closed')",
     },
     { name: "attempts", type: "INTEGER", notNull: true, default: "0", check: "attempts >= 0" },
     { name: "last_error", type: "TEXT", check: "char_length(last_error) BETWEEN 1 AND 300" },
@@ -16396,6 +16396,20 @@ export const META_SUBJECT_ERASURE_RETENTIONS: TableDefinition = {
       default: "0",
       check: "reminders_sent >= 0",
     },
+    // ADR-0638: the period a `delete` row's date was counted with, so a lengthened period can move
+    // the date by exactly the difference. NULL on a row scheduled before the column, which a re-date
+    // reads as the obligation's statutory period.
+    {
+      name: "period_years",
+      type: "INTEGER",
+      check: "period_years BETWEEN 1 AND 50",
+    },
+    // ADR-0638: who closed the row and when — a failed deletion a person dealt with, or a review
+    // whose obligation ended — and why. The reason stays on the row, erased with the tenant; the audit
+    // row names the act and never the reason, which may name a person.
+    { name: "closed_by", type: "TEXT", check: uuidShapeCheck("closed_by") },
+    { name: "closed_at", type: "TIMESTAMPTZ", check: instantRangeCheck("closed_at") },
+    { name: "close_reason", type: "TEXT", check: "char_length(close_reason) BETWEEN 1 AND 500" },
   ],
   primaryKey: ["id"],
   uniqueConstraints: [
@@ -16421,7 +16435,14 @@ export const META_SUBJECT_ERASURE_RETENTIONS: TableDefinition = {
       // A review row is never deleted by the sweep, so it never completes.
       kind: "check",
       name: "subject_erasure_retentions_review_open",
-      expression: "action = 'delete' OR status IN ('scheduled', 'failed')",
+      expression: "action = 'delete' OR status IN ('scheduled', 'failed', 'closed')",
+    },
+    {
+      // ADR-0638: a closed row names who closed it, when and why; any other row names none of them.
+      kind: "check",
+      name: "subject_erasure_retentions_closed_triple",
+      expression:
+        "(status = 'closed') = (closed_at IS NOT NULL) AND (closed_at IS NULL) = (closed_by IS NULL) AND (closed_at IS NULL) = (close_reason IS NULL)",
     },
   ],
   indexes: [
@@ -16447,14 +16468,20 @@ export const META_SUBJECT_ERASURE_RETENTIONS: TableDefinition = {
 /**
  * A company's own retention period for an obligation, longer than the statutory one (ADR-0629). A
  * person's erasure that keeps a record under `obligation` schedules its deletion `period_years` (plus
- * the margin) after the erasure, and the sweep moves an existing schedule's date out when the period
- * in force has grown since. Only lengthening is admitted, checked by the route against the period the
+ * the margin) after the erasure. Rows already scheduled keep their date unless the change that
+ * lengthens the period asks for them to be re-dated (ADR-0638), which only ever moves a date later.
+ * Only lengthening is admitted, checked by the route against the period the
  * obligation's own name states (`ERASURE_RETENTION_PERIOD_YEARS`); the column's bound is a ceiling, not
  * that floor, because the floor is a fact about the obligation and lives beside it.
  *
- * Erased with the tenant: it is the tenant's own setting. Not fenced against a tenant `DELETE`,
- * because removing a row returns the obligation to its statutory period, which is still lawful, and
- * the route that removes one records the change first.
+ * Since ADR-0638 a row may instead carry `review_every_months`, the company's own review interval for
+ * an obligation with no fixed period; a row carries at most one of the two, and one carrying neither
+ * means the company returned to the statutory period (the route clears the column rather than
+ * deleting the row).
+ *
+ * Erased with the tenant: it is the tenant's own setting. Fenced against a tenant `DELETE` since
+ * ADR-0638: a delete would change how long a person's data is kept, or how often it is looked at,
+ * without the route's audit row, and nothing in the workspace deletes a row here.
  */
 export const META_SUBJECT_ERASURE_RETENTION_PERIODS: TableDefinition = {
   schema: "meta",
@@ -16471,13 +16498,18 @@ export const META_SUBJECT_ERASURE_RETENTION_PERIODS: TableDefinition = {
     {
       name: "period_years",
       type: "INTEGER",
-      notNull: true,
       check: "period_years BETWEEN 1 AND 50",
     },
     { name: "set_by", type: "TEXT", notNull: true, check: uuidShapeCheck("set_by") },
     { name: "set_at", type: "TIMESTAMPTZ", notNull: true, check: instantRangeCheck("set_at") },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // ADR-0638: the company's own review interval for an obligation with no fixed period.
+    {
+      name: "review_every_months",
+      type: "INTEGER",
+      check: "review_every_months BETWEEN 1 AND 36",
+    },
   ],
   primaryKey: ["id"],
   uniqueConstraints: [
@@ -16486,10 +16518,22 @@ export const META_SUBJECT_ERASURE_RETENTION_PERIODS: TableDefinition = {
       columns: ["tenant_id", "obligation"],
     },
   ],
+  constraints: [
+    {
+      // ADR-0638: an obligation has a period or a review interval, never both.
+      kind: "check",
+      name: "subject_erasure_retention_periods_one_setting",
+      expression: "period_years IS NULL OR review_every_months IS NULL",
+    },
+  ],
   rls: {
     enabled: true,
     policies: [
       { name: "subject_erasure_retention_periods_tenant_isolation", using: TENANT_ISOLATION_USING },
+      // ADR-0638: a tenant-context DELETE would return an obligation to its statutory period, or its
+      // review interval to the default, without the route's audit row. The route clears a column
+      // instead of deleting, and a whole-tenant erasure runs as the deletion role.
+      tenantUndeletableRecord("subject_erasure_retention_periods"),
     ],
   },
 };

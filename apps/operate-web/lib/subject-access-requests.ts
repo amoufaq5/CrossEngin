@@ -222,7 +222,7 @@ export function eraseSubject(
 
 const META = "/api/v1/meta/subject-access";
 
-export type ErasureScheduleStatus = "scheduled" | "deleted" | "gone" | "failed";
+export type ErasureScheduleStatus = "scheduled" | "deleted" | "gone" | "failed" | "closed";
 
 export interface ErasureScheduleEntry {
   readonly id: string;
@@ -237,6 +237,10 @@ export interface ErasureScheduleEntry {
   readonly remindersSent: number;
   readonly lastError: string | null;
   readonly completedAt: string | null;
+  /** Who closed the row by hand, when and why (ADR-0638); set together, only when closed. */
+  readonly closedBy?: string | null;
+  readonly closedAt?: string | null;
+  readonly closeReason?: string | null;
 }
 
 export interface ErasureSchedule {
@@ -253,12 +257,31 @@ export function listErasureSchedule(
   return call("GET", `${META}/erasure-schedule${q}`);
 }
 
+/** Sends a failed row (a deletion or a review) back to the sweep, to be tried again (ADR-0638). */
+export function retryScheduleRow(id: string): Promise<{ readonly entry: ErasureScheduleEntry }> {
+  return call("POST", `${META}/erasure-schedule/${encodeURIComponent(id)}/retry`, {});
+}
+
+/**
+ * Closes a row by hand with a reason (ADR-0638): a failed deletion the company will handle another
+ * way, or a review that has been done. Closing never deletes the record.
+ */
+export function closeScheduleRow(
+  id: string,
+  reason: string,
+): Promise<{ readonly entry: ErasureScheduleEntry }> {
+  return call("POST", `${META}/erasure-schedule/${encodeURIComponent(id)}/close`, { reason });
+}
+
 export interface RetentionPeriodView {
   readonly obligation: string;
   readonly statutoryYears: number | null;
   readonly reviewEveryYears: number | null;
   readonly companyYears: number | null;
   readonly effectiveYears: number | null;
+  /** The company's own review interval in months, when it set one (ADR-0638). */
+  readonly companyReviewEveryMonths?: number | null;
+  readonly effectiveReviewEveryMonths?: number | null;
   readonly setBy: string | null;
   readonly setAt: string | null;
 }
@@ -267,16 +290,41 @@ export interface RetentionPeriods {
   readonly data: readonly RetentionPeriodView[];
   readonly maxYears: number;
   readonly marginYears: number;
+  readonly reviewIntervalMinMonths?: number;
+  readonly reviewIntervalMaxMonths?: number;
+  /** Present on a change that asked to re-date the scheduled deletions (ADR-0638). */
+  readonly redate?: { readonly redated: number; readonly skippedClaimed: number } | null;
 }
 
 export function getRetentionPeriods(): Promise<RetentionPeriods> {
   return call("GET", `${META}/retention-periods`);
 }
 
-/** Lengthens the company's period for an obligation, or (`null`) returns it to the statutory one. */
+/**
+ * Lengthens the company's period for an obligation, or (`null`) returns it to the statutory one.
+ * With `redateScheduled`, the deletions already scheduled under it move later by the lengthening
+ * (ADR-0638); without it they keep their dates.
+ */
 export function setRetentionPeriod(
   obligation: string,
   years: number | null,
+  redateScheduled = false,
 ): Promise<RetentionPeriods> {
-  return call("PUT", `${META}/retention-periods/${encodeURIComponent(obligation)}`, { years });
+  return call(
+    "PUT",
+    `${META}/retention-periods/${encodeURIComponent(obligation)}`,
+    redateScheduled ? { years, redateScheduled: true } : { years },
+  );
+}
+
+/** Sets how often a record kept with no fixed end is reviewed, in months, or (`null`) the default. */
+export function setReviewInterval(
+  obligation: string,
+  months: number | null,
+): Promise<RetentionPeriods> {
+  return call(
+    "PUT",
+    `${META}/retention-periods/${encodeURIComponent(obligation)}/review-interval`,
+    { months },
+  );
 }

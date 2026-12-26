@@ -1036,7 +1036,9 @@ describe("the catalog's own emission is unchanged", () => {
     // Twenty-five since ADR-0538 retained `meta.einvoice_documents`, twenty-six since ADR-0577 retained
     // `meta.received_einvoices`, twenty-seven since ADR-0595 fenced `meta.subject_access_requests`
     // against a tenant delete, twenty-eight since ADR-0629 fenced `meta.subject_erasure_retentions`
-    // (a tenant deleting a schedule row would cancel a deletion an erasure promised). The floor below is a
+    // (a tenant deleting a schedule row would cancel a deletion an erasure promised), twenty-nine since
+    // ADR-0638 fenced `meta.subject_erasure_retention_periods` (a tenant delete would change how long a
+    // person's data is kept without the route's audit row). The floor below is a
     // non-vacuity guard and not the claim: what makes this a partition is the `toEqual` against the
     // derived set, so the number only has to move when the set does.
     const restrictive = statements
@@ -1048,7 +1050,7 @@ describe("the catalog's own emission is unchanged", () => {
         .map((t) => `${t}_no_tenant_delete`)
         .sort(),
     );
-    expect(restrictive).toHaveLength(28);
+    expect(restrictive).toHaveLength(29);
     // `AS PERMISSIVE` is the `CREATE POLICY` default, so writing it is never necessary and a policy
     // that does has had `permissive: true` declared by hand — which the catalog has no reason to do
     // and which would make the omitted-means-permissive canonicalisation untestable.
@@ -1104,6 +1106,7 @@ describe("the catalog's own emission is unchanged", () => {
     // a SCIM group cannot contain itself. ADR-0600's: a subject access request's status decides which
     // extension, verification and answer fields it carries, and its verifier is not its submitter.
     // ADR-0621's: a scheduled deletion carries a completion instant exactly when it is done.
+    // ADR-0638's: a company's retention setting is a period or a review interval, never both.
     expect(declaring).toEqual([
       "access_requests",
       "agent_proposals",
@@ -1124,6 +1127,7 @@ describe("the catalog's own emission is unchanged", () => {
       "saved_reports",
       "scim_group_children",
       "subject_access_requests",
+      "subject_erasure_retention_periods",
       "subject_erasure_retentions",
       "tenant_industry_packs",
       "tenant_saml_providers",
@@ -1151,7 +1155,7 @@ describe("the catalog's own emission is unchanged", () => {
         expect(policy.permissive, `${table.name}.${policy.name}`).toBeUndefined();
       }
     }
-    expect(fences).toBe(28);
+    expect(fences).toBe(29);
   });
 });
 
