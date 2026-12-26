@@ -3339,4 +3339,20 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   ),
   recruiting_unavailable: e("This deployment does not serve this part of recruiting.", DEPLOYMENT),
   // ── end recruiting ──
+  // ── record search (ADR-0642) ──
+  search_query_too_short: e(
+    "The search term is too short to search with.",
+    "Type at least two characters and search again.",
+  ),
+  search_query_too_long: e(
+    "The search term is longer than a search takes.",
+    "Shorten it to at most 100 characters and search again.",
+  ),
+  search_request_invalid: e("The search was not asked in a form the server takes.", FIX_INPUT),
+  search_entity_unknown: e(
+    "The search named a kind of record this workspace does not have.",
+    "Search again without naming it, or reload the page to see the current list.",
+  ),
+  search_unavailable: e("Search could not answer just now.", RETRY),
+  // ── end record search ──
 };

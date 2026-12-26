@@ -663,6 +663,10 @@ export interface ServeOptions {
    */
   readonly reportBuilder: boolean;
   /**
+   * Record search (ADR-0642): `GET /v1/search`, each entity searched by its own list as the caller.
+   */
+  readonly recordSearch: boolean;
+  /**
    * Computes every saved report record by record, never in the database (ADR-0591). Off by default:
    * a grouped report or a report of totals is computed by the database where that is certain.
    */
@@ -1318,6 +1322,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let scim = false;
   const scimAdminRoles: string[] = [];
   let reportBuilder = false;
+  let recordSearch = false;
   let reportBuilderInMemory = false;
   let reportSchedules = false;
   let reportRunRetentionDays: number | null = null;
@@ -2110,6 +2115,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--report-builder") {
       reportBuilder = true;
+    } else if (arg === "--record-search") {
+      recordSearch = true;
     } else if (arg === "--report-builder-in-memory") {
       reportBuilderInMemory = true;
     } else if (arg === "--report-schedules") {
@@ -4270,6 +4277,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     scim,
     scimAdminRoles,
     reportBuilder,
+    recordSearch,
     reportBuilderInMemory,
     reportSchedules,
     reportRunRetentionDays: reportRunRetentionDays ?? DEFAULT_REPORT_RUN_RETENTION_DAYS,
@@ -5363,6 +5371,11 @@ Options:
                        pg|pg-columns. A grouped report or a report of totals is computed by the
                        database (ADR-0591), unless a record policy filters the entity's list, a field
                        is ciphertext at rest or a group is a time of day; each answer says which
+  --record-search      Search across the records a person may read (ADR-0642): GET /v1/search?q=… runs
+                       each entity's own list as the caller with ?q=, so grants, record policies, field
+                       redaction and the store's search refusals apply unchanged, and a hit shows only
+                       fields the caller may read. Bounded per request (entities, hits, a time budget),
+                       and every entity searched and refused, or not searched, is named
   --report-builder-in-memory  Compute every saved report record by record, never in the database
                        (at most 20,000 records each). Needs --report-builder
   --report-schedules   Run saved reports on their schedules (ADR-0582): daily, weekly or monthly at a

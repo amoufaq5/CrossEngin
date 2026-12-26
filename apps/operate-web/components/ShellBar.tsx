@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { LanguageSwitch } from "@/components/LanguageSwitch";
 import { RecordQuestionBox } from "@/components/RecordQuestionBox";
+import { RecordSearchBox } from "@/components/RecordSearchBox";
 import { roleLabel, useSchema, viewerIsPerson, viewerLabel } from "@/lib/schema";
 import { LOGIN_PATH, signOutDestination } from "@/lib/session";
 import { tr, trn } from "@/lib/i18n";
@@ -91,6 +92,9 @@ export function ShellBar({
       </Link>
 
       <div className="ms-auto flex items-center gap-3">
+        {/* Every credential that can list records can search them (ADR-0642): the server runs each
+            entity's own list as the caller, so the box hides itself when the route is not mounted. */}
+        <RecordSearchBox />
         {/* A question is asked as the signed-in person (ADR-0496), so a credential naming nobody gets no box. */}
         {viewerIsPerson(schema) ? <RecordQuestionBox /> : null}
         <span className="hidden items-center gap-1.5 rounded-lg bg-surface-soft/80 px-3 py-1.5 text-xs font-semibold text-ink-muted md:inline-flex">

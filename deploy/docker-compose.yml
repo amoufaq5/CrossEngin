@@ -881,6 +881,11 @@ services:
       # field redaction, it writes nothing but its own catalog table, and it does no background work.
       # Remove this line and /v1/report-builder answers 404 and the console hides the builder.
       - --report-builder
+      # Record search (ADR-0642): the search box in the console's top bar. Each entity is searched by
+      # its own list as the signed-in person, so it returns nothing their lists would not, and a hit
+      # shows only fields they may read. It writes nothing and does no background work. Remove this
+      # line and /v1/search answers 404 and the console hides the box.
+      - --record-search
       # Saved reports on a schedule (ADR-0582): an owner may have a report run daily, weekly or
       # monthly and sent to people who can already see it. Each run is the owner's, with the owner's
       # roles as they are when it runs, and each recipient's copy is computed under that recipient's

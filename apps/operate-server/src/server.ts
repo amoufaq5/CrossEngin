@@ -48,6 +48,11 @@ import {
 } from "./report-builder-routes.js";
 import type { SavedReportStorePort } from "./report-builder-store.js";
 import {
+  buildRecordSearchRoutes,
+  type RecordSearchGatewayFacts,
+  type RecordSearchWiring,
+} from "./record-search-routes.js";
+import {
   buildReportScheduleRoutes,
   type ReportScheduleRoutesWiring,
 } from "./report-schedule-routes.js";
@@ -774,6 +779,11 @@ export interface BuildOperateHttpServerOptions {
    */
   readonly reportBuilder?: ReportBuilderServerWiring;
   /**
+   * Searching across the records a person may read (ADR-0642): `GET /v1/search`, each entity searched
+   * by its own list handler as the caller. Built per gateway, for the report builder's reason.
+   */
+  readonly recordSearch?: RecordSearchWiring;
+  /**
    * Recruiting's careers link (ADR-0564): the workspace's slug and whether this deployment serves the
    * public careers page. The override and hire routes are built per gateway from the manifest alone.
    */
@@ -1161,6 +1171,13 @@ export function buildOperateHttpServer(
             ? buildReportScheduleRoutes(options.reportBuilder.schedules, reportBuilderBuilt.runner)
             : []),
         ];
+  // Record search (ADR-0642), reading this gateway's list handlers and redaction registry through a
+  // cell filled once the gateway exists, for the proposal routes' reason.
+  const recordSearchFactsCell: { value: RecordSearchGatewayFacts | null } = { value: null };
+  const recordSearchRoutes =
+    options.recordSearch !== undefined
+      ? buildRecordSearchRoutes(options.recordSearch, () => recordSearchFactsCell.value)
+      : [];
   // Recruiting (ADR-0564) ── begin: an override and a hire are several writes as the caller, so they
   // dispatch into this gateway's handlers through the same cell the bank routes read.
   const recruitingRoutes = recruitingWired(options.manifest)
@@ -1184,6 +1201,7 @@ export function buildOperateHttpServer(
     einvoiceRoutes.length > 0 ||
     teamChatRoutes.length > 0 ||
     reportBuilderRoutes.length > 0 ||
+    recordSearchRoutes.length > 0 ||
     recruitingRoutes.length > 0
       ? [
           ...(options.extraRoutes ?? []),
@@ -1194,6 +1212,7 @@ export function buildOperateHttpServer(
           ...einvoiceRoutes,
           ...teamChatRoutes,
           ...reportBuilderRoutes,
+          ...recordSearchRoutes,
           ...recruitingRoutes,
         ]
       : undefined;
@@ -1337,6 +1356,11 @@ export function buildOperateHttpServer(
     aggregator: entityAggregatorFor(options.store, options.manifest),
     // One read-only snapshot over the same store, so a run's statements read one moment (ADR-0620).
     readSnapshot: gateway.readSnapshot,
+  };
+  recordSearchFactsCell.value = {
+    dispatcher: agentFacts.dispatcher,
+    redaction: gateway.redactionRegistry,
+    recordQuery: gateway.recordQuery,
   };
   if (options.tenantStatusGate !== undefined) {
     tenantStatusDeclaration = tenantStatusOpenApiDeclaration(

@@ -3034,4 +3034,20 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   ),
   recruiting_unavailable: e("لا يخدم هذا النشر هذا الجزء من التوظيف.", DEPLOYMENT),
   // ── end recruiting ──
+  // ── record search (ADR-0642) ──
+  search_query_too_short: e(
+    "عبارة البحث أقصر من أن يُبحث بها.",
+    "اكتب حرفين على الأقل ثم ابحث مجددًا.",
+  ),
+  search_query_too_long: e(
+    "عبارة البحث أطول مما يقبله البحث.",
+    "اختصرها إلى 100 حرف على الأكثر ثم ابحث مجددًا.",
+  ),
+  search_request_invalid: e("لم يُطلب البحث بصيغة يقبلها الخادم.", FIX_INPUT),
+  search_entity_unknown: e(
+    "سمّى البحث نوعًا من السجلات لا تحتويه مساحة العمل هذه.",
+    "ابحث مجددًا دون تسميته، أو أعد تحميل الصفحة لترى القائمة الحالية.",
+  ),
+  search_unavailable: e("تعذّر على البحث الرد الآن.", RETRY),
+  // ── end record search ──
 };
