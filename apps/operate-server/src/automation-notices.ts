@@ -55,6 +55,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   subjectAccessDeadline: "automation.subject_access_deadline",
   bankFeed: "automation.bank_feed",
   payslipReady: "automation.payslip_ready",
+  erasureReview: "automation.erasure_review",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -847,6 +848,53 @@ export function buildSubjectAccessDeadlineDispatch(
   });
 }
 
+/**
+ * Records a person's erasure kept under an obligation with no fixed end — pharmacovigilance records,
+ * kept for as long as the medicine is authorised — whose review date has come (ADR-0629). Told to the
+ * pharmacovigilance officers and to the company's administrators, once per set of reviews: the
+ * fingerprint is over the schedule rows and their review dates, so the next year's review of the same
+ * records is a new notice. The correlation id is a count and that fingerprint — never an entity, a
+ * record id or a person.
+ */
+export function erasureReviewFingerprint(
+  reviews: readonly { readonly scheduleId: string; readonly dueAt: string }[],
+): string {
+  const lines = reviews.map((r) => `${r.scheduleId}|${r.dueAt}`).sort();
+  return sha256(lines.join("\n")).slice(0, FINGERPRINT_HEX);
+}
+
+export function buildErasureReviewDispatches(
+  tenantId: string,
+  reviews: readonly { readonly scheduleId: string; readonly dueAt: string }[],
+  now: string,
+): readonly DispatchInput[] {
+  if (reviews.length === 0) return [];
+  const fingerprint = erasureReviewFingerprint(reviews);
+  const correlationId = `${reviews.length.toString()}:${fingerprint}`;
+  const key = (audience: string): string =>
+    `${AUTOMATION_NOTICE_TEMPLATES.erasureReview}:${audience}:${fingerprint}`;
+  return [
+    baseDispatch({
+      tenantId,
+      templateId: AUTOMATION_NOTICE_TEMPLATES.erasureReview,
+      idempotencyKey: key("officers"),
+      correlationId,
+      audience: { kind: "role_in_tenant", tenantId, roleSlug: PV_NOTICE_ROLE },
+      priority: "normal",
+      queuedAt: now,
+    }),
+    baseDispatch({
+      tenantId,
+      templateId: AUTOMATION_NOTICE_TEMPLATES.erasureReview,
+      idempotencyKey: key("admins"),
+      correlationId,
+      audience: { kind: "tenant_admins", tenantId },
+      priority: "normal",
+      queuedAt: now,
+    }),
+  ];
+}
+
 /** What the owner is told about each way a scheduled run can stop; any other code is a plan refusal. */
 export const REPORT_RUN_REFUSAL_SENTENCES: Readonly<Record<string, string>> = Object.freeze({
   report_owner_not_active:
@@ -1161,6 +1209,20 @@ export function automationNoticeContent(
       title: `${n.toString()} ${n === 1 ? reminder.noun[0] : reminder.noun[1]} to act on`,
       detail: reminder.detail,
       href: reminder.href,
+    };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.erasureReview) {
+    if (parts.length !== 2) return null;
+    const [count, fingerprint] = parts as [string, string];
+    if (!COUNT.test(count) || !FINGERPRINT.test(fingerprint)) return null;
+    const n = Number(count);
+    const records = `${n.toString()} ${n === 1 ? "record" : "records"}`;
+    return {
+      title: `Kept records due for review: ${records}`,
+      detail:
+        `${capitalised(records)} kept after a person's erasure under an obligation with no fixed end (pharmacovigilance records) ${n === 1 ? "is" : "are"} due for review.` +
+        " Check whether the obligation still applies — the medicine is still authorised, or a case is still open. If it does, nothing needs doing and the next review is in a year; if it no longer does, delete the record. The erasure schedule on the subject access page lists them.",
+      href: "/admin/subject-access",
     };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline) {
@@ -1648,4 +1710,8 @@ export class AutomationNoticeScheduler {
       }
     }
   }
+}
+
+function capitalised(s: string): string {
+  return s.length === 0 ? s : `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
 }

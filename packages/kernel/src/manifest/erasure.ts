@@ -178,11 +178,99 @@ export function erasureRetentionEndsAt(
 ): string | null {
   const years = ERASURE_RETENTION_PERIOD_YEARS[obligation];
   if (years === null) return null;
-  const at = new Date(executedAt);
-  if (Number.isNaN(at.getTime())) throw new Error(`erasure time is not an instant: ${executedAt}`);
+  return erasureRetentionEndsAfter(years, executedAt);
+}
+
+/**
+ * The deletion date for a record kept `years` from `executedAt`, plus the margin
+ * ({@link ERASURE_RETENTION_MARGIN_YEARS}). `years` is the period in force for the company, which is
+ * the statutory one or a longer one the company chose (ADR-0629); the caller has already checked it.
+ */
+export function erasureRetentionEndsAfter(years: number, executedAt: string): string {
+  return addUtcYears(executedAt, years + ERASURE_RETENTION_MARGIN_YEARS, "erasure time");
+}
+
+function addUtcYears(from: string, years: number, what: string): string {
+  const at = new Date(from);
+  if (Number.isNaN(at.getTime())) throw new Error(`${what} is not an instant: ${from}`);
   const end = new Date(at.getTime());
-  end.setUTCFullYear(end.getUTCFullYear() + years + ERASURE_RETENTION_MARGIN_YEARS);
+  end.setUTCFullYear(end.getUTCFullYear() + years);
   return end.toISOString();
+}
+
+/** Whether a string names one of the retention obligations an erasure may keep a record under. */
+export function isErasureRetentionObligation(o: string): o is ErasureRetentionObligation {
+  return Object.prototype.hasOwnProperty.call(ERASURE_RETENTION_PERIOD_YEARS, o);
+}
+
+/**
+ * How often a record kept under an obligation **with no fixed period** is put in front of a person
+ * for review (ADR-0629), in years; `null` for an obligation that has a period, because that record is
+ * deleted when the period ends instead.
+ *
+ * `pharmacovigilance_records` lasts as long as the medicine is marketed and for a period after its
+ * authorisation ends, which the platform cannot know, so nothing may delete the record on a date. What
+ * the platform can do is not let it be forgotten: once a year the pharmacovigilance officer is told
+ * which records are still kept and decides whether the obligation still holds. One year is a
+ * judgement — the yearly cadence of a periodic safety report review — and not a figure the law
+ * states. The two maps are complements: every obligation has exactly one of a period or a review
+ * interval, which a test holds.
+ */
+export const ERASURE_RETENTION_REVIEW_INTERVAL_YEARS: Readonly<
+  Record<ErasureRetentionObligation, number | null>
+> = Object.freeze({
+  tax_records_7y: null,
+  medical_records_10y: null,
+  audit_logs_3y: null,
+  financial_transactions_7y: null,
+  anti_money_laundering_5y: null,
+  ksa_vat_einvoices_6y: null,
+  uae_tax_records_5y: null,
+  egy_tax_records_5y: null,
+  pharmacovigilance_records: 1,
+});
+
+/** When a record kept under `obligation` is next due for review after `from`, or `null` (a period applies). */
+export function erasureReviewDueAfter(
+  obligation: ErasureRetentionObligation,
+  from: string,
+): string | null {
+  const years = ERASURE_RETENTION_REVIEW_INTERVAL_YEARS[obligation];
+  if (years === null) return null;
+  return addUtcYears(from, years, "review time");
+}
+
+/**
+ * The longest period a company may set for an obligation (ADR-0629). Not a legal figure: a bound so a
+ * typing slip (700 for 7) is refused rather than keeping a person's data for centuries.
+ */
+export const ERASURE_RETENTION_MAX_YEARS = 50;
+
+/**
+ * Why a company may not keep records under `obligation` for `years`, or `null` when it may
+ * (ADR-0629). A company may **lengthen** an obligation's period — a business that keeps tax records
+ * for ten years where the law asks seven — and never shorten it below the period the obligation's own
+ * name states, because a shorter period would delete a record the law still requires kept. An
+ * obligation with no fixed period (pharmacovigilance) has nothing to lengthen and is reviewed instead.
+ */
+export function erasureRetentionPeriodRefusal(obligation: string, years: unknown): string | null {
+  if (!isErasureRetentionObligation(obligation)) {
+    return `'${obligation}' is not a retention obligation; the obligations are ${Object.keys(ERASURE_RETENTION_PERIOD_YEARS).join(", ")}`;
+  }
+  const statutory = ERASURE_RETENTION_PERIOD_YEARS[obligation];
+  if (statutory === null) {
+    return `${obligation} has no fixed period (it lasts as long as the obligation holds), so there is no period to lengthen; its records are put up for review every ${String(ERASURE_RETENTION_REVIEW_INTERVAL_YEARS[obligation])} year(s) instead`;
+  }
+  if (typeof years !== "number" || !Number.isInteger(years)) {
+    return "years must be a whole number of years";
+  }
+  if (years < statutory) {
+    return `${obligation} keeps a record for at least ${statutory.toString()} years, and a company may lengthen that but not shorten it`;
+  }
+  if (years > ERASURE_RETENTION_MAX_YEARS) {
+    return `at most ${ERASURE_RETENTION_MAX_YEARS.toString()} years may be set`;
+  }
+  return null;
 }
 
 /**

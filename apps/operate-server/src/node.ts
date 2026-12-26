@@ -410,6 +410,11 @@ import { buildSubjectAccessOptions } from "./subject-access-recorder.js";
 import { buildSubjectErasureWiring } from "./subject-erasure-wiring.js";
 import { PostgresSubjectErasureRetentionStore } from "./subject-erasure-retention-store.js";
 import {
+  buildRetentionPeriodSource,
+  buildScheduleSource,
+  PostgresSubjectErasureRetentionPeriodStore,
+} from "./subject-erasure-retention-periods.js";
+import {
   DEFAULT_SUBJECT_ERASURE_RETENTION_SWEEP_MS,
   formatSubjectErasureRetentionItem,
   SubjectErasureRetentionScheduler,
@@ -946,6 +951,7 @@ import { buildNotificationRoutes } from "./notification-routes.js";
 import {
   AutomationNoticeScheduler,
   automationNoticeContent,
+  buildErasureReviewDispatches,
   notifiedRolesWithoutInbox,
   PV_NOTICE_ROLE,
   LOT_BALANCE_DRIFT_NOTICE_ROLES,
@@ -3907,13 +3913,21 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               conn !== undefined &&
               ambient !== undefined
                 ? {
-                    erasure: buildSubjectErasureWiring({
-                      tombstones: new PostgresTombstoneStore(conn, auditChainProducer, schemaOpt),
-                      requests: subjectAccessRequests,
-                      retentions: (subjectErasureRetentions =
-                        new PostgresSubjectErasureRetentionStore(conn, schemaOpt)),
-                      currentTransaction: () => ambient.current(),
-                    }),
+                    erasure: {
+                      ...buildSubjectErasureWiring({
+                        tombstones: new PostgresTombstoneStore(conn, auditChainProducer, schemaOpt),
+                        requests: subjectAccessRequests,
+                        retentions: (subjectErasureRetentions =
+                          new PostgresSubjectErasureRetentionStore(conn, schemaOpt)),
+                        currentTransaction: () => ambient.current(),
+                      }),
+                      // The schedule the erasure keeps, and the company's own periods (ADR-0629).
+                      schedule: buildScheduleSource(subjectErasureRetentions),
+                      retentionPeriods: buildRetentionPeriodSource({
+                        store: new PostgresSubjectErasureRetentionPeriodStore(conn, schemaOpt),
+                        emit: (entry) => emitter.emit(entry),
+                      }),
+                    },
                   }
                 : {}),
             },
@@ -3969,7 +3983,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               " data_subject_erasure tombstone anchored in the tenant's audit chain; a record retained under an" +
               " obligation with a period is scheduled for deletion when it ends (plus a year) and deleted then by" +
               ` the entity's own delete as ${options.jobActorRoles.join(", ")}, checked every` +
-              ` ${String((options.subjectErasureRetentionSweepMs ?? DEFAULT_SUBJECT_ERASURE_RETENTION_SWEEP_MS) / 1000)}s`
+              ` ${String((options.subjectErasureRetentionSweepMs ?? DEFAULT_SUBJECT_ERASURE_RETENTION_SWEEP_MS) / 1000)}s` +
+              " by whichever replica claims each row first; a pharmacovigilance record is put in front of the" +
+              " pharmacovigilance officers and administrators for review every year instead; a company may lengthen" +
+              " a period (PUT .../retention-periods/{obligation}) and the schedule is listed at" +
+              " GET .../erasure-schedule"
           : "[subject-access] erasure NOT served: it needs the request store (a Postgres connection) and an" +
               " audit chain key (AUDIT_CHAIN_SIGNING_KEY) to anchor the proof; an erasure request is refused" +
               " subject_erasure_not_served",
@@ -8888,6 +8906,23 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         actorRoles: options.jobActorRoles,
         standing: systemWriteStanding,
         now: () => new Date(),
+        // Two replicas sweep disjoint rows (ADR-0629): the claim names this process.
+        claimant: `${hostname()}:${process.pid.toString()}`,
+        announceReviews: (() => {
+          const notices = automationNoticeStore();
+          if (notices === null) return null;
+          return async (tenantId, reviews) => {
+            const now = new Date().toISOString();
+            const writers = await Promise.all(
+              buildErasureReviewDispatches(tenantId, reviews, now).map((d) =>
+                notices.prepareWithin(d),
+              ),
+            );
+            return async (tx) => {
+              for (const write of writers) await write(tx);
+            };
+          };
+        })(),
       },
       intervalMs:
         options.subjectErasureRetentionSweepMs ?? DEFAULT_SUBJECT_ERASURE_RETENTION_SWEEP_MS,

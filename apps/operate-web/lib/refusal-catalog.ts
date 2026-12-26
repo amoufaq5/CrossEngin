@@ -1287,6 +1287,12 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Other records point at records this erasure would delete, and they must not be left pointing at nothing.",
     "Deal with the records named below first, or have the record type anonymised instead of deleted, then plan again.",
   ),
+  subject_erasure_schedule_unreadable: unavailable("The erasure schedule"),
+  subject_erasure_retention_periods_unreadable: unavailable("The company's retention periods"),
+  subject_erasure_retention_period_refused: e(
+    "That period is not allowed: a company may lengthen a retention period, never shorten it below the statutory one, and an obligation with no fixed end has no period to set.",
+    "Enter a whole number of years at least the statutory period and at most the limit shown.",
+  ),
   subject_erasure_plan_changed: conflict(
     "The person's records changed after you planned, so nothing was erased.",
   ),

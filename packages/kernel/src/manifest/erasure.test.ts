@@ -4,9 +4,15 @@ import { EntitySchema, ERASURE_RETENTION_OBLIGATIONS } from "@crossengin/types/m
 
 import {
   ERASURE_MARKER_TEXT_LENGTH,
+  ERASURE_RETENTION_MAX_YEARS,
   ERASURE_RETENTION_PERIOD_YEARS,
+  ERASURE_RETENTION_REVIEW_INTERVAL_YEARS,
   erasureCascadeConflicts,
+  erasureRetentionEndsAfter,
   erasureRetentionEndsAt,
+  erasureRetentionPeriodRefusal,
+  erasureReviewDueAfter,
+  isErasureRetentionObligation,
   erasureReplacementFor,
   erasureReplacementValue,
   subjectErasureEntities,
@@ -301,5 +307,47 @@ describe("erasureRetentionEndsAt (ADR-0621)", () => {
       null,
     );
     expect(() => erasureRetentionEndsAt("tax_records_7y", "not a date")).toThrow();
+  });
+});
+
+describe("a company's retention periods and reviews (ADR-0629)", () => {
+  it("gives every obligation exactly one of a period or a review interval", () => {
+    expect(Object.keys(ERASURE_RETENTION_REVIEW_INTERVAL_YEARS).sort()).toEqual(
+      [...ERASURE_RETENTION_OBLIGATIONS].sort(),
+    );
+    for (const o of ERASURE_RETENTION_OBLIGATIONS) {
+      const period = ERASURE_RETENTION_PERIOD_YEARS[o];
+      const review = ERASURE_RETENTION_REVIEW_INTERVAL_YEARS[o];
+      expect(period === null, o).toBe(review !== null);
+    }
+  });
+  it("counts a company's longer period from the erasure, with the same margin", () => {
+    expect(erasureRetentionEndsAfter(10, "2026-03-02T10:00:00.000Z")).toBe(
+      "2037-03-02T10:00:00.000Z",
+    );
+    expect(erasureRetentionEndsAfter(7, "2026-03-02T10:00:00.000Z")).toBe(
+      erasureRetentionEndsAt("tax_records_7y", "2026-03-02T10:00:00.000Z"),
+    );
+  });
+  it("puts a pharmacovigilance record up for review a year on, and nothing else", () => {
+    expect(erasureReviewDueAfter("pharmacovigilance_records", "2026-03-02T10:00:00.000Z")).toBe(
+      "2027-03-02T10:00:00.000Z",
+    );
+    expect(erasureReviewDueAfter("tax_records_7y", "2026-03-02T10:00:00.000Z")).toBeNull();
+  });
+  it("admits a longer period and refuses a shorter one, a fraction, past the ceiling, or no period", () => {
+    expect(erasureRetentionPeriodRefusal("tax_records_7y", 7)).toBeNull();
+    expect(erasureRetentionPeriodRefusal("tax_records_7y", 10)).toBeNull();
+    expect(erasureRetentionPeriodRefusal("tax_records_7y", ERASURE_RETENTION_MAX_YEARS)).toBeNull();
+    expect(erasureRetentionPeriodRefusal("tax_records_7y", 6)).toMatch(/at least 7 years/);
+    expect(erasureRetentionPeriodRefusal("tax_records_7y", 7.5)).toMatch(/whole number/);
+    expect(erasureRetentionPeriodRefusal("tax_records_7y", "10")).toMatch(/whole number/);
+    expect(erasureRetentionPeriodRefusal("tax_records_7y", ERASURE_RETENTION_MAX_YEARS + 1)).toMatch(
+      /at most/,
+    );
+    expect(erasureRetentionPeriodRefusal("pharmacovigilance_records", 20)).toMatch(/no fixed period/);
+    expect(erasureRetentionPeriodRefusal("forever_records", 20)).toMatch(/not a retention obligation/);
+    expect(isErasureRetentionObligation("audit_logs_3y")).toBe(true);
+    expect(isErasureRetentionObligation("constructor")).toBe(false);
   });
 });

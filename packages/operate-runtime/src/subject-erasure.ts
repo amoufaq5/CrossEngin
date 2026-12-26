@@ -7,7 +7,10 @@ import { resolvedFields } from "@crossengin/kernel/ddl";
 import {
   dataSubjectIdentifiers,
   ERASURE_RETENTION_PERIOD_YEARS,
-  erasureRetentionEndsAt,
+  ERASURE_RETENTION_REVIEW_INTERVAL_YEARS,
+  erasureRetentionEndsAfter,
+  erasureReviewDueAfter,
+  isErasureRetentionObligation,
   erasureReplacementFor,
   erasureReplacementValue,
   type DataSubjectIdentifier,
@@ -90,8 +93,19 @@ export interface SubjectErasurePlanEntry {
    * the record. The erase schedules the record's deletion for that long after the erasure, plus
    * `ERASURE_RETENTION_MARGIN_YEARS`; absent when the obligation states no period, which keeps the
    * record until a person decides.
+   *
+   * Since ADR-0629 it is the period **in force for the company**: the statutory one, or a longer one
+   * the company set for the obligation; `retentionPeriodSource` says which.
    */
   readonly retentionPeriodYears?: number;
+  /** Where `retentionPeriodYears` came from (ADR-0629): the obligation's own, or the company's longer one. */
+  readonly retentionPeriodSource?: "statutory" | "company";
+  /**
+   * For `retained` under an obligation with no fixed period (ADR-0629): how often, in years, the record
+   * is put in front of a person for review. The erase schedules the first review that long after the
+   * erasure; nothing deletes the record on a date.
+   */
+  readonly reviewEveryYears?: number;
 }
 
 /**
@@ -152,6 +166,8 @@ export interface SubjectErasurePlan {
     readonly linked: number;
     readonly linksRemoved: number;
     readonly deletionsScheduled: number;
+    /** Retained records with no fixed period whose first review the erase schedules (ADR-0629). */
+    readonly reviewsScheduled: number;
   };
   /** sha256 over the plan's canonical JSON: what `erase` must be given, so it runs exactly this plan. */
   readonly planSha256: string;
@@ -200,6 +216,11 @@ export interface SubjectErasureProofInput {
  * first and a cascade never removes a record before its own scheduled deletion is made and recorded.
  */
 export interface SubjectErasureScheduledDeletion {
+  /**
+   * `delete`: delete the record when `retainUntil` passes. `review` (ADR-0629): the obligation has no
+   * fixed period, so `retainUntil` is when the record is first put in front of a person for review.
+   */
+  readonly action: "delete" | "review";
   readonly entity: string;
   readonly recordId: string;
   readonly obligation: string;
@@ -233,7 +254,97 @@ export interface SubjectErasureWiring {
     readonly request: SubjectAccessRequest | null;
     readonly chainSequenceNumber: number;
   }>;
+  /**
+   * The company's scheduled deletions and reviews (ADR-0629), soonest first: what the schedule route
+   * lists. Absent, that route answers that this deployment does not run erasures.
+   */
+  readonly schedule?: SubjectErasureScheduleSource;
+  /**
+   * The company's own longer retention periods (ADR-0629). Absent, every obligation keeps its statutory
+   * period and the periods route is not served.
+   */
+  readonly retentionPeriods?: SubjectErasureRetentionPeriodSource;
 }
+
+/** One row of the schedule, as the schedule route shows it: ids and names, never a value. */
+export interface SubjectErasureScheduleEntry {
+  readonly id: string;
+  readonly requestId: string;
+  readonly entity: string;
+  readonly recordId: string;
+  readonly obligation: string;
+  readonly action: "delete" | "review";
+  /** When the record is deleted (`delete`) or next reviewed (`review`). */
+  readonly retainUntil: string;
+  readonly status: "scheduled" | "deleted" | "gone" | "failed";
+  readonly attempts: number;
+  readonly remindersSent: number;
+  /** The last refusal or error, for a `failed` row or a retried one. */
+  readonly lastError: string | null;
+  readonly completedAt: string | null;
+}
+
+export const SUBJECT_ERASURE_SCHEDULE_STATUSES = [
+  "scheduled",
+  "deleted",
+  "gone",
+  "failed",
+] as const;
+export type SubjectErasureScheduleStatus = (typeof SUBJECT_ERASURE_SCHEDULE_STATUSES)[number];
+
+export interface SubjectErasureScheduleSource {
+  list(
+    tenantId: string,
+    opts: {
+      readonly statuses: readonly SubjectErasureScheduleStatus[] | null;
+      readonly limit: number;
+    },
+  ): Promise<{
+    readonly records: readonly SubjectErasureScheduleEntry[];
+    readonly unreadable: number;
+  }>;
+}
+
+/** A company's own period for one obligation (ADR-0629). */
+export interface SubjectErasureRetentionPeriod {
+  readonly obligation: ErasureRetentionObligation;
+  readonly years: number;
+  readonly setBy: string;
+  readonly setAt: string;
+}
+
+/** What a change to a company's period records before it is written (ADR-0629). */
+export interface SubjectErasureRetentionPeriodEvent {
+  readonly tenantId: string;
+  readonly at: string;
+  readonly actorUserId: string;
+  readonly obligation: ErasureRetentionObligation;
+  readonly statutoryYears: number;
+  /** The company's period before the change, or `null` when the statutory period was in force. */
+  readonly previousYears: number | null;
+  /** The company's period after it, or `null` when the change returns to the statutory period. */
+  readonly years: number | null;
+  /** `act_not_applied` when the write did not land after the record was made. */
+  readonly act: "retention_period_set" | "act_not_applied";
+}
+
+export interface SubjectErasureRetentionPeriodSource {
+  /** The company's own periods; an obligation it has not lengthened is absent. Throws when unreadable. */
+  read(tenantId: string): Promise<readonly SubjectErasureRetentionPeriod[]>;
+  /** Sets (`years`) or removes (`null`) the company's period for an obligation. */
+  set(
+    tenantId: string,
+    obligation: ErasureRetentionObligation,
+    years: number | null,
+    setBy: string,
+    at: string,
+  ): Promise<void>;
+  /** Records the change in the audit trail before it is written; a throw refuses it with a 503. */
+  record(event: SubjectErasureRetentionPeriodEvent): Promise<void>;
+}
+
+/** The periods an erasure plans with: the company's longer ones by obligation. */
+export type SubjectErasureCompanyPeriods = ReadonlyMap<string, number>;
 
 export type SubjectErasurePlanOutcome =
   | {
@@ -346,6 +457,7 @@ export async function planSubjectErasure(
   requestId: string,
   identifiers: readonly DataSubjectIdentifier[],
   value: string,
+  companyPeriods: SubjectErasureCompanyPeriods = new Map(),
 ): Promise<SubjectErasurePlanOutcome> {
   const budget: ReadBudget = { remaining: ctx.options.ceiling, rowsRead: 0 };
   const { sections, unreached } = await collectSubjectSections(
@@ -393,9 +505,20 @@ export async function planSubjectErasure(
         continue;
       }
       own.push({ section, record });
-      const years =
+      const statutory =
         erasure.action === "retain" && erasure.obligation !== undefined
           ? ERASURE_RETENTION_PERIOD_YEARS[erasure.obligation]
+          : null;
+      // The company's longer period, when it set one; a shorter one cannot be stored (the route refuses
+      // it), and `Math.max` keeps that true even of a row edited by hand.
+      const company =
+        statutory !== null && erasure.obligation !== undefined
+          ? (companyPeriods.get(erasure.obligation) ?? null)
+          : null;
+      const years = statutory === null ? null : Math.max(statutory, company ?? statutory);
+      const reviewEvery =
+        erasure.action === "retain" && erasure.obligation !== undefined
+          ? ERASURE_RETENTION_REVIEW_INTERVAL_YEARS[erasure.obligation]
           : null;
       entries.push({
         entity: section.entity,
@@ -407,7 +530,14 @@ export async function planSubjectErasure(
           : {}),
         ...(erasure.obligation !== undefined ? { obligation: erasure.obligation } : {}),
         reason: erasure.reason,
-        ...(years !== null ? { retentionPeriodYears: years } : {}),
+        ...(years !== null
+          ? {
+              retentionPeriodYears: years,
+              retentionPeriodSource:
+                company !== null && company > (statutory ?? 0) ? "company" : "statutory",
+            }
+          : {}),
+        ...(reviewEvery !== null ? { reviewEveryYears: reviewEvery } : {}),
       });
     }
   }
@@ -518,6 +648,7 @@ export async function planSubjectErasure(
         linked: linked.length,
         linksRemoved: linked.filter((l) => l.afterErasure === "link_removed").length,
         deletionsScheduled: entries.filter((e) => e.retentionPeriodYears !== undefined).length,
+        reviewsScheduled: entries.filter((e) => e.reviewEveryYears !== undefined).length,
       },
       planSha256,
     },
@@ -871,8 +1002,10 @@ function notServed(
 }
 
 /**
- * The retained records an erasure at `executedAt` schedules for deletion (ADR-0621): each `retained`
- * entry with a fixed period, at `erasureRetentionEndsAt`, deepest first by where the walk found it.
+ * The retained records an erasure at `executedAt` schedules (ADR-0621, ADR-0629): each `retained`
+ * entry with a period is deleted that many years later plus the margin, at the period the plan carries
+ * (the company's, when longer); each one with no period is put up for its first review a review
+ * interval later. Deepest first by where the walk found it.
  */
 export function scheduledDeletionsOf(
   plan: SubjectErasurePlan,
@@ -881,24 +1014,35 @@ export function scheduledDeletionsOf(
 ): readonly SubjectErasureScheduledDeletion[] {
   const out: SubjectErasureScheduledDeletion[] = [];
   for (const e of plan.entries) {
-    if (e.outcome !== "retained" || e.retentionPeriodYears === undefined) continue;
+    if (e.outcome !== "retained") continue;
     const obligation = e.obligation;
     if (obligation === undefined || !isErasureRetentionObligation(obligation)) continue;
-    const retainUntil = erasureRetentionEndsAt(obligation, executedAt);
-    if (retainUntil === null) continue;
-    out.push({
-      entity: e.entity,
-      recordId: e.recordId,
-      obligation,
-      retainUntil,
-      depth: discoveryOrder.get(entryKey(e)) ?? 0,
-    });
+    const depth = discoveryOrder.get(entryKey(e)) ?? 0;
+    if (e.retentionPeriodYears !== undefined) {
+      out.push({
+        action: "delete",
+        entity: e.entity,
+        recordId: e.recordId,
+        obligation,
+        retainUntil: erasureRetentionEndsAfter(e.retentionPeriodYears, executedAt),
+        depth,
+      });
+      continue;
+    }
+    const reviewAt =
+      e.reviewEveryYears !== undefined ? erasureReviewDueAfter(obligation, executedAt) : null;
+    if (reviewAt !== null) {
+      out.push({
+        action: "review",
+        entity: e.entity,
+        recordId: e.recordId,
+        obligation,
+        retainUntil: reviewAt,
+        depth,
+      });
+    }
   }
   return out;
-}
-
-function isErasureRetentionObligation(o: string): o is ErasureRetentionObligation {
-  return Object.prototype.hasOwnProperty.call(ERASURE_RETENTION_PERIOD_YEARS, o);
 }
 
 /** Where each record was found, in walk order: deeper owned records come later. */

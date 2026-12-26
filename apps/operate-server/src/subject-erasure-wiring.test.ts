@@ -72,6 +72,7 @@ describe("buildSubjectErasureWiring (ADR-0615)", () => {
     const described = wiring.describe(PROOF);
     const rows: readonly SubjectErasureScheduledDeletion[] = [
       {
+        action: "delete",
         entity: "Patient",
         recordId: "p1",
         obligation: "medical_records_10y",

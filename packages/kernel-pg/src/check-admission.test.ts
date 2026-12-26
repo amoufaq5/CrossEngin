@@ -265,8 +265,9 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     // on `meta.user_phone_verifications` (`code_expires_at`, `last_sent_at`, `send_window_started_at`,
     // `confirmed_at`), plus ADR-0595's `subject_access_requests.deadline_extended_at`, plus ADR-0600's
     // `subject_access_requests.extension_notice_queued_at`, plus ADR-0621's
-    // `subject_erasure_retentions.retain_until`.
-    expect(instantRanges.length).toBe(68);
+    // `subject_erasure_retentions.retain_until`, plus ADR-0629's
+    // `subject_erasure_retention_periods.set_at`.
+    expect(instantRanges.length).toBe(69);
     // ADR-0464's six text-length bounds use the catalog's `char_length(x) BETWEEN …` idiom, which
     // this taxonomy leaves unclassified like the nine siblings already in the tail. Named rather
     // than absorbed into the ceiling, so the fence still holds at 25 for everything else.
@@ -545,7 +546,12 @@ describe("declaredAdmissionChecks over the real catalog", () => {
         d.table === "meta.subject_erasure_retentions" &&
         d.expression !== instantRangeCheck(d.column),
     );
-    expect(retentionChecks.map((d) => d.column).sort()).toEqual(["last_error", "record_id"]);
+    // ADR-0629 added the claim's holder, bounded the same way.
+    expect(retentionChecks.map((d) => d.column).sort()).toEqual([
+      "claimed_by",
+      "last_error",
+      "record_id",
+    ]);
     // ADR-0624's device tokens, named for the same reason.
     const deviceTokenChecks = unclassified.filter(
       (d) => d.table === "meta.notification_device_tokens",

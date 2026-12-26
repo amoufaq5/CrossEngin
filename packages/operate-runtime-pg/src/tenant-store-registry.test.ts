@@ -975,4 +975,50 @@ describe("TenantColumnStoreRouter — the plaintext fallback and PHI", () => {
     await router.withTransaction(OTHER, async (tx) => tx.get(OTHER, "Gadget", "g1"));
     expect(fallback.calls).toEqual(["fallback:get"]);
   });
+
+  it("passes the association calls through the guarded transaction store (ADR-0629)", async () => {
+    // A transactional fallback with link methods: the unit of work looks for them on the store a
+    // transaction hands out, and the guard used to drop them, so an erasure's unlink ran outside it.
+    class LinkingFallback extends RecordingStore {
+      async withTransaction<T>(_t: string, fn: (tx: EntityStore) => Promise<T>): Promise<T> {
+        this.calls.push("fallback:begin");
+        return fn(this);
+      }
+      async listLinks(): Promise<ReadonlyArray<{ leftId: string; rightId: string }>> {
+        this.calls.push("fallback:listLinks");
+        return [{ leftId: "c1", rightId: "p1" }];
+      }
+      async link(): Promise<void> {
+        this.calls.push("fallback:link");
+      }
+      async unlink(): Promise<boolean> {
+        this.calls.push("fallback:unlink");
+        return true;
+      }
+    }
+    const cap = capturePg();
+    const registry = new TenantColumnStoreRegistry(cap.conn, { encryptionKey: () => "k" });
+    const fallback = new LinkingFallback("fallback");
+    await registry.ensure(TENANT, PHI_V1);
+    const router = new TenantColumnStoreRouter({
+      registry,
+      fallback,
+      encryptedEntities: encryptedEntityNames(PHI_V1),
+    });
+    await router.withTransaction(OTHER, async (tx) => {
+      const links = tx as EntityStore & {
+        listLinks?: (...a: unknown[]) => Promise<unknown>;
+        unlink?: (...a: unknown[]) => Promise<unknown>;
+      };
+      expect(typeof links.listLinks).toBe("function");
+      expect(typeof links.unlink).toBe("function");
+      await links.listLinks?.(OTHER, "Club", "Patron", { leftId: "c1" });
+      await links.unlink?.(OTHER, "Club", "Patron", "c1", "p1");
+      // The entity guard still refuses an encrypted entity on the same store.
+      await expect(
+        (async () => tx.create(OTHER, "Widget", { id: "w1", mrn: "x" }))(),
+      ).rejects.toThrow(PlaintextFallbackRefused);
+    });
+    expect(fallback.calls).toEqual(["fallback:begin", "fallback:listLinks", "fallback:unlink"]);
+  });
 });

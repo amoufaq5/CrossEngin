@@ -9,6 +9,8 @@ import {
   isReadSnapshotStore,
   isTransactional,
   ReadSnapshotUnavailable,
+  type AssociationReader,
+  type AssociationWriter,
   type ConditionalRemove,
   type ConditionalUpdate,
   type EntityAggregateQuery,
@@ -839,7 +841,7 @@ function guardPlaintextEntities(
   const check = (entity: string): void => {
     if (encrypted.has(entity)) throw new PlaintextFallbackRefused(tenantId, entity);
   };
-  return {
+  const crud: EntityStore = {
     list: (t, entity) => {
       check(entity);
       return inner.list(t, entity);
@@ -882,4 +884,17 @@ function guardPlaintextEntities(
       ? { lockKey: (t: string, key: string) => inner.lockKey!(t, key) }
       : {}),
   };
+  // The association calls pass through too (ADR-0629): a join table holds two ids and a timestamp and
+  // no classified field (the reason the router's own link methods keep `storeFor`), and without them
+  // the unit of work found no link methods on this transaction-bound store and ran a per-person
+  // erasure's unlink on its own connection — outside the erasure's transaction, so it committed even
+  // when the erasure rolled back, while borrowing a second pooled connection the unit was holding.
+  const links: Partial<AssociationReader & AssociationWriter> = {};
+  if (isAssociationReader(inner))
+    links.listLinks = (t, l, r, opts) => inner.listLinks(t, l, r, opts);
+  if (isAssociationWriter(inner)) {
+    links.link = (t, l, r, li, ri) => inner.link(t, l, r, li, ri);
+    links.unlink = (t, l, r, li, ri) => inner.unlink(t, l, r, li, ri);
+  }
+  return Object.assign(crud, links);
 }

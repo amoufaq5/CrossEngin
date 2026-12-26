@@ -825,8 +825,9 @@ describe("deleteTenantAtomically", () => {
     // 128 since ADR-0616's bank feeds: a company's connections (sealed credentials) and its feed links.
     // 130 since ADR-0610's `meta.users` and `meta.user_phone_verifications`, where the members the
     // company leaves behind are examined. 131 since ADR-0621's `meta.subject_erasure_retentions`, and
-    // one more with ADR-0624's `meta.notification_device_tokens`.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(132);
+    // one more with ADR-0624's `meta.notification_device_tokens`. 133 since ADR-0629's
+    // `meta.subject_erasure_retention_periods`, a company's own retention periods.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(133);
     expect(out.erasedSharedTables.retainedTables).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 
@@ -1328,8 +1329,9 @@ describe("the boot-schema target seam", () => {
     // 128 catalogued (ADR-0538, ADR-0543, ADR-0566, ADR-0574, ADR-0575, ADR-0576, ADR-0578, ADR-0579,
     // ADR-0580, ADR-0582, ADR-0587, ADR-0592, ADR-0604, ADR-0616) plus the two handed over, in deletion
     // order — the only list in which a boot target this tenant had no rows in is visible at all.
-    // Plus ADR-0610's two identity tables, examined last, and ADR-0624's device tokens.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(134);
+    // Plus ADR-0610's two identity tables, examined last, ADR-0624's device tokens and ADR-0629's
+    // retention periods.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(135);
     expect(out.erasedSharedTables.examinedTables.slice(-2)).toEqual([
       "meta.user_phone_verifications",
       "meta.users",
@@ -1480,8 +1482,9 @@ describe("the boot-schema target seam", () => {
     if (!out.ok) return;
     // Identical to what a deployment with no entity tables of its own always got: 97 catalogued
     // tables examined and a scope naming only the catalogued rows and the dropped schema's (and,
-    // since ADR-0610, the two identity tables; since ADR-0624, the device tokens).
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(132);
+    // since ADR-0610, the two identity tables; since ADR-0624, the device tokens; since ADR-0629, the
+    // company's retention periods).
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(133);
     expect(out.stored.record.scope.tables).toEqual([
       "meta.operate_entity_records",
       "meta.operate_sequences",

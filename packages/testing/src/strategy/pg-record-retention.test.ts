@@ -57,7 +57,7 @@ describe("the DELETE fence half (ADR-0400, widened in ADR-0401)", () => {
         ...TENANT_UNDELETABLE_TABLES.map((d) => d.table),
       ].sort(),
     );
-    expect(fenced).toHaveLength(27);
+    expect(fenced).toHaveLength(28);
     // The halves are disjoint and both non-empty, so the union is not one of them wearing the
     // other's name — which is what would make the equality above look stronger than it is.
     expect(
@@ -280,11 +280,11 @@ describe("the platform's record outlives the tenant", () => {
 });
 
 describe("the declared-undeletable half (M-01 slice)", () => {
-  it("declares seven tables, each with a non-empty reason, none of them retained", () => {
+  it("declares eight tables, each with a non-empty reason, none of them retained", () => {
     expect(TENANT_UNDELETABLE_TABLES.map((d) => d.table).sort()).toEqual(
       [...readUndeletableTables()].sort(),
     );
-    expect(TENANT_UNDELETABLE_TABLES).toHaveLength(7);
+    expect(TENANT_UNDELETABLE_TABLES).toHaveLength(8);
     const retained = new Set(readRetainedTables());
     for (const d of TENANT_UNDELETABLE_TABLES) {
       expect(d.reason.trim().length, d.table).toBeGreaterThan(20);

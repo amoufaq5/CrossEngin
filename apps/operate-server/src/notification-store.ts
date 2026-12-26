@@ -292,6 +292,24 @@ export class PostgresNotificationStore implements NotificationStore {
   }
 
   /**
+   * Plans a notice's copies now, on the pool, and answers a writer that records the notice and those
+   * copies on a transaction the caller holds later (ADR-0629): `record`'s all-or-nothing rule inside a
+   * caller's transaction, without reading settings inside it (ADR-0422).
+   */
+  async prepareWithin(input: DispatchInput): Promise<(tx: PgConnection) => Promise<boolean>> {
+    const copies =
+      this.copies === undefined
+        ? []
+        : (await this.copies(input)).filter((c) => c.tenantId === input.tenantId);
+    return async (tx) => {
+      await setTenantContextWithin(tx, input.tenantId);
+      const isNew = await this.insertWithin(tx, input);
+      if (isNew) for (const copy of copies) await this.insertWithin(tx, copy);
+      return isNew;
+    };
+  }
+
+  /**
    * Records one dispatch on a transaction the caller already holds — a write effect recording a message
    * in the entity write's own transaction (ADR-0571). The tenant context is set on it first (idempotent
    * for the write's own tenant). It plans **no** copies: the copy planner reads the tenant's settings on

@@ -16291,6 +16291,27 @@ export const META_SUBJECT_ERASURE_RETENTIONS: TableDefinition = {
     { name: "completed_at", type: "TIMESTAMPTZ" },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // ADR-0629: `delete` deletes the record when `retain_until` passes; `review` (an obligation with
+    // no fixed period, pharmacovigilance) puts it in front of a person then and moves the date on.
+    {
+      name: "action",
+      type: "TEXT",
+      notNull: true,
+      default: "'delete'",
+      check: "action IN ('delete', 'review')",
+    },
+    // ADR-0629: the replica working on the row, until when. A second replica skips a claimed row
+    // until its claim lapses, so one deletion is made once.
+    { name: "claimed_by", type: "TEXT", check: "char_length(claimed_by) BETWEEN 1 AND 200" },
+    { name: "claim_expires_at", type: "TIMESTAMPTZ" },
+    // ADR-0629: how many review reminders a `review` row has raised.
+    {
+      name: "reminders_sent",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "reminders_sent >= 0",
+    },
   ],
   primaryKey: ["id"],
   uniqueConstraints: [
@@ -16306,6 +16327,18 @@ export const META_SUBJECT_ERASURE_RETENTIONS: TableDefinition = {
       name: "subject_erasure_retentions_completed_pair",
       expression: "(status IN ('deleted', 'gone')) = (completed_at IS NOT NULL)",
     },
+    {
+      // A claim names its holder and its end together, or neither.
+      kind: "check",
+      name: "subject_erasure_retentions_claim_pair",
+      expression: "(claimed_by IS NULL) = (claim_expires_at IS NULL)",
+    },
+    {
+      // A review row is never deleted by the sweep, so it never completes.
+      kind: "check",
+      name: "subject_erasure_retentions_review_open",
+      expression: "action = 'delete' OR status IN ('scheduled', 'failed')",
+    },
   ],
   indexes: [
     {
@@ -16318,6 +16351,61 @@ export const META_SUBJECT_ERASURE_RETENTIONS: TableDefinition = {
     enabled: true,
     policies: [
       { name: "subject_erasure_retentions_tenant_isolation", using: TENANT_ISOLATION_USING },
+      // ADR-0629: a tenant-context DELETE would cancel a deletion a person's erasure promised, and
+      // keep that person's record past its obligation with nothing left saying it was due. The sweep
+      // never deletes a row (it marks it), and a whole-tenant erasure runs as the deletion role,
+      // which RLS does not confine, so this fence stops nothing legitimate.
+      tenantUndeletableRecord("subject_erasure_retentions"),
+    ],
+  },
+};
+
+/**
+ * A company's own retention period for an obligation, longer than the statutory one (ADR-0629). A
+ * person's erasure that keeps a record under `obligation` schedules its deletion `period_years` (plus
+ * the margin) after the erasure, and the sweep moves an existing schedule's date out when the period
+ * in force has grown since. Only lengthening is admitted, checked by the route against the period the
+ * obligation's own name states (`ERASURE_RETENTION_PERIOD_YEARS`); the column's bound is a ceiling, not
+ * that floor, because the floor is a fact about the obligation and lives beside it.
+ *
+ * Erased with the tenant: it is the tenant's own setting. Not fenced against a tenant `DELETE`,
+ * because removing a row returns the obligation to its statutory period, which is still lawful, and
+ * the route that removes one records the change first.
+ */
+export const META_SUBJECT_ERASURE_RETENTION_PERIODS: TableDefinition = {
+  schema: "meta",
+  name: "subject_erasure_retention_periods",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "obligation",
+      type: "TEXT",
+      notNull: true,
+      check: "obligation ~ '^[a-z][a-z0-9_]{0,63}$'",
+    },
+    {
+      name: "period_years",
+      type: "INTEGER",
+      notNull: true,
+      check: "period_years BETWEEN 1 AND 50",
+    },
+    { name: "set_by", type: "TEXT", notNull: true, check: uuidShapeCheck("set_by") },
+    { name: "set_at", type: "TIMESTAMPTZ", notNull: true, check: instantRangeCheck("set_at") },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [
+    {
+      name: "subject_erasure_retention_periods_obligation_key",
+      columns: ["tenant_id", "obligation"],
+    },
+  ],
+  rls: {
+    enabled: true,
+    policies: [
+      { name: "subject_erasure_retention_periods_tenant_isolation", using: TENANT_ISOLATION_USING },
     ],
   },
 };
@@ -16508,6 +16596,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_BANK_FEED_WEBHOOK_DELIVERIES,
   META_SUBJECT_ERASURE_RETENTIONS,
   META_NOTIFICATION_DEVICE_TOKENS,
+  META_SUBJECT_ERASURE_RETENTION_PERIODS,
 ];
 
 /**
