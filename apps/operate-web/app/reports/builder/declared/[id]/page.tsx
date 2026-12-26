@@ -7,6 +7,7 @@ import Link from "next/link";
 import { use, useEffect, useState, type ReactElement } from "react";
 
 import { RefusalNotice } from "@/components/RefusalNotice";
+import { ReportAnalyticsView } from "@/components/ReportAnalyticsView";
 import { ReportResultView } from "@/components/ReportResultView";
 import { Topbar } from "@/components/Topbar";
 import { backArrow, currentLocale, tr } from "@/lib/i18n";
@@ -15,8 +16,7 @@ import {
   declaredReportName,
   isDeclaredOmittedPart,
   runDeclaredReport,
-  type DeclaredReport,
-  type ReportResult,
+  type DeclaredRunResult,
 } from "@/lib/report-builder";
 import { entityByName, useSchema } from "@/lib/schema";
 
@@ -27,9 +27,7 @@ export default function DeclaredReportPage({
 }): ReactElement {
   const { id } = use(params);
   const { schema } = useSchema();
-  const [result, setResult] = useState<(ReportResult & { readonly report: DeclaredReport }) | null>(
-    null,
-  );
+  const [result, setResult] = useState<DeclaredRunResult | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
 
   useEffect(() => {
@@ -98,6 +96,7 @@ export default function DeclaredReportPage({
         {result === null && failure === null && (
           <p className="text-sm text-ink-muted">{tr("common.loading")}</p>
         )}
+        {result !== null && <ReportAnalyticsView schema={schema} result={result} />}
         {result !== null && <ReportResultView schema={schema} result={result} />}
       </div>
     </>

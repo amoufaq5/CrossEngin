@@ -20,7 +20,7 @@ export function fieldLabel(entity: UiEntitySchema | undefined, name: string): st
 }
 
 /** A value of one field, shown the way the record page shows it. */
-function ValueCell({
+export function ValueCell({
   schema,
   entity,
   field,
@@ -56,7 +56,7 @@ function ValueCell({
   return <>{String(value)}</>;
 }
 
-function AggregateCell({
+export function AggregateCell({
   value,
   measure,
 }: {

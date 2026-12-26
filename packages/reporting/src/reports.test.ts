@@ -201,6 +201,40 @@ describe("ReportDeclarationSchema — kpi", () => {
     });
     if (r.kind === "kpi") expect(r.sparkline?.points).toBe(30);
   });
+
+  it("parses a KPI whose comparison names its own time field, with no sparkline", () => {
+    const r = ReportDeclarationSchema.parse({
+      kind: "kpi",
+      entity: "prescription",
+      measure: { name: "x", kind: "count" },
+      timeField: "createdAt",
+      comparison: { period: "prev_month" },
+    });
+    if (r.kind === "kpi") {
+      expect(r.timeField).toBe("createdAt");
+      expect(r.sparkline).toBeUndefined();
+    }
+  });
+
+  it("leaves a KPI's time field absent when none is declared (additive)", () => {
+    const r = ReportDeclarationSchema.parse({
+      kind: "kpi",
+      entity: "prescription",
+      measure: { name: "x", kind: "count" },
+    });
+    if (r.kind === "kpi") expect(r.timeField).toBeUndefined();
+  });
+
+  it("refuses a KPI time field that is not a field path", () => {
+    expect(() =>
+      ReportDeclarationSchema.parse({
+        kind: "kpi",
+        entity: "prescription",
+        measure: { name: "x", kind: "count" },
+        timeField: "Created At",
+      }),
+    ).toThrow();
+  });
 });
 
 describe("ReportDeclarationSchema — funnel + cohort", () => {

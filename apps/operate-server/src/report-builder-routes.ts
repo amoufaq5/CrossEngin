@@ -58,10 +58,21 @@ import {
 import {
   declaredReportAdmits,
   declaredReports,
+  type DeclaredCohort,
+  type DeclaredFunnel,
   type DeclaredKpi,
+  type DeclaredPivot,
   type DeclaredReport,
   type DeclaredSchedule,
 } from "./report-declared.js";
+import {
+  COHORT_MAX_ROWS,
+  bucketBound,
+  cohortOf as cohortTableOf,
+  funnelSteps,
+  funnelWindowStart,
+  pivotOf,
+} from "./report-analytics.js";
 import {
   comparisonWindows,
   kpiChanges,
@@ -74,6 +85,7 @@ import {
   listSortParams,
   memoryReasonForDecline,
   pushdownFor,
+  REPORT_GROUP_CEILING,
   reportFromAggregate,
   totalsOfGroup,
   type PushdownPlan,
@@ -973,6 +985,90 @@ export function buildReportBuilder(
    * store does not aggregate, the list drops rows per record, the measure is withheld — says why
    * rather than showing a figure computed some other way.
    */
+  /** Why a declared report's database-only part is not computed for this viewer, or what computes it. */
+  type DatabaseReadiness =
+    | {
+        readonly ok: true;
+        readonly decision: PushdownPlan;
+        readonly aggregator: EntityAggregator;
+      }
+    | { readonly ok: false; readonly reason: string; readonly detail: string };
+
+  /**
+   * Whether a part of a declared report that only the database computes — a KPI's periods (ADR-0620),
+   * a funnel's steps and a cohort's periods (ADR-0627) — can be computed for this viewer: reports are
+   * pushed down here, the plan's figures are expressible in SQL, the store aggregates, and the viewer's
+   * list does not drop rows one at a time (an aggregate in SQL would count the rows it drops).
+   */
+  const databaseReadiness = (c: Caller, p: ReportPlan): DatabaseReadiness => {
+    if (wiring.pushdown === false) {
+      return {
+        ok: false,
+        reason: "pushdown_disabled",
+        detail:
+          "this deployment computes reports record by record, and this part is computed in the database",
+      };
+    }
+    const entry = c.facts.recordQuery.catalog.get(p.entity);
+    const decision = entry === undefined ? null : pushdownFor(p, manifest, entry.listConfig);
+    const aggregator = c.facts.aggregator;
+    if (decision === null || decision.kind === "memory" || aggregator === null) {
+      return {
+        ok: false,
+        reason: decision?.kind === "memory" ? decision.reason : "store_does_not_aggregate",
+        detail: "this report's figures are not computed by the database here",
+      };
+    }
+    if (c.facts.recordQuery.listDropsRowsFor(c.principal, p.entity)) {
+      return {
+        ok: false,
+        reason: "row_policy",
+        detail: "your list of this entity drops rows one at a time",
+      };
+    }
+    return { ok: true, decision, aggregator };
+  };
+
+  /**
+   * A time field a database-only part bounds or buckets, or why it is not one this viewer may use: it
+   * must be a date or an instant of the entity, and one the viewer may read, since figures bounded or
+   * cut by a value disclose it.
+   */
+  const timeFieldUse = (
+    c: Caller,
+    entity: string,
+    field: string,
+  ):
+    | { readonly ok: true; readonly kind: "date" | "datetime" }
+    | { readonly ok: false; readonly reason: string; readonly detail: string } => {
+    const info = reportFields(manifest, entity)?.get(field);
+    if (info === undefined || (info.use !== "date" && info.use !== "datetime")) {
+      return {
+        ok: false,
+        reason: "time_field_not_temporal",
+        detail: `${field} is not a date or an instant of ${entity}`,
+      };
+    }
+    if (withheldOn(c, entity, "list").has(field)) {
+      return {
+        ok: false,
+        reason: "time_field_withheld",
+        detail: `you may not read ${field}, and figures bounded by it would disclose it`,
+      };
+    }
+    return { ok: true, kind: info.use };
+  };
+
+  /**
+   * A declared KPI's comparison period, sparkline and threshold (ADR-0620). Every window and every
+   * sparkline bucket is the report's own aggregate statement with the time field bounded, computed in
+   * the database in one snapshot, as the viewer: the plan already withheld what they may not read, the
+   * report already ran their list once, and a time field they may not read is not bounded at all,
+   * since the figures a window returns would disclose it. A part that cannot be computed here — the
+   * store does not aggregate, the list drops rows per record, the measure is withheld — says why
+   * rather than showing a figure computed some other way. The comparison bounds its own time field
+   * since ADR-0627, so each part checks the field it uses.
+   */
   const kpiOf = async (
     c: Caller,
     p: ReportPlan,
@@ -990,71 +1086,61 @@ export function buildReportBuilder(
       };
     }
     if (kpi.comparison === null && kpi.sparkline === null) return out;
-    const notComputed = (reason: string, detail: string): void => {
-      if (kpi.comparison !== null)
+    let comparison = kpi.comparison;
+    let sparkline = kpi.sparkline;
+    const notComputed = (
+      part: "comparison" | "sparkline",
+      reason: string,
+      detail: string,
+    ): void => {
+      if (part === "comparison" && kpi.comparison !== null) {
         out["comparison"] = { computed: false, declared: kpi.comparison.declared, reason, detail };
-      if (kpi.sparkline !== null) out["sparkline"] = { computed: false, reason, detail };
+        comparison = null;
+      }
+      if (part === "sparkline" && kpi.sparkline !== null) {
+        out["sparkline"] = { computed: false, reason, detail };
+        sparkline = null;
+      }
     };
-    const timeField = kpi.timeField!;
+    const both = (reason: string, detail: string): void => {
+      notComputed("comparison", reason, detail);
+      notComputed("sparkline", reason, detail);
+    };
     const measure = p.aggregates.find((a) => a.key === kpi.measureKey);
     if (measure === undefined || measure.withheld !== null) {
-      notComputed(
-        "measure_withheld",
-        "the total is not shown to you, so neither is its comparison",
-      );
+      both("measure_withheld", "the total is not shown to you, so neither is its comparison");
       return out;
     }
-    if (wiring.pushdown === false) {
-      notComputed(
-        "pushdown_disabled",
-        "this deployment computes reports record by record, and a KPI's periods are computed in the database",
-      );
+    const ready = databaseReadiness(c, p);
+    if (!ready.ok) {
+      both(ready.reason, ready.detail);
       return out;
     }
-    const info = reportFields(manifest, p.entity)?.get(timeField);
-    if (info === undefined || (info.use !== "date" && info.use !== "datetime")) {
-      notComputed(
-        "time_field_not_temporal",
-        `${timeField} is not a date or an instant of ${p.entity}`,
-      );
-      return out;
-    }
-    if (withheldOn(c, p.entity, "list").has(timeField)) {
-      notComputed(
-        "time_field_withheld",
-        `you may not read ${timeField}, and a period bounded by it would disclose it`,
-      );
-      return out;
-    }
-    const entry = c.facts.recordQuery.catalog.get(p.entity);
-    const decision = entry === undefined ? null : pushdownFor(p, manifest, entry.listConfig);
-    const aggregator = c.facts.aggregator;
-    if (decision === null || decision.kind === "memory" || aggregator === null) {
-      notComputed(
-        decision?.kind === "memory" ? decision.reason : "store_does_not_aggregate",
-        "this report's figures are not computed by the database here",
-      );
-      return out;
-    }
-    if (c.facts.recordQuery.listDropsRowsFor(c.principal, p.entity)) {
-      notComputed("row_policy", "your list of this entity drops rows one at a time");
-      return out;
-    }
-    const kind = info.use;
-    const bounded = (w: KpiWindow) => [
+    const comparisonUse =
+      comparison === null ? null : timeFieldUse(c, p.entity, comparison.timeField);
+    if (comparisonUse !== null && !comparisonUse.ok)
+      notComputed("comparison", comparisonUse.reason, comparisonUse.detail);
+    const sparklineUse = sparkline === null ? null : timeFieldUse(c, p.entity, sparkline.timeField);
+    if (sparklineUse !== null && !sparklineUse.ok)
+      notComputed("sparkline", sparklineUse.reason, sparklineUse.detail);
+    if (comparison === null && sparkline === null) return out;
+    const { decision, aggregator } = ready;
+    const bounded = (field: string, w: KpiWindow) => [
       ...decision.query.filters,
-      { field: timeField, op: "gte" as const, value: w.from },
-      { field: timeField, op: "lt" as const, value: w.to },
+      { field, op: "gte" as const, value: w.from },
+      { field, op: "lt" as const, value: w.to },
     ];
     const at = now();
+    const cmp = comparison;
+    const spark = sparkline;
     try {
       await inOneSnapshot(c, aggregator, async (agg, snapshot) => {
-        if (kpi.comparison !== null) {
-          const windows = comparisonWindows(at, kpi.comparison.period, kind);
+        if (cmp !== null && comparisonUse !== null && comparisonUse.ok) {
+          const windows = comparisonWindows(at, cmp.period, comparisonUse.kind);
           const read = async (w: KpiWindow) => {
             const r = await agg.aggregateRecords(c.tenantId, p.entity, {
               ...decision.query,
-              filters: bounded(w),
+              filters: bounded(cmp.timeField, w),
             });
             return totalsOfGroup(p, decision, r.groups[0])[kpi.measureKey]!;
           };
@@ -1062,29 +1148,30 @@ export function buildReportBuilder(
           const previous = await read(windows.previous);
           out["comparison"] = {
             computed: true,
-            declared: kpi.comparison.declared,
-            period: kpi.comparison.period,
-            showAsPercent: kpi.comparison.showAsPercent,
-            timeField,
+            declared: cmp.declared,
+            period: cmp.period,
+            showAsPercent: cmp.showAsPercent,
+            timeField: cmp.timeField,
             current: { ...windows.current, value: current },
             previous: { ...windows.previous, value: previous },
             changes: kpiChanges(current, previous),
           };
         }
-        if (kpi.sparkline !== null) {
-          const b = sparklineBuckets(at, kpi.sparkline.bucket, kpi.sparkline.points, kind);
+        if (spark !== null && sparklineUse !== null && sparklineUse.ok) {
+          const kind = sparklineUse.kind;
+          const b = sparklineBuckets(at, spark.bucket, spark.points, kind);
           const r = await agg.aggregateRecords(c.tenantId, p.entity, {
             ...decision.query,
-            filters: bounded(b.window),
-            groups: [{ field: timeField, kind, bucket: kpi.sparkline.bucket }],
+            filters: bounded(spark.timeField, b.window),
+            groups: [{ field: spark.timeField, kind, bucket: spark.bucket }],
             order: [],
-            groupCeiling: kpi.sparkline.points,
+            groupCeiling: spark.points,
           });
           const byKey = new Map(r.groups.map((g) => [g.keys[0] ?? null, g] as const));
           out["sparkline"] = {
             computed: true,
-            timeField,
-            bucket: kpi.sparkline.bucket,
+            timeField: spark.timeField,
+            bucket: spark.bucket,
             ...b.window,
             points: b.keys.map((key) => ({
               bucket: key,
@@ -1096,12 +1183,196 @@ export function buildReportBuilder(
       });
     } catch (err) {
       if (!(err instanceof AggregateDeclined)) throw err;
-      notComputed(
+      both(memoryReasonForDecline(err.reason), "the store declined to compute these figures");
+    }
+    return out;
+  };
+
+  /**
+   * A declared pivot (ADR-0627): the report's own grouped run, by its row field then its column
+   * field, laid out as a table. The run is the report builder's, on either path, so the viewer's
+   * grant, withholding and refusals are exactly a grouped report's, and a measure they may not read is
+   * withheld in every cell and named in the answer's `withheld`.
+   */
+  const pivotTableOf = (
+    pv: DeclaredPivot,
+    result: Awaited<ReturnType<typeof run>>,
+  ): Record<string, unknown> => ({
+    computed: true,
+    ...pivotOf({
+      rowKey: pv.rowKey,
+      columnKey: pv.columnKey,
+      measureKeys: pv.measureKeys,
+      groups: result.finished.groupedRows,
+      groupsTotal: result.computed.rowsTotal,
+    }),
+  });
+
+  /** A plan for a definition derived from a declared report, refused exactly as the report's own. */
+  const derivedPlan = (c: Caller, d: ReportDefinition): ReportPlan => {
+    const p = plan(c, d);
+    if ("kind" in p) throw new Answered(p);
+    return p;
+  };
+
+  /**
+   * A declared funnel's steps (ADR-0627). Step `n` counts the records meeting the report's own
+   * filters, the window, and the conditions of steps `1 .. n` together — one aggregate statement per
+   * step, all in one snapshot, as the viewer. Each step's condition is first planned as a filter of
+   * this viewer's report, so a step on a field they may not read, or one the list does not filter by,
+   * refuses the run exactly as the report's own filter would.
+   */
+  const funnelOf = async (
+    c: Caller,
+    p: ReportPlan,
+    f: DeclaredFunnel,
+    r: Extract<DeclaredReport, { runnable: true }>,
+  ): Promise<Record<string, unknown>> => {
+    const stepPlans = f.steps.map((st) => derivedPlan(c, { ...r.definition, filters: st.filters }));
+    const notComputed = (reason: string, detail: string) => ({ computed: false, reason, detail });
+    const ready = databaseReadiness(c, p);
+    if (!ready.ok) return notComputed(ready.reason, ready.detail);
+    const entry = c.facts.recordQuery.catalog.get(p.entity);
+    if (entry === undefined)
+      return notComputed("store_does_not_aggregate", "no list of this entity");
+    const stepFilters: (typeof ready.decision.query.filters)[] = [];
+    for (const sp of stepPlans) {
+      const d = pushdownFor(sp, manifest, entry.listConfig);
+      if (d.kind === "memory")
+        return notComputed(d.reason, `a step's condition is not computed by the database here`);
+      stepFilters.push(d.query.filters);
+    }
+    const at = now();
+    let window: Record<string, unknown> | null = null;
+    const base = [...ready.decision.query.filters];
+    if (f.window !== null && f.windowField !== null) {
+      const use = timeFieldUse(c, p.entity, f.windowField);
+      if (!use.ok) return notComputed(use.reason, use.detail);
+      const from =
+        use.kind === "datetime"
+          ? funnelWindowStart(at, f.window).toISOString()
+          : funnelWindowStart(at, f.window).toISOString().slice(0, 10);
+      base.push({ field: f.windowField, op: "gte" as const, value: from });
+      window = { declared: f.window.declared, field: f.windowField, from, to: at.toISOString() };
+    }
+    try {
+      return await inOneSnapshot(c, ready.aggregator, async (agg, snapshot) => {
+        const counts: { name: string; count: number }[] = [];
+        const filters = [...base];
+        for (let i = 0; i < f.steps.length; i += 1) {
+          filters.push(...stepFilters[i]!);
+          const res = await agg.aggregateRecords(c.tenantId, p.entity, {
+            ...ready.decision.query,
+            filters: [...filters],
+          });
+          const total = totalsOfGroup(p, ready.decision, res.groups[0])["count"];
+          counts.push({
+            name: f.steps[i]!.name,
+            count: total !== undefined && "count" in total ? total.count : 0,
+          });
+        }
+        return { computed: true, window, steps: funnelSteps(counts), snapshot };
+      });
+    } catch (err) {
+      if (!(err instanceof AggregateDeclined)) throw err;
+      return notComputed(
         memoryReasonForDecline(err.reason),
         "the store declined to compute these figures",
       );
     }
-    return out;
+  };
+
+  /**
+   * A declared cohort (ADR-0627): each cohort's size and how many of its records had their activity
+   * in each period after it, from two aggregate statements in one snapshot, as the viewer. The latest
+   * `COHORT_MAX_ROWS` cohorts are shown, oldest first; the retention reading is bounded to them. The
+   * activity reading is planned as this viewer's own grouped report first, so a retention condition
+   * or an activity date they may not read refuses the run as grouping by it would.
+   */
+  const cohortOf = async (
+    c: Caller,
+    p: ReportPlan,
+    co: DeclaredCohort,
+  ): Promise<Record<string, unknown>> => {
+    const activityPlan = derivedPlan(c, co.activityDefinition);
+    const notComputed = (reason: string, detail: string) => ({ computed: false, reason, detail });
+    const ready = databaseReadiness(c, p);
+    if (!ready.ok) return notComputed(ready.reason, ready.detail);
+    const entry = c.facts.recordQuery.catalog.get(p.entity);
+    if (entry === undefined)
+      return notComputed("store_does_not_aggregate", "no list of this entity");
+    const activity = pushdownFor(activityPlan, manifest, entry.listConfig);
+    if (activity.kind === "memory")
+      return notComputed(
+        activity.reason,
+        "the retention reading is not computed by the database here",
+      );
+    const single = co.activityField === co.cohortField;
+    try {
+      return await inOneSnapshot(c, ready.aggregator, async (agg, snapshot) => {
+        // The latest cohorts: key descending, one more than shown so a cohort of records with no
+        // cohort date (which sorts among them) never takes a shown cohort's place.
+        const sizes = await agg.aggregateRecords(c.tenantId, p.entity, {
+          ...ready.decision.query,
+          order: [{ by: "key", group: 0, direction: "desc" }],
+          groupCeiling: COHORT_MAX_ROWS + 1,
+        });
+        let withoutCohortDate = 0;
+        const cohorts: { cohort: string; size: number }[] = [];
+        for (const g of sizes.groups) {
+          const key = g.keys[0] ?? null;
+          const size = g.parts.reduce((n, part) => n + part.count, 0);
+          if (key === null) withoutCohortDate += size;
+          else if (cohorts.length < COHORT_MAX_ROWS) cohorts.push({ cohort: key, size });
+        }
+        cohorts.reverse();
+        const cohortGroupsTotal =
+          sizes.groupCount - (sizes.groups.some((g) => (g.keys[0] ?? null) === null) ? 1 : 0);
+        const earliest = cohorts[0]?.cohort ?? null;
+        const bound = earliest === null ? null : bucketBound(earliest, co.bucket, co.cohortKind);
+        let pairs: { cohort: string | null; activity: string | null; count: number }[] = [];
+        let pairsComplete = true;
+        if (bound !== null) {
+          const res = await agg.aggregateRecords(c.tenantId, p.entity, {
+            ...activity.query,
+            filters: [
+              ...activity.query.filters,
+              { field: co.cohortField, op: "gte" as const, value: bound },
+            ],
+            groupCeiling: REPORT_GROUP_CEILING,
+          });
+          pairsComplete = res.groupCount <= res.groups.length;
+          pairs = res.groups.map((g) => ({
+            cohort: g.keys[0] ?? null,
+            activity: single ? (g.keys[0] ?? null) : (g.keys[1] ?? null),
+            count: g.parts.reduce((n, part) => n + part.count, 0),
+          }));
+        }
+        const table = cohortTableOf({
+          bucket: co.bucket,
+          retentionBuckets: co.retentionBuckets,
+          sizes: cohorts,
+          pairs,
+        });
+        return {
+          computed: true,
+          cohortField: co.cohortField,
+          activityField: co.activityField,
+          ...table,
+          cohortsShown: cohorts.length,
+          cohortsTotal: Math.max(cohortGroupsTotal, cohorts.length),
+          withoutCohortDate,
+          truncated: cohortGroupsTotal > cohorts.length || !pairsComplete,
+          snapshot,
+        };
+      });
+    } catch (err) {
+      if (!(err instanceof AggregateDeclined)) throw err;
+      return notComputed(
+        memoryReasonForDecline(err.reason),
+        "the store declined to compute these figures",
+      );
+    }
   };
 
   // ---- handlers ----------------------------------------------------------------------------------
@@ -1134,9 +1405,20 @@ export function buildReportBuilder(
     const r = runnableDeclared(c, input.params["reportId"] ?? "");
     const p = plan(c, r.definition);
     if ("kind" in p) return p;
-    const { body } = await run(c, p);
+    const result = await run(c, p);
+    const { body } = result;
     const kpi = r.kpi === null ? null : await kpiOf(c, p, r.kpi, body.totals);
-    return json(200, { ...body, report: declaredView(r), ...(kpi !== null ? { kpi } : {}) });
+    const pivot = r.pivot === null ? null : pivotTableOf(r.pivot, result);
+    const funnel = r.funnel === null ? null : await funnelOf(c, p, r.funnel, r);
+    const cohort = r.cohort === null ? null : await cohortOf(c, p, r.cohort);
+    return json(200, {
+      ...body,
+      report: declaredView(r),
+      ...(kpi !== null ? { kpi } : {}),
+      ...(pivot !== null ? { pivot } : {}),
+      ...(funnel !== null ? { funnel } : {}),
+      ...(cohort !== null ? { cohort } : {}),
+    });
   });
 
   const exportDeclared: Handler = guarded(async (input) => {

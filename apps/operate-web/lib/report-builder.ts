@@ -215,7 +215,12 @@ export const DECLARED_NOT_RUNNABLE_REASONS = [
 ] as const;
 export type DeclaredNotRunnableReason = (typeof DECLARED_NOT_RUNNABLE_REASONS)[number];
 
-export const DECLARED_OMITTED_PARTS = ["comparison", "sparkline", "threshold"] as const;
+export const DECLARED_OMITTED_PARTS = [
+  "comparison",
+  "sparkline",
+  "threshold",
+  "timeWindow",
+] as const;
 export type DeclaredOmittedPart = (typeof DECLARED_OMITTED_PARTS)[number];
 
 interface DeclaredReportBase {
@@ -251,12 +256,102 @@ export async function listReports(): Promise<ReportCatalog> {
   return { saved: body.data, declared: body.declared ?? [] };
 }
 
-export function runDeclaredReport(
-  id: string,
-): Promise<ReportResult & { readonly report: DeclaredReport }> {
-  return call<ReportResult & { readonly report: DeclaredReport }>(
-    `/declared/${encodeURIComponent(id)}/run`,
-  );
+/** Why a declared pivot, funnel or cohort was not computed, among the reasons the console names. */
+export const ANALYTICS_NOT_COMPUTED_REASONS = [
+  "pushdown_disabled",
+  "row_policy",
+  "store_does_not_aggregate",
+  "time_field_withheld",
+  "encrypted_at_rest",
+] as const;
+export type AnalyticsNotComputedReason = (typeof ANALYTICS_NOT_COMPUTED_REASONS)[number];
+
+export function isAnalyticsNotComputedReason(v: string): v is AnalyticsNotComputedReason {
+  return (ANALYTICS_NOT_COMPUTED_REASONS as readonly string[]).includes(v);
+}
+
+export interface AnalyticsNotComputed {
+  readonly computed: false;
+  readonly reason: string;
+  readonly detail: string;
+}
+
+/** A declared pivot (ADR-0627): one row field by one column field, a cell per intersection. */
+export interface PivotAnswer {
+  readonly computed: true;
+  readonly rowKey: string;
+  readonly columnKey: string;
+  readonly measureKeys: readonly string[];
+  readonly columns: readonly { readonly key: Scalar; readonly label: Scalar }[];
+  readonly rows: readonly {
+    readonly key: Scalar;
+    readonly label: Scalar;
+    readonly cells: readonly (Readonly<Record<string, AggregateValue>> | null)[];
+  }[];
+  readonly cellsShown: number;
+  readonly cellsTotal: number;
+  readonly columnsCut: number;
+  readonly truncated: boolean;
+}
+
+/** A declared funnel (ADR-0627): each step within every step before it. */
+export type FunnelAnswer =
+  | {
+      readonly computed: true;
+      readonly window: {
+        readonly declared: string;
+        readonly field: string;
+        readonly from: string;
+        readonly to: string;
+      } | null;
+      readonly steps: readonly {
+        readonly name: string;
+        readonly count: number;
+        readonly fromPrevious: number | null;
+        readonly fromFirst: number | null;
+      }[];
+      readonly snapshot: boolean;
+    }
+  | AnalyticsNotComputed;
+
+/** A declared cohort (ADR-0627): records by the period of one date, activity by periods after it. */
+export type CohortAnswer =
+  | {
+      readonly computed: true;
+      readonly cohortField: string;
+      readonly activityField: string;
+      readonly bucket: "day" | "month" | "year";
+      readonly retentionBuckets: number;
+      readonly rows: readonly {
+        readonly cohort: string;
+        readonly size: number;
+        readonly cells: readonly {
+          readonly offset: number;
+          readonly count: number;
+          readonly percent: number | null;
+        }[];
+        readonly beforeCohort: number;
+        readonly beyondWindow: number;
+        readonly withoutEvent: number;
+      }[];
+      readonly cohortsShown: number;
+      readonly cohortsTotal: number;
+      readonly withoutCohortDate: number;
+      readonly truncated: boolean;
+      readonly snapshot: boolean;
+    }
+  | AnalyticsNotComputed;
+
+/** A declared report's run: the report it ran, and the layout its kind adds (absent for other kinds). */
+export type DeclaredRunResult = ReportResult & {
+  readonly report: DeclaredReport;
+  readonly pivot?: PivotAnswer;
+  readonly funnel?: FunnelAnswer;
+  readonly cohort?: CohortAnswer;
+};
+
+export function runDeclaredReport(id: string): Promise<DeclaredRunResult> {
+  return call<DeclaredRunResult>(`/declared/${encodeURIComponent(id)}/run`);
 }
 
 /** Where the browser downloads a declared report's CSV. */
