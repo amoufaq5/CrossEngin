@@ -105,14 +105,56 @@ export interface DeclaredKpi {
   } | null;
 }
 
+/** The formats a scheduled report is written in for storage or a webhook; `pdf` and `xlsx` are not. */
+export const DECLARED_MACHINE_FORMATS = ["csv", "json"] as const;
+export type DeclaredMachineFormat = (typeof DECLARED_MACHINE_FORMATS)[number];
+
 /**
- * A declared report's schedule as this engine runs it (ADR-0620). A declared report has no owner, so
- * there is no person whose authority a run carries; the rule is that **each recipient is the owner of
- * their own run**. Only an `email` delivery names people, and only an address that belongs to an
- * active person of the company is a recipient: that person's report is run as them, with their own
- * roles at the moment it runs, and they are sent a notice to open it — never the rows, never to an
- * address that is nobody here. An R2 bucket or a webhook would send the rows to something that is not
- * a person and holds no grant, so they are listed as not served rather than run as anyone.
+ * An `r2` delivery as this engine serves it (ADR-0628): each recipient's own result — run as them,
+ * exactly what their notice links to — is also written to the deployment's object storage under the
+ * company's own prefix. It is storage, like the database, and not a reader: it holds a copy of what a
+ * person was already sent, so it needs a person recipient and widens nothing.
+ */
+export interface DeclaredStorageDelivery {
+  readonly bucket: string;
+  readonly pathTemplate: string;
+  readonly formats: readonly DeclaredMachineFormat[];
+}
+
+/**
+ * A `webhook` delivery as this engine serves it (ADR-0628): sent through the outbound webhook layer
+ * (ADR-0567), signed with the endpoint's own secret, only to an endpoint the company registered for
+ * this URL and subscribed to `report.delivered`, and run as the person who registered it.
+ */
+export interface DeclaredWebhookDelivery {
+  readonly url: string;
+  readonly format: DeclaredMachineFormat;
+}
+
+export const DECLARED_CHANNEL_NOT_SERVED_REASONS = [
+  "format_not_served",
+  "r2_needs_person_recipient",
+  "path_template_invalid",
+] as const;
+export type DeclaredChannelNotServedReason = (typeof DECLARED_CHANNEL_NOT_SERVED_REASONS)[number];
+
+/** A declared delivery (or part of one) the manifest alone rules out. */
+export interface DeclaredChannelNotServed {
+  readonly kind: "r2" | "webhook";
+  readonly reason: DeclaredChannelNotServedReason;
+  readonly detail: string;
+}
+
+/**
+ * A declared report's schedule as this engine runs it (ADR-0620, ADR-0628). A declared report has no
+ * owner, so there is no person whose authority a run carries; the rule is that **every run is some
+ * person's own**:
+ *
+ *  - an `email` address that belongs to an active person of the company is a recipient, whose report is
+ *    run as them with their roles at the moment it runs; they get a notice and a stored delivery;
+ *  - an `r2` delivery stores each such recipient's own result in the deployment's object storage;
+ *  - a `webhook` delivery is run as the person who registered the receiving endpoint, and carries no
+ *    sensitive-classified value.
  */
 export interface DeclaredSchedule {
   readonly cron: string;
@@ -120,8 +162,10 @@ export interface DeclaredSchedule {
   readonly suppressIfEmpty: boolean;
   /** Every address an `email` delivery names, lower-cased and de-duplicated. */
   readonly recipients: readonly string[];
-  /** Delivery channels this engine does not run, by kind (`r2`, `webhook`). */
-  readonly channelsNotServed: readonly string[];
+  readonly storage: readonly DeclaredStorageDelivery[];
+  readonly webhooks: readonly DeclaredWebhookDelivery[];
+  /** What the manifest alone rules out of this schedule, each with its reason. */
+  readonly channelsNotServed: readonly DeclaredChannelNotServed[];
 }
 
 /** Why a declared report's schedule does not run. */
@@ -129,10 +173,22 @@ export const DECLARED_SCHEDULE_NOT_RUN_REASONS = [
   "schedule_disabled",
   "cron_never_matches",
   "timezone_unresolvable",
-  "no_person_recipient",
+  "no_served_delivery",
   "too_many_recipients",
   "report_id_not_addressable",
 ] as const;
+
+/** The placeholders an `r2` delivery's `pathTemplate` may name. */
+export const DECLARED_PATH_PLACEHOLDERS = ["reportId", "date", "slot"] as const;
+const PLACEHOLDER = /\{([^{}]*)\}/g;
+
+/** Whether a `pathTemplate` names only known placeholders and leaves no stray brace. */
+export function declaredPathTemplateValid(template: string): boolean {
+  const names = [...template.matchAll(PLACEHOLDER)].map((m) => m[1] ?? "");
+  if (names.some((n) => !(DECLARED_PATH_PLACEHOLDERS as readonly string[]).includes(n)))
+    return false;
+  return !/[{}]/.test(template.replace(PLACEHOLDER, ""));
+}
 export type DeclaredScheduleNotRunReason = (typeof DECLARED_SCHEDULE_NOT_RUN_REASONS)[number];
 
 export interface DeclaredScheduleNotRun {
@@ -508,21 +564,59 @@ export function declaredScheduleOf(
     );
   }
   const recipients: string[] = [];
-  const channelsNotServed: string[] = [];
+  const storage: DeclaredStorageDelivery[] = [];
+  const webhooks: DeclaredWebhookDelivery[] = [];
+  const channelsNotServed: DeclaredChannelNotServed[] = [];
+  const isMachine = (f: string): f is DeclaredMachineFormat =>
+    (DECLARED_MACHINE_FORMATS as readonly string[]).includes(f);
   for (const d of schedule.deliverTo) {
     if (d.kind === "email") {
       for (const r of d.recipients) {
         const email = r.trim().toLowerCase();
         if (!recipients.includes(email)) recipients.push(email);
       }
-    } else if (!channelsNotServed.includes(d.kind)) {
-      channelsNotServed.push(d.kind);
+    } else if (d.kind === "r2") {
+      const formats = [...new Set(d.formats)].filter(isMachine);
+      const unserved = [...new Set(d.formats)].filter((f) => !isMachine(f));
+      if (unserved.length > 0) {
+        channelsNotServed.push({
+          kind: "r2",
+          reason: "format_not_served",
+          detail: `${id}'s storage delivery asks for ${unserved.join(", ")}; a scheduled report is written as csv or json`,
+        });
+      }
+      if (!declaredPathTemplateValid(d.pathTemplate)) {
+        channelsNotServed.push({
+          kind: "r2",
+          reason: "path_template_invalid",
+          detail: `${id}'s storage path names a placeholder other than ${DECLARED_PATH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ")}`,
+        });
+      } else if (formats.length > 0) {
+        storage.push({ bucket: d.bucket, pathTemplate: d.pathTemplate, formats });
+      }
+    } else if (isMachine(d.format)) {
+      webhooks.push({ url: d.url, format: d.format });
+    } else {
+      channelsNotServed.push({
+        kind: "webhook",
+        reason: "format_not_served",
+        detail: `${id}'s webhook asks for ${d.format}; a scheduled report is sent as csv or json`,
+      });
     }
   }
-  if (recipients.length === 0) {
+  if (storage.length > 0 && recipients.length === 0) {
+    // Storage keeps a copy of what a person was sent; with no person there is nothing to keep.
+    channelsNotServed.push({
+      kind: "r2",
+      reason: "r2_needs_person_recipient",
+      detail: `${id}'s storage delivery keeps each recipient's own result, and the schedule names no email recipient`,
+    });
+    storage.length = 0;
+  }
+  if (recipients.length === 0 && webhooks.length === 0) {
     return notRun(
-      "no_person_recipient",
-      `${id}'s schedule delivers to ${channelsNotServed.join(" and ")} only; a scheduled report is sent to people of the company, each run as them`,
+      "no_served_delivery",
+      `${id}'s schedule names no email recipient and no webhook it can serve; a scheduled report is run as a person of the company`,
     );
   }
   if (recipients.length > DECLARED_SCHEDULE_MAX_RECIPIENTS) {
@@ -537,6 +631,8 @@ export function declaredScheduleOf(
       timezone: schedule.timezone,
       suppressIfEmpty: schedule.suppressIfEmpty,
       recipients,
+      storage,
+      webhooks,
       channelsNotServed,
     },
     scheduleNotRun: null,

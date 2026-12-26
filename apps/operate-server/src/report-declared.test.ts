@@ -415,13 +415,20 @@ describe("a declared KPI's parts (ADR-0620)", () => {
 describe("a declared report's schedule (ADR-0620)", () => {
   const base = { cron: "0 6 * * 1", timezone: "Asia/Dubai", enabled: true, suppressIfEmpty: false };
 
-  it("runs for the people an email delivery names, and lists the channels it does not serve", () => {
+  it("runs for the people an email delivery names, and serves storage and webhooks in csv or json", () => {
     expect(
       declaredScheduleOf("weekly", {
         ...base,
         deliverTo: [
           { kind: "email", recipients: ["Boss@Acme.example", "ops@acme.example"] },
-          { kind: "webhook", url: "https://hooks.example.com/r" },
+          {
+            kind: "r2",
+            bucket: "exports",
+            pathTemplate: "weekly/{date}",
+            formats: ["csv", "pdf", "json"],
+          },
+          { kind: "webhook", url: "https://hooks.example.com/r", format: "json" },
+          { kind: "webhook", url: "https://hooks.example.com/x", format: "xlsx" },
         ],
       } as never),
     ).toEqual({
@@ -430,10 +437,43 @@ describe("a declared report's schedule (ADR-0620)", () => {
         timezone: "Asia/Dubai",
         suppressIfEmpty: false,
         recipients: ["boss@acme.example", "ops@acme.example"],
-        channelsNotServed: ["webhook"],
+        storage: [{ bucket: "exports", pathTemplate: "weekly/{date}", formats: ["csv", "json"] }],
+        webhooks: [{ url: "https://hooks.example.com/r", format: "json" }],
+        channelsNotServed: [
+          {
+            kind: "r2",
+            reason: "format_not_served",
+            detail:
+              "weekly's storage delivery asks for pdf; a scheduled report is written as csv or json",
+          },
+          {
+            kind: "webhook",
+            reason: "format_not_served",
+            detail: "weekly's webhook asks for xlsx; a scheduled report is sent as csv or json",
+          },
+        ],
       },
       scheduleNotRun: null,
     });
+  });
+
+  it("refuses a storage path naming an unknown placeholder, and storage with no person to copy", () => {
+    const of = (deliverTo: unknown[]) => declaredScheduleOf("r", { ...base, deliverTo } as never);
+    const bad = of([
+      { kind: "email", recipients: ["a@acme.example"] },
+      { kind: "r2", bucket: "b", pathTemplate: "{tenant}/{date}", formats: ["csv"] },
+    ]);
+    expect(bad.schedule?.storage).toEqual([]);
+    expect(bad.schedule?.channelsNotServed.map((c) => c.reason)).toEqual(["path_template_invalid"]);
+    const orphan = of([
+      { kind: "r2", bucket: "b", pathTemplate: "{date}", formats: ["csv"] },
+      { kind: "webhook", url: "https://hooks.example.com/r", format: "csv" },
+    ]);
+    expect(orphan.schedule?.storage).toEqual([]);
+    expect(orphan.schedule?.channelsNotServed.map((c) => c.reason)).toEqual([
+      "r2_needs_person_recipient",
+    ]);
+    expect(orphan.schedule?.webhooks).toHaveLength(1);
   });
 
   it("refuses by name what it cannot run safely", () => {
@@ -445,9 +485,11 @@ describe("a declared report's schedule (ADR-0620)", () => {
       "timezone_unresolvable",
     );
     expect(reason("r", { cron: "0 0 30 2 *", deliverTo: email })).toBe("cron_never_matches");
-    expect(reason("r", { deliverTo: [{ kind: "r2", bucket: "exports" }] })).toBe(
-      "no_person_recipient",
-    );
+    expect(
+      reason("r", {
+        deliverTo: [{ kind: "r2", bucket: "exports", pathTemplate: "{date}", formats: ["csv"] }],
+      }),
+    ).toBe("no_served_delivery");
     expect(reason("has space", { deliverTo: email })).toBe("report_id_not_addressable");
     const many = Array.from(
       { length: DECLARED_SCHEDULE_MAX_RECIPIENTS + 1 },

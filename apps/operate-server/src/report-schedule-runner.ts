@@ -419,11 +419,17 @@ export interface DeclaredScheduleRunLike {
   readonly tenantId: string;
   readonly reportId: string;
   readonly slot: string;
+  /** Another replica holds this slot (ADR-0628), so nothing was run here. */
+  readonly claimedElsewhere: boolean;
+  readonly retaken: boolean;
   readonly notified: number;
   readonly alreadyNotified: number;
   readonly suppressed: number;
   readonly notPeople: number;
   readonly refused: number;
+  readonly stored: number;
+  readonly webhooksQueued: number;
+  readonly channelRefusals: readonly string[];
 }
 
 export const REPORT_SCHEDULE_TICK_MS = 60_000;
@@ -446,7 +452,11 @@ export interface ReportScheduleSchedulerOptions {
    * The manifest's declared reports, run on their own schedules on the same tick (ADR-0620), or
    * absent when none is run here.
    */
-  readonly declared?: { runTenant(tenantId: string): Promise<readonly DeclaredScheduleRunLike[]> };
+  readonly declared?: {
+    runTenant(tenantId: string): Promise<readonly DeclaredScheduleRunLike[]>;
+    /** Removes a tenant's expired declared slots and deliveries (ADR-0628), on the saved sweep's cadence. */
+    sweep?(tenantId: string, now: string): Promise<number>;
+  };
   readonly onDeclaredRun?: (run: DeclaredScheduleRunLike) => void;
   /** Required: a scheduler that fails in silence is a report nobody receives and nobody is told about. */
   readonly onError: (
@@ -515,7 +525,9 @@ export class ReportScheduleScheduler {
     const last = this.lastSweep.get(tenantId);
     if (last === undefined || now.getTime() - last >= REPORT_SWEEP_EVERY_MS) {
       this.lastSweep.set(tenantId, now.getTime());
-      const removed = await deps.schedules.sweep(tenantId, now.toISOString(), deps.retentionDays);
+      const removed =
+        (await deps.schedules.sweep(tenantId, now.toISOString(), deps.retentionDays)) +
+        ((await this.opts.declared?.sweep?.(tenantId, now.toISOString())) ?? 0);
       if (removed > 0) this.opts.onSweep?.({ tenantId, removed });
     }
     const due = await deps.schedules.due(tenantId, now.toISOString(), REPORT_SCHEDULE_BATCH);
@@ -578,6 +590,7 @@ export function runView(run: ReportRun): Record<string, unknown> {
 
 /** The reads a people directory needs, which `PostgresUserStore` answers with no SQL of its own here. */
 export interface ReportPeopleSource {
+  getByEmail(email: string): Promise<{ readonly id: string } | null>;
   getById(id: string): Promise<{
     readonly id: string;
     readonly email: string;
@@ -612,6 +625,16 @@ export interface ReportPeopleSource {
  */
 export class ReportPeopleDirectory implements ReportPeoplePort {
   constructor(private readonly source: ReportPeopleSource) {}
+
+  /**
+   * The person an address names (ADR-0628), by the address itself: `meta.users.email` is unique and
+   * held lower-cased, so one indexed read answers it for a company of any size. Whether they are an
+   * active member here is `standing`'s question.
+   */
+  async userIdByEmail(email: string): Promise<string | null> {
+    const user = await this.source.getByEmail(email);
+    return user === null || !isUserId(user.id) ? null : user.id;
+  }
 
   async standing(tenantId: string, userId: string): Promise<PersonStanding> {
     if (!isUserId(userId)) return { kind: "not_member" };

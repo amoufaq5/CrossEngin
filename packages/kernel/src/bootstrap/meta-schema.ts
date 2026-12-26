@@ -16322,6 +16322,173 @@ export const META_SUBJECT_ERASURE_RETENTIONS: TableDefinition = {
   },
 };
 
+/**
+ * One slot of a declared report's schedule (ADR-0628), claimed once across every replica. A manifest's
+ * declared report has no owner and no saved-report row, so it cannot borrow `saved_report_runs`; the
+ * slot is its own row, and `UNIQUE (tenant_id, report_id, slot)` is the claim: of two replicas reaching
+ * one slot, exactly one `INSERT` lands. A claim left `running` past an hour (its process died) or
+ * `released` (the company's gateway could not answer) is taken again by a conditional `UPDATE`, so a
+ * slot is neither run twice nor lost. Swept after the deployment's retention period with what it left.
+ */
+export const META_DECLARED_REPORT_SLOTS: TableDefinition = {
+  schema: "meta",
+  name: "declared_report_slots",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "report_id",
+      type: "TEXT",
+      notNull: true,
+      check: "report_id ~ '^[A-Za-z0-9_-]{1,100}$'",
+    },
+    { name: "slot", type: "TIMESTAMPTZ", notNull: true },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('running', 'finished', 'released')",
+    },
+    {
+      name: "claimed_by",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(claimed_by) BETWEEN 1 AND 200",
+    },
+    { name: "claimed_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "finished_at", type: "TIMESTAMPTZ" },
+    { name: "delivered", type: "INTEGER", notNull: true, default: "0", check: "delivered >= 0" },
+    { name: "skipped", type: "INTEGER", notNull: true, default: "0", check: "skipped >= 0" },
+    { name: "expires_at", type: "TIMESTAMPTZ", notNull: true },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [
+    { name: "declared_report_slots_slot_key", columns: ["tenant_id", "report_id", "slot"] },
+  ],
+  constraints: [
+    {
+      // A finished slot says when; a running or released one has not finished.
+      kind: "check",
+      name: "declared_report_slots_finished_pair",
+      expression: "(status = 'finished') = (finished_at IS NOT NULL)",
+    },
+  ],
+  indexes: [{ name: "idx_declared_report_slots_expiry", columns: ["tenant_id", "expires_at"] }],
+  rls: {
+    enabled: true,
+    policies: [{ name: "declared_report_slots_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * What one declared report's slot left for one destination (ADR-0628): for a person, the result as
+ * the report answered **them** — run as them, under their own roles, so a schedule widens nothing — as
+ * the run's own response body of bounded size, which only that person opens and only while every
+ * column it shows is one they may still read; for an object in the deployment's storage or a webhook
+ * endpoint, what was sent and as whom, without the body. `delivery_key` names the destination once
+ * per slot, so a slot taken again after a crash delivers each destination at most once.
+ */
+export const META_DECLARED_REPORT_DELIVERIES: TableDefinition = {
+  schema: "meta",
+  name: "declared_report_deliveries",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "slot_id",
+      type: "UUID",
+      notNull: true,
+      references: {
+        schema: "meta",
+        table: "declared_report_slots",
+        column: "id",
+        onDelete: "CASCADE",
+      },
+    },
+    {
+      name: "report_id",
+      type: "TEXT",
+      notNull: true,
+      check: "report_id ~ '^[A-Za-z0-9_-]{1,100}$'",
+    },
+    { name: "slot", type: "TIMESTAMPTZ", notNull: true },
+    {
+      name: "channel",
+      type: "TEXT",
+      notNull: true,
+      check: "channel IN ('person', 'r2', 'webhook')",
+    },
+    {
+      name: "delivery_key",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(delivery_key) BETWEEN 1 AND 300",
+    },
+    {
+      name: "recipient_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(recipient_id) BETWEEN 1 AND 200",
+    },
+    {
+      name: "destination",
+      type: "TEXT",
+      check: "char_length(destination) BETWEEN 1 AND 1024",
+    },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('delivered', 'too_large', 'suppressed', 'skipped', 'refused')",
+    },
+    { name: "reason", type: "TEXT", check: "reason ~ '^[a-z][a-z0-9_]{0,63}$'" },
+    { name: "result_json", type: "TEXT", check: "octet_length(result_json) <= 4194304" },
+    { name: "rows_total", type: "INTEGER", check: "rows_total >= 0" },
+    { name: "truncated", type: "BOOLEAN", notNull: true, default: "false" },
+    { name: "columns_shown", type: "TEXT[]", notNull: true, default: "ARRAY[]::TEXT[]" },
+    { name: "columns_withheld", type: "TEXT[]", notNull: true, default: "ARRAY[]::TEXT[]" },
+    { name: "locale", type: "TEXT", notNull: true, check: "char_length(locale) BETWEEN 2 AND 35" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "expires_at", type: "TIMESTAMPTZ", notNull: true },
+  ],
+  primaryKey: ["id"],
+  constraints: [
+    {
+      // Only a person's delivered result keeps a body; nothing sent elsewhere is kept twice.
+      kind: "check",
+      name: "declared_report_deliveries_body_pair",
+      expression: "(channel = 'person' AND status = 'delivered') = (result_json IS NOT NULL)",
+    },
+    {
+      kind: "check",
+      name: "declared_report_deliveries_reason_pair",
+      expression: "(status IN ('skipped', 'refused')) = (reason IS NOT NULL)",
+    },
+    {
+      // A person's delivery is theirs alone; an object or an endpoint is named.
+      kind: "check",
+      name: "declared_report_deliveries_destination_pair",
+      expression: "(channel = 'person') = (destination IS NULL)",
+    },
+  ],
+  uniqueConstraints: [
+    { name: "declared_report_deliveries_slot_key", columns: ["slot_id", "delivery_key"] },
+  ],
+  indexes: [
+    {
+      name: "idx_declared_report_deliveries_recipient",
+      columns: ["tenant_id", "recipient_id", "created_at"],
+    },
+    { name: "idx_declared_report_deliveries_expiry", columns: ["tenant_id", "expires_at"] },
+  ],
+  rls: {
+    enabled: true,
+    policies: [
+      { name: "declared_report_deliveries_tenant_isolation", using: TENANT_ISOLATION_USING },
+    ],
+  },
+};
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -16508,6 +16675,8 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_BANK_FEED_WEBHOOK_DELIVERIES,
   META_SUBJECT_ERASURE_RETENTIONS,
   META_NOTIFICATION_DEVICE_TOKENS,
+  META_DECLARED_REPORT_SLOTS,
+  META_DECLARED_REPORT_DELIVERIES,
 ];
 
 /**

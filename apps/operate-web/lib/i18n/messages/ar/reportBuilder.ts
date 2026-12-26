@@ -133,4 +133,11 @@ export const reportBuilder: TranslationOf<typeof en> = {
   "reportBuilder.omittedPart.comparison": "المقارنة مع فترة سابقة",
   "reportBuilder.omittedPart.sparkline": "خط الاتجاه",
   "reportBuilder.omittedPart.threshold": "حدود التنبيه",
+  "reportBuilder.deliveredFrom":
+    "هذه نتيجة هذا التقرير التي أُرسلت إليك عند تشغيله وفق جدوله ({when})، كما سمحت بها صلاحياتك آنذاك. تُحفظ حتى {until}.",
+  "reportBuilder.deliveredNothingKept":
+    "شُغّل هذا التقرير وفق جدوله ({when})، وكانت نتيجته أكبر من أن تُحفظ. شغّله الآن بدلًا من ذلك.",
+  "reportBuilder.runNow": "شغّله الآن بدلًا من ذلك",
+  "reportBuilder.deliveredNothingSent":
+    "شُغّل هذا التقرير وفق جدوله ({when}) ولم يُرسل إليك شيئًا عن ذلك الوقت. شغّله الآن لترى ما يحق لك قراءته.",
 };

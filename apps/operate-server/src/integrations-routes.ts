@@ -113,6 +113,12 @@ export interface IntegrationRoutesContext {
    * when omitted.
    */
   readonly platformEvents?: ReadonlySet<string>;
+  /**
+   * Events this deployment produces outside the platform set (ADR-0628): `report.delivered`, which a
+   * declared report's scheduled webhook delivery is sent as, when `--report-schedules` runs them. An
+   * endpoint receives a report only after an administrator subscribes it to this.
+   */
+  readonly extraEvents?: readonly string[];
   readonly consoleUrl: string | null;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
   /** `--admin-role`. Empty ⇒ nobody, and `buildIntegrationRoutes` refuses it. */
@@ -226,9 +232,12 @@ export function buildIntegrationRoutes(
     );
   }
   const now = (): Date => (ctx.clock ?? ((): Date => new Date()))();
-  const platformEvents = PRODUCED_PLATFORM_EVENTS.filter(
-    (e) => ctx.platformEvents === undefined || ctx.platformEvents.has(e),
-  );
+  const platformEvents: readonly string[] = [
+    ...PRODUCED_PLATFORM_EVENTS.filter(
+      (e) => ctx.platformEvents === undefined || ctx.platformEvents.has(e),
+    ),
+    ...(ctx.extraEvents ?? []),
+  ];
   const subscribable = new Set<string>([...platformEvents, ...ctx.recordEvents]);
 
   type Gate =

@@ -173,6 +173,15 @@ export class IntegrationService {
     return this.deps.store.enqueue(this.rowsFor(e, endpoints, false, language), e.tenantId, tx);
   }
 
+  /**
+   * One event for one endpoint the caller already chose (ADR-0628: a declared report's scheduled
+   * webhook delivery, sent to the endpoint registered for its URL). Queued like any other, signed and
+   * retried by the drain; an event carrying an idempotency key queues nothing the second time.
+   */
+  async queueTo(e: OutboundEvent, endpoint: WebhookEndpoint): Promise<number> {
+    return this.deps.store.enqueue(this.rowsFor(e, [endpoint], false, "en"), e.tenantId, undefined);
+  }
+
   /** The test event for one endpoint, queued like any other so it shows in the delivery log. */
   async queueTest(endpoint: WebhookEndpoint, principalId: string): Promise<string> {
     const summary: EventSummary = {

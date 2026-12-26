@@ -1110,6 +1110,8 @@ describe("the catalog's own emission is unchanged", () => {
       "billing_trial_starts",
       "chat_channels",
       "chat_messages",
+      "declared_report_deliveries",
+      "declared_report_slots",
       "forensic_chain_checkpoints",
       "incident_communications",
       "incidents",

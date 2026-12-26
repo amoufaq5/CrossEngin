@@ -551,8 +551,22 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       (d) => d.table === "meta.notification_device_tokens",
     );
     expect(deviceTokenChecks.map((d) => d.column).sort()).toEqual(["label", "token"]);
+    // ADR-0628's declared-report slots and deliveries: text-length bounds on the claim, the
+    // destination and the stored result, named for the same reason.
+    const declaredReportChecks = unclassified.filter((d) =>
+      d.table.startsWith("meta.declared_report_"),
+    );
+    expect(declaredReportChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.declared_report_deliveries.delivery_key",
+      "meta.declared_report_deliveries.destination",
+      "meta.declared_report_deliveries.locale",
+      "meta.declared_report_deliveries.recipient_id",
+      "meta.declared_report_deliveries.result_json",
+      "meta.declared_report_slots.claimed_by",
+    ]);
     expect(
       unclassified.length -
+        declaredReportChecks.length -
         retentionChecks.length -
         paymentGatewayChecks.length -
         deviceTokenChecks.length -

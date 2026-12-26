@@ -1963,9 +1963,15 @@ describe("email and SMS are not documented as delivered (register P1.14)", () =>
     // `account-phone-routes.ts` texts a phone-confirmation code straight through the SMS sender
     // (ADR-0572): a send and not a dispatch, so it is in no ledger and is not a notification — but it
     // does reach a person by SMS, so it is named here and in the README rather than exempted silently.
+    // `report-declared-schedule.ts` names `channel: "webhook"` on its own delivery record
+    // (`meta.declared_report_deliveries.channel`, ADR-0628), not on a notification dispatch: a
+    // declared report's webhook is queued through the outbound webhook layer (ADR-0567) and its
+    // person deliveries ride the in-app notice. Named here so the exemption is visible.
+    const notDispatches = new Set(["report-declared-schedule.ts"]);
     const other = sources
       .filter(({ src }) => /channel: "(?:email|sms|push_mobile|voice_call|webhook)"/.test(src))
-      .map((s) => s.name);
+      .map((s) => s.name)
+      .filter((name) => !notDispatches.has(name));
     expect(other, "a source now addresses a non-in_app notification channel").toEqual([
       "account-phone-routes.ts",
       "applicant-notices.ts",

@@ -81,6 +81,7 @@ function fakeRunner(opts: {
       });
     },
     shownNow: (): ReportShownNow => ({ kind: "shown", keys: new Set(["invoice_number", "total"]) }),
+    declaredShownNow: (): ReportShownNow => ({ kind: "refused", code: "report_not_found" }),
     rolesOf: (p) => new Set(p.grantedScopes),
     declaredSchedules: () => [],
     runDeclaredForDelivery: async () => ({ kind: "unavailable", detail: "not exercised here" }),
@@ -321,6 +322,10 @@ describe("the scheduler", () => {
 
 describe("the people directory", () => {
   const source = {
+    getByEmail: (email: string) =>
+      Promise.resolve(
+        email === "o@x.test" ? { id: OWNER } : email === "bad@x.test" ? { id: "not-an-id" } : null,
+      ),
     getById: (id: string) =>
       Promise.resolve(
         id === OWNER
@@ -357,6 +362,13 @@ describe("the people directory", () => {
     expect(await dir.standing(TENANT, ANA)).toEqual({ kind: "user_not_active" });
     expect(await dir.standing(TENANT, BEN)).toEqual({ kind: "not_member" });
     expect(await dir.standing(TENANT, "not-an-id")).toEqual({ kind: "not_member" });
+  });
+
+  it("finds a person by their address alone, and nobody for an address nobody holds", async () => {
+    const dir = new ReportPeopleDirectory(source);
+    expect(await dir.userIdByEmail("o@x.test")).toBe(OWNER);
+    expect(await dir.userIdByEmail("nobody@x.test")).toBeNull();
+    expect(await dir.userIdByEmail("bad@x.test")).toBeNull();
   });
 
   it("lists only active people", async () => {
