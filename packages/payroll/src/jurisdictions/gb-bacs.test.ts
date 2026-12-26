@@ -229,22 +229,28 @@ describe("Bacs processing day and bank holidays (ADR-0626)", () => {
     expect(bacsProcessingDay(day("2027-03-30"))).toBe(day("2027-03-25"));
     // Tuesday 4 January 2028: the New Year's Day substitute on Monday 3rd.
     expect(bacsProcessingDay(day("2028-01-04"))).toBe(day("2027-12-31"));
+    // Tuesday 3 April 2029 (ADR-0635): Easter Monday 2nd, the weekend and Good Friday 30 March.
+    expect(bacsProcessingDay(day("2029-04-03"))).toBe(day("2029-03-29"));
+    // Wednesday 2 January 2029: New Year's Day on Monday 1st, so Monday is skipped too.
+    expect(bacsProcessingDay(day("2029-01-02"))).toBe(day("2028-12-29"));
   });
 
   it("refuses a day outside the years the holiday table covers rather than guessing", () => {
-    expect(refusal(() => bacsProcessingDay(day("2029-01-31")))).toMatch(/^bank_holidays_unknown/);
+    expect(refusal(() => bacsProcessingDay(day("2030-01-31")))).toMatch(/^bank_holidays_unknown/);
+    // 2 January 2030: 1 January is a 2030 day, which the table does not cover.
+    expect(refusal(() => bacsProcessingDay(day("2030-01-02")))).toMatch(/^bank_holidays_unknown/);
     // 2 January 2025: the day before is a holiday, and the one before that is 2024.
     expect(refusal(() => bacsProcessingDay(day("2025-01-02")))).toMatch(/^bank_holidays_unknown/);
     expect(
       refusal(() =>
         gbBacsStandard18File(
           input({
-            period: { ...input().period, payDate: "2029-01-31" },
-            createdAt: "2029-01-20T10:00:00.000Z",
+            period: { ...input().period, payDate: "2030-01-31" },
+            createdAt: "2030-01-20T10:00:00.000Z",
           }),
         ),
       ),
-    ).toMatch(/^bank_holidays_unknown.*2025 to 2028/);
+    ).toMatch(/^bank_holidays_unknown.*2025 to 2029/);
   });
 
   it("refuses a pay date that is a bank holiday", () => {

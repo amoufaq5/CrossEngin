@@ -2619,6 +2619,10 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   payroll_profile_invalid: e("ملف الرواتب غير صالح.", FIX_INPUT),
   payroll_profile_missing: e("ملف الرواتب الخاص بالقسيمة لم يعد موجودًا.", REPAIR),
   payroll_read_ceiling: e("السجلات هنا أكثر مما يقرؤه احتساب واحد.", DEPLOYMENT),
+  payroll_reversal_recovery_unset: e(
+    "لا تذكر التسوية ما إذا كان الموظف المنتهية خدمته قد ردّ المكافأة، فلا يمكن عكسها.",
+    "حدّد طريقة الاسترداد في التسوية المدفوعة (مستحق عليه، أو تم رده)، ثم اطلب العكس مجددًا.",
+  ),
   payroll_rule_set_not_found: e(
     "لا توجد قواعد رواتب تغطي تاريخ الدفع هذا.",
     "اختر تاريخ دفع تغطيه قواعد الرواتب في المنصة.",
@@ -2646,6 +2650,10 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   payroll_user_link_broken: e(
     "تغيير البريد هذا يقطع الربط بين ملف رواتب الموظف وحساب دخوله.",
     "غيّر حساب الدخول في ملف الرواتب أو امسحه أولًا، ثم غيّر البريد.",
+  ),
+  payroll_user_link_stale: e(
+    "لم يعد بريد حساب دخولك هو بريد الموظف، فلا تُعرض هذه القسيمة على أنها لك.",
+    "اطلب من قسم الرواتب تحديث بريد الموظف أو حساب الدخول في ملف الرواتب.",
   ),
   payroll_user_linked: e(
     "حساب الدخول هذا مرتبط بملف رواتب آخر.",

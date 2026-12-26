@@ -42,7 +42,7 @@ export interface StarterAccount {
 }
 
 /** Recorded with each provisioning, so a later reader knows which chart a workspace was given. */
-export const STARTER_CHART_VERSION = "2026-12-5";
+export const STARTER_CHART_VERSION = "2026-12-6";
 
 export const STARTER_CHART_ENTITY = "LedgerAccount";
 
@@ -62,6 +62,14 @@ export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey,
   {
     cashAccountCode: { code: "1000", name: "Cash and bank", accountType: "asset" },
     arAccountCode: { code: "1100", name: "Accounts receivable", accountType: "asset" },
+    // What a leaver owes back when a paid end of service award is reversed before they repay it
+    // (ADR-0635, chart 2026-12-6): kept apart from 1100, which holds customers' invoices and is
+    // what the aging report reconciles against.
+    payrollEmployeeReceivableAccountCode: {
+      code: "1150",
+      name: "Amounts owed by employees",
+      accountType: "asset",
+    },
     inventoryAccountCode: { code: "1200", name: "Inventory", accountType: "asset" },
     taxInputAccountCode: { code: "1300", name: "Input tax recoverable", accountType: "asset" },
     whtReceivableAccountCode: {

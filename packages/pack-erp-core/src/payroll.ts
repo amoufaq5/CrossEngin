@@ -420,6 +420,13 @@ export const END_OF_SERVICE_SETTLEMENT_ENTITY: Entity = {
     { name: "reversal_requested_by", type: { kind: "text", maxLength: 64 } },
     { name: "reversal_requested_at", type: { kind: "datetime" } },
     { name: "payment_reversal_entry_id", type: { kind: "reference", target: "JournalEntry" } },
+    // How a paid award being reversed was recovered (ADR-0635): `receivable` debits the employee
+    // receivable (the leaver owes it back), `repaid` debits cash (it is back in the bank). Set on the
+    // paid settlement before `request_reversal`, which refuses without it; frozen once asked.
+    {
+      name: "reversal_recovery",
+      type: { kind: "enum", values: ["receivable", "repaid"] },
+    },
   ],
   indexes: [{ fields: ["profile_id"] }],
 };
@@ -667,8 +674,9 @@ export const PAYROLL_RUN_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
  * ledger (Dr end of service expense, Cr the end of service provision, ADR-0617) and paid from the
  * bank. A posted settlement that was wrong is reversed, which posts the mirrored entry; it is then
  * settled again as a new record. A paid one is reversed in two steps by two people (ADR-0626): one
- * asks (`request_reversal`), another reverses, which mirrors the payment and then the award; the
- * request can be withdrawn. A profile holds one settlement that is not reversed at a time.
+ * asks (`request_reversal`), having said on the paid settlement whether the leaver has repaid it
+ * (`reversal_recovery`, ADR-0635), and another reverses, which undoes the payment (to cash if repaid,
+ * to the employee receivable if not) and then mirrors the award; the request can be withdrawn. A profile holds one settlement that is not reversed at a time.
  */
 export const END_OF_SERVICE_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
   kind: "entityLifecycle",
@@ -921,6 +929,9 @@ export const PAYROLL_ENGLISH_LABELS: Readonly<Record<string, string>> = {
   // The entity is named for the Gulf award it computes; a person reads it by the statute's own words.
   "entity.GratuitySettlement": "End-of-service settlements",
   "entity.GratuitySettlement.singular": "End-of-service settlement",
+  "field.reversal_recovery": "Recovery of the amount paid",
+  "value.receivable": "Owed back by the leaver",
+  "value.repaid": "Already repaid",
 };
 
 /**
@@ -998,6 +1009,7 @@ export const PAYROLL_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "field.reversal_requested_by": "طلب العكس",
   "field.reversal_requested_at": "تاريخ طلب العكس",
   "field.payment_reversal_entry_id": "قيد عكس الدفع",
+  "field.reversal_recovery": "استرداد المبلغ المدفوع",
   // values
   ...JURISDICTION_LABELS_AR,
   "value.GB": "المملكة المتحدة",
@@ -1028,6 +1040,8 @@ export const PAYROLL_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "value.retirement": "تقاعد",
   "value.death_or_disability": "وفاة أو عجز",
   "value.dismissal_for_cause": "فصل لسبب مشروع",
+  "value.receivable": "مستحق على الموظف المنتهية خدمته",
+  "value.repaid": "تم رده",
   // A run (مسير) is masculine, where the generic labels agree with a feminine noun.
   "entity.PayrollRun.field.status.value.paid": "مدفوع",
   "entity.PayrollRun.field.status.value.reversed": "معكوس",

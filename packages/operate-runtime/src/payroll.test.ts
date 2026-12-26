@@ -45,6 +45,7 @@ const CODES: Record<string, [string, "asset" | "liability" | "expense"]> = {
   payrollSalaryExpenseAccountCode: ["6300", "expense"],
   payrollEmployerCostAccountCode: ["6310", "expense"],
   payrollEndOfServiceExpenseAccountCode: ["6320", "expense"],
+  payrollEmployeeReceivableAccountCode: ["1150", "asset"],
 };
 
 /** The sign-ins the harness's directory knows (ADR-0617): id → email and standing in TENANT. */
@@ -620,6 +621,57 @@ describe("a GB run: calculate, approve by a second person, post, pay", () => {
       as: OFFICER_B,
     });
     expect(stranger.status).toBe(404);
+  });
+
+  it("ADR-0635: withholds an own payslip once the sign-in's email is no longer the employee's", async () => {
+    const directory: Record<string, PayrollSignIn> = {
+      [EMPLOYEE_USER]: { email: "e1@example.test", membership: "active" },
+      [OFFICER_B]: { email: "officer.b@example.test", membership: "active" },
+    };
+    let failing = false;
+    const h = await harness("GBP", {
+      signIns: async (tenantId, userId) => {
+        if (failing) throw new Error("directory down");
+        return tenantId === TENANT ? (directory[userId] ?? null) : null;
+      },
+    });
+    const { runId } = await gbRun(h);
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    await h.ok("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
+    await h.ok("payrollRun.post", { params: { id: runId }, as: OFFICER_B });
+    const slipId = String((await h.list("Payslip"))[0]!["id"]);
+    const asEmployee = { params: { id: slipId }, role: "erp_viewer", as: EMPLOYEE_USER };
+    expect((await h.ok(PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID, asEmployee))["viewer"]).toBe(
+      "employee",
+    );
+    // An identity provider renames the sign-in to somebody else's address.
+    directory[EMPLOYEE_USER] = { email: "someone.else@example.test", membership: "active" };
+    const stale = await h.refused(PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID, asEmployee);
+    expect(stale).toMatchObject({ status: 403, error: "payroll_user_link_stale" });
+    expect(JSON.stringify(stale.body)).not.toContain("someone.else");
+    // Payroll staff still read it, unaffected.
+    const staff = await h.ok(PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID, {
+      params: { id: slipId },
+      as: OFFICER_B,
+    });
+    expect(staff["viewer"]).toBe("payroll_staff");
+    // A membership that is not active is refused the same way.
+    directory[EMPLOYEE_USER] = { email: "e1@example.test", membership: "inactive" };
+    expect((await h.refused(PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID, asEmployee)).error).toBe(
+      "payroll_user_link_stale",
+    );
+    // A directory that cannot be read is a 503, never the payslip.
+    directory[EMPLOYEE_USER] = { email: "e1@example.test", membership: "active" };
+    failing = true;
+    expect(await h.refused(PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID, asEmployee)).toMatchObject({
+      status: 503,
+      error: "payroll_user_unverifiable",
+    });
+    failing = false;
+    // Put right (the sign-in's email back to the employee's), it is shown again.
+    expect((await h.ok(PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID, asEmployee))["viewer"]).toBe(
+      "employee",
+    );
   });
 
   it("reverses a posted run with a mirrored entry", async () => {
@@ -1315,6 +1367,11 @@ describe("ADR-0626: one live settlement per profile, and a paid one reversed by 
     await h.ok("gratuitySettlement.approve", { params: { id }, as: OFFICER_B });
     await h.ok("gratuitySettlement.post", { params: { id }, as: OFFICER_B });
     await h.ok("gratuitySettlement.pay", { params: { id }, as: OFFICER_B });
+    // The leaver has paid it back (ADR-0635), so the reversal returns it to cash.
+    await h.ok("gratuitySettlement.update", {
+      params: { id },
+      body: { reversal_recovery: "repaid" },
+    });
 
     // Ask, then withdraw: back to paid, and nothing is paid twice.
     await h.ok("gratuitySettlement.request_reversal", { params: { id } });
@@ -1384,6 +1441,158 @@ describe("ADR-0626: one live settlement per profile, and a paid one reversed by 
 
     // The profile may be settled again.
     await h.ok("gratuitySettlement.create", { body: { ...SETTLEMENT, profile_id: profileId } });
+  });
+
+  /** A settlement for a new leaver, calculated, approved, posted and paid. */
+  async function paidSettlement(
+    h: Awaited<ReturnType<typeof harness>>,
+    n: number,
+  ): Promise<string> {
+    const profileId = await saProfile(h, n);
+    const eos = await h.ok("gratuitySettlement.create", {
+      body: { ...SETTLEMENT, profile_id: profileId },
+    });
+    const id = String(eos["id"]);
+    await h.ok("gratuitySettlement.calculate", { params: { id } });
+    await h.ok("gratuitySettlement.approve", { params: { id }, as: OFFICER_B });
+    await h.ok("gratuitySettlement.post", { params: { id }, as: OFFICER_B });
+    await h.ok("gratuitySettlement.pay", { params: { id }, as: OFFICER_B });
+    return id;
+  }
+
+  it("ADR-0635: refuses a reversal request that has not said how the award is recovered", async () => {
+    const h = await harness("SAR");
+    const id = await paidSettlement(h, 21);
+    const out = await h.refused("gratuitySettlement.request_reversal", { params: { id } });
+    expect(out).toMatchObject({ status: 422, error: "payroll_reversal_recovery_unset" });
+    expect(out.body["field"]).toBe("reversal_recovery");
+    expect((await h.get("GratuitySettlement", id))["status"]).toBe("paid");
+  });
+
+  it("ADR-0635: lets a paid settlement change its recovery and nothing else, and freezes it once asked", async () => {
+    const h = await harness("SAR");
+    const id = await paidSettlement(h, 22);
+    const other = await h.refused("gratuitySettlement.update", {
+      params: { id },
+      body: { reversal_recovery: "receivable", unpaid_leave_days: 3 },
+    });
+    expect(other).toMatchObject({ status: 409, error: "payroll_end_of_service_fixed" });
+    const bad = await h.call("gratuitySettlement.update", {
+      params: { id },
+      body: { reversal_recovery: "forgiven" },
+    });
+    expect(bad.kind === "json" && bad.status).toBe(422);
+    await h.ok("gratuitySettlement.update", {
+      params: { id },
+      body: { reversal_recovery: "repaid" },
+    });
+    await h.ok("gratuitySettlement.update", {
+      params: { id },
+      body: { reversal_recovery: "receivable" },
+    });
+    await h.ok("gratuitySettlement.request_reversal", { params: { id } });
+    const frozen = await h.refused("gratuitySettlement.update", {
+      params: { id },
+      body: { reversal_recovery: "repaid" },
+    });
+    expect(frozen).toMatchObject({ status: 409, error: "payroll_end_of_service_fixed" });
+    // Withdrawn, it may be changed again; the next request is a new decision.
+    await h.ok("gratuitySettlement.withdraw_reversal", { params: { id }, as: OFFICER_B });
+    await h.ok("gratuitySettlement.update", {
+      params: { id },
+      body: { reversal_recovery: "repaid" },
+    });
+    expect((await h.get("GratuitySettlement", id))["reversal_recovery"]).toBe("repaid");
+  });
+
+  it("ADR-0635: reverses an award the leaver has not repaid to the employee receivable, leaving the payment standing", async () => {
+    const h = await harness("SAR");
+    const id = await paidSettlement(h, 23);
+    await h.ok("gratuitySettlement.update", {
+      params: { id },
+      body: { reversal_recovery: "receivable" },
+    });
+    await h.ok("gratuitySettlement.request_reversal", { params: { id } });
+    await h.ok("gratuitySettlement.reverse", { params: { id }, as: OFFICER_B });
+    const done = await h.get("GratuitySettlement", id);
+    expect(done["status"]).toBe("reversed");
+    const accountOf = async (ledgerId: unknown) =>
+      String((await h.get("LedgerAccount", String(ledgerId)))["account_code"]);
+    const recv = String(done["payment_reversal_entry_id"]);
+    const recvEntry = await h.get("JournalEntry", recv);
+    expect(recvEntry).toMatchObject({ state: "posted", source: "payroll" });
+    expect(recvEntry["entry_number"]).toBe(`${endOfServiceEntryNumber(id, "-PAID")}-RCV`);
+    expect(await h.entryImbalance(recv)).toBe(0);
+    // The money really left the bank, so the payment entry is not marked reversed.
+    expect((await h.get("JournalEntry", String(done["payment_entry_id"])))["state"]).toBe("posted");
+    expect((await h.get("JournalEntry", String(done["journal_entry_id"])))["state"]).toBe(
+      "reversed",
+    );
+    const sides: Record<string, [string, string]> = {};
+    for (const l of await h.lines(recv)) {
+      sides[await accountOf(l["ledger_account_id"])] = [String(l["debit"]), String(l["credit"])];
+    }
+    expect(Object.keys(sides).sort()).toEqual(["1150", "2470"]);
+    const amount = String(done["amount"]);
+    expect(Number(sides["1150"]![0])).toBe(Number(amount));
+    expect(Number(sides["2470"]![1])).toBe(Number(amount));
+    // Across the four entries the provision and the expense net to nothing; cash is down by the
+    // award and the leaver owes exactly that back.
+    const net = new Map<string, number>();
+    for (const entry of [
+      done["journal_entry_id"],
+      done["payment_entry_id"],
+      done["reversal_entry_id"],
+      recv,
+    ]) {
+      for (const l of await h.lines(String(entry))) {
+        const code = await accountOf(l["ledger_account_id"]);
+        net.set(
+          code,
+          (net.get(code) ?? 0) +
+            Math.round(Number(l["debit"]) * 1000) -
+            Math.round(Number(l["credit"]) * 1000),
+        );
+      }
+    }
+    const units = Math.round(Number(amount) * 1000);
+    expect(Object.fromEntries(net)).toEqual({
+      "1000": -units,
+      "1150": units,
+      "2470": 0,
+      "6320": 0,
+    });
+  });
+
+  it("ADR-0635: refuses a receivable reversal by name when the receivable account is unset, writing nothing", async () => {
+    const h = await harness("SAR");
+    const id = await paidSettlement(h, 24);
+    await h.ok("gratuitySettlement.update", {
+      params: { id },
+      body: { reversal_recovery: "receivable" },
+    });
+    await h.ok("gratuitySettlement.request_reversal", { params: { id } });
+    await h.unsetSetting("payrollEmployeeReceivableAccountCode");
+    const entries = (await h.list("JournalEntry")).length;
+    const out = await h.refused("gratuitySettlement.reverse", { params: { id }, as: OFFICER_B });
+    expect(out).toMatchObject({ status: 422, error: "payroll_account_unset" });
+    expect(out.body["setting"]).toBe("finance.payrollEmployeeReceivableAccountCode");
+    expect((await h.get("GratuitySettlement", id))["status"]).toBe("reversal_requested");
+    expect(await h.list("JournalEntry")).toHaveLength(entries);
+  });
+
+  it("ADR-0635: refuses to reverse a request made before the recovery was declared", async () => {
+    const h = await harness("SAR");
+    const id = await paidSettlement(h, 25);
+    // As an upgraded deployment holds it: asked for before the field existed.
+    await h.store.update(TENANT, "GratuitySettlement", id, {
+      status: "reversal_requested",
+      reversal_requested_by: OFFICER_A,
+      reversal_requested_at: NOW,
+    });
+    const out = await h.refused("gratuitySettlement.reverse", { params: { id }, as: OFFICER_B });
+    expect(out).toMatchObject({ status: 422, error: "payroll_reversal_recovery_unset" });
+    expect((await h.get("GratuitySettlement", id))["status"]).toBe("reversal_requested");
   });
 });
 

@@ -2664,6 +2664,7 @@ export function compileOperateServer(
       ctx,
       store,
       ...(options.clock !== undefined ? { clock: options.clock } : {}),
+      ...(options.payrollSignIns !== undefined ? { signIns: options.payrollSignIns } : {}),
     };
     routes.register({
       ...literalRoute(PAYROLL_PAYMENT_FILE_OPERATION_ID, "GET", []),

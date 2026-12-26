@@ -33,10 +33,11 @@ import {
  *
  * Choices this builder makes, each stated where a bank's own rules may differ:
  * - The Bacs processing day is the banking day before the pay date (the value day). Weekends and
- *   England and Wales bank holidays are skipped (`gb-bank-holidays.ts`, GOV.UK's list for 2025 to
- *   2028); a pay date, processing day or day between them outside the years that list covers is
- *   refused `bank_holidays_unknown` rather than guessed (ADR-0626). `bacs.processingDay` still
- *   overrides the computed day, and must itself be a banking day.
+ *   England and Wales bank holidays are skipped (`gb-bank-holidays.ts`, GOV.UK's list for the years
+ *   `GB_BANK_HOLIDAY_FIRST_YEAR` to `GB_BANK_HOLIDAY_LAST_YEAR`); a pay date, processing day or day
+ *   between them outside the years that list covers is refused `bank_holidays_unknown` rather than
+ *   guessed (ADR-0626). `bacs.processingDay` still overrides the computed day, and must itself be a
+ *   banking day.
  * - Every sorting code and account number, the employer's and each employee's, is modulus checked
  *   against Vocalink's tables (`gb-modulus.ts`); one that fails is refused `bank_account_invalid`,
  *   naming the employee, before any file is produced. A sorting code the tables do not cover cannot

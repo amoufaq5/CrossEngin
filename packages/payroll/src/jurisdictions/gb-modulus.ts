@@ -1,4 +1,4 @@
-import { GB_SCSUBTAB_TEXT, GB_VALACDOS_TEXT } from "./gb-modulus-table.js";
+import { GB_MODULUS_TABLE_SOURCE, GB_SCSUBTAB_TEXT, GB_VALACDOS_TEXT } from "./gb-modulus-table.js";
 
 /**
  * UK sort code and account number modulus checking, as Vocalink's specification "Validating account
@@ -64,6 +64,13 @@ const ALGORITHMS = new Set<ModulusAlgorithm>(["MOD10", "MOD11", "DBLAL"]);
  * `valacdos.txt`: start and end sorting code, the algorithm, fourteen signed weights and an optional
  * exception, separated by spaces. A line that does not have that shape refuses the whole table
  * rather than being skipped, because a skipped row is a range whose accounts silently go unchecked.
+ *
+ * The rows must also have the table's published arrangement (ADR-0635), because `checkUkAccount`
+ * reads the first two rows covering a sorting code as the first and second check: rows in ascending
+ * order of their start, a range covered by at most two rows, and a row overlapping the one before it
+ * covering exactly the same range. Every Vocalink table has that shape (version 9.20: 1,172 rows,
+ * none out of order, none overlapping a different range); a file that does not was edited or
+ * mangled, and reading it would pair rows into checks the specification never wrote.
  */
 export function parseModulusWeightTable(text: string): readonly ModulusWeightRow[] {
   const rows: ModulusWeightRow[] = [];
@@ -94,6 +101,27 @@ export function parseModulusWeightTable(text: string): readonly ModulusWeightRow
       throw new ModulusTableInvalid(
         `${where} names exception ${exception.toString()}, not 1 to 14`,
       );
+    }
+    const previous = rows[rows.length - 1];
+    if (previous !== undefined) {
+      if (start < previous.start) {
+        throw new ModulusTableInvalid(
+          `${where} starts before the row above it; the table's rows are in ascending order`,
+        );
+      }
+      if (start <= previous.end) {
+        if (start !== previous.start || end !== previous.end) {
+          throw new ModulusTableInvalid(
+            `${where} overlaps the row above it without covering exactly the same range`,
+          );
+        }
+        const beforeThat = rows[rows.length - 2];
+        if (beforeThat !== undefined && beforeThat.start === start && beforeThat.end === end) {
+          throw new ModulusTableInvalid(
+            `${where} is a third row for one range; a range has at most two checks`,
+          );
+        }
+      }
     }
     rows.push({
       start,
@@ -134,12 +162,94 @@ export function buildModulusTable(valacdos: string, scsubtab: string): ModulusTa
   });
 }
 
-let defaultTable: ModulusTable | null = null;
+let shippedTable: ModulusTable | null = null;
 
 /** The table this build ships (Vocalink version 9.20), parsed once. */
+export function gbShippedModulusTable(): ModulusTable {
+  shippedTable ??= buildModulusTable(GB_VALACDOS_TEXT, GB_SCSUBTAB_TEXT);
+  return shippedTable;
+}
+
+/** Where the table in use came from, for the boot line (ADR-0635). */
+export interface ModulusTableSource {
+  /** `shipped`: the copy in this build. `supplied`: files a deployment named at boot. */
+  readonly origin: "shipped" | "supplied";
+  /** Vocalink's version: the shipped one's, or the one the deployment declared for its files. */
+  readonly version: string;
+  /** The directory the supplied files were read from; null for the shipped table. */
+  readonly location: string | null;
+  readonly rows: number;
+  readonly substitutions: number;
+}
+
+let active: { readonly table: ModulusTable; readonly source: ModulusTableSource } | null = null;
+
+/**
+ * The table every UK modulus check uses: a supplied one once `installGbModulusTable` has been
+ * called, otherwise the shipped one (ADR-0635).
+ *
+ * Process-wide on purpose. The table is reference data about UK sorting codes, the same for every
+ * company a deployment serves, and it is chosen once at boot from the deployment's own
+ * configuration — the shipped bank holiday table is a module constant for the same reason. Threading
+ * it through each payment file's input instead would put a UK-only field on the jurisdiction-neutral
+ * payroll contract and through every layer between the CLI and the handler, for a value no request
+ * may choose.
+ */
 export function gbModulusTable(): ModulusTable {
-  defaultTable ??= buildModulusTable(GB_VALACDOS_TEXT, GB_SCSUBTAB_TEXT);
-  return defaultTable;
+  return active?.table ?? gbShippedModulusTable();
+}
+
+export function gbModulusTableSource(): ModulusTableSource {
+  if (active !== null) return active.source;
+  const shipped = gbShippedModulusTable();
+  return {
+    origin: "shipped",
+    version: GB_MODULUS_TABLE_SOURCE.version,
+    location: null,
+    rows: shipped.rows.length,
+    substitutions: shipped.substitutions.size,
+  };
+}
+
+/**
+ * Makes `table` the one every check uses, recording where it came from; `null` returns to the
+ * shipped table. The caller parses the files first (`buildModulusTable`, which refuses a malformed
+ * table whole), so nothing half-read can be installed.
+ */
+export function installGbModulusTable(
+  supplied: {
+    readonly table: ModulusTable;
+    readonly version: string;
+    readonly location: string;
+  } | null,
+): ModulusTableSource {
+  active =
+    supplied === null
+      ? null
+      : {
+          table: supplied.table,
+          source: {
+            origin: "supplied",
+            version: supplied.version,
+            location: supplied.location,
+            rows: supplied.table.rows.length,
+            substitutions: supplied.table.substitutions.size,
+          },
+        };
+  return gbModulusTableSource();
+}
+
+/**
+ * A Vocalink version as Vocalink writes it (`9.20`, `8.10`): a major number, a point and exactly two
+ * digits. Two digits because `9.3` would be ambiguous between "after 9.20" and "9.30".
+ */
+export const MODULUS_TABLE_VERSION_PATTERN = /^\d{1,2}\.\d{2}$/;
+
+/** Compares two versions of that shape: negative when `a` is older than `b`. */
+export function compareModulusTableVersions(a: string, b: string): number {
+  const [aMajor, aMinor] = a.split(".").map(Number) as [number, number];
+  const [bMajor, bMinor] = b.split(".").map(Number) as [number, number];
+  return aMajor !== bMajor ? aMajor - bMajor : aMinor - bMinor;
 }
 
 /** Exception 2: the weights that replace the table's when a ≠ 0 (g ≠ 9, then g = 9). */

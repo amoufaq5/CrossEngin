@@ -16,7 +16,12 @@ import {
 } from "@crossengin/payroll";
 
 import { authPrincipal, type HandlerContext } from "./handlers.js";
-import { minorUnitsOf, payrollPeriodFor, PAYROLL_ENTITY } from "./payroll.js";
+import {
+  minorUnitsOf,
+  payrollPeriodFor,
+  PAYROLL_ENTITY,
+  type PayrollSignInDirectory,
+} from "./payroll.js";
 import type { EntityRecord, EntityStore } from "./store.js";
 
 /**
@@ -41,7 +46,12 @@ import type { EntityRecord, EntityStore } from "./store.js";
  * payslip, its lines, whose it is and the rule set behind it. Payroll staff read any payslip they
  * may read in full; the employee reads their own — the profile's `user_id` is their sign-in — once
  * the run is posted, and only that: a calculated payslip is not yet a fact to show anybody but the
- * people checking it.
+ * people checking it. The link is re-checked on that read (ADR-0635): the sign-in's own email must
+ * still be the employee's work or personal email, as it had to be when the profile was linked
+ * (ADR-0617). A sign-in's email can change in `meta.users` (an identity provider renaming a person
+ * through SCIM is the one writer), and that write is platform-wide and blind to every company's
+ * payroll, so it is not refused there; the payslip is withheld here instead, by name, until payroll
+ * updates the employee's email or the profile's sign-in.
  */
 export const PAYROLL_PAYMENT_FILE_OPERATION_ID = "payroll.runs.payment_file";
 export const PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID = "payroll.payslips.document";
@@ -50,6 +60,65 @@ export interface PayrollHandlerContext {
   readonly ctx: HandlerContext;
   readonly store: EntityStore;
   readonly clock?: { now(): Date };
+  /**
+   * Where the employee's own read re-checks their sign-in (ADR-0635); the same directory a profile's
+   * link is checked against when it is made. Absent, no profile can name a sign-in, so an own read
+   * cannot arise; one that does is refused 503 rather than served unchecked.
+   */
+  readonly signIns?: PayrollSignInDirectory;
+}
+
+/** An address as a sign-in compares it: trimmed and case-folded. */
+function foldEmail(v: unknown): string | null {
+  return typeof v === "string" && v.trim().length > 0 ? v.trim().toLowerCase() : null;
+}
+
+/**
+ * Whether the caller's own sign-in still links them to the employee (ADR-0635): an active member of
+ * this company whose email is the employee's work or personal email. Null when it does; the refusal
+ * otherwise. Never says what the sign-in's email or the employee's emails are.
+ */
+async function ownLinkRefusal(
+  input: PayrollHandlerContext,
+  tenantId: string,
+  userId: string,
+  employee: EntityRecord | null,
+): Promise<HandlerOutput | null> {
+  if (input.signIns === undefined) {
+    return json(503, {
+      error: "payroll_user_unverifiable",
+      detail:
+        "this deployment has no directory of sign-ins to re-check that this payslip's profile is linked to you",
+    });
+  }
+  let signIn;
+  try {
+    signIn = await input.signIns(tenantId, userId.toLowerCase());
+  } catch {
+    return json(503, {
+      error: "payroll_user_unverifiable",
+      detail:
+        "your sign-in could not be looked up just now to show this payslip as yours; try again",
+    });
+  }
+  const email = foldEmail(signIn?.email);
+  const employeeEmails = [
+    foldEmail(employee?.["work_email"]),
+    foldEmail(employee?.["personal_email"]),
+  ];
+  if (
+    signIn === null ||
+    signIn.membership !== "active" ||
+    email === null ||
+    !employeeEmails.includes(email)
+  ) {
+    return json(403, {
+      error: "payroll_user_link_stale",
+      detail:
+        "this payslip's payroll profile is linked to your sign-in, but your sign-in's email is no longer the employee's work or personal email, so it is not shown as yours; ask payroll to update the employee's email or the profile's sign-in",
+    });
+  }
+  return null;
 }
 
 function json(status: number, body: unknown): HandlerOutput {
@@ -430,12 +499,16 @@ export function buildPayslipDocumentHandler(input: PayrollHandlerContext): Handl
     } else if (!isOwn || !SELF_VISIBLE.has(s(slip, "status") ?? "")) {
       return notFound;
     }
-    const run = await store.get(tenantId, PAYROLL_ENTITY.run, s(slip, "run_id") ?? "");
     const employee = await store.get(
       tenantId,
       PAYROLL_ENTITY.employee,
       s(slip, "employee_id") ?? "",
     );
+    if (!staff) {
+      const stale = await ownLinkRefusal(input, tenantId, self ?? "", employee);
+      if (stale !== null) return stale;
+    }
+    const run = await store.get(tenantId, PAYROLL_ENTITY.run, s(slip, "run_id") ?? "");
     const settings = ctx.settingsStore !== undefined ? await ctx.settingsStore.get(tenantId) : {};
     const jurisdiction = run?.["jurisdiction"];
     const ruleSet = isJurisdiction(jurisdiction)
