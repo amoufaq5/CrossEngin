@@ -263,6 +263,15 @@ export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Ha
             ? (profile["jurisdiction_facts"] as Record<string, unknown>)
             : {},
       };
+      // The facts as they were at calculation; a payslip from before they were kept has none, and a
+      // filing or a transfer file that reports the worker's identity refuses it by name rather than
+      // reading the employee's current facts (ADR-0625, ADR-0643).
+      const filingFacts =
+        typeof slip["filing_facts"] === "object" &&
+        slip["filing_facts"] !== null &&
+        !Array.isArray(slip["filing_facts"])
+          ? (slip["filing_facts"] as Record<string, unknown>)
+          : null;
       if (filing !== null) {
         const ytd = slip["year_to_date"];
         const figures =
@@ -292,14 +301,7 @@ export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Ha
               (e): e is [string, number] => typeof e[1] === "number" && Number.isSafeInteger(e[1]),
             ),
           ),
-          // The facts as they were at calculation; a payslip from before they were kept has none,
-          // and the filing refuses it by name rather than reading the employee's current facts.
-          filingFacts:
-            typeof slip["filing_facts"] === "object" &&
-            slip["filing_facts"] !== null &&
-            !Array.isArray(slip["filing_facts"])
-              ? (slip["filing_facts"] as Record<string, unknown>)
-              : null,
+          filingFacts,
         });
       }
       entries.push({
@@ -311,6 +313,7 @@ export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Ha
         deductionsMinor: gross - net,
         daysOnLeave: 0,
         bankFacts,
+        filingFacts,
       });
     }
     const start = s(run, "period_start") ?? "";

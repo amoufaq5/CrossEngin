@@ -313,7 +313,9 @@ export const PAYSLIP_ENTITY: Entity = {
     { name: "warnings", type: { kind: "json" }, classification: SALARY },
     { name: "paid_at", type: { kind: "datetime" } },
     // What a statutory filing reports the payment under, frozen at calculation (ADR-0625): the UK
-    // tax code, NI letter and RTI facts, starter and director details, NI figures per letter.
+    // tax code, NI letter and RTI facts, starter and director details, NI figures per letter; the
+    // Saudi worker ID and GOSI coverage, the Emirati person code and pension law, the Egyptian
+    // insurance and tax treatment (ADR-0643).
     { name: "filing_facts", type: { kind: "json" }, classification: "pii" },
   ],
   indexes: [{ fields: ["run_id"] }, { fields: ["profile_id", "period_end"] }],

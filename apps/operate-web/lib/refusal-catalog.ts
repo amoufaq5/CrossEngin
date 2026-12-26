@@ -2834,8 +2834,8 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Correct the payroll profile's country details named below, then calculate again.",
   ),
   payroll_filing_facts_missing: e(
-    "A payslip in this run was calculated without the details the filing reads.",
-    "Calculate the run again (reverse a posted run first), then ask for the filing.",
+    "A payslip in this run was calculated without the details the filing or transfer file reads.",
+    "Calculate the run again (reverse a posted run first), then ask for the file again.",
   ),
   payroll_file_format_unknown: e(
     "This payroll country has no document by that name.",

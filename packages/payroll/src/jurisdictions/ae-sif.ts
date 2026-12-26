@@ -5,13 +5,13 @@ import {
   type PaymentFileInput,
   type PayrollPaymentFile,
 } from "../contract.js";
-import { AeFactsSchema } from "./ae-facts.js";
+import { AeFilingFactsSchema } from "./ae-filing-facts.js";
 import {
   amountText,
   daysInclusive,
   epochDay,
+  frozenFactsOf,
   ibanChecksumValid,
-  parseFacts,
   unsafeFieldChar,
 } from "./gulf-common.js";
 
@@ -113,22 +113,25 @@ export function aeSifFile(input: PaymentFileInput): PayrollPaymentFile {
     throw new PayrollRefusal("payment_facts_invalid", "a SIF needs at least one employee");
   }
 
+  input.entries.forEach((entry, index) => {
+    if (entry.employee.jurisdiction !== "AE") {
+      throw new PayrollRefusal(
+        "payment_facts_invalid",
+        `entry ${(index + 1).toString()}: employee is not in AE`,
+      );
+    }
+  });
+  // The person code as it was when the pay was calculated (ADR-0643), never the profile's current
+  // one: the EDR reports whose wage this was.
+  const frozen = frozenFactsOf(input.entries, AeFilingFactsSchema, "UAE SIF");
+
   const rows: string[] = [];
   const totals: number[] = [];
   const seen = new Set<string>();
   input.entries.forEach((entry, index) => {
     const at = `entry ${index + 1}`;
-    if (entry.employee.jurisdiction !== "AE") {
-      throw new PayrollRefusal("payment_facts_invalid", `${at}: employee is not in AE`);
-    }
-    let personCode: string;
-    try {
-      personCode = parseFacts(AeFactsSchema, entry.employee.jurisdictionFacts, "AE").molPersonCode;
-    } catch (e) {
-      if (e instanceof PayrollRefusal)
-        throw new PayrollRefusal("payment_facts_invalid", `${at}: ${e.message}`);
-      throw e;
-    }
+    const personCode = frozen[index]?.molPersonCode;
+    if (personCode === undefined) throw new Error("unreachable: one snapshot per entry");
     if (seen.has(personCode)) {
       throw new PayrollRefusal(
         "payment_facts_invalid",

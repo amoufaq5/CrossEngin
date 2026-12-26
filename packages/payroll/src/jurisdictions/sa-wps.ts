@@ -8,11 +8,11 @@ import {
 import {
   amountText,
   epochDay,
+  frozenFactsOf,
   ibanChecksumValid,
-  parseFacts,
   unsafeFieldChar,
 } from "./gulf-common.js";
-import { SaFactsSchema } from "./sa-facts.js";
+import { SaFilingFactsSchema } from "./sa-filing-facts.js";
 
 /**
  * The Saudi Wages Protection System wages file, as the Ministry's "WPS Wages File Specification"
@@ -129,22 +129,25 @@ export function saWpsFile(input: PaymentFileInput): PayrollPaymentFile {
     throw new PayrollRefusal("payment_facts_invalid", "a WPS file needs at least one employee");
   }
 
+  input.entries.forEach((entry, index) => {
+    if (entry.employee.jurisdiction !== "SA") {
+      throw new PayrollRefusal(
+        "payment_facts_invalid",
+        `entry ${(index + 1).toString()}: employee is not in SA`,
+      );
+    }
+  });
+  // The worker's ID and nationality as they were when the pay was calculated (ADR-0643), never the
+  // profile's current ones: `[MOL-ID]` reports whose wage this was.
+  const frozen = frozenFactsOf(input.entries, SaFilingFactsSchema, "Saudi WPS file");
+
   const rows: string[] = [];
   const nets: number[] = [];
   const seenIds = new Set<string>();
   input.entries.forEach((entry, index) => {
     const at = `entry ${index + 1}`;
-    if (entry.employee.jurisdiction !== "SA") {
-      throw new PayrollRefusal("payment_facts_invalid", `${at}: employee is not in SA`);
-    }
-    let facts;
-    try {
-      facts = parseFacts(SaFactsSchema, entry.employee.jurisdictionFacts, "SA");
-    } catch (e) {
-      if (e instanceof PayrollRefusal)
-        throw new PayrollRefusal("payment_facts_invalid", `${at}: ${e.message}`);
-      throw e;
-    }
+    const facts = frozen[index];
+    if (facts === undefined) throw new Error("unreachable: one snapshot per entry");
     if (seenIds.has(facts.iqamaOrNationalId)) {
       throw new PayrollRefusal(
         "payment_facts_invalid",
@@ -152,7 +155,7 @@ export function saWpsFile(input: PaymentFileInput): PayrollPaymentFile {
       );
     }
     seenIds.add(facts.iqamaOrNationalId);
-    const saudi = entry.employee.nationality === "SA";
+    const saudi = facts.nationality === "SA";
     if (saudi !== facts.iqamaOrNationalId.startsWith("1")) {
       throw new PayrollRefusal(
         "payment_facts_invalid",

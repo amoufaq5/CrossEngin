@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { PayrollRefusal, type PaymentFileEntry, type PaymentFileInput } from "../contract.js";
 import { saPayroll } from "./sa.js";
+import type { SaFilingFacts } from "./sa-filing-facts.js";
 
 function employee(
   id: string,
@@ -20,6 +21,30 @@ function employee(
       housingAllowanceInContributoryWage: true,
       iqamaOrNationalId: nationalId,
     },
+  };
+}
+
+/** The snapshot a payslip of this employee stored at calculation (ADR-0643). */
+function frozen(emp: PaymentFileEntry["employee"]): SaFilingFacts {
+  const f = emp.jurisdictionFacts as {
+    gosiNumber: string;
+    gosiRegistrationDate: string | null;
+    housingAllowanceInContributoryWage: boolean;
+    iqamaOrNationalId: string;
+  };
+  const saudi = emp.nationality === "SA";
+  return {
+    v: 1,
+    nationality: emp.nationality,
+    iqamaOrNationalId: f.iqamaOrNationalId,
+    gosiNumber: f.gosiNumber,
+    gosiRegistrationDate: f.gosiRegistrationDate,
+    gosiCoverage: saudi ? "annuities_saned_hazards" : "occupational_hazards_only",
+    annuityScheme: saudi ? "legacy" : null,
+    gccExtension: false,
+    housingAllowanceInContributoryWage: f.housingAllowanceInContributoryWage,
+    hireDate: emp.hireDate,
+    terminationDate: emp.terminationDate,
   };
 }
 
@@ -45,6 +70,7 @@ function fixture(): PaymentFileInput {
     entries: [
       {
         employee: employee("e1", "SA", "1012345678"),
+        filingFacts: frozen(employee("e1", "SA", "1012345678")),
         displayName: "Ahmed Al-Saud",
         netMinor: 1_178_125,
         basicMinor: 1_000_000,
@@ -55,6 +81,7 @@ function fixture(): PaymentFileInput {
       },
       {
         employee: employee("e2", "EG", "2012345678"),
+        filingFacts: frozen(employee("e2", "EG", "2012345678")),
         displayName: "Omar Hassan",
         netMinor: 500_000,
         basicMinor: 400_000,
@@ -183,13 +210,102 @@ describe("Saudi WPS refusals", () => {
     expect(refusal(withEntry({ displayName: "Ahmed\tAl-Saud" })).code).toBe(
       "payment_facts_invalid",
     );
-    expect(refusal(withEntry({ employee: employee("e1", "SA", "2012345678") })).code).toBe(
-      "payment_facts_invalid",
-    );
+    // An ID that disagrees with the nationality cannot be stored in a snapshot at all, so it is
+    // refused as an unreadable snapshot.
+    expect(
+      refusal(
+        withEntry({
+          filingFacts: {
+            ...frozen(employee("e1", "SA", "1012345678")),
+            iqamaOrNationalId: "2012345678",
+          },
+        }),
+      ).code,
+    ).toBe("payment_facts_invalid");
     const input = fixture();
     const first = input.entries[0];
     if (first === undefined) throw new Error("fixture has no entry");
     expect(refusal({ ...input, entries: [first, first] }).code).toBe("payment_facts_invalid");
     expect(refusal({ ...input, entries: [] }).code).toBe("payment_facts_invalid");
+  });
+});
+
+describe("the Saudi WPS file reads the payslip's frozen facts (ADR-0643)", () => {
+  it("reports the worker ID frozen at calculation, not the profile's current one", () => {
+    const input = fixture();
+    const [first, second] = input.entries;
+    if (first === undefined || second === undefined) throw new Error("fixture has two entries");
+    // The profile's ID was corrected after the pay was calculated; the file still reports whose
+    // wage this was when it was calculated.
+    const changed = {
+      ...first,
+      employee: employee("e1", "SA", "1099999999"),
+    };
+    const out = file({ ...input, entries: [changed, second] });
+    expect(out.content).toContain("\t1012345678\t");
+    expect(out.content).not.toContain("1099999999");
+  });
+  it("does not read the profile's current facts at all", () => {
+    const input = fixture();
+    const [first, second] = input.entries;
+    if (first === undefined || second === undefined) throw new Error("fixture has two entries");
+    const unreadable = { ...first, employee: { ...first.employee, jurisdictionFacts: {} } };
+    expect(file({ ...input, entries: [unreadable, second] }).content).toContain("\t1012345678\t");
+  });
+  it("refuses payslips with no snapshot by name, naming the employees", () => {
+    const input = fixture();
+    const [first, second] = input.entries;
+    if (first === undefined || second === undefined) throw new Error("fixture has two entries");
+    const { filingFacts: _a, ...noneAtAll } = first;
+    const e = refusal({ ...input, entries: [noneAtAll, { ...second, filingFacts: null }] });
+    expect(e.code).toBe("filing_facts_missing");
+    expect(e.message).toContain("e1, e2");
+  });
+  it("refuses an unreadable snapshot", () => {
+    const input = fixture();
+    const [first, second] = input.entries;
+    if (first === undefined || second === undefined) throw new Error("fixture has two entries");
+    const e = refusal({ ...input, entries: [first, { ...second, filingFacts: { v: 1 } }] });
+    expect(e.code).toBe("payment_facts_invalid");
+    expect(e.message).toContain("entry 2");
+    expect(e.message).not.toContain("2012345678");
+  });
+  it("builds a file from what saPayroll.calculate stored", () => {
+    const emp = employee("e1", "SA", "1012345678");
+    const result = saPayroll.calculate({
+      employee: emp,
+      period: fixture().period,
+      currency: "SAR",
+      lines: [
+        {
+          code: "basic",
+          label: "Basic",
+          kind: "earning",
+          amountMinor: 1_000_000,
+          taxable: false,
+          insurable: true,
+          pensionable: false,
+          basic: true,
+        },
+        {
+          code: "housing",
+          label: "Housing",
+          kind: "earning",
+          amountMinor: 250_000,
+          taxable: false,
+          insurable: true,
+          pensionable: false,
+          basic: false,
+        },
+      ],
+      yearToDate: { taxYear: "2026", figures: {} },
+    });
+    expect(result.filingFacts).toEqual(frozen(emp));
+    const input = fixture();
+    const [first] = input.entries;
+    if (first === undefined) throw new Error("fixture has an entry");
+    expect(
+      file({ ...input, entries: [{ ...first, filingFacts: result.filingFacts ?? null }] }).content,
+    ).toContain("\t1012345678\t");
   });
 });

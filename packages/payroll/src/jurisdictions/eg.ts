@@ -18,6 +18,7 @@ import {
   EG_PERSONAL_EXEMPTION_POUNDS,
   EG_TAX_YEAR_2026,
 } from "./eg-rules.js";
+import { egFilingFacts } from "./eg-filing-facts.js";
 import { irregularPayTax, monthlySalaryTax } from "./eg-tax.js";
 
 /**
@@ -292,6 +293,13 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
     employerCostMinor: sumMinor([gross, employerTotal]),
     yearToDate: { taxYear: period.taxYear, figures },
     warnings,
+    // What this calculation used, as it was then (ADR-0643); no Egyptian output reads it yet.
+    filingFacts: egFilingFacts({
+      employee,
+      facts,
+      irregularPayTaxedBy:
+        tax === null || irregularTaxable === 0 ? null : useDifference ? "difference" : "annualise",
+    }),
   };
 }
 
