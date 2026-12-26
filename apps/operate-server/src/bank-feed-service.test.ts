@@ -12,7 +12,12 @@ import {
   type FeedAccount,
   type ProviderCredentials,
 } from "./bank-feed-model.js";
-import { BankFeedRefusal, BankFeedService } from "./bank-feed-service.js";
+import {
+  BankFeedRefusal,
+  BankFeedService,
+  latestBalanceReadings,
+  type RevocationTimerPort,
+} from "./bank-feed-service.js";
 import {
   BankFeedLinkTaken,
   type BankFeedConnection,
@@ -247,12 +252,15 @@ function fakeAccess(bankAccounts: Record<string, Record<string, unknown>>) {
             detail: "dup",
           };
         lines.push(body);
-      } else balances.push({ id: `bal${balances.length.toString()}`, ...body });
-      return {
-        kind: "written" as const,
-        status: 201,
-        record: { id: `r${(lines.length + balances.length).toString()}`, ...body },
-      };
+        return {
+          kind: "written" as const,
+          status: 201,
+          record: { id: `r${lines.length.toString()}`, ...body },
+        };
+      }
+      const row = { id: `bal${balances.length.toString()}`, ...body };
+      balances.push(row);
+      return { kind: "written" as const, status: 201, record: row };
     },
     update: async (entity: string, id: string, patch: Record<string, unknown>) => {
       const row = entity === "BankStatementBalance" ? balances.find((b) => b["id"] === id) : null;
@@ -270,7 +278,10 @@ function fakeAccess(bankAccounts: Record<string, Record<string, unknown>>) {
   };
 }
 
-function setup(clock: { now: Date } = { now: NOW }) {
+function setup(
+  clock: { now: Date } = { now: NOW },
+  extra: Partial<ConstructorParameters<typeof BankFeedService>[0]> = {},
+) {
   const store = new MemoryStore();
   store.clock = () => clock.now;
   const provider = new ScriptedProvider();
@@ -289,6 +300,7 @@ function setup(clock: { now: Date } = { now: NOW }) {
     adminRoles: ["erp_admin"],
     now: () => clock.now,
     log: () => undefined,
+    ...extra,
   });
   return { store, provider, notices, bank, service };
 }
@@ -1032,6 +1044,192 @@ describe("BankFeedService", () => {
       expect((await s.service.syncNow(TENANT, linkId)).lastResult?.["outcome"]).not.toBe(
         "consent_ended",
       );
+    });
+  });
+});
+
+describe("ADR-0641 follow-ups", () => {
+  describe("a stored consent expiry the provider can be asked about", () => {
+    async function pastExpiry(read: (() => Promise<unknown>) | undefined) {
+      const s = setup();
+      const linkId = await connectedLink(s);
+      const c = [...s.store.conns.values()][0]!;
+      // A Yapily row written before ADR-0631: the reconfirm-by date was stored as the expiry.
+      await s.store.updateConnection(TENANT, c.connectionId, {
+        consentExpiresAt: "2026-12-01T00:00:00Z",
+      });
+      if (read !== undefined) Object.assign(s.provider, { readConsentState: read });
+      let synced = false;
+      s.provider.next = () => {
+        synced = true;
+        return { transactions: [], balances: [], state: null, more: false };
+      };
+      const out = await s.service.syncNow(TENANT, linkId);
+      return { s, out, synced: () => synced, connectionId: c.connectionId };
+    }
+
+    it("restates both dates and syncs when the provider states the consent live", async () => {
+      const { s, out, synced, connectionId } = await pastExpiry(async () => ({
+        expiresAt: "2027-06-01T00:00:00.000Z",
+        reconfirmBy: "2026-11-30T00:00:00.000Z",
+      }));
+      expect(synced()).toBe(true);
+      expect(out.lastResult?.["outcome"]).not.toBe("consent_ended");
+      expect(out.lastResult?.["consentRestated"]).toEqual({
+        storedExpiry: "2026-12-01T00:00:00Z",
+        expiresAt: "2027-06-01T00:00:00.000Z",
+        reconfirmBy: "2026-11-30T00:00:00.000Z",
+      });
+      expect(s.store.conns.get(connectionId)).toMatchObject({
+        consentExpiresAt: "2027-06-01T00:00:00.000Z",
+        consentReconfirmBy: "2026-11-30T00:00:00.000Z",
+        status: "active",
+      });
+    });
+
+    it("ends the feed when the provider confirms the expiry passed or knows no consent", async () => {
+      for (const read of [
+        async () => ({ expiresAt: "2026-12-10T00:00:00.000Z", reconfirmBy: null }),
+        async () => null,
+        async () => {
+          throw new BankFeedError("consent_ended", "provider_consent_gone", "gone");
+        },
+      ]) {
+        const { out, synced } = await pastExpiry(read);
+        expect(synced()).toBe(false);
+        expect(out.lastResult?.["outcome"]).toBe("consent_ended");
+      }
+    });
+
+    it("fails this sync without ending the consent when the read itself fails", async () => {
+      const { s, out, synced, connectionId } = await pastExpiry(async () => {
+        throw new BankFeedError("retryable", "provider_unreachable", "down");
+      });
+      expect(synced()).toBe(false);
+      expect(out.lastResult?.["outcome"]).not.toBe("consent_ended");
+      expect(s.store.conns.get(connectionId)?.status).toBe("active");
+    });
+
+    it("does not ask a provider whose consent cannot be read, and ends as before", async () => {
+      const { out } = await pastExpiry(undefined);
+      expect(out.lastResult).toMatchObject({
+        outcome: "consent_ended",
+        error: { code: "consent_expired" },
+      });
+    });
+  });
+
+  describe("interim readings read twice", () => {
+    const reading = (ref: string, value: string, interim: boolean) => ({
+      ...(interim ? { balanceType: "interim_booked" as const } : {}),
+      statementReference: ref,
+      closingDate: "2026-12-20",
+      closingBalance: value,
+      currency: "GBP",
+    });
+
+    it("keeps the first closing balance and the last interim reading of a reference", () => {
+      const out = latestBalanceReadings([
+        reading("c", "1.00", false),
+        reading("i", "5.00", true),
+        reading("c", "2.00", false),
+        reading("i", "7.00", true),
+        reading("j", "9.00", true),
+      ]);
+      expect(out.map((b) => [b.statementReference, b.closingBalance])).toEqual([
+        ["c", "1.00"],
+        ["i", "7.00"],
+        ["j", "9.00"],
+      ]);
+    });
+
+    it("stores the later of two interim readings in one page, whichever order", async () => {
+      const s = setup();
+      const linkId = await connectedLink(s);
+      s.provider.next = () => ({
+        transactions: [],
+        balances: [
+          reading("tl:interim_booked:2026-12-20", "12.00", true),
+          reading("tl:interim_booked:2026-12-20", "14.50", true),
+        ],
+        state: null,
+        more: false,
+      });
+      await s.service.syncNow(TENANT, linkId);
+      expect(s.bank.balances.map((b) => b["closing_balance"])).toEqual(["14.50"]);
+    });
+
+    it("refreshes an interim reading a later page of the same sync reads again", async () => {
+      const s = setup();
+      const linkId = await connectedLink(s);
+      s.provider.next = (state) =>
+        state === null
+          ? {
+              transactions: [],
+              balances: [reading("tl:interim_booked:2026-12-20", "12.00", true)],
+              state: "p2",
+              more: true,
+            }
+          : {
+              transactions: [],
+              balances: [reading("tl:interim_booked:2026-12-20", "13.00", true)],
+              state: null,
+              more: false,
+            };
+      await s.service.syncNow(TENANT, linkId);
+      expect(s.bank.balances.map((b) => b["closing_balance"])).toEqual(["13.00"]);
+    });
+  });
+
+  describe("revocation timers", () => {
+    function recordingTimers() {
+      const armed = new Map<string, string>();
+      const port: RevocationTimerPort = {
+        arm: (_t, id, at) => void armed.set(id, at),
+        disarm: (id) => void armed.delete(id),
+      };
+      return { port, armed };
+    }
+
+    it("arms a timer when a disconnect leaves a retry pending, and drops it when stopped", async () => {
+      const t = recordingTimers();
+      const s = setup({ now: NOW }, { revocationTimers: t.port });
+      Object.assign(s.provider, {
+        revoke: async () => {
+          throw new BankFeedError("retryable", "provider_unreachable", "down");
+        },
+      });
+      await connectedLink(s);
+      const c = [...s.store.conns.values()][0]!;
+      await s.service.disconnect(TENANT, c.connectionId);
+      const pending = s.store.conns.get(c.connectionId)!;
+      expect(t.armed.get(c.connectionId)).toBe(pending.revocationNextAt);
+      await s.service.stopRevocation(TENANT, c.connectionId);
+      expect(t.armed.has(c.connectionId)).toBe(false);
+    });
+
+    it("re-arms for the next attempt after a retry, and disarms once it succeeds", async () => {
+      const clock = { now: NOW };
+      const t = recordingTimers();
+      const s = setup(clock, { revocationTimers: t.port });
+      let fail = true;
+      Object.assign(s.provider, {
+        revoke: async () => {
+          if (fail) throw new BankFeedError("retryable", "provider_unreachable", "down");
+        },
+      });
+      await connectedLink(s);
+      const c = [...s.store.conns.values()][0]!;
+      await s.service.disconnect(TENANT, c.connectionId);
+      const first = t.armed.get(c.connectionId)!;
+      clock.now = new Date(Date.parse(first) + 1000);
+      await s.service.retryRevocations(TENANT);
+      const second = t.armed.get(c.connectionId)!;
+      expect(Date.parse(second)).toBeGreaterThan(Date.parse(first));
+      fail = false;
+      clock.now = new Date(Date.parse(second) + 1000);
+      expect(await s.service.retryRevocations(TENANT)).toMatchObject({ completed: 1 });
+      expect(t.armed.has(c.connectionId)).toBe(false);
     });
   });
 });

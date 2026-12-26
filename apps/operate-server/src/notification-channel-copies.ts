@@ -55,7 +55,18 @@ export interface ChannelCopyPolicyOptions {
   readonly localeFor?: (tenantId: string) => Promise<string | null>;
 }
 
-export type ChannelCopyPlanner = (primary: DispatchInput) => Promise<readonly DispatchInput[]>;
+/** A planner whose one pool read (the tenant's language) is already done: pure, no I/O. */
+export type PreparedCopyPlanner = (primary: DispatchInput) => readonly DispatchInput[];
+
+export interface ChannelCopyPlanner {
+  (primary: DispatchInput): Promise<readonly DispatchInput[]>;
+  /**
+   * Reads what the plan needs from the pool for one tenant now, and answers a pure planner for that
+   * tenant (ADR-0641) — for a producer that records its notice on a transaction it already holds,
+   * where a read on the pool would be ADR-0422's deadlock. Absent on a planner that reads nothing.
+   */
+  readonly prepare?: (tenantId: string) => Promise<PreparedCopyPlanner>;
+}
 
 /** The channels this deployment writes copies on: those with a sender, and none without a drain. */
 export function copyChannelsFor(opts: ChannelCopyPolicyOptions): readonly NoticeCopyChannel[] {
@@ -100,20 +111,37 @@ export function copyOf(
  */
 export function buildChannelCopyPlanner(opts: ChannelCopyPolicyOptions): ChannelCopyPlanner {
   const channels = copyChannelsFor(opts);
-  return async (primary) => {
+  const wantedFor = (primary: DispatchInput): readonly NoticeCopyChannel[] => {
     if (primary.channel !== "in_app" || !isBuiltinNoticeTemplate(primary.templateId)) return [];
     const kind = BUILTIN_NOTICE_KINDS[primary.templateId];
-    const wanted = channels.filter((c) => kind.copies[c]);
-    if (wanted.length === 0) return [];
-    let tenantLanguage: BuiltinNoticeLanguage | null = null;
-    if (opts.localeFor !== undefined) {
-      try {
-        tenantLanguage = noticeLanguageOf(await opts.localeFor(primary.tenantId));
-      } catch {
-        tenantLanguage = null;
-      }
+    return channels.filter((c) => kind.copies[c]);
+  };
+  const tenantLanguageOf = async (tenantId: string): Promise<BuiltinNoticeLanguage | null> => {
+    if (opts.localeFor === undefined) return null;
+    try {
+      return noticeLanguageOf(await opts.localeFor(tenantId));
+    } catch {
+      return null;
     }
+  };
+  const plan = (
+    primary: DispatchInput,
+    wanted: readonly NoticeCopyChannel[],
+    tenantLanguage: BuiltinNoticeLanguage | null,
+  ): readonly DispatchInput[] => {
     const language = tenantLanguage ?? noticeLanguageOf(primary.locale) ?? "en";
     return wanted.map((c) => copyOf(primary, c, language));
   };
+  const planner = async (primary: DispatchInput): Promise<readonly DispatchInput[]> => {
+    const wanted = wantedFor(primary);
+    if (wanted.length === 0) return [];
+    return plan(primary, wanted, await tenantLanguageOf(primary.tenantId));
+  };
+  return Object.assign(planner, {
+    prepare: async (tenantId: string): Promise<PreparedCopyPlanner> => {
+      const tenantLanguage = channels.length === 0 ? null : await tenantLanguageOf(tenantId);
+      return (primary) =>
+        primary.tenantId !== tenantId ? [] : plan(primary, wantedFor(primary), tenantLanguage);
+    },
+  });
 }

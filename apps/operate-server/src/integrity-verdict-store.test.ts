@@ -29,6 +29,7 @@ import {
   encodeIntegrityVerdictCursor,
   integrityVerdictIdFor,
   integrityVerdictInputFor,
+  opensCompromiseEpisode,
   storedIntegrityReportFor,
   storedReportMismatches,
   storedVerdictClaimOf,
@@ -1326,5 +1327,42 @@ describe("integrity-verdict-store — cursor codec", () => {
         Buffer.from("v1:2026-09-01T00:00:00.000Z:xx_1").toString("base64url"),
       ),
     ).toBeNull();
+  });
+});
+
+describe("integrity-verdict-store — the compromise announcement (ADR-0641)", () => {
+  it("opens an episode only for a company's compromised verdict after one that was not", () => {
+    const c = { verdict: "compromised", scope: TENANT_A } as const;
+    expect(opensCompromiseEpisode(c, null)).toBe(true);
+    expect(opensCompromiseEpisode(c, "verified")).toBe(true);
+    expect(opensCompromiseEpisode(c, "unproven")).toBe(true);
+    expect(opensCompromiseEpisode(c, "compromised")).toBe(false);
+    expect(opensCompromiseEpisode({ ...c, scope: null }, null)).toBe(false);
+    expect(opensCompromiseEpisode({ ...c, verdict: "verified" }, null)).toBe(false);
+  });
+
+  it("runs the hook in the verdict's transaction once per episode", async () => {
+    const db = fakeVerdictDb();
+    const announced: string[] = [];
+    const store = new PostgresIntegrityVerdictStore(db.conn, {
+      onCompromiseRecorded: async (_tx, record) => void announced.push(record.verdictId),
+    });
+    const compromised = (at: string, seq: number) =>
+      integrityVerdictInputFor(
+        reportFor({ verdict: "compromised", verifiedAt: at }),
+        anchorAt(seq.toString(16).padStart(64, "0"), seq),
+      );
+    const first = await store.record(compromised("2026-09-01T00:00:00.000Z", 5));
+    await store.record(compromised("2026-09-01T01:00:00.000Z", 6));
+    expect(announced).toEqual([first.record.verdictId]);
+    // A verified pass ends the episode; the next compromise is announced again.
+    await store.record(
+      integrityVerdictInputFor(
+        reportFor({ verifiedAt: "2026-09-01T02:00:00.000Z" }),
+        anchorAt("7".repeat(64), 7),
+      ),
+    );
+    const again = await store.record(compromised("2026-09-01T03:00:00.000Z", 8));
+    expect(announced).toEqual([first.record.verdictId, again.record.verdictId]);
   });
 });

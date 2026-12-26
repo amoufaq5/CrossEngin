@@ -14,11 +14,15 @@ import {
   type UrlPolicy,
 } from "./integrations-model.js";
 import {
+  evidenceSealedPublisher,
+  integrityCompromisePublisher,
   manifestEventPublishers,
   membershipEventPublisher,
   stripeInvoiceEvent,
   subscriptionChangedEvent,
   tenantStatusEventPublisher,
+  type CompromisedVerdictFacts,
+  type SealedEvidenceFacts,
 } from "./integrations-platform-events.js";
 import {
   DEFAULT_DELIVERY_RETENTION_DAYS,
@@ -61,6 +65,13 @@ export interface IntegrationsWiring {
   ) => Promise<void>;
   /** A verified Stripe event that is not a subscription event: the three `billing.invoice_*` (ADR-0574). */
   readonly onStripeEvent: (event: Readonly<Record<string, unknown>>) => Promise<void>;
+  /** In a verdict row's transaction: `audit.high_severity_event` (ADR-0641). */
+  readonly onIntegrityCompromise: (
+    tx: PgConnection,
+    facts: CompromisedVerdictFacts,
+  ) => Promise<void>;
+  /** In an evidence pack's seal transaction: `compliance.attestation_recorded` (ADR-0641). */
+  readonly onEvidenceSealed: (tx: PgConnection, evidence: SealedEvidenceFacts) => Promise<void>;
   readonly scheduler: IntegrationsDrainScheduler;
 }
 
@@ -130,6 +141,8 @@ export function buildIntegrations(deps: {
       const outbound = stripeInvoiceEvent(event, SUBSCRIPTION_TENANT_METADATA_KEYS, new Date());
       if (outbound !== null) await service.publish(outbound, undefined);
     },
+    onIntegrityCompromise: integrityCompromisePublisher(service),
+    onEvidenceSealed: evidenceSealedPublisher(service),
     scheduler: new IntegrationsDrainScheduler(
       service,
       deps.drainMs,
@@ -229,26 +242,51 @@ export class IntegrationsDrainScheduler {
   }
 }
 
+/** The surfaces whose acts produce platform events. */
+export interface PlatformEventSurfaces {
+  readonly tenantConsole: boolean;
+  readonly designs: boolean;
+  readonly stripeWebhook: boolean;
+  /** The integrity proof, recording its verdicts (ADR-0641). */
+  readonly integrityProof: boolean;
+  /** The access-review campaigns, which seal evidence packs (ADR-0641). */
+  readonly accessReviews: boolean;
+}
+
+/**
+ * Which surface performs the act each produced event reports — a total map, so a new produced event
+ * is a compile error until it names its surface, rather than one subscribable whether or not anything
+ * here can fire it. `null` is the membership family, produced wherever a Postgres store is.
+ */
+const PLATFORM_EVENT_SURFACE: Readonly<
+  Record<(typeof PRODUCED_PLATFORM_EVENTS)[number], keyof PlatformEventSurfaces | null>
+> = {
+  "user.invited": null,
+  "user.activated": null,
+  "user.deactivated": null,
+  "tenant.updated": "tenantConsole",
+  "tenant.suspended": "tenantConsole",
+  "manifest.proposed": "designs",
+  "manifest.applied": "designs",
+  "billing.subscription_changed": "stripeWebhook",
+  "billing.invoice_issued": "stripeWebhook",
+  "billing.invoice_paid": "stripeWebhook",
+  "billing.invoice_failed": "stripeWebhook",
+  "audit.high_severity_event": "integrityProof",
+  "compliance.attestation_recorded": "accessReviews",
+};
+
 /**
  * Which platform events this deployment's wiring can produce (ADR-0574): the membership events always
  * (a Postgres store has the user store), and each other family only when the surface that performs
  * its act is mounted — so a tenant cannot subscribe to an event that cannot fire here.
  */
-export function producedPlatformEventsFor(mounted: {
-  readonly tenantConsole: boolean;
-  readonly designs: boolean;
-  readonly stripeWebhook: boolean;
-}): ReadonlySet<string> {
+export function producedPlatformEventsFor(mounted: PlatformEventSurfaces): ReadonlySet<string> {
   return new Set(
-    PRODUCED_PLATFORM_EVENTS.filter((e) =>
-      e.startsWith("tenant.")
-        ? mounted.tenantConsole
-        : e.startsWith("manifest.")
-          ? mounted.designs
-          : e.startsWith("billing.")
-            ? mounted.stripeWebhook
-            : true,
-    ),
+    PRODUCED_PLATFORM_EVENTS.filter((e) => {
+      const surface = PLATFORM_EVENT_SURFACE[e];
+      return surface === null || mounted[surface];
+    }),
   );
 }
 
@@ -261,7 +299,7 @@ export function formatIntegrations(
   retentionDays: number = DEFAULT_DELIVERY_RETENTION_DAYS,
 ): string {
   return (
-    `[integrations] outbound webhooks, Slack and Microsoft Teams on: record events and the platform events of the mounted surfaces (user, tenant status, designs, Stripe billing) are queued in the act's own transaction, drained every ${String(drainMs)} ms, in order per endpoint;` +
+    `[integrations] outbound webhooks, Slack and Microsoft Teams on: record events and the platform events of the mounted surfaces (user, tenant status, designs, Stripe billing, audit integrity, access-review evidence) are queued in the act's own transaction, drained every ${String(drainMs)} ms, in order per endpoint;` +
     ` finished deliveries kept ${String(retentionDays)} days;` +
     ` routes /v1/admin/integrations for ${roles.join(", ")}; secrets sealed by ${INTEGRATIONS_SECRET_VAR}.` +
     (consoleUrl === null

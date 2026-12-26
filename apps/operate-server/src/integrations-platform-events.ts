@@ -366,3 +366,138 @@ export function stripeInvoiceEvent(
     ...(stripeEventId !== null ? { idempotencyKey: `stripe:${stripeEventId}` } : {}),
   };
 }
+
+/* ---------------------------------------------------------------- audit.high_severity_event */
+
+/**
+ * What a compromise announcement reads off the stored verdict: its id, scope, when it was proved,
+ * and the scalar findings — never the report, which names chain entries and audit rows.
+ */
+export interface CompromisedVerdictFacts {
+  readonly verdictId: string;
+  readonly scope: string | null;
+  readonly verdict: string;
+  readonly verifiedAt: string;
+  readonly anchorsTampered: number;
+  readonly chainOk: boolean | null;
+  readonly truncated: boolean;
+  readonly chainSequenceNumber: number | null;
+}
+
+/**
+ * The hourly integrity proof found a company's own audit trail `compromised` (ADR-0641): an edited,
+ * refused or missing entry, a broken chain or a destroyed witness. That is the one audit finding this
+ * platform defines as high severity — the verdict that pages a `sev1` — so it is what
+ * `audit.high_severity_event` reports. Queued in the verdict row's transaction, once per episode (a
+ * trail that stays broken is announced once, not every hour), and never for the platform's own
+ * trail, which no tenant subscriber is entitled to hear about. The body is the finding's figures and
+ * nothing from the trail itself.
+ */
+export function integrityCompromiseEvent(
+  facts: CompromisedVerdictFacts,
+  occurredAt: string,
+): OutboundEvent | null {
+  if (facts.scope === null || facts.verdict !== "compromised") return null;
+  return {
+    event: "audit.high_severity_event",
+    occurredAt,
+    tenantId: facts.scope,
+    sourceEntity: null,
+    sourceId: facts.verdictId,
+    summary: {
+      title: "Audit trail",
+      recordLabel: null,
+      what: "failed its integrity check (compromised)",
+      path: null,
+      ar: { title: "سجل التدقيق", what: "— لم يجتز فحص السلامة (مُخترَق)" },
+    },
+    data: {
+      kind: "audit_integrity_compromised",
+      verdictId: facts.verdictId,
+      verifiedAt: facts.verifiedAt,
+      anchorsTampered: facts.anchorsTampered,
+      chainOk: facts.chainOk,
+      truncated: facts.truncated,
+      chainSequenceNumber: facts.chainSequenceNumber,
+    },
+    idempotencyKey: `audit_integrity:${facts.verdictId}`,
+  };
+}
+
+/** The hook the integrity verdict store runs in the verdict row's transaction (ADR-0641). */
+export function integrityCompromisePublisher(
+  service: IntegrationService,
+  now: () => Date = () => new Date(),
+): (tx: PgConnection, facts: CompromisedVerdictFacts) => Promise<void> {
+  return async (tx, facts) => {
+    const event = integrityCompromiseEvent(facts, now().toISOString());
+    if (event !== null) await service.publish(event, tx);
+  };
+}
+
+/* ---------------------------------------------------------------- compliance.attestation_recorded */
+
+/** What an attestation announcement reads off a sealed access-review evidence pack. */
+export interface SealedEvidenceFacts {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly framework: string;
+  readonly periodStartAt: string;
+  readonly periodEndAt: string;
+  readonly campaignIds: readonly string[];
+  readonly totalItemsAcrossCampaigns: number;
+  readonly completionRate: number;
+  readonly sealedAt: string | null;
+  readonly sealedSha256: string | null;
+}
+
+/**
+ * A company's periodic access-review evidence pack was sealed (ADR-0641): the record that its access
+ * reviews for a compliance framework (SOC 2, ISO 27001, HIPAA, …) over a period were attested and
+ * closed, with the digest that seals the figures. That is the compliance attestation this deployment
+ * writes, so it is what `compliance.attestation_recorded` reports. Queued in the seal's transaction;
+ * the body is the pack's identity, period, framework, completion figure and digest — never a
+ * reviewer, a principal or a decision.
+ */
+export function evidenceSealedEvent(
+  evidence: SealedEvidenceFacts,
+  occurredAt: string,
+): OutboundEvent {
+  return {
+    event: "compliance.attestation_recorded",
+    occurredAt,
+    tenantId: evidence.tenantId,
+    sourceEntity: null,
+    sourceId: evidence.id,
+    summary: {
+      title: "Access review evidence",
+      recordLabel: evidence.framework,
+      what: "was sealed",
+      path: null,
+      ar: { title: "أدلة مراجعة الصلاحيات", what: "— خُتمت" },
+    },
+    data: {
+      kind: "access_review_evidence",
+      evidenceId: evidence.id,
+      framework: evidence.framework,
+      periodStartAt: evidence.periodStartAt,
+      periodEndAt: evidence.periodEndAt,
+      campaigns: evidence.campaignIds.length,
+      itemsReviewed: evidence.totalItemsAcrossCampaigns,
+      completionRate: evidence.completionRate,
+      sealedAt: evidence.sealedAt,
+      sealedSha256: evidence.sealedSha256,
+    },
+    idempotencyKey: `access_review_evidence:${evidence.id}`,
+  };
+}
+
+/** The hook the evidence store runs in the seal's transaction (ADR-0641). */
+export function evidenceSealedPublisher(
+  service: IntegrationService,
+  now: () => Date = () => new Date(),
+): (tx: PgConnection, evidence: SealedEvidenceFacts) => Promise<void> {
+  return async (tx, evidence) => {
+    await service.publish(evidenceSealedEvent(evidence, now().toISOString()), tx);
+  };
+}

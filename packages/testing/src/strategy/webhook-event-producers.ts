@@ -92,16 +92,17 @@ export function censusWebhookEventProducers(
  * event, fails the workspace test until this sentence is updated with it.
  */
 export const WEBHOOK_EVENT_PRODUCER_STATEMENT =
-  "11 of the 18 declared WEBHOOK_EVENTS have a producer, each queued by outbound integrations " +
-  "(apps/operate-server, ADR-0567, ADR-0574) in the transaction of the act it reports: user.invited, user.activated " +
+  "13 of the 18 declared WEBHOOK_EVENTS have a producer, each queued by outbound integrations " +
+  "(apps/operate-server, ADR-0567, ADR-0574, ADR-0641) in the transaction of the act it reports: user.invited, user.activated " +
   "and user.deactivated (a membership write); tenant.updated and tenant.suspended (the platform console moving the " +
   "company's own status); manifest.proposed and manifest.applied (a design stored, a design made live); " +
   "billing.subscription_changed (the stored Stripe subscription written) and billing.invoice_issued, " +
   "billing.invoice_paid and billing.invoice_failed (Stripe's invoice.finalized, invoice.paid and " +
-  "invoice.payment_failed). The other seven are events nothing performs for a tenant subscriber — a tenant has no " +
-  "endpoint before it exists (tenant.created), deployments and the CLI Architect are not tenant acts, nothing " +
-  "defines a high-severity audit event and nothing writes a compliance attestation — so an endpoint may not " +
-  "subscribe to one. Record events (`invoice.sent`, `payment.completed`, …) are a second vocabulary — the kernel's " +
+  "invoice.payment_failed); audit.high_severity_event (the integrity proof's verdict row when a tenant's own audit " +
+  "trail is first found compromised, once per episode); and compliance.attestation_recorded (a periodic access-review " +
+  "evidence pack sealed). The other five are events nothing performs for a tenant subscriber — a tenant has no " +
+  "endpoint before it exists (tenant.created), and deployments and the CLI Architect are not tenant acts — so an " +
+  "endpoint may not subscribe to one. Record events (`invoice.sent`, `payment.completed`, …) are a second vocabulary — the kernel's " +
   "entity-event grammar — and are not counted here.";
 
 /** The events {@link WEBHOOK_EVENT_PRODUCER_STATEMENT} names as produced, in declaration order. */
@@ -117,6 +118,8 @@ export const DECLARED_PRODUCED_WEBHOOK_EVENTS: readonly string[] = [
   "billing.invoice_paid",
   "billing.invoice_failed",
   "billing.subscription_changed",
+  "audit.high_severity_event",
+  "compliance.attestation_recorded",
 ];
 
 /**

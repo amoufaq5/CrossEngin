@@ -1,7 +1,7 @@
 import { NotificationDispatchSchema } from "@crossengin/notifications";
 import { describe, expect, it } from "vitest";
 
-import { buildJobFailureDispatch } from "./automation-notices.js";
+import { buildDeviceTokenMovedDispatch, buildJobFailureDispatch } from "./automation-notices.js";
 import {
   buildChannelCopyPlanner,
   copyChannelsFor,
@@ -95,5 +95,46 @@ describe("buildChannelCopyPlanner", () => {
     expect(long).toBe(copyIdempotencyKey("x".repeat(260), "email"));
     expect(copyOf(jobFailure, "email", "en").id).toBe(copyOf(jobFailure, "email", "en").id);
     expect(copyOf(jobFailure, "email", "en").id).not.toBe(copyOf(jobFailure, "sms", "en").id);
+  });
+});
+
+describe("a prepared copy planner (ADR-0641)", () => {
+  const moved = buildDeviceTokenMovedDispatch(
+    TENANT,
+    {
+      deviceId: "66666666-6666-4666-8666-666666666666",
+      previousUserId: USER,
+      provider: "apns",
+      tokenEnding: "a1b2",
+    },
+    NOW,
+  );
+
+  it("reads the tenant's language once, up front, and then plans with no read", async () => {
+    let reads = 0;
+    const planner = buildChannelCopyPlanner({
+      registeredChannels: ["in_app", "email", "sms"],
+      drainMounted: true,
+      localeFor: async () => {
+        reads += 1;
+        return "ar-SA";
+      },
+    });
+    const plan = await planner.prepare!(TENANT);
+    expect(reads).toBe(1);
+    const copies = plan(moved);
+    expect(reads).toBe(1);
+    // A device-moved notice is copied to email, never to a phone it is about.
+    expect(copies.map((c) => [c.channel, c.locale])).toEqual([["email", "ar"]]);
+    expect(copies).toEqual(await planner(moved));
+  });
+
+  it("plans nothing for another tenant's notice", async () => {
+    const planner = buildChannelCopyPlanner({
+      registeredChannels: ["in_app", "email"],
+      drainMounted: true,
+    });
+    const plan = await planner.prepare!("77777777-7777-4777-8777-777777777777");
+    expect(plan(moved)).toEqual([]);
   });
 });

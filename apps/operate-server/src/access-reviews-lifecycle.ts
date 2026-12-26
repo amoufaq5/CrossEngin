@@ -5,6 +5,7 @@ import { AccessReviewCampaignSchema, PrincipalUnderReviewSchema } from "@crossen
 import { LiveGrantSchema, isDueToStart } from "@crossengin/access-reviews-runtime";
 import {
   buildPersistentAccessReviewRuntime,
+  type BuildPersistentAccessReviewRuntimeOptions,
   type PersistentAccessReviewRuntime,
 } from "@crossengin/access-reviews-runtime-pg";
 import type { PgConnection } from "@crossengin/kernel-pg";
@@ -97,6 +98,11 @@ export interface AccessReviewsLifecycleOptions {
    * it through `ensureSealedEvidenceForCampaign`.
    */
   readonly onEvidenceError?: (err: unknown) => void;
+  /**
+   * Run in a sealed pack's own transaction (ADR-0641): the outbound `compliance.attestation_recorded`
+   * event, queued so it commits with the seal. Ignored when `runtime` is supplied.
+   */
+  readonly onEvidenceSealed?: BuildPersistentAccessReviewRuntimeOptions["onEvidenceSealed"];
 }
 
 /**
@@ -241,7 +247,10 @@ export function buildAccessReviewsLifecycle(
 ): AccessReviewsLifecycle {
   const runtime =
     opts.runtime ??
-    buildPersistentAccessReviewRuntime(conn, { systemActorUserId: config.systemActorUserId });
+    buildPersistentAccessReviewRuntime(conn, {
+      systemActorUserId: config.systemActorUserId,
+      ...(opts.onEvidenceSealed !== undefined ? { onEvidenceSealed: opts.onEvidenceSealed } : {}),
+    });
   const scheduler = new AccessReviewCampaignScheduler(runtime, config, opts);
   return { scheduler, runtime };
 }

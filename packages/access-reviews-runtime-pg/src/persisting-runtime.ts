@@ -21,7 +21,10 @@ import type { PgConnection } from "@crossengin/kernel-pg";
 
 import { PostgresAccessReviewCampaignStore } from "./campaign-store.js";
 import { PostgresAccessReviewDecisionStore } from "./decision-store.js";
-import { PostgresAccessReviewEvidenceStore } from "./evidence-store.js";
+import {
+  PostgresAccessReviewEvidenceStore,
+  type AccessReviewEvidenceStoreOptions,
+} from "./evidence-store.js";
 import { CampaignUuidResolver, ItemUuidResolver } from "./id-mapping.js";
 import { PostgresAccessReviewItemStore } from "./item-store.js";
 
@@ -310,6 +313,8 @@ export class PersistentAccessReviewRuntime {
 
 export interface BuildPersistentAccessReviewRuntimeOptions extends AccessReviewRuntimeOptions {
   readonly runtime?: AccessReviewRuntime;
+  /** Run in a sealed pack's own transaction (ADR-0641); see `AccessReviewEvidenceStoreOptions`. */
+  readonly onEvidenceSealed?: AccessReviewEvidenceStoreOptions["onSealedWithin"];
 }
 
 export function buildPersistentAccessReviewRuntime(
@@ -322,7 +327,10 @@ export function buildPersistentAccessReviewRuntime(
   const campaignStore = new PostgresAccessReviewCampaignStore(conn, campaignResolver);
   const itemStore = new PostgresAccessReviewItemStore(conn, campaignResolver, itemResolver);
   const decisionStore = new PostgresAccessReviewDecisionStore(conn, campaignResolver, itemResolver);
-  const evidenceStore = new PostgresAccessReviewEvidenceStore(conn);
+  const evidenceStore = new PostgresAccessReviewEvidenceStore(
+    conn,
+    opts.onEvidenceSealed !== undefined ? { onSealedWithin: opts.onEvidenceSealed } : {},
+  );
   return new PersistentAccessReviewRuntime({
     runtime,
     campaignStore,

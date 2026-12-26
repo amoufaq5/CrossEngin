@@ -18,6 +18,8 @@ import {
   type OutboundEvent,
 } from "./integrations-model.js";
 import {
+  evidenceSealedEvent,
+  integrityCompromiseEvent,
   invoiceTenantId,
   manifestEvent,
   membershipEvent,
@@ -743,9 +745,9 @@ describe("the platform events produced beyond the user events (ADR-0574)", () =>
     createdAt: "2026-12-21T00:00:00.000Z",
     updatedAt: "2026-12-21T00:00:00.000Z",
   } as const;
-  it("is eleven of the eighteen, each a declared WEBHOOK_EVENT", () => {
-    expect(PRODUCED_PLATFORM_EVENTS).toHaveLength(11);
-    expect(new Set(PRODUCED_PLATFORM_EVENTS).size).toBe(11);
+  it("is thirteen of the eighteen, each a declared WEBHOOK_EVENT", () => {
+    expect(PRODUCED_PLATFORM_EVENTS).toHaveLength(13);
+    expect(new Set(PRODUCED_PLATFORM_EVENTS).size).toBe(13);
   });
 
   it("tells a company its own status change, without the operator's note", () => {
@@ -892,11 +894,34 @@ describe("the platform events produced beyond the user events (ADR-0574)", () =>
       tenantConsole: false,
       designs: false,
       stripeWebhook: false,
+      integrityProof: false,
+      accessReviews: false,
     });
     expect([...none]).toEqual(["user.invited", "user.activated", "user.deactivated"]);
     expect(
-      producedPlatformEventsFor({ tenantConsole: true, designs: true, stripeWebhook: true }).size,
-    ).toBe(11);
+      producedPlatformEventsFor({
+        tenantConsole: true,
+        designs: true,
+        stripeWebhook: true,
+        integrityProof: true,
+        accessReviews: true,
+      }).size,
+    ).toBe(13);
+    expect([
+      ...producedPlatformEventsFor({
+        tenantConsole: false,
+        designs: false,
+        stripeWebhook: false,
+        integrityProof: true,
+        accessReviews: true,
+      }),
+    ]).toEqual([
+      "user.invited",
+      "user.activated",
+      "user.deactivated",
+      "audit.high_severity_event",
+      "compliance.attestation_recorded",
+    ]);
   });
 });
 
@@ -1114,5 +1139,59 @@ describe("the delivery-log retention (ADR-0574)", () => {
       deleted: SWEEP_BATCH * SWEEP_MAX_BATCHES_PER_TENANT,
       more: true,
     });
+  });
+});
+
+describe("the audit and compliance producers (ADR-0641)", () => {
+  const T = "00000000-0000-4000-8000-000000000001";
+  const facts = {
+    verdictId: "aiv_1",
+    scope: T,
+    verdict: "compromised",
+    verifiedAt: "2026-12-21T00:00:00.000Z",
+    anchorsTampered: 2,
+    chainOk: false,
+    truncated: false,
+    chainSequenceNumber: 41,
+  };
+
+  it("announces a company's compromised trail and nothing else", () => {
+    const e = integrityCompromiseEvent(facts, "2026-12-21T00:00:01.000Z");
+    expect(e).toMatchObject({
+      event: "audit.high_severity_event",
+      tenantId: T,
+      sourceId: "aiv_1",
+      idempotencyKey: "audit_integrity:aiv_1",
+      data: { kind: "audit_integrity_compromised", anchorsTampered: 2, chainOk: false },
+    });
+    expect(e?.summary.ar.title).toMatch(/[\u0600-\u06FF]/);
+    expect(integrityCompromiseEvent({ ...facts, scope: null }, "x")).toBeNull();
+    expect(integrityCompromiseEvent({ ...facts, verdict: "verified" }, "x")).toBeNull();
+    expect(integrityCompromiseEvent({ ...facts, verdict: "unproven" }, "x")).toBeNull();
+  });
+
+  it("announces a sealed evidence pack with its figures and no reviewer", () => {
+    const e = evidenceSealedEvent(
+      {
+        id: "are_1",
+        tenantId: T,
+        framework: "soc2_type2",
+        periodStartAt: "2026-07-01T00:00:00.000Z",
+        periodEndAt: "2026-12-31T00:00:00.000Z",
+        campaignIds: ["c1", "c2"],
+        totalItemsAcrossCampaigns: 40,
+        completionRate: 0.975,
+        sealedAt: "2026-12-21T00:00:00.000Z",
+        sealedSha256: "a".repeat(64),
+      },
+      "2026-12-21T00:00:01.000Z",
+    );
+    expect(e).toMatchObject({
+      event: "compliance.attestation_recorded",
+      tenantId: T,
+      idempotencyKey: "access_review_evidence:are_1",
+      data: { campaigns: 2, itemsReviewed: 40, framework: "soc2_type2" },
+    });
+    expect(JSON.stringify(e.data)).not.toMatch(/reviewer|principal|decision/i);
   });
 });

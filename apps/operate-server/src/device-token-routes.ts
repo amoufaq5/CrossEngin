@@ -11,10 +11,11 @@ import {
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 
 import { selfGranted, type PreferenceSelfGrant } from "./preference-routes.js";
-import type {
-  DeviceTokenRecord,
-  DeviceTokenTakeoverHook,
-  OwnDeviceTokenStore,
+import {
+  DeviceTokenContended,
+  type DeviceTokenRecord,
+  type DeviceTokenTakeoverPreparer,
+  type OwnDeviceTokenStore,
 } from "./device-token-store.js";
 
 /**
@@ -33,8 +34,8 @@ import type {
  *   phones apart.
  *
  * - **A token another person in the company holds moves to the caller, and that person is told**
- *   (ADR-0633): `onTakenOver` records an in-app notice to the previous holder inside the move's own
- *   transaction. The caller's answer is `refreshed` either way, so nothing about the other person
+ *   (ADR-0633): `onTakenOver` records an in-app notice, and its email copy (ADR-0641), to the previous
+ *   holder inside the move's own transaction. The caller's answer is `refreshed` either way, so nothing about the other person
  *   reaches them.
  * - **A device is removed by its token (a phone app signing out) or by the id its listing shows (the
  *   console's device list, ADR-0633)**, never by both in one request.
@@ -89,11 +90,15 @@ export interface DeviceTokenRoutesContext {
   /**
    * Tells the previous holder when a registration moves a token from them (ADR-0633). Required, so a
    * wiring that forgets it is a compile error; `null` is the stated claim that this deployment has no
-   * notification store to tell them through.
+   * notification store to tell them through. A preparer (ADR-0641): asked for each registration before
+   * the store's transaction opens, so the email copy's language is read off the pool there.
    */
-  readonly onTakenOver: DeviceTokenTakeoverHook | null;
+  readonly onTakenOver: DeviceTokenTakeoverPreparer | null;
   readonly clock?: () => Date;
 }
+
+/** Fresh attempts at a registration that raced removals of its token, the first included. */
+export const DEVICE_REGISTER_ATTEMPTS = 3;
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
@@ -328,17 +333,32 @@ function buildRegisterHandler(ctx: DeviceTokenRoutesContext): Handler {
       });
     }
     try {
-      const result = await ctx.store.register(
-        person.tenantId,
-        person.userId,
-        {
-          provider: decided.provider,
-          token: decided.token,
-          label: decided.label,
-        },
-        ctx.onTakenOver ?? undefined,
-      );
-      return json(200, { outcome: result.outcome, evicted: result.evicted });
+      // Prepared before the store's transaction: the hook reads nothing on the pool once inside it.
+      const onTakenOver =
+        ctx.onTakenOver === null ? undefined : await ctx.onTakenOver(person.tenantId);
+      // A registration that raced concurrent removals of its token is tried again in a fresh
+      // transaction (ADR-0641), and answered by name if it still cannot settle: the store was not
+      // down, so a 503 would send the app to retry for the wrong reason.
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          const result = await ctx.store.register(
+            person.tenantId,
+            person.userId,
+            { provider: decided.provider, token: decided.token, label: decided.label },
+            onTakenOver,
+          );
+          return json(200, { outcome: result.outcome, evicted: result.evicted });
+        } catch (err) {
+          if (!(err instanceof DeviceTokenContended)) throw err;
+          if (attempt >= DEVICE_REGISTER_ATTEMPTS) {
+            return json(409, {
+              error: "device_token_contended",
+              detail:
+                "this phone's token was being removed while it was registered; register it again",
+            });
+          }
+        }
+      }
     } catch {
       return unavailable();
     }
@@ -365,10 +385,17 @@ function buildRemoveHandler(ctx: DeviceTokenRoutesContext): Handler {
         });
       }
       if (typeof id !== "string" || !UUID_RE.test(id)) {
-        return json(400, { error: "invalid_request", detail: "id must be a device id from the listing" });
+        return json(400, {
+          error: "invalid_request",
+          detail: "id must be a device id from the listing",
+        });
       }
       try {
-        removedProvider = await ctx.store.removeById(person.tenantId, person.userId, id.toLowerCase());
+        removedProvider = await ctx.store.removeById(
+          person.tenantId,
+          person.userId,
+          id.toLowerCase(),
+        );
       } catch {
         return unavailable();
       }
@@ -379,7 +406,11 @@ function buildRemoveHandler(ctx: DeviceTokenRoutesContext): Handler {
           detail: `provider must be one of ${NATIVE_PUSH_PROVIDERS.join(", ")}`,
         });
       }
-      if (typeof token !== "string" || token.length === 0 || token.length > MAX_DEVICE_TOKEN_LENGTH) {
+      if (
+        typeof token !== "string" ||
+        token.length === 0 ||
+        token.length > MAX_DEVICE_TOKEN_LENGTH
+      ) {
         return json(400, { error: "invalid_request", detail: "token is required" });
       }
       try {

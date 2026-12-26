@@ -523,6 +523,30 @@ async function withPlatformVerdictWrite<T>(
 
 export interface PostgresIntegrityVerdictStoreOptions {
   readonly schema?: string;
+  /**
+   * Run inside the verdict row's own transaction when a tenant scope's audit trail is first found
+   * `compromised` (ADR-0641): the outbound `audit.high_severity_event`, which commits with the row or
+   * not at all. Once per episode — a compromised verdict after another compromised one for the same
+   * scope is not announced again, so an hourly proof over a trail that stays broken tells a
+   * subscriber once rather than every hour. A platform verdict has no tenant to tell and never runs it.
+   */
+  readonly onCompromiseRecorded?: (
+    tx: PgConnection,
+    record: IntegrityVerdictRecord,
+  ) => Promise<void>;
+}
+
+/**
+ * Whether a stored verdict opens a compromise episode for its scope (ADR-0641): it is `compromised`,
+ * it is a tenant's, and the scope's verdict before it — by the chain's own order — was not.
+ */
+export function opensCompromiseEpisode(
+  record: Pick<IntegrityVerdictRecord, "verdict" | "scope">,
+  previousVerdict: string | null,
+): boolean {
+  return (
+    record.verdict === "compromised" && record.scope !== null && previousVerdict !== "compromised"
+  );
 }
 
 /**
@@ -538,6 +562,7 @@ export interface PostgresIntegrityVerdictStoreOptions {
 export class PostgresIntegrityVerdictStore {
   private readonly conn: PgConnection;
   private readonly schema: string;
+  private readonly onCompromiseRecorded: PostgresIntegrityVerdictStoreOptions["onCompromiseRecorded"];
 
   constructor(conn: PgConnection, opts: PostgresIntegrityVerdictStoreOptions = {}) {
     const schema = opts.schema ?? "meta";
@@ -546,6 +571,7 @@ export class PostgresIntegrityVerdictStore {
     }
     this.conn = conn;
     this.schema = schema;
+    this.onCompromiseRecorded = opts.onCompromiseRecorded;
   }
 
   private get table(): string {
@@ -649,9 +675,25 @@ export class PostgresIntegrityVerdictStore {
     const selectSql = `SELECT ${SELECT_COLUMNS} FROM ${this.table} WHERE verdict_id = $1`;
 
     const run = async (tx: PgConnection): Promise<IntegrityVerdictWriteResult> => {
+      // The scope's verdict before this one, read before the insert and in its transaction, for the
+      // compromise announcement (ADR-0641). Asked only when there is something to announce.
+      const previousVerdict =
+        this.onCompromiseRecorded !== undefined &&
+        report.verdict === "compromised" &&
+        scope !== null
+          ? await this.previousVerdictWithin(tx, scope, input.verdictId)
+          : null;
       const inserted = await tx.query(insertSql, params);
       const row = inserted.rows[0];
-      if (row !== undefined) return { record: this.rowToRecord(row), inserted: true };
+      if (row !== undefined) {
+        const record = this.rowToRecord(row);
+        if (
+          this.onCompromiseRecorded !== undefined &&
+          opensCompromiseEpisode(record, previousVerdict)
+        )
+          await this.onCompromiseRecorded(tx, record);
+        return { record, inserted: true };
+      }
       const existing = await tx.query(selectSql, [input.verdictId]);
       const prior = existing.rows[0];
       if (prior === undefined) {
@@ -665,6 +707,25 @@ export class PostgresIntegrityVerdictStore {
     return scope === null
       ? withPlatformVerdictWrite(this.conn, run)
       : withTenantContext(this.conn, scope, run);
+  }
+
+  /**
+   * The scope's latest verdict other than `verdictId`, in the chain's own order (the sequence the
+   * append assigned under its advisory lock, as `latestBaseline` orders), or null when it has none.
+   * Read in the caller's tenant context; the tenant is bound as a predicate too.
+   */
+  private async previousVerdictWithin(
+    tx: PgConnection,
+    scope: string,
+    verdictId: string,
+  ): Promise<string | null> {
+    const res = await tx.query<{ verdict: unknown }>(
+      `SELECT verdict FROM ${this.table} WHERE tenant_id = $1 AND verdict_id <> $2` +
+        " ORDER BY chain_sequence_number DESC NULLS LAST, verified_at DESC, verdict_id DESC LIMIT 1",
+      [scope, verdictId],
+    );
+    const v = res.rows[0]?.verdict;
+    return typeof v === "string" ? v : null;
   }
 
   async getByVerdictId(

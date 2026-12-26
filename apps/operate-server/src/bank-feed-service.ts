@@ -27,6 +27,7 @@ import {
   type BankFeedSyncPage,
   type CredentialHolder,
   type FeedAccount,
+  type FeedBalance,
   type ProviderCredentials,
 } from "./bank-feed-model.js";
 import {
@@ -123,8 +124,19 @@ export interface BankFeedServiceOptions {
   readonly notices: NoticeRecorder | null;
   /** The roles told: the same roles that may connect and link a feed. */
   readonly adminRoles: readonly string[];
+  /**
+   * Where a pending revocation's next attempt is armed to run at its own time (ADR-0641), rather
+   * than at the next hourly job. Absent: the job's scheduled run is the only retry, as before.
+   */
+  readonly revocationTimers?: RevocationTimerPort;
   readonly now?: () => Date;
   readonly log?: (line: string) => void;
+}
+
+/** The part of `BankFeedRevocationTimers` the service drives. */
+export interface RevocationTimerPort {
+  arm(tenantId: string, connectionId: string, nextAt: string): void;
+  disarm(connectionId: string): void;
 }
 
 /** One connection as a person is shown it: never a credential. */
@@ -242,6 +254,24 @@ function sameDecimal(a: unknown, b: string): boolean {
   };
   const x = norm(a);
   return x !== null && x === norm(b);
+}
+
+/**
+ * One reading per statement reference out of a page's balances, chosen by one rule whatever the
+ * provider (ADR-0641). A closing balance is what a statement stated, so the first
+ * reading of a reference is kept; an interim reading describes the balance as the provider read it,
+ * so the last reading of a reference in the page is kept, because it is the one read latest. Across
+ * pages the same rule holds without this: each page re-reads what is stored, so a later page's
+ * interim reading refreshes the row an earlier page wrote, and a later page never replaces a closing
+ * balance.
+ */
+export function latestBalanceReadings(balances: readonly FeedBalance[]): readonly FeedBalance[] {
+  const chosen = new Map<string, FeedBalance>();
+  for (const b of balances) {
+    const interim = b.balanceType !== undefined && b.balanceType !== "closing_booked";
+    if (interim || !chosen.has(b.statementReference)) chosen.set(b.statementReference, b);
+  }
+  return [...chosen.values()];
 }
 
 /** Two instants, or two nulls, that name the same moment however each was written. */
@@ -574,10 +604,11 @@ export class BankFeedService {
     if (revocation.outcome === "failed") {
       this.log(
         `[bank-feeds] ${c.provider} connection ${connectionId} disconnected; revocation at the provider failed: ${revocation.code}` +
-          (retry ? " (retried on the bank-feed job's runs)" : ""),
+          (retry ? " (retried when its next attempt is due)" : ""),
       );
     }
     if (givenUp) await this.notify(c, "revocation_failed", `${connectionId}:given_up`);
+    if (next !== null) this.armRevocationTimers([next]);
     return { connection: this.view(next ?? c), revocation };
   }
 
@@ -654,8 +685,11 @@ export class BankFeedService {
   }
 
   /**
-   * Retries the company's revocations that are due (ADR-0631), on the bank-feed job's scheduled run.
-   * Each is taken with a conditional claim, so two runs never call one provider twice for it. One
+   * Retries the company's revocations that are due (ADR-0631): from the bank-feed job's scheduled
+   * run, and — when this process holds revocation timers — from the timer armed for each pending
+   * revocation's next attempt (ADR-0641), so a due retry runs within minutes rather than at the next
+   * hourly job. The timer path is not gated on the company's tenant state: a revocation writes no
+   * business record, and it is the one act a suspended or archived company most needs done. Each is taken with a conditional claim, so two runs never call one provider twice for it. One
    * that succeeds, or finds the consent already gone, forgets the credentials; one whose last allowed
    * attempt fails is given up, forgets them too, and tells the company to revoke the access at its bank.
    */
@@ -664,12 +698,38 @@ export class BankFeedService {
   ): Promise<{ retried: number; completed: number; givenUp: number }> {
     const out = { retried: 0, completed: 0, givenUp: 0 };
     const at = this.now().getTime();
-    const due = (await this.o.store.connections(tenantId)).filter(
+    const held = await this.o.store.connections(tenantId);
+    const due = held.filter(
       (c) =>
         c.revocationStatus === "pending" &&
         c.revocationNextAt !== null &&
         Date.parse(c.revocationNextAt) <= at,
     );
+    await this.retryDue(tenantId, due, out);
+    // Whatever is still pending gets a timer for its next attempt (ADR-0641) — the ones just moved
+    // on, and any this process had no timer for (it restarted, or another replica disconnected it).
+    // A failed retry arms nothing here; the scheduled job's next run still finds it.
+    if (this.o.revocationTimers !== undefined && held.some((c) => c.revocationStatus === "pending"))
+      this.armRevocationTimers(await this.o.store.connections(tenantId));
+    return out;
+  }
+
+  /** Arms a timer for each pending revocation, and drops the timer of every other connection. */
+  private armRevocationTimers(conns: readonly BankFeedConnection[]): void {
+    const timers = this.o.revocationTimers;
+    if (timers === undefined) return;
+    for (const c of conns) {
+      if (c.revocationStatus === "pending" && c.revocationNextAt !== null)
+        timers.arm(c.tenantId, c.connectionId, c.revocationNextAt);
+      else timers.disarm(c.connectionId);
+    }
+  }
+
+  private async retryDue(
+    tenantId: string,
+    due: readonly BankFeedConnection[],
+    out: { retried: number; completed: number; givenUp: number },
+  ): Promise<void> {
     for (const candidate of due) {
       const c = await this.o.store.claimRevocation(
         tenantId,
@@ -759,7 +819,6 @@ export class BankFeedService {
         await this.notify(c, "revocation_failed", `${c.connectionId}:given_up`);
       }
     }
-    return out;
   }
 
   /**
@@ -782,6 +841,7 @@ export class BankFeedService {
       revocationNextAt: null,
       onlyWhileRevocationPending: true,
     });
+    this.o.revocationTimers?.disarm(connectionId);
     return this.view(next ?? (await this.connectionOrRefuse(tenantId, connectionId)));
   }
 
@@ -1205,19 +1265,14 @@ export class BankFeedService {
     let synced = false;
     let stop: { status: "stopped"; stopReason: string } | null = null;
     try {
-      const c = await this.o.store.connection(tenantId, link.connectionId);
-      if (c === null || c.status !== "active") {
+      const stored = await this.o.store.connection(tenantId, link.connectionId);
+      if (stored === null || stored.status !== "active") {
         result["outcome"] = "skipped";
-        result["detail"] = c === null ? "the connection is gone" : `the connection is ${c.status}`;
+        result["detail"] =
+          stored === null ? "the connection is gone" : `the connection is ${stored.status}`;
         return result;
       }
-      if (c.consentExpiresAt !== null && Date.parse(c.consentExpiresAt) <= this.now().getTime()) {
-        throw new BankFeedError(
-          "consent_ended",
-          "consent_expired",
-          `the bank consent expired at ${c.consentExpiresAt}`,
-        );
-      }
+      const c = await this.confirmStoredExpiry(stored, result);
       const provider = this.provider(c.provider);
       const providerAccountId = openBankFeedValue(
         this.o.secret,
@@ -1353,6 +1408,52 @@ export class BankFeedService {
   }
 
   /**
+   * A stored consent expiry that has passed, confirmed with the provider before the feed stops
+   * (ADR-0641). A Yapily connection stored before ADR-0631 holds whichever of `expiresAt` and
+   * `reconfirmBy` came first in `consent_expires_at`, so a passed reconfirmation date read as an ended
+   * consent and stopped a feed the bank still served. Where the provider documents a consent resource,
+   * it is read: a later expiry it states (or none) is stored with its reconfirmation date and the sync
+   * goes on; an expiry it confirms as passed, or a consent it reports ended, stops the feed as before.
+   * A provider with no consent resource is not asked, and its stored expiry is the answer. A read that
+   * fails for any other reason fails this sync without ending the consent — a stored date the provider
+   * could not be asked about is not evidence enough to stop a feed for good.
+   */
+  private async confirmStoredExpiry(
+    c: BankFeedConnection,
+    result: Record<string, unknown>,
+  ): Promise<BankFeedConnection> {
+    const at = this.now().getTime();
+    if (c.consentExpiresAt === null || Date.parse(c.consentExpiresAt) > at) return c;
+    const expired = new BankFeedError(
+      "consent_ended",
+      "consent_expired",
+      `the bank consent expired at ${c.consentExpiresAt}`,
+    );
+    const provider = this.provider(c.provider);
+    if (provider.readConsentState === undefined) throw expired;
+    const stated = await provider.readConsentState(this.holder(c, this.activeCredentials(c)), {
+      connectionId: c.connectionId,
+    });
+    if (stated === null) throw expired;
+    if (stated.expiresAt !== null && Date.parse(stated.expiresAt) <= at) throw expired;
+    const next = await this.o.store.updateConnection(c.tenantId, c.connectionId, {
+      consentExpiresAt: stated.expiresAt,
+      consentReconfirmBy: stated.reconfirmBy,
+    });
+    result["consentRestated"] = {
+      storedExpiry: c.consentExpiresAt,
+      expiresAt: stated.expiresAt,
+      reconfirmBy: stated.reconfirmBy,
+    };
+    this.log(
+      `[bank-feeds] ${c.provider} connection ${c.connectionId}: the stored consent expiry had passed and the provider states the consent live; both dates restated`,
+    );
+    return (
+      next ?? { ...c, consentExpiresAt: stated.expiresAt, consentReconfirmBy: stated.reconfirmBy }
+    );
+  }
+
+  /**
    * Writes one page: its lines, then its balances. Answers false when a refusal every line shares
    * (a missing grant, a tenant that may not be written, an audit row that cannot be made) stopped it,
    * so the caller keeps the cursor and the next run reads the page again.
@@ -1430,7 +1531,7 @@ export class BankFeedService {
         const ref = e["statement_reference"];
         if (typeof ref === "string") held.set(ref, e);
       }
-      for (const b of page.balances) {
+      for (const b of latestBalanceReadings(page.balances)) {
         const stored = held.get(b.statementReference);
         if (stored !== undefined) {
           // A closing balance is what a statement stated and stays as first written. An interim
@@ -1476,7 +1577,11 @@ export class BankFeedService {
         });
         if (out.kind === "written") {
           result["balancesRecorded"] = Number(result["balancesRecorded"]) + 1;
+          // The written row's id is kept, so a later reading of the same reference in this sync
+          // refreshes it rather than being skipped as one it could not address (ADR-0641).
+          const writtenId = out.record?.["id"];
           held.set(b.statementReference, {
+            ...(typeof writtenId === "string" ? { id: writtenId } : {}),
             ...(b.balanceType !== undefined ? { balance_type: b.balanceType } : {}),
             closing_balance: b.closingBalance,
           });
