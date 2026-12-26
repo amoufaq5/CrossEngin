@@ -4,6 +4,11 @@ import type { EntityEvent, EntityEventSink } from "@crossengin/operate-runtime";
 import { enqueueJobsForEvent } from "@crossengin/workflow-runtime-pg";
 
 export interface PostgresEntityEventSinkOptions {
+  /**
+   * The current `traceparent` (ADR-0640), stored on each run enqueued so its execution continues this
+   * trace. Absent, runs carry no origin.
+   */
+  readonly originTraceparent?: () => string | null;
   readonly schema?: string;
   readonly now?: () => Date;
   /** Notified if an enqueue throws — emission is best-effort and must not fail the originating write. */
@@ -50,6 +55,7 @@ export class PostgresEntityEventSink implements EntityEventSink {
         jobs,
         now,
         ...schemaOpt,
+        originTraceparent: this.options.originTraceparent?.() ?? null,
       });
       this.options.onEnqueue?.(
         event,

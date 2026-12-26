@@ -166,6 +166,13 @@ export const BACKGROUND_PASSES = [
 ] as const;
 export type BackgroundPass = (typeof BACKGROUND_PASSES)[number];
 
+/**
+ * Queued work carried out later as a continuation of the trace that queued it (ADR-0640). Closed for
+ * the same reason as `BACKGROUND_PASSES`: each becomes a span name.
+ */
+export const QUEUED_WORK = ["job_run"] as const;
+export type QueuedWork = (typeof QUEUED_WORK)[number];
+
 export interface RequestTracingOptions {
   /** Where finished, sampled spans go; `null` when no exporter is configured. */
   readonly sink: SpanSink | null;
@@ -404,6 +411,64 @@ export class RequestTracing {
       links: [],
     };
     return this.slot.run(context, fn);
+  }
+
+  /**
+   * Runs one queued item — a claimed job run — as a **child span** of the trace that queued it
+   * (ADR-0640), so a run enqueued by a request (an entity event, a person's invoke) or by the
+   * scheduler's pass is found under that request or pass in a viewer. The span is
+   * `background.<work>`, kind internal; its parent is the stored span and its sampled flag is kept.
+   * The poll that claimed it is recorded as a span link, since that poll is related to the run and
+   * not its cause.
+   *
+   * With no usable `traceparent` (a row enqueued outside a trace, or before the column existed) `fn`
+   * runs in whatever context is current — the claiming poll's — exactly as before. Never changes what
+   * `fn` returns or throws.
+   */
+  async runQueuedWork<T>(
+    work: QueuedWork,
+    traceparent: string | null | undefined,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const parsed = parseTraceparent(traceparent);
+    if (parsed === null) return fn();
+    const outer = this.slot.getStore();
+    const context: TraceContext = {
+      traceId: parsed.traceId,
+      spanId: newSpanId(),
+      parentSpanId: parsed.parentSpanId,
+      sampled: parsed.sampled,
+      operation: null,
+      links:
+        outer !== undefined && outer.traceId !== parsed.traceId
+          ? [{ traceId: outer.traceId, spanId: outer.spanId }]
+          : [],
+    };
+    const startNs = this.nowNs();
+    const finish = (error: boolean): void => {
+      if (!context.sampled || this.opts.sink === null) return;
+      this.emit({
+        traceId: context.traceId,
+        spanId: context.spanId,
+        parentSpanId: context.parentSpanId,
+        name: `background.${work}`,
+        kind: SPAN_KIND.internal,
+        startNs,
+        endNs: this.nowNs(),
+        attributes: [],
+        error,
+        ...(context.links.length > 0 ? { links: [...context.links] } : {}),
+      });
+    };
+    let result: T;
+    try {
+      result = await this.slot.run(context, fn);
+    } catch (err) {
+      finish(true);
+      throw err;
+    }
+    finish(false);
+    return result;
   }
 
   /** The gateway's execution sink: names the current request's operation. Never throws. */

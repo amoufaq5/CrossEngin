@@ -558,3 +558,47 @@ describe("ADR-0632: queued work carries its origin", () => {
     ).rejects.toThrow("send failed");
   });
 });
+
+describe("queued work continues the trace that queued it (ADR-0640)", () => {
+  const ORIGIN = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+
+  it("runs a job as a child span of its origin, linked to the poll that claimed it", async () => {
+    const s = sink();
+    const tracing = new RequestTracing({ sink: s });
+    const inside = await tracing.runBackgroundPass("job_poll", () =>
+      tracing.runQueuedWork("job_run", ORIGIN, async () => tracing.currentTraceparent()),
+    );
+    const run = s.spans.find((x) => x.name === "background.job_run");
+    const poll = s.spans.find((x) => x.name === "background.job_poll");
+    expect(run).toMatchObject({
+      traceId: "0af7651916cd43dd8448eb211c80319c",
+      parentSpanId: "b7ad6b7169203331",
+      kind: 1,
+      error: false,
+    });
+    expect(run?.links).toEqual([{ traceId: poll?.traceId, spanId: poll?.spanId }]);
+    // Work done inside the run (an outbound call) is under the run's own span.
+    expect(parseTraceparent(inside)?.traceId).toBe("0af7651916cd43dd8448eb211c80319c");
+    expect(parseTraceparent(inside)?.parentSpanId).toBe(run?.spanId);
+  });
+
+  it("runs in the current context, recording nothing extra, with no usable origin", async () => {
+    const s = sink();
+    const tracing = new RequestTracing({ sink: s });
+    for (const origin of [null, undefined, "garbage"]) {
+      await tracing.runQueuedWork("job_run", origin, async () => undefined);
+    }
+    expect(s.spans.filter((x) => x.name === "background.job_run")).toEqual([]);
+  });
+
+  it("marks the span an error and rethrows when the run throws", async () => {
+    const s = sink();
+    const tracing = new RequestTracing({ sink: s });
+    await expect(
+      tracing.runQueuedWork("job_run", ORIGIN, async () => {
+        throw new Error("handler failed");
+      }),
+    ).rejects.toThrow("handler failed");
+    expect(s.spans.find((x) => x.name === "background.job_run")?.error).toBe(true);
+  });
+});

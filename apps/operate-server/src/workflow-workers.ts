@@ -323,6 +323,21 @@ export interface WorkflowWorkerSupervisorInput {
     kind: WorkflowWorkerKind,
     run: () => Promise<R>,
   ) => Promise<R>;
+  /**
+   * The business ids of the definitions the engine holds, asked at every timer and activity claim
+   * (ADR-0640): an item whose instance's definition is not held is left unclaimed rather than claimed
+   * and released on every poll. Absent, nothing is filtered.
+   */
+  readonly heldDefinitionIds?: () => readonly string[];
+  /**
+   * Wraps each claimed job run's execution (ADR-0640) — the serving process runs it as a continuation
+   * of the trace that enqueued the run. Must call `run` once and return when it settles, rethrowing
+   * what it throws.
+   */
+  readonly aroundJob?: (
+    job: { readonly jobId: string; readonly tenantId: string; readonly originTraceparent?: string | null },
+    run: () => Promise<void>,
+  ) => Promise<void>;
   /** The poll loops' cadence. A test drives iterations by resolving this immediately. */
   readonly sleep?: (ms: number) => Promise<void>;
   /**
@@ -437,6 +452,8 @@ export class WorkflowWorkerSupervisor {
   private readonly tenantClaimThrottles = new Map<string, NoticeThrottle>();
   private readonly clockMs: () => number;
   private stopping: readonly Promise<void>[] | null = null;
+  /** Workers unmounted by `definitionsRemoved` that may still be finishing an item (ADR-0640). */
+  private readonly retiring: Promise<void>[] = [];
   private started = false;
 
   constructor(input: WorkflowWorkerSupervisorInput) {
@@ -519,6 +536,9 @@ export class WorkflowWorkerSupervisor {
           claimer: buildTimerClaimer(input.conn, {
             ...schemaOpt,
             ...tenantSourceFor("timer"),
+            ...(input.heldDefinitionIds !== undefined
+              ? { heldDefinitionIds: input.heldDefinitionIds }
+              : {}),
             onTenantClaimFailed: (failure) =>
               this.reportTenantClaimFailure("timer", failure.tenantId, failure.error),
           }),
@@ -566,6 +586,9 @@ export class WorkflowWorkerSupervisor {
             claimer: buildActivityClaimer(input.conn, {
               ...schemaOpt,
               ...tenantSourceFor("activity"),
+              ...(input.heldDefinitionIds !== undefined
+                ? { heldDefinitionIds: input.heldDefinitionIds }
+                : {}),
               onTenantClaimFailed: (failure) =>
                 this.reportTenantClaimFailure("activity", failure.tenantId, failure.error),
             }),
@@ -701,6 +724,41 @@ export class WorkflowWorkerSupervisor {
     return this.started ? mounted.map((e) => e.kind) : [];
   }
 
+  /**
+   * Stops and unmounts the timer and activity workers when the engine's definition map has become
+   * empty (ADR-0640) — the reloader calls this after a pass that left no definition. Each of them
+   * resolves its instance through the map, so with none every poll would cost a probe (and, for an
+   * item still due, a claim and a release) and advance nothing; and an item can only be due for an
+   * instance whose definition row still exists, since `workflow_instances.definition_id` references
+   * the definition `ON DELETE RESTRICT` — so an empty map with due items means definitions this
+   * process could not read, which the reloader reports by name. The `no_definitions` refusal is put
+   * back, and `definitionsLoaded` mounts fresh workers when a definition is published again.
+   *
+   * Answers the kinds it stopped. A no-op when they are not mounted and after `stop()`. The stopped
+   * workers finish the item already in flight; `drain()` waits for that, within its budget.
+   */
+  definitionsRemoved(): readonly WorkflowWorkerKind[] {
+    if (!this.definitionWorkersMounted || this.stopping !== null) return [];
+    this.definitionWorkersMounted = false;
+    const stopped: WorkflowWorkerKind[] = [];
+    for (let i = this.supervised.length - 1; i >= 0; i -= 1) {
+      const entry = this.supervised[i]!;
+      if (!WORKFLOW_WORKER_NEEDS_DEFINITIONS[entry.kind]) continue;
+      this.supervised.splice(i, 1);
+      if (this.started) this.retiring.push(entry.worker.stop().catch(() => undefined));
+      stopped.unshift(entry.kind);
+    }
+    // `activities_run_inline` is pushed again when the workers are next mounted.
+    for (let i = this.refusals.length - 1; i >= 0; i -= 1) {
+      if (this.refusals[i]?.refusal === "activities_run_inline") this.refusals.splice(i, 1);
+    }
+    for (const kind of WORKFLOW_WORKER_KINDS) {
+      if (WORKFLOW_WORKER_NEEDS_DEFINITIONS[kind])
+        this.refusals.push({ kind, refusal: "no_definitions" });
+    }
+    return this.started ? stopped : [];
+  }
+
   /** The workers this process will run. */
   get kinds(): readonly WorkflowWorkerKind[] {
     return this.supervised.map((s) => s.kind);
@@ -792,10 +850,14 @@ export class WorkflowWorkerSupervisor {
       ),
     );
     let timedOut = false;
+    let retired = false;
+    const retiring = Promise.all(this.retiring).then(() => {
+      retired = true;
+    });
     await Promise.race([
-      Promise.all(watched),
+      Promise.all([...watched, retiring]),
       this.drainSleep(this.config.drainTimeoutMs).then(() => {
-        timedOut = !flags.every((f) => f);
+        timedOut = !flags.every((f) => f) || !retired;
       }),
     ]);
     const report: WorkflowWorkerDrainReport = {
@@ -971,15 +1033,18 @@ export class WorkflowWorkerSupervisor {
                 reason: new Error(`job run ${job.jobId} cancelled`),
                 onAbort: () => events.onJobCancelObserved?.(job.jobId),
               });
-        await renewWhile(execute, {
-          renewer,
-          timerId: job.jobId,
-          workerId: input.workerId,
-          tenantId: job.tenantId,
-          intervalMs: renewIntervalMs,
-          sleep,
-          onLeaseLost: () => events.onLeaseLost?.("job", job.jobId),
-        });
+        const whole = (): Promise<void> =>
+          renewWhile(execute, {
+            renewer,
+            timerId: job.jobId,
+            workerId: input.workerId,
+            tenantId: job.tenantId,
+            intervalMs: renewIntervalMs,
+            sleep,
+            onLeaseLost: () => events.onLeaseLost?.("job", job.jobId),
+          }).then(() => undefined);
+        const around = input.aroundJob;
+        await (around === undefined ? whole() : around(job, whole));
       },
     };
   }

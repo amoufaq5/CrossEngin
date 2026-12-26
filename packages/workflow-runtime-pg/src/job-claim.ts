@@ -40,6 +40,11 @@ export interface ClaimedJob {
   readonly jobKind: string;
   readonly attempts: number;
   readonly claimExpiresAt: string;
+  /**
+   * The `traceparent` of whatever enqueued the run (ADR-0640), or null when it was enqueued outside a
+   * trace or before the column existed. The run's execution continues that trace.
+   */
+  readonly originTraceparent: string | null;
 }
 
 /**
@@ -116,6 +121,7 @@ interface ClaimRow {
   readonly job_kind: unknown;
   readonly attempts: unknown;
   readonly claim_expires_at: unknown;
+  readonly origin_traceparent?: unknown;
 }
 
 function str(v: unknown): string {
@@ -298,7 +304,8 @@ export async function claimDueJobs(
         SET claimed_by = $3, claim_expires_at = $4::timestamptz, claimed_at = $5::timestamptz
        FROM due
       WHERE j.id = due.id
-     RETURNING j.run_id, j.tenant_id, j.job_id, j.job_kind, j.attempts, j.claim_expires_at`,
+     RETURNING j.run_id, j.tenant_id, j.job_id, j.job_kind, j.attempts, j.claim_expires_at,
+               j.origin_traceparent`,
     params,
   );
 
@@ -309,6 +316,7 @@ export async function claimDueJobs(
     jobKind: str(r.job_kind),
     attempts: int(r.attempts, 1),
     claimExpiresAt: str(r.claim_expires_at),
+    originTraceparent: typeof r.origin_traceparent === "string" ? r.origin_traceparent : null,
   }));
 }
 

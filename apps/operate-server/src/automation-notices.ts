@@ -1818,6 +1818,12 @@ export interface AutomationNoticeSchedulerOptions {
   readonly tenants: TenantSource;
   readonly notices: NoticeRecorder;
   readonly failures: FailedJobRunSource | null;
+  /**
+   * The tenants with a failed run not yet announced (ADR-0640), from the due-work probe; `null` when
+   * the probe could not answer, which makes every tenant's failures read. Absent, every tenant's
+   * failures are read on every tick, as before.
+   */
+  readonly dueFailureTenants?: () => Promise<ReadonlySet<string> | null>;
   readonly scan: UnusualEntriesScanPlan | null;
   /** Absent means no access-request sweep; a deployment with no request store passes nothing. */
   readonly subjectAccessDeadlines?: SubjectAccessDeadlinePlan | null;
@@ -1888,8 +1894,21 @@ export class AutomationNoticeScheduler {
       } catch (err) {
         this.opts.onError(err, { tenantId: null, pass: "tenants" });
       }
+      // ADR-0640: the failure read is made only for a tenant the probe lists — one with a failed run in
+      // the look-back that has no notice row — so an idle tenant costs this pass nothing. The scan and
+      // the access-request sweep keep their own cadences, decided in memory.
+      let failuresDue: ReadonlySet<string> | null = null;
+      if (this.opts.failures !== null && this.opts.dueFailureTenants !== undefined) {
+        try {
+          failuresDue = await this.opts.dueFailureTenants();
+        } catch (err) {
+          this.opts.onError(err, { tenantId: null, pass: "job_failure_probe" });
+          failuresDue = null;
+        }
+      }
       for (const tenantId of tenantIds ?? []) {
-        if (this.opts.failures !== null) await this.announceFailures(tenantId, this.opts.failures);
+        if (this.opts.failures !== null && (failuresDue === null || failuresDue.has(tenantId)))
+          await this.announceFailures(tenantId, this.opts.failures);
         if (this.opts.scan !== null) await this.scanIfDue(tenantId, this.opts.scan);
       }
       const plan = this.opts.subjectAccessDeadlines ?? null;

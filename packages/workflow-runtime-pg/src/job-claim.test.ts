@@ -78,7 +78,29 @@ describe("claimDueJobs", () => {
       jobKind: "scheduled",
       attempts: 2,
       claimExpiresAt: "2026-05-17T12:00:30.000Z",
+      originTraceparent: null,
     });
+    // ADR-0640: the run's origin comes back with the claim, so its execution continues that trace.
+    expect(sql).toContain("j.origin_traceparent");
+  });
+
+  it("hands back the run's stored origin traceparent (ADR-0640)", async () => {
+    const origin = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    const claimed = await claimDueJobs(
+      mockConnection([
+        {
+          run_id: "00000000-0000-4000-8000-0000000009a1",
+          tenant_id: TENANT,
+          job_id: "j",
+          job_kind: "event",
+          attempts: 1,
+          claim_expires_at: "2026-05-17T12:00:30.000Z",
+          origin_traceparent: origin,
+        },
+      ]),
+      { workerId: "w", now: NOW },
+    );
+    expect(claimed[0]?.originTraceparent).toBe(origin);
   });
 
   it("returns an empty batch when nothing is due", async () => {

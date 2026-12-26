@@ -262,3 +262,49 @@ describe("claimDueTimers — confined to one tenant (ADR-0611)", () => {
     expect(call).toBe(2);
   });
 });
+
+describe("the held-definition filter (ADR-0640)", () => {
+  it("claims only items whose instance's definition the engine holds, bound after the tenant", async () => {
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    await claimDueTimers(mockConnection([], capture), {
+      workerId: "w",
+      now: NOW,
+      tenantId: TENANT,
+      heldDefinitionIds: ["wfd_a", "wfd_b"],
+    });
+    const { sql, params } = capture[0]!;
+    const due = sql.slice(0, sql.indexOf("UPDATE"));
+    expect(due).toContain("JOIN meta.workflow_definitions hd ON hd.id = hi.definition_id");
+    expect(due).toContain("hi.id = workflow_timers.instance_id");
+    expect(due).toContain("hd.definition_id = ANY($6::text[])");
+    expect(params?.[4]).toBe(TENANT);
+    expect(params?.[5]).toEqual(["wfd_a", "wfd_b"]);
+  });
+
+  it("binds at $5 without a tenant, and filters nothing when absent", async () => {
+    const withIds: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    await claimDueTimers(mockConnection([], withIds), {
+      workerId: "w",
+      now: NOW,
+      heldDefinitionIds: [],
+    });
+    expect(withIds[0]!.sql).toContain("ANY($5::text[])");
+    expect(withIds[0]!.params).toHaveLength(5);
+    const without: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    await claimDueTimers(mockConnection([], without), { workerId: "w", now: NOW });
+    expect(without[0]!.sql).not.toContain("workflow_definitions");
+    expect(without[0]!.params).toHaveLength(4);
+  });
+
+  it("passes through the per-tenant claim", async () => {
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    await claimDueTimersPerTenant(mockConnection([], capture), {
+      workerId: "w",
+      now: NOW,
+      tenantIds: [TENANT],
+      onTenantClaimFailed: () => undefined,
+      heldDefinitionIds: ["wfd_a"],
+    });
+    expect(capture[0]!.params?.[5]).toEqual(["wfd_a"]);
+  });
+});

@@ -370,6 +370,67 @@ describe("WorkflowWorkerSupervisor mounting", () => {
     expect(stopped.kinds).toEqual([]);
   });
 
+  it("stops the timer and activity workers when every definition is removed, and remounts them (ADR-0640)", async () => {
+    const { conn } = fakeConn(() => []);
+    const { engine } = fakeEngine();
+    const { events, log } = recordingEvents();
+    const supervisor = buildWorkflowWorkerSupervisor({
+      ...BASE,
+      definitionCount: 1,
+      activitiesDeferred: true,
+      conn,
+      engine,
+      events,
+      sleep: () => new Promise<void>(() => undefined),
+      drainSleep: () => new Promise<void>(() => undefined),
+      jobEngine: {
+        executeJobRun: async (runId) => ({ runId, executed: true, disposition: "completed" }),
+      },
+    });
+    supervisor.start();
+    expect(supervisor.kinds).toEqual(["timer", "activity", "job"]);
+    expect(supervisor.definitionsRemoved()).toEqual(["timer", "activity"]);
+    expect(supervisor.kinds).toEqual(["job"]);
+    expect(supervisor.notStarted.map((r) => `${r.kind}:${r.refusal}`)).toEqual([
+      "timer:no_definitions",
+      "activity:no_definitions",
+    ]);
+    // A second empty pass stops nothing more; a publication mounts fresh workers.
+    expect(supervisor.definitionsRemoved()).toEqual([]);
+    expect(supervisor.definitionsLoaded(1)).toEqual(["timer", "activity"]);
+    expect(supervisor.kinds).toEqual(["timer", "activity", "job"]);
+    expect(supervisor.notStarted).toEqual([]);
+    expect(log.filter((l) => l.startsWith("started:"))).toEqual([
+      "started:timer",
+      "started:activity",
+      "started:job",
+      "started:timer",
+      "started:activity",
+    ]);
+    const report = await supervisor.drain();
+    expect(report.outcome).toBe("drained");
+  });
+
+  it("removes nothing once stopping, and an inline-activity refusal is not doubled on a remount", () => {
+    const { conn } = fakeConn(() => []);
+    const { engine } = fakeEngine();
+    const supervisor = buildWorkflowWorkerSupervisor({
+      ...BASE,
+      definitionCount: 1,
+      activitiesDeferred: false,
+      conn,
+      engine,
+    });
+    expect(supervisor.definitionsRemoved()).toEqual([]);
+    expect(supervisor.kinds).toEqual([]);
+    supervisor.definitionsLoaded(1);
+    expect(
+      supervisor.notStarted.filter((r) => r.refusal === "activities_run_inline"),
+    ).toHaveLength(1);
+    supervisor.stop();
+    expect(supervisor.definitionsRemoved()).toEqual([]);
+  });
+
   it("WORKFLOW_WORKER_NEEDS_DEFINITIONS is total over the worker kinds", () => {
     expect(Object.keys(WORKFLOW_WORKER_NEEDS_DEFINITIONS).sort()).toEqual(
       [...WORKFLOW_WORKER_KINDS].sort(),
@@ -864,6 +925,48 @@ describe("WorkflowWorkerSupervisor.pollOnce — each kind reaffirms its claims",
     });
     await supervisor.pollOnce("job");
     expect(fences).toEqual(["operate-server-1"]);
+  });
+
+  it("runs each claimed job inside aroundJob, handing it the run's stored origin (ADR-0640)", async () => {
+    const origin = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    const { conn } = fakeConn((sql) =>
+      sql.includes(".tenants WHERE status")
+        ? [{ id: TENANT }]
+        : sql.includes("job_runs") && sql.includes("SET claimed_by = $3")
+          ? [
+              {
+                run_id: "run-1",
+                tenant_id: TENANT,
+                job_id: "nightly_close",
+                job_kind: "scheduled",
+                attempts: 1,
+                claim_expires_at: "2026-10-05T12:00:30.000Z",
+                origin_traceparent: origin,
+              },
+            ]
+          : [],
+    );
+    const { engine } = fakeEngine();
+    const order: string[] = [];
+    const supervisor = buildWorkflowWorkerSupervisor({
+      ...BASE,
+      conn,
+      engine,
+      aroundJob: async (job, run) => {
+        order.push(`around:${job.jobId}:${job.originTraceparent ?? "none"}`);
+        await run();
+        order.push("around:end");
+      },
+      jobEngine: {
+        executeJobRun: async (runId) => {
+          order.push(`execute:${runId}`);
+          return { runId, executed: true, disposition: "completed" };
+        },
+      },
+    });
+    const result = await supervisor.pollOnce("job");
+    expect(result?.succeeded).toBe(1);
+    expect(order).toEqual([`around:run-1:${origin}`, "execute:run-1", "around:end"]);
   });
 });
 

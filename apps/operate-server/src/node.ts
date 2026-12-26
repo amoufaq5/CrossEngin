@@ -391,7 +391,11 @@ import {
   formatRetentionPolicy,
 } from "./operational-retention.js";
 import { DeliveryScheduler } from "./delivery-scheduler.js";
-import { dueNotificationTenantSource } from "./notification-due-work.js";
+import {
+  dueNotificationTenantSource,
+  dueTenantSet,
+  dueTenantSource,
+} from "./notification-due-work.js";
 import { PostgresDeliveryStore } from "./delivery-store.js";
 import { PostgresRecipientResolver } from "./recipient-resolver.js";
 import {
@@ -3426,6 +3430,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   if (options.emitEntityEvents && conn !== undefined) {
     const sink = new PostgresEntityEventSink(conn, jobsRunningFor, {
       ...schemaOpt,
+      originTraceparent: () => serveTracing.tracing.currentTraceparent(), // ADR-0640
       // The same omission as the scheduler's, one file over and with a worse consequence, because
       // this one is on the request path: `emit` swallows every failure by contract so that a
       // failed enqueue never fails the user's write, and with no `onError` the swallow was total.
@@ -3490,6 +3495,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             tenantJobs === null ? Promise.resolve([]) : tenantJobs.declaredFor(tenantId),
           {
             ...schemaOpt,
+            originTraceparent: () => serveTracing.tracing.currentTraceparent(), // ADR-0640
             // Per company (ADR-0541): the jobs its own served manifest runs, within what this binary serves.
             servedJobIds: async (tenantId) => {
               const runs = new Set(
@@ -5636,6 +5642,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // activity policy, so a cancellation and a timer fire could disagree about the same instance.
   let workflowEngine: PersistentEngineBundle | null = null;
   let workflowDefinitionCount = 0;
+  // The business ids the engine's map holds, read at every timer and activity claim (ADR-0640).
+  let heldDefinitionIds: (() => readonly string[]) | null = null;
   let workProbe: WorkProbeAvailability = { dueWork: "absent", fingerprints: "absent" };
   let definitionReloader: WorkflowDefinitionReloader | null = null;
   // ADR-0623, ADR-0632: the two owner-provisioned probe functions, asked once, for whichever of their
@@ -5644,9 +5652,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   {
     const engineMounted = options.workflowCancelRoles.length > 0 || options.workflowWorkers;
     const drainMounted = options.notificationDrainMs !== null;
+    // ADR-0640: the other passes that read the probe, named as the boot line names them. The
+    // failed-run notices ride the job worker, so they are named with it.
+    const probePasses = [
+      ...(options.workflowWorkers ? ["the failed-run notices"] : []),
+      ...(options.reportSchedules ? ["the report scheduler"] : []),
+      ...(options.agentRuns ? ["the agent scheduler"] : []),
+      ...(options.integrations ? ["the webhook drain"] : []),
+    ];
     if (
       conn !== undefined &&
-      (engineMounted || drainMounted) &&
+      (engineMounted || drainMounted || probePasses.length > 0) &&
       (options.schema === null || options.schema === "meta")
     ) {
       workProbe = await probeWorkProbeFunctions(conn);
@@ -5654,6 +5670,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         workers: options.workflowWorkers,
         drain: drainMounted,
         definitions: engineMounted,
+        passes: probePasses,
       });
       if (
         workProbe.dueWork === "available" &&
@@ -5662,6 +5679,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         console.log(line);
       else console.warn(line);
     }
+  }
+  // ADR-0640: the outbound-webhook drain visits only the tenants with a delivery due.
+  if (integrations !== null && conn !== undefined && workProbe.dueWork === "available") {
+    const probeConn = conn;
+    integrations.scheduler.dueTenants = async () => {
+      const due = await dueTenantSet(probeConn, "webhook_delivery", new Date().toISOString());
+      if (due.ok) return due.ids;
+      console.warn(
+        "[integrations] due-work probe failed; this drain pass visited every tenant",
+        due.error,
+      );
+      return null;
+    };
   }
   if (options.workflowCancelRoles.length > 0 || options.workflowWorkers) {
     if (conn === undefined) {
@@ -5742,6 +5772,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         }
       }
       const definitions: EngineDefinitions = loadedDefinitions;
+      heldDefinitionIds = () => [...loadedDefinitions.keys()];
       // Said out loud, because this is the degradation ADR-0329 refused to mount for: with no
       // definitions the route answers 404 for every instance, which reads as "no such instance"
       // rather than as "this server loaded no definitions".
@@ -6681,6 +6712,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               now: new Date().toISOString(),
               requestKey: requestId,
               ...schemaOpt,
+              originTraceparent: serveTracing.tracing.currentTraceparent(), // ADR-0640
             });
             return { kind: "enqueued", runId: r.runId, claimant };
           } catch (err) {
@@ -8993,6 +9025,22 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 (r.channelRefusals.length > 0 ? `, refused: ${r.channelRefusals.join(", ")}` : "")),
         ),
       tenants: new PostgresTenantSource(conn, schemaOpt),
+      // ADR-0640: the saved schedules are read only for a tenant the probe lists, and the declared
+      // ones are asked about on a memo trusted for the job scheduler's revalidation window.
+      ...(workProbe.dueWork === "available"
+        ? {
+            dueSavedTenants: async () => {
+              const due = await dueTenantSet(conn, "report_schedule", new Date().toISOString());
+              if (due.ok) return due.ids;
+              console.warn(
+                "[report-schedules] due-work probe failed; this tick read every tenant's schedules",
+                due.error,
+              );
+              return null;
+            },
+          }
+        : {}),
+      declaredRevalidateMs: SCHEDULE_REVALIDATE_MS,
       ...(options.reportScheduleTickMs !== null
         ? { intervalMs: options.reportScheduleTickMs }
         : {}),
@@ -9013,6 +9061,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           err,
         ),
     });
+    {
+      // ADR-0640: a served manifest that changed may declare different report schedules.
+      const scheduler = reportScheduleScheduler;
+      tenantJobs?.onInvalidated((tenantId) => scheduler.invalidate(tenantId));
+    }
   }
   // The run loop's scheduler (ADR-0502). Built only when asked for and when an agent can exist; a
   // task still runs when a person presses Run without it. Said either way, so an operator who set a
@@ -9024,7 +9077,20 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     if (options.agentRuns) {
       agentRunScheduler = new AgentRunScheduler({
         runner,
-        tenants: new PostgresTenantSource(conn, schemaOpt),
+        // ADR-0640: only the tenants with a scheduled agent whose cadence has come.
+        tenants:
+          workProbe.dueWork === "available"
+            ? dueTenantSource({
+                conn,
+                kind: "agent_run",
+                base: new PostgresTenantSource(conn, schemaOpt),
+                onProbeFailed: (err) =>
+                  console.warn(
+                    "[agents] due-work probe failed; this scheduler pass visited every active tenant",
+                    err,
+                  ),
+              })
+            : new PostgresTenantSource(conn, schemaOpt),
         agentsOf: (tenantId) => store.list(tenantId),
         onRun: (run) =>
           console.log(
@@ -9569,6 +9635,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     jobScheduler = new JobScheduler({
       conn,
       aroundPass: serveTracing.tracing.backgroundPass("job_schedule"),
+      // ADR-0640: a scheduled run continues the scheduler pass that enqueued it.
+      originTraceparent: () => serveTracing.tracing.currentTraceparent(),
       // Per company (ADR-0541): the jobs its own served manifest declares and this binary runs.
       jobs: scheduledJobsFor,
       // ADR-0632: a tenant is visited when one of its jobs' next cron tick has come, and otherwise at
@@ -9717,6 +9785,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ...schemaOpt,
       ...(workerConfig !== undefined ? { config: workerConfig } : {}),
       events: consoleWorkflowWorkerEvents(),
+      // ADR-0640: an item whose instance's definition the engine does not hold is not claimed.
+      ...(heldDefinitionIds !== null ? { heldDefinitionIds } : {}),
+      // ADR-0640: a job run executes as a child span of the request or pass that enqueued it.
+      aroundJob: (job, run) =>
+        serveTracing.tracing.runQueuedWork("job_run", job.originTraceparent, run),
       // ADR-0623: with the due-work probe each poll visits only the tenants with work due, in one
       // statement; a probe that fails falls back to every tenant for that poll and says so.
       ...(workProbe.dueWork === "available"
@@ -9819,8 +9892,23 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       if (scanPlan !== null) automationProducers.push("unusual_entries_scan");
       if (sarStore !== null && options.subjectAccessRoles.length > 0)
         automationProducers.push("subject_access_deadline");
+      const probeConn = conn;
       automationNotices = new AutomationNoticeScheduler({
         tenants: new PostgresTenantSource(conn, schemaOpt),
+        // ADR-0640: the failed-run read only for a tenant with a failure not yet announced.
+        ...(wantsFailures && workProbe.dueWork === "available"
+          ? {
+              dueFailureTenants: async () => {
+                const due = await dueTenantSet(probeConn, "job_failure", new Date().toISOString());
+                if (due.ok) return due.ids;
+                console.warn(
+                  "[automation] due-work probe failed; this pass read every tenant's failed runs",
+                  due.error,
+                );
+                return null;
+              },
+            }
+          : {}),
         notices: notices,
         failures: wantsFailures
           ? new PostgresFailedJobRunSource(
@@ -12041,7 +12129,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           .then((r) => {
             // ADR-0632: the timer and activity workers refused at boot for want of a definition are
             // started by the first pass that leaves the map holding one.
-            if (r === null || r.size === 0) return;
+            if (r === null) return;
+            // ADR-0640: and stopped again when a pass leaves it holding none.
+            if (r.size === 0) {
+              const stopped = workflowWorkers?.definitionsRemoved() ?? [];
+              if (stopped.length > 0)
+                console.log(
+                  `[workflow-workers] ${stopped.join(" and ")} worker(s) stopped: every definition` +
+                    " has been removed; they start again when one is published",
+                );
+              return;
+            }
             const started = workflowWorkers?.definitionsLoaded(r.size) ?? [];
             if (started.length > 0)
               console.log(

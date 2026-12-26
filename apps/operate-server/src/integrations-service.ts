@@ -518,11 +518,18 @@ export class IntegrationService {
     return reports;
   }
 
+  /**
+   * `only` (ADR-0640) narrows the pass to the tenants the due-work probe lists — one with a delivery
+   * whose time has come — so an idle tenant costs the drain nothing; `null` or absent visits every
+   * tenant, which is what a probe that could not answer gets.
+   */
   async drainAll(
     onError: (tenantId: string, err: unknown) => void,
+    only: ReadonlySet<string> | null = null,
   ): Promise<readonly DrainReport[]> {
     const reports: DrainReport[] = [];
     for (const tenantId of await this.deps.store.tenantIds()) {
+      if (only !== null && !only.has(tenantId)) continue;
       try {
         const r = await this.drainTenant(tenantId);
         if (r.claimed > 0) reports.push(r);

@@ -15,6 +15,11 @@ export interface ClaimedJob {
   readonly jobKind: string;
   readonly attempts: number;
   readonly claimExpiresAt: string;
+  /**
+   * The `traceparent` of whatever enqueued the run (ADR-0640); absent or null when none was recorded.
+   * Optional here because a claimer that does not read it (an in-memory one, a test's) carries none.
+   */
+  readonly originTraceparent?: string | null;
 }
 
 /** Options a worker passes to a job claim call. */

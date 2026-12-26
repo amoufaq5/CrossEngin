@@ -87,6 +87,11 @@ export interface SchedulerTickResult {
 
 export interface JobSchedulerOptions {
   /**
+   * The current `traceparent` (ADR-0640), stored on each run enqueued so its execution continues this
+   * trace. Absent, runs carry no origin.
+   */
+  readonly originTraceparent?: () => string | null;
+  /**
    * Wraps each tick (ADR-0623) — the serving process runs it inside a background trace. Must call
    * `run` once and return its result.
    */
@@ -250,6 +255,7 @@ export class JobScheduler {
             tenantId,
             now,
             ...schemaOpt,
+            originTraceparent: this.opts.originTraceparent?.() ?? null,
           });
           this.opts.onTick?.({ tenantId, enqueued });
         }

@@ -1047,6 +1047,14 @@ export const META_JOB_RUNS: TableDefinition = {
       check:
         "cancelled_at_checkpoint IS NULL OR cancelled_at_checkpoint IN ('before_claim', 'before_handler', 'cooperative_abort', 'lease_reaped')",
     },
+    {
+      // The W3C `traceparent` of the request or background pass that enqueued this run (ADR-0640), so
+      // the run's execution continues that trace. Version 00 only, as this binary writes it; NULL when
+      // enqueued outside a trace, and on every row written before the column existed.
+      name: "origin_traceparent",
+      type: "TEXT",
+      check: "origin_traceparent ~ '^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$'",
+    },
   ],
   primaryKey: ["id"],
   uniqueConstraints: [{ name: "job_runs_run_id_key", columns: ["tenant_id", "run_id"] }],

@@ -32,6 +32,11 @@ export function buildActionRoleMap(
 }
 
 export interface PostgresJobInvokerOptions {
+  /**
+   * The current `traceparent` (ADR-0640), stored on each run enqueued so its execution continues this
+   * trace. Absent, runs carry no origin.
+   */
+  readonly originTraceparent?: () => string | null;
   readonly schema?: string;
   readonly now?: () => Date;
   /**
@@ -138,6 +143,7 @@ export class PostgresJobInvoker implements JobInvoker {
         jobs: servedJobs,
         now,
         ...schemaOpt,
+        originTraceparent: this.options.originTraceparent?.() ?? null,
       });
       return {
         kind: "enqueued",

@@ -44,6 +44,15 @@ export interface ClaimDueActivitiesOptions {
    * and the one that keeps an exempt session from claiming another tenant's rows under it (ADR-0611).
    */
   readonly tenantId?: string;
+  /**
+   * The business ids (`workflow_definitions.definition_id`) of the definitions the engine holds
+   * (ADR-0640). Present, an item is claimed only when its instance's definition is one of them: the
+   * engine resolves an instance through its map and answers "fired nothing" for one it does not hold,
+   * so such an item would otherwise be claimed and released on every poll, for ever — a definition row
+   * that cannot be read is never in the map, and the reloader reports it by name. The item is left as
+   * it is, and is claimed on the first poll after its definition loads. Absent, nothing is filtered.
+   */
+  readonly heldDefinitionIds?: readonly string[];
 }
 
 interface ClaimRow {
@@ -101,13 +110,23 @@ export async function claimDueActivities(
     tenantParam.push(options.tenantId);
     tenantPredicate = "\n          AND tenant_id = $5::uuid";
   }
+  let heldPredicate = "";
+  const heldParam: (readonly string[])[] = [];
+  if (options.heldDefinitionIds !== undefined) {
+    heldParam.push(options.heldDefinitionIds);
+    heldPredicate = `
+          AND EXISTS (SELECT 1 FROM ${schema}.workflow_instances hi
+                        JOIN ${schema}.workflow_definitions hd ON hd.id = hi.definition_id
+                       WHERE hi.id = workflow_activities.instance_id
+                         AND hd.definition_id = ANY($${String(5 + tenantParam.length)}::text[]))`;
+  }
   const result = await conn.query<ClaimRow>(
     `WITH due AS (
        SELECT id
          FROM ${schema}.workflow_activities
         WHERE status = 'scheduled'
           AND scheduled_at <= $1::timestamptz
-          AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1::timestamptz)${tenantPredicate}
+          AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1::timestamptz)${tenantPredicate}${heldPredicate}
         ORDER BY scheduled_at ASC
         LIMIT $2
         FOR UPDATE SKIP LOCKED
@@ -118,7 +137,7 @@ export async function claimDueActivities(
       WHERE a.id = due.id AND i.id = a.instance_id
      RETURNING a.activity_id, i.instance_id, a.tenant_id, a.definition_activity_key, a.kind,
                a.attempt_number, a.max_attempts, a.claim_expires_at`,
-    [options.now, limit, options.workerId, claimExpiresAt, ...tenantParam],
+    [options.now, limit, options.workerId, claimExpiresAt, ...tenantParam, ...heldParam],
   );
 
   return result.rows.map((r) => ({
