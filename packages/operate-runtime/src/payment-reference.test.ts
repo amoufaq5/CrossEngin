@@ -71,13 +71,62 @@ describe("paymentReferenceGuard (ADR-0630)", () => {
     ).toBeNull();
   });
 
-  it("admits a reference held only by a failed or refunded payment, or by the other direction", async () => {
-    for (const over of [{ state: "failed" }, { state: "refunded" }, { direction: "outbound" }]) {
+  it("admits a reference held only by a failed payment, or by the other direction", async () => {
+    for (const over of [{ state: "failed" }, { direction: "outbound" }]) {
       const { store } = await withCardPayment(over);
       expect(
         await guard(write(store, { direction: "inbound", method: "card", reference: "ch_3PxAbc" })),
       ).toBeNull();
     }
+  });
+
+  it("refuses a payment re-using a refunded card payment's reference, naming it (ADR-0639)", async () => {
+    const { store, heldId } = await withCardPayment({ state: "refunded" });
+    for (const method of ["card", "bank_transfer"]) {
+      expect(
+        await guard(write(store, { direction: "inbound", method, reference: "ch_3PxAbc" })),
+      ).toEqual({
+        status: 409,
+        error: "payment_reference_refunded",
+        detail: expect.stringContaining("refunded") as unknown as string,
+        facts: { paymentId: heldId },
+      });
+    }
+  });
+
+  it("names the live holder before a refunded one when both carry the reference", async () => {
+    const { store, heldId } = await withCardPayment({ state: "refunded" });
+    const live = await store.create(T, "Payment", {
+      direction: "inbound",
+      method: "card",
+      amount: "100.000",
+      currency: "USD",
+      reference: "ch_3PxAbc",
+      state: "completed",
+    });
+    const out = await guard(
+      write(store, { direction: "inbound", method: "card", reference: "ch_3PxAbc" }),
+    );
+    expect(out).toMatchObject({
+      error: "payment_reference_taken",
+      facts: { paymentId: String(live["id"]) },
+    });
+    expect(heldId).not.toBe(String(live["id"]));
+  });
+
+  it("admits a bank transfer sharing text with a refunded bank transfer, and the other direction", async () => {
+    const { store } = await withCardPayment({ state: "refunded", method: "bank_transfer" });
+    expect(
+      await guard(
+        write(store, { direction: "inbound", method: "bank_transfer", reference: "ch_3PxAbc" }),
+      ),
+    ).toBeNull();
+    const out = await withCardPayment({ state: "refunded", direction: "outbound" });
+    expect(
+      await guard(
+        write(out.store, { direction: "inbound", method: "card", reference: "ch_3PxAbc" }),
+      ),
+    ).toBeNull();
   });
 
   it("checks an update only when it changes the reference, the method or the direction", async () => {

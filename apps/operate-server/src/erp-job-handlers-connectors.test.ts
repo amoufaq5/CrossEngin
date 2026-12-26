@@ -39,6 +39,7 @@ import {
   ERP_JOB_ABSENCES,
   ERP_JOB_SOURCE_ABSENCES,
   erpJobCoverage,
+  stripeDisputeLostUnits,
   type CarrierTracking,
   type JobAccessResolver,
 } from "./erp-job-handlers.js";
@@ -58,15 +59,16 @@ import {
   type StripeRefund,
   type StripeRefundEvent,
 } from "./payment-gateway.js";
-import type {
-  AdyenGatewaySource,
-  OpenedAdyenGateway,
-  OpenedPaymentGateway,
-  PaymentDisputeLedger,
-  PaymentDisputeRecord,
-  PaymentDisputeUpsert,
-  PaymentGatewaySource,
-  StripeSyncOutcome,
+import {
+  nextDisputeStatus,
+  type AdyenGatewaySource,
+  type OpenedAdyenGateway,
+  type OpenedPaymentGateway,
+  type PaymentDisputeLedger,
+  type PaymentDisputeRecord,
+  type PaymentDisputeUpsert,
+  type PaymentGatewaySource,
+  type StripeSyncOutcome,
 } from "./payment-gateway-store.js";
 import {
   ADYEN_REQUIRED_COLUMNS,
@@ -552,11 +554,19 @@ class FakeDisputeLedger implements PaymentDisputeLedger {
       provider: input.provider,
       disputeRef: input.disputeRef,
       paymentRef: input.paymentRef,
-      status: prior === undefined || prior.status === "open" ? input.status : prior.status,
+      status: prior === undefined ? input.status : nextDisputeStatus(prior.status, input.status),
       feeJournalEntryId: prior?.feeJournalEntryId ?? null,
+      gatewayDisputeRef: prior?.gatewayDisputeRef ?? input.gatewayDisputeRef ?? null,
+      reversesRef: prior?.reversesRef ?? input.reversesRef ?? null,
+      createdAt: prior?.createdAt ?? new Date(Date.UTC(2026, 2, 1) + this.rows.size * 1000).toISOString(),
     };
     this.rows.set(k, next);
     return next;
+  }
+  async listForPayment(t: string, p: PaymentDisputeRecord["provider"], paymentRef: string) {
+    return [...this.rows.values()]
+      .filter((r) => r.tenantId === t && r.provider === p && r.paymentRef === paymentRef)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.disputeRef.localeCompare(b.disputeRef));
   }
   async setFeeEntry(t: string, p: PaymentDisputeRecord["provider"], d: string, entryId: string) {
     const k = this.key(t, p, d);
@@ -1506,6 +1516,12 @@ describe("erp-core-payment-gateway-sync: disputes (ADR-0630)", () => {
       ["dp_a", 0],
       ["dp_b", null],
     ]);
+    // The money moves the same way (ADR-0639): the withdrawal and the reinstatement, or unknown when
+    // a balance transaction is in another currency.
+    expect(got.map((d) => [d.id, d.withdrawn, d.reinstated])).toEqual([
+      ["dp_a", 5000, 5000],
+      ["dp_b", null, null],
+    ]);
   });
 });
 
@@ -1630,6 +1646,7 @@ describe("erp-core-payment-gateway-sync: Adyen (ADR-0622)", () => {
               currency: "USD",
               amount: "120.00",
               fee: "15.00",
+              disputeReference: null,
             },
           ],
         },
@@ -1642,6 +1659,7 @@ describe("erp-core-payment-gateway-sync: Adyen (ADR-0622)", () => {
               modificationReference: "CR0001",
               currency: "USD",
               amount: "120.00",
+              disputeReference: null,
             },
           ],
         },
@@ -1672,8 +1690,8 @@ describe("erp-core-payment-gateway-sync: Adyen (ADR-0622)", () => {
     expect(notices.recorded.map((n) => (n.correlationId ?? "").split(":").slice(0, 3).join(":"))).toEqual([
       "adyen:opened:PSP0001~CB0001",
       "adyen:opened:PSP0001~CB0001",
-      "adyen:won:PSP0001~CR0001",
-      "adyen:won:PSP0001~CR0001",
+      "adyen:won:PSP0001~CB0001",
+      "adyen:won:PSP0001~CB0001",
     ]);
     // The same batches again: nothing new is recorded, nothing booked twice.
     const again = await h.run("erp-core-payment-gateway-sync");
@@ -1717,6 +1735,7 @@ describe("erp-core-payment-gateway-sync: Adyen (ADR-0622)", () => {
               modificationReference: "CR0009",
               currency: "USD",
               amount: "120.00",
+              disputeReference: null,
             },
           ],
         },
@@ -1782,6 +1801,40 @@ describe("erp-core-payment-gateway-sync: Adyen (ADR-0622)", () => {
         { kind: "chargeback_reversed", modificationReference: "CR0001", amount: "120.00" },
       ],
     });
+    // Adyen's optional Dispute Reference column (ADR-0639) is read when the report carries it, is
+    // null when it does not, and refuses a cell that is not a reference.
+    expect(chargebacks.ok && chargebacks.rows.map((r) => "disputeReference" in r && r.disputeReference)).toEqual([
+      null,
+      null,
+      null,
+    ]);
+    const withDispute = (type: string, gross: string, debit: string, mod: string, dispute: string) =>
+      `${row(type, gross, debit).replace(",,USD", `,${mod},USD`)},${dispute}`;
+    const labelled = parseAdyenSettlementReport(
+      [
+        `${header},Dispute Reference`,
+        withDispute("Chargeback", "", "120.00", "CB0001", "DR00000000000001"),
+        withDispute("ChargebackReversed", "120.00", "", "CR0001", "DR00000000000001"),
+        `${row("Settled", "120.00")},`,
+      ].join("\n"),
+      "AcmeECOM",
+      7,
+    );
+    expect(labelled).toMatchObject({
+      ok: true,
+      rows: [
+        { kind: "chargeback", disputeReference: "DR00000000000001" },
+        { kind: "chargeback_reversed", disputeReference: "DR00000000000001" },
+        { kind: "settled" },
+      ],
+    });
+    expect(
+      parseAdyenSettlementReport(
+        [`${header},Dispute Reference`, withDispute("Chargeback", "", "120.00", "CB0001", "not-a-ref!")].join("\n"),
+        "AcmeECOM",
+        7,
+      ),
+    ).toMatchObject({ ok: false, detail: expect.stringMatching(/Dispute Reference/) });
     // A chargeback names its modification reference and debits the merchant; anything else refuses.
     expect(
       parseAdyenSettlementReport([header, row("Chargeback", "", "120.00")].join("\n"), "AcmeECOM", 7),
@@ -2017,5 +2070,319 @@ describe("FedEx and UPS tracking clients (ADR-0622)", () => {
       fetch,
     );
     expect(built.clients.map((c) => c.carrier)).toEqual(["dhl", "ups"]);
+  });
+});
+
+// ── late wins, Adyen reversal links, the clearing account and re-recorded references (ADR-0639) ──
+
+describe("erp-core-payment-gateway-sync: dispute follow-ups (ADR-0639)", () => {
+  const GW: OpenedPaymentGateway = {
+    key: "rk_test_xxxxxxxxxxxxxxxx",
+    environment: "test",
+    syncedThrough: "2026-03-01T00:00:00.000Z",
+    refundsSyncedThrough: "2026-03-01T00:00:00.000Z",
+  };
+  const T = Math.floor(Date.parse(FIRE) / 1000);
+
+  async function lostCharge(
+    h: ReturnType<typeof harness>,
+    gateway: FakeGateway,
+    setCharges: (c: readonly StripeCharge[]) => void,
+  ) {
+    const invoice = await h.seed("Invoice", INVOICE_120);
+    const ch = charge({ id: "ch_d1", metadata: { crossengin_invoice_id: invoice["id"] as string } });
+    setCharges([ch]);
+    await h.run("erp-core-payment-gateway-sync");
+    setCharges([]);
+    // Lost: Stripe withdrew 120.00 (one negative balance transaction) and the ERP reverses it.
+    const lost = dispute({ status: "lost", withdrawn: 12_000, reinstated: 0 });
+    gateway.current.set("ch_d1", { ...ch, disputed: true, dispute: lost });
+    gateway.eventList = [disputeEvent("evt_lost", T - 30, lost)];
+    expect(await h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      status: "completed",
+      output: { disputes_lost: 1, refunds_applied: 1 },
+    });
+    expect((await listPayments(h)).map((p) => p["state"])).toEqual(["refunded"]);
+    return { ch, invoice };
+  }
+
+  it("a dispute won after its funds were withdrawn records the money again once, however often it is read", async () => {
+    let charges: readonly StripeCharge[] = [];
+    const gateway = new FakeGateway(GW, async () => charges);
+    const notices = new RecordingNotices();
+    const h = harness({ paymentGateway: gateway, notices });
+    await financeAccounts(h);
+    const { ch, invoice } = await lostCharge(h, gateway, (c) => (charges = c));
+
+    // Stripe's late win: the dispute closes as won and a positive balance transaction gives the
+    // 120.00 back (`charge.dispute.funds_reinstated`).
+    const won = dispute({ status: "won", withdrawn: 12_000, reinstated: 12_000 });
+    gateway.current.set("ch_d1", { ...ch, disputed: true, dispute: won });
+    gateway.eventList = [
+      disputeEvent("evt_lost", T - 30, dispute({ status: "lost", withdrawn: 12_000, reinstated: 0 })),
+      disputeEvent("evt_back", T - 10, won),
+    ];
+    const back = await h.run("erp-core-payment-gateway-sync");
+    expect(back).toMatchObject({
+      status: "completed",
+      output: { dispute_reinstatements_applied: 1, refund_replacements_created: 1, disputes_won: 1 },
+    });
+    const after = await listPayments(h);
+    expect(after.find((p) => p["reference"] === "ch_d1~r0~i12000")).toMatchObject({
+      state: "completed",
+      amount: "120.000",
+      invoice_id: invoice["id"],
+    });
+    expect(after.find((p) => p["reference"] === "ch_d1")).toMatchObject({ state: "refunded" });
+    expect(
+      notices.recorded.filter((n) => (n.correlationId ?? "").startsWith("stripe:reinstated:dp_1:")),
+    ).toHaveLength(2);
+
+    // Read twice more: nothing is recorded again, nobody is told again.
+    for (let i = 0; i < 2; i += 1) {
+      const again = await h.run("erp-core-payment-gateway-sync");
+      const out = (again as { output: Record<string, number> }).output;
+      expect(out["dispute_reinstatements_applied"]).toBeUndefined();
+      expect(out["refund_replacements_created"]).toBeUndefined();
+      expect(out["notices_raised"]).toBeUndefined();
+    }
+    expect(await listPayments(h)).toHaveLength(2);
+    expect(notices.recorded.filter((n) => (n.correlationId ?? "").startsWith("stripe:won:"))).toHaveLength(0);
+  });
+
+  it("does not bring back a payment the sync did not reverse, and says when it cannot tell", async () => {
+    let charges: readonly StripeCharge[] = [];
+    const gateway = new FakeGateway(GW, async () => charges);
+    const h = harness({ paymentGateway: gateway, notices: new RecordingNotices() });
+    await financeAccounts(h);
+    const invoice = await h.seed("Invoice", INVOICE_120);
+    const ch = charge({ id: "ch_d1", metadata: { crossengin_invoice_id: invoice["id"] as string } });
+    charges = [ch];
+    await h.run("erp-core-payment-gateway-sync");
+    charges = [];
+    // A win the ledger never saw lost: nothing moved, so nothing is recorded again.
+    const won = dispute({ status: "won", withdrawn: 12_000, reinstated: 12_000, fee: 0 });
+    gateway.current.set("ch_d1", { ...ch, disputed: true, dispute: won });
+    gateway.eventList = [disputeEvent("evt_w", T - 10, won)];
+    const out = await h.run("erp-core-payment-gateway-sync");
+    expect((out as { output: Record<string, number> }).output["dispute_reinstatements_applied"]).toBeUndefined();
+    expect(await listPayments(h)).toHaveLength(1);
+    // With no dispute ledger, a win is not acted on and the run says why.
+    gateway.disputeLedger = null;
+    const blind = await h.run("erp-core-payment-gateway-sync");
+    expect(blind).toMatchObject({ output: { dispute_reinstatement_unverifiable: 1 } });
+    expect(await listPayments(h)).toHaveLength(1);
+  });
+
+  it("reverses only what Stripe kept withdrawn when part of a lost dispute was reinstated", async () => {
+    expect(stripeDisputeLostUnits(dispute({ status: "lost", withdrawn: 12_000, reinstated: 4_000 }), "lost")).toBe(8_000);
+    // Unreadable or absent balance transactions fall back to the disputed amount, as before.
+    expect(stripeDisputeLostUnits(dispute({ status: "lost" }), "lost")).toBe(12_000);
+    expect(stripeDisputeLostUnits(dispute({ status: "lost", withdrawn: null, reinstated: null }), "lost")).toBe(12_000);
+    expect(stripeDisputeLostUnits(dispute({ status: "won", withdrawn: 12_000, reinstated: 12_000 }), "won")).toBe(0);
+  });
+
+  it("books a dispute fee to the gateway clearing account when one is named, and to cash when not", async () => {
+    const run = async (clearing: boolean) => {
+      let charges: readonly StripeCharge[] = [];
+      const gateway = new FakeGateway(GW, async () => charges);
+      const h = harness({ paymentGateway: gateway, notices: new RecordingNotices() });
+      const accounts = await financeAccounts(h);
+      const clearingAccount = await h.seed("LedgerAccount", {
+        account_code: "1050",
+        name: "Card gateway clearing",
+        account_type: "asset",
+      });
+      if (clearing)
+        await h.settings.put(TENANT, {
+          finance: {
+            bankChargesAccountCode: "6100",
+            cashAccountCode: "1000",
+            paymentGatewayClearingAccountCode: "1050",
+          },
+        });
+      const invoice = await h.seed("Invoice", INVOICE_120);
+      const ch = charge({ id: "ch_d1", metadata: { crossengin_invoice_id: invoice["id"] as string } });
+      charges = [ch];
+      await h.run("erp-core-payment-gateway-sync");
+      charges = [];
+      const lost = dispute({ status: "lost" });
+      gateway.current.set("ch_d1", { ...ch, disputed: true, dispute: lost });
+      gateway.eventList = [disputeEvent("evt_d", T - 10, lost)];
+      expect(await h.run("erp-core-payment-gateway-sync")).toMatchObject({
+        output: { dispute_fees_booked: 1 },
+      });
+      const entry = (await listAll(h, "JournalEntry")).find((e) =>
+        String(e["memo"] ?? "").includes("[gateway-dispute-fee:stripe:dp_1]"),
+      )!;
+      const lines = (await listAll(h, "JournalLine")).filter((l) => l["journal_entry_id"] === entry["id"]);
+      return {
+        credited: lines.find((l) => l["credit"] !== "0.000")?.["ledger_account_id"],
+        accounts,
+        clearing: clearingAccount["id"],
+      };
+    };
+    const withClearing = await run(true);
+    expect(withClearing.credited).toBe(withClearing.clearing);
+    const withoutClearing = await run(false);
+    expect(withoutClearing.credited).toBe(withoutClearing.accounts.cash);
+  });
+
+  it("holds a fee entry a stopped run left on another account rather than post it unbalanced", async () => {
+    let charges: readonly StripeCharge[] = [];
+    const gateway = new FakeGateway(GW, async () => charges);
+    const h = harness({ paymentGateway: gateway, notices: new RecordingNotices() });
+    const accounts = await financeAccounts(h);
+    await h.seed("LedgerAccount", { account_code: "1050", name: "Card gateway clearing", account_type: "asset" });
+    const invoice = await h.seed("Invoice", INVOICE_120);
+    const ch = charge({ id: "ch_d1", metadata: { crossengin_invoice_id: invoice["id"] as string } });
+    charges = [ch];
+    await h.run("erp-core-payment-gateway-sync");
+    charges = [];
+    // A run booked half the fee against cash and stopped; the company then names a clearing account.
+    const draft = await h.seed("JournalEntry", { entry_date: "2026-03-01", source: "payment", state: "draft", memo: "fee" });
+    await h.seed("JournalLine", {
+      journal_entry_id: draft["id"],
+      ledger_account_id: accounts.cash,
+      currency: "USD",
+      debit: "0",
+      credit: "15.000",
+    });
+    const ledger = gateway.disputeLedger as FakeDisputeLedger;
+    await ledger.upsert({ tenantId: TENANT, provider: "stripe", disputeRef: "dp_1", paymentRef: "ch_d1", status: "open" });
+    await ledger.setFeeEntry(TENANT, "stripe", "dp_1", draft["id"] as string);
+    await h.settings.put(TENANT, {
+      finance: { bankChargesAccountCode: "6100", cashAccountCode: "1000", paymentGatewayClearingAccountCode: "1050" },
+    });
+    const lost = dispute({ status: "lost" });
+    gateway.current.set("ch_d1", { ...ch, disputed: true, dispute: lost });
+    gateway.eventList = [disputeEvent("evt_d", T - 10, lost)];
+    const out = await h.run("erp-core-payment-gateway-sync");
+    expect(JSON.stringify(out)).toContain("dispute_fee_entry_accounts_changed");
+    expect((await h.store.get(TENANT, "JournalEntry", draft["id"] as string))?.["state"]).toBe("draft");
+  });
+
+  it("leaves a payment a person re-recorded on a refunded charge's reference out of the charge", async () => {
+    let charges: readonly StripeCharge[] = [];
+    const gateway = new FakeGateway(GW, async () => charges);
+    const h = harness({ paymentGateway: gateway, notices: new RecordingNotices() });
+    await financeAccounts(h);
+    const invoice = await h.seed("Invoice", INVOICE_120);
+    const ch = charge({ id: "ch_x", metadata: { crossengin_invoice_id: invoice["id"] as string } });
+    charges = [ch];
+    await h.run("erp-core-payment-gateway-sync");
+    charges = [];
+    gateway.eventList = [refundEvent("evt_r1", T - 30, "ch_x", 12_000)];
+    await h.run("erp-core-payment-gateway-sync");
+    expect((await listPayments(h)).map((p) => p["state"])).toEqual(["refunded"]);
+    // Before ADR-0639 a person could record a card payment under the refunded charge's reference;
+    // such a row is seeded as it would stand on an upgraded deployment.
+    await h.seed("Payment", {
+      direction: "inbound",
+      method: "card",
+      invoice_id: invoice["id"],
+      amount: "120.000",
+      currency: "USD",
+      reference: "ch_x",
+      state: "completed",
+      created_at: new Date(Date.parse(FIRE) + 60_000).toISOString(),
+    });
+    // A later refund event for the charge (its full amount again) neither counts nor refunds it.
+    gateway.eventList = [refundEvent("evt_r2", T - 10, "ch_x", 12_000)];
+    const out = await h.run("erp-core-payment-gateway-sync");
+    expect(out).toMatchObject({ status: "completed", output: { charge_reference_rerecorded_ignored: 1 } });
+    expect((out as { output: Record<string, number> }).output["refunds_applied"]).toBeUndefined();
+    const payments = await listPayments(h);
+    expect(payments.filter((p) => p["state"] === "completed")).toHaveLength(1);
+    expect(payments.filter((p) => p["state"] === "refunded")).toHaveLength(1);
+  });
+});
+
+describe("erp-core-payment-gateway-sync: Adyen reversals name the chargeback they reverse (ADR-0639)", () => {
+  const ADYEN = {
+    credentials: { apiKey: "k".repeat(40), merchantAccount: "AcmeECOM" },
+    environment: "test" as const,
+    settledBatchThrough: 4,
+  };
+  const settled = {
+    kind: "settled" as const,
+    pspReference: "PSP0001",
+    merchantReference: "INV-9",
+    currency: "USD",
+    amount: "120.00",
+    fee: "1.20",
+  };
+  const cb = (mod: string, ref: string | null) => ({
+    kind: "chargeback" as const,
+    second: false,
+    pspReference: "PSP0001",
+    modificationReference: mod,
+    currency: "USD",
+    amount: "40.00",
+    fee: "0.00",
+    disputeReference: ref,
+  });
+  const cr = (mod: string, ref: string | null) => ({
+    kind: "chargeback_reversed" as const,
+    pspReference: "PSP0001",
+    modificationReference: mod,
+    currency: "USD",
+    amount: "40.00",
+    disputeReference: ref,
+  });
+
+  async function sync(rows: Readonly<Record<number, AdyenSettlementBatch>>) {
+    const gateway = new FakeGateway(null, async () => []);
+    gateway.adyen = new FakeAdyen(ADYEN, rows);
+    const notices = new RecordingNotices();
+    const h = harness({ paymentGateway: gateway, notices });
+    await financeAccounts(h);
+    await h.seed("Invoice", INVOICE_120);
+    const out = await h.run("erp-core-payment-gateway-sync");
+    return { out, notices, ledger: gateway.disputeLedger as FakeDisputeLedger, h, gateway };
+  }
+
+  it("with Adyen's Dispute Reference, a reversal closes the chargeback of that dispute", async () => {
+    const { out, notices, ledger } = await sync({
+      5: { batch: 5, rows: [settled] },
+      6: { batch: 6, rows: [cb("CB0001", "DR00000000000001"), cb("CB0002", "DR00000000000002")] },
+      7: { batch: 7, rows: [cr("CR0002", "DR00000000000002")] },
+    });
+    expect(out).toMatchObject({ status: "completed", output: { adyen_chargeback_reversals_matched: 1 } });
+    expect(notices.recorded.map((n) => (n.correlationId ?? "").split(":").slice(0, 3).join(":"))).toContain(
+      "adyen:won:PSP0001~CB0002",
+    );
+    const rows = [...ledger.rows.values()];
+    expect(rows.find((r) => r.disputeRef === "PSP0001~CB0002")).toMatchObject({ status: "won" });
+    expect(rows.find((r) => r.disputeRef === "PSP0001~CB0001")).toMatchObject({ status: "open" });
+    expect(rows.find((r) => r.disputeRef === "PSP0001~CR0002")).toMatchObject({
+      reversesRef: "PSP0001~CB0002",
+    });
+  });
+
+  it("without it, a reversal is matched only to the one unreversed chargeback, and left alone among two", async () => {
+    const one = await sync({
+      5: { batch: 5, rows: [settled] },
+      6: { batch: 6, rows: [cb("CB0001", null)] },
+      7: { batch: 7, rows: [cr("CR0001", null)] },
+    });
+    expect(one.out).toMatchObject({ output: { adyen_chargeback_reversals_matched: 1 } });
+    expect([...one.ledger.rows.values()].find((r) => r.disputeRef === "PSP0001~CB0001")).toMatchObject({
+      status: "won",
+    });
+    // Read again: the marker row answers, nothing is matched twice.
+    const again = await one.h.run("erp-core-payment-gateway-sync");
+    expect((again as { output: Record<string, number> }).output["adyen_chargeback_reversals_matched"]).toBeUndefined();
+
+    const two = await sync({
+      5: { batch: 5, rows: [settled] },
+      6: { batch: 6, rows: [cb("CB0001", null), cb("CB0002", null)] },
+      7: { batch: 7, rows: [cr("CR0001", null)] },
+    });
+    expect(two.out).toMatchObject({ output: { adyen_chargeback_reversal_unmatched: 1 } });
+    // Unmatched, it is settled under its own reference as before, and neither chargeback is closed.
+    const rows = [...two.ledger.rows.values()];
+    expect(rows.find((r) => r.disputeRef === "PSP0001~CR0001")).toMatchObject({ status: "won", reversesRef: null });
+    expect(rows.filter((r) => r.disputeRef.includes("~CB") && r.status === "open")).toHaveLength(2);
   });
 });

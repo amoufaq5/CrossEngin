@@ -7,6 +7,7 @@ import {
   InMemorySettingsStore,
   ReferenceNotFound,
   STARTER_ACCOUNTS_BY_SETTING,
+  STARTER_SETTINGS_LEFT_UNSET,
   STARTER_CHART,
   type EntityRecord,
   type EntityWriteAuditEvent,
@@ -94,7 +95,10 @@ async function harness(manifest: Manifest, settings?: TenantSettings) {
 }
 
 const CODES = STARTER_CHART.map((a) => a.code);
-const SETTING_KEYS = Object.keys(STARTER_ACCOUNTS_BY_SETTING).sort();
+// Every account setting the chart fills: all but the ones it deliberately leaves unset (ADR-0639).
+const SETTING_KEYS = Object.keys(STARTER_ACCOUNTS_BY_SETTING)
+  .filter((k) => !STARTER_SETTINGS_LEFT_UNSET.has(k as keyof typeof STARTER_ACCOUNTS_BY_SETTING))
+  .sort();
 
 describe.each(BUILTIN_PACK_NAMES.map((p) => [p]))("the starter chart on %s", (pack) => {
   it("creates the whole chart through the create handler and fills every account setting", async () => {
@@ -102,7 +106,7 @@ describe.each(BUILTIN_PACK_NAMES.map((p) => [p]))("the starter chart on %s", (pa
     const report = await h.ensure();
     expect(report.outcome).toBe("complete");
     expect([...report.created].sort()).toEqual([...CODES].sort());
-    expect(report.created).toHaveLength(42);
+    expect(report.created).toHaveLength(43);
     expect(report.existing).toEqual([]);
     expect(report.refused).toEqual([]);
     expect([...report.settingsFilled].sort()).toEqual(SETTING_KEYS);
@@ -116,7 +120,7 @@ describe.each(BUILTIN_PACK_NAMES.map((p) => [p]))("the starter chart on %s", (pa
     expect(report.settingsError).toBeUndefined();
 
     const rows = await h.accounts();
-    expect(rows).toHaveLength(42);
+    expect(rows).toHaveLength(43);
     for (const row of rows) {
       expect(row["currency"]).toBe("USD");
       expect(row["status"]).toBe("active");
@@ -124,10 +128,13 @@ describe.each(BUILTIN_PACK_NAMES.map((p) => [p]))("the starter chart on %s", (pa
     }
     const settings = await h.settingsStore.get(TENANT);
     for (const [key, account] of Object.entries(STARTER_ACCOUNTS_BY_SETTING)) {
-      expect((settings.finance as Record<string, unknown> | undefined)?.[key]).toBe(account.code);
+      // The card gateway clearing account is created and its setting left for the company to choose.
+      expect((settings.finance as Record<string, unknown> | undefined)?.[key]).toBe(
+        SETTING_KEYS.includes(key) ? account.code : undefined,
+      );
     }
 
-    expect(h.audited).toHaveLength(42);
+    expect(h.audited).toHaveLength(43);
     for (const e of h.audited) {
       expect(e.entity).toBe("LedgerAccount");
       expect(e.origin).toEqual({
@@ -148,8 +155,8 @@ describe.each(BUILTIN_PACK_NAMES.map((p) => [p]))("the starter chart on %s", (pa
     expect(second.settingsFilled).toEqual([]);
     expect(second.settingsSkipped).toEqual([]);
     expect(second.settingsDangling).toEqual([]);
-    expect(await h.accounts()).toHaveLength(42);
-    expect(h.audited).toHaveLength(42);
+    expect(await h.accounts()).toHaveLength(43);
+    expect(h.audited).toHaveLength(43);
   });
 
   it("takes the tenant's default currency for every account", async () => {
@@ -167,7 +174,7 @@ describe("the starter chart's refusals and settings", () => {
     expect(report.outcome).toBe("refused");
     expect(report.created).toEqual([]);
     expect(report.existing).toEqual([]);
-    expect(report.refused).toHaveLength(42);
+    expect(report.refused).toHaveLength(43);
     expect(report.refused.map((r) => r.code)).toEqual(CODES);
     for (const r of report.refused) expect(r).toMatchObject({ status: 403, error: "forbidden" });
     // A setting naming a code with no account would read as a remedy already applied.
@@ -197,7 +204,7 @@ describe("the starter chart's refusals and settings", () => {
     const report = await h.ensure();
     expect(report.outcome).toBe("complete");
     expect(report.existing).toEqual(["4000"]);
-    expect(report.created).toHaveLength(41);
+    expect(report.created).toHaveLength(42);
     expect(report.settingsFilled).not.toContain("arAccountCode");
     expect(report.settingsFilled).toContain("revenueAccountCode");
     expect(report.settingsFilled).toHaveLength(34);
@@ -222,7 +229,7 @@ describe("the starter chart's refusals and settings", () => {
     const report = await h.ensure();
     expect(report.outcome).toBe("partial");
     expect(report.existing).toEqual(["4000"]);
-    expect(report.created).toHaveLength(41);
+    expect(report.created).toHaveLength(42);
     expect(report.refused).toEqual([]);
     expect(report.settingsSkipped).toEqual([
       { key: "revenueAccountCode", code: "4000", reason: "type_mismatch" },
@@ -257,7 +264,7 @@ describe("the starter chart's refusals and settings", () => {
     });
     const report = await h.ensure();
     expect(report.outcome).toBe("partial");
-    expect(report.created).toHaveLength(42);
+    expect(report.created).toHaveLength(43);
     expect(report.refused).toEqual([]);
     expect(report.settingsSkipped).toEqual([]);
     expect(report.settingsDangling).toEqual([{ key: "arAccountCode", code: "AR" }]);

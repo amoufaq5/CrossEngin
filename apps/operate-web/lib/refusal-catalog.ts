@@ -1671,6 +1671,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "A live card payment already carries this reference, so recording it again would count the same money twice.",
     "Open the payment that already carries it, or fail that payment first if it is wrong.",
   ),
+  payment_reference_refunded: e(
+    "A card payment carrying this reference was refunded: the card processor gave that charge's money back.",
+    "If the customer paid again, use the new charge's own reference. If the refund here was a mistake, record the money under a reference of your own.",
+  ),
   payment_reference_lock_unavailable: e(
     "This server cannot check that a card payment's reference is recorded once.",
     "Ask an administrator: this store cannot lock a payment reference.",

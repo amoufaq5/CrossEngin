@@ -101,6 +101,15 @@ export const FinanceSettingsSchema = z
      * nobody named would be a charge nobody can find.
      */
     bankChargesAccountCode: z.string().max(32).optional(),
+    /**
+     * LedgerAccount.account_code of the card gateway's clearing account (ADR-0639): where a company
+     * that books its card money through a clearing account holds what Stripe or Adyen owes it. A
+     * dispute fee the payment-gateway sync books is credited here. Unset, it is credited to
+     * `cashAccountCode`, as before. The starter chart creates the account (1050) and deliberately
+     * leaves this setting unset, because the sync's card payments themselves still settle to cash, and
+     * a default sending only the fees to clearing would split one gateway's money across two accounts.
+     */
+    paymentGatewayClearingAccountCode: z.string().max(32).optional(),
     /** LedgerAccount.account_code for realized FX gain/loss on payment settlement. */
     fxGainLossAccountCode: z.string().max(32).optional(),
     /** LedgerAccount.account_code for unrealized FX gain/loss booked at period close (revaluation). */

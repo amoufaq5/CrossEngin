@@ -384,6 +384,18 @@ export interface PaymentDisputeRecord {
   readonly status: PaymentDisputeStatus;
   /** The journal entry the dispute's fee was booked in; null until one is made. */
   readonly feeJournalEntryId: string | null;
+  /**
+   * The gateway's own reference for the whole dispute (Adyen's `Dispute Reference`, ADR-0639), shared
+   * by every stage of it; null when the gateway did not say.
+   */
+  readonly gatewayDisputeRef: string | null;
+  /**
+   * For an Adyen `ChargebackReversed` row (ADR-0639): the dispute it reverses, named once when the
+   * reversal is first read so a later run settles the same one; null on a chargeback, a Stripe
+   * dispute, and a reversal no chargeback could be matched to.
+   */
+  readonly reversesRef: string | null;
+  readonly createdAt: string;
 }
 
 /** What the sync writes about a dispute it has seen. */
@@ -393,6 +405,31 @@ export interface PaymentDisputeUpsert {
   readonly disputeRef: string;
   readonly paymentRef: string;
   readonly status: PaymentDisputeStatus;
+  /** Kept once known: a later upsert carrying null leaves a stored reference in place. */
+  readonly gatewayDisputeRef?: string | null;
+  readonly reversesRef?: string | null;
+}
+
+/**
+ * Which status a stored dispute moves to when a run reports `next` (ADR-0630, ADR-0639). An open
+ * dispute takes whatever is reported. A closed one keeps its outcome — a stale `open` read after the
+ * close changes nothing — with one exception: `lost` moves to `won` when the gateway reports the
+ * money given back after the loss (Stripe documents a late win, and Adyen a `ChargebackReversed`
+ * after a `SecondChargeback`). `won` is final.
+ */
+/**
+ * The most disputes {@link PaymentDisputeLedger.listForPayment} returns for one payment. A full page
+ * may not be the whole set, so a caller deciding "exactly one candidate" from it must not decide.
+ */
+export const PAYMENT_DISPUTE_LIST_LIMIT = 50;
+
+export function nextDisputeStatus(
+  stored: PaymentDisputeStatus,
+  next: PaymentDisputeStatus,
+): PaymentDisputeStatus {
+  if (stored === "open") return next;
+  if (stored === "lost" && next === "won") return "won";
+  return stored;
 }
 
 export interface PaymentDisputeLedger {
@@ -401,8 +438,14 @@ export interface PaymentDisputeLedger {
     provider: PaymentGatewayProvider,
     disputeRef: string,
   ): Promise<PaymentDisputeRecord | null>;
-  /** Records the dispute's current status; a closed dispute (`won`, `lost`) is never reopened. */
+  /** Records the dispute's current status by {@link nextDisputeStatus}: never reopened. */
   upsert(input: PaymentDisputeUpsert): Promise<PaymentDisputeRecord>;
+  /** Every dispute the sync has seen on one payment reference, oldest first (ADR-0639). */
+  listForPayment(
+    tenantId: string,
+    provider: PaymentGatewayProvider,
+    paymentRef: string,
+  ): Promise<readonly PaymentDisputeRecord[]>;
   /**
    * Names the journal entry the dispute's fee is booked in, only if none is named yet; the entry
    * named afterwards, which is this one unless another run named one first.
@@ -422,6 +465,9 @@ interface PaymentDisputeRow {
   readonly payment_ref: unknown;
   readonly status: unknown;
   readonly fee_journal_entry_id: unknown;
+  readonly gateway_dispute_ref: unknown;
+  readonly reverses_ref: unknown;
+  readonly created_at: unknown;
 }
 
 function rowToDispute(row: PaymentDisputeRow): PaymentDisputeRecord {
@@ -433,10 +479,15 @@ function rowToDispute(row: PaymentDisputeRow): PaymentDisputeRecord {
     status: member("status", PAYMENT_DISPUTE_STATUSES, row.status),
     feeJournalEntryId:
       typeof row.fee_journal_entry_id === "string" ? row.fee_journal_entry_id : null,
+    gatewayDisputeRef:
+      typeof row.gateway_dispute_ref === "string" ? row.gateway_dispute_ref : null,
+    reversesRef: typeof row.reverses_ref === "string" ? row.reverses_ref : null,
+    createdAt: requireIsoInstant(row.created_at, "created_at"),
   };
 }
 
-const DISPUTE_COLUMNS = "tenant_id, provider, dispute_ref, payment_ref, status, fee_journal_entry_id";
+const DISPUTE_COLUMNS =
+  "tenant_id, provider, dispute_ref, payment_ref, status, fee_journal_entry_id, gateway_dispute_ref, reverses_ref, created_at";
 
 /**
  * `meta.payment_gateway_disputes` (ADR-0630). Every statement runs under the row's own tenant
@@ -472,19 +523,53 @@ export class PostgresPaymentDisputeLedger implements PaymentDisputeLedger {
 
   async upsert(input: PaymentDisputeUpsert): Promise<PaymentDisputeRecord> {
     return withTenantContext(this.conn, input.tenantId, async (tx) => {
-      // A closed dispute keeps its outcome: a stale `open` read after a `lost` one changes nothing.
+      // The status moves by `nextDisputeStatus`, spelled in SQL so two runs racing one row decide
+      // against what is stored rather than against what each read. A known reference is kept.
       const r = await tx.query<PaymentDisputeRow>(
-        `INSERT INTO ${this.disputesTable} AS d (tenant_id, provider, dispute_ref, payment_ref, status)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO ${this.disputesTable} AS d
+           (tenant_id, provider, dispute_ref, payment_ref, status, gateway_dispute_ref, reverses_ref)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (tenant_id, provider, dispute_ref) DO UPDATE SET
-           status = CASE WHEN d.status = 'open' THEN EXCLUDED.status ELSE d.status END,
+           status = CASE WHEN d.status = 'open' THEN EXCLUDED.status
+                         WHEN d.status = 'lost' AND EXCLUDED.status = 'won' THEN 'won'
+                         ELSE d.status END,
+           gateway_dispute_ref = COALESCE(d.gateway_dispute_ref, EXCLUDED.gateway_dispute_ref),
+           reverses_ref = COALESCE(d.reverses_ref, EXCLUDED.reverses_ref),
            updated_at = now()
          RETURNING ${DISPUTE_COLUMNS}`,
-        [input.tenantId, input.provider, input.disputeRef, input.paymentRef, input.status],
+        [
+          input.tenantId,
+          input.provider,
+          input.disputeRef,
+          input.paymentRef,
+          input.status,
+          input.gatewayDisputeRef ?? null,
+          input.reversesRef ?? null,
+        ],
       );
       const row = r.rows[0];
       if (row === undefined) throw new Error("the payment dispute was not written");
       return rowToDispute(row);
+    });
+  }
+
+  async listForPayment(
+    tenantId: string,
+    provider: PaymentGatewayProvider,
+    paymentRef: string,
+  ): Promise<readonly PaymentDisputeRecord[]> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      // A payment carries one or two disputes at most in practice; the limit only bounds a row set
+      // nothing in the sync could act on anyway, and a reversal facing more than one candidate is
+      // left unmatched rather than matched to a guess.
+      const r = await tx.query<PaymentDisputeRow>(
+        `SELECT ${DISPUTE_COLUMNS} FROM ${this.disputesTable}
+          WHERE tenant_id = $1 AND provider = $2 AND payment_ref = $3
+          ORDER BY created_at, dispute_ref
+          LIMIT ${String(PAYMENT_DISPUTE_LIST_LIMIT)}`,
+        [tenantId, provider, paymentRef],
+      );
+      return r.rows.map(rowToDispute);
     });
   }
 

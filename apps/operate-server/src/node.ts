@@ -324,8 +324,13 @@ import {
 import {
   buildPaymentGatewayRoutes,
   PAYMENT_GATEWAY_RESYNC_OPERATION,
-  resyncClaimWindowMs,
+  decideResyncWorker,
 } from "./payment-gateway-routes.js"; // ADR-0622
+import {
+  JOB_HEARTBEAT_EVERY_MS,
+  rateLimitedWarning,
+  withJobHeartbeat,
+} from "./job-heartbeat-loop.js"; // ADR-0639
 import { S3ObjectStore } from "@crossengin/files-s3";
 import { PostgresFileStore } from "./file-store.js";
 import { ObjectFileService } from "./file-service.js";
@@ -640,7 +645,8 @@ import {
   buildJobHandlerRegistry,
   buildPersistentEngine,
   enqueueJobRunNow,
-  latestJobClaimAt,
+  liveJobWorker,
+  buildJobWorkerHeartbeat,
   WorkflowReplayer,
   describeVerifyReport,
   formatWorkflowEngineReach,
@@ -6532,38 +6538,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             }),
           );
         },
-        worker: async (tenantId) => {
-          if (paymentSyncWorkerHere) return { kind: "here" };
-          const job = (await jobsRunningFor(tenantId)).find(
-            (j) => j.id === "erp-core-payment-gateway-sync",
-          );
-          if (job === undefined)
-            return {
-              kind: "none",
-              reason:
-                "erp-core-payment-gateway-sync does not run for this company here, so nothing would read the re-synced window",
-            };
-          let latest: string | null;
-          try {
-            latest = await latestJobClaimAt(resyncConn, {
-              tenantId,
-              jobId: job.id,
-              ...schemaOpt,
-            });
-          } catch (err) {
-            console.error("[payment-gateway] could not read whether a worker serves the sync", err);
-            return { kind: "unknown" };
-          }
-          const window = resyncClaimWindowMs(job, new Date());
-          if (latest !== null && Date.now() - Date.parse(latest) <= window)
-            return { kind: "elsewhere", lastClaimedAt: latest };
-          return {
-            kind: "none",
-            reason:
-              `no job worker runs here (--workflow-workers) and no run of the sync was claimed for this company in the last ${Math.round(window / 60_000).toString()} minutes` +
-              `${latest === null ? "" : ` (last claimed ${latest})`}, so a re-synced window would wait for a worker that is not running`,
-          };
-        },
+        // ADR-0639: another worker counts only while its poll loop is beating, read from
+        // meta.job_worker_heartbeats on the database's clock — not from a past claim.
+        worker: async (tenantId) =>
+          decideResyncWorker({
+            workerHere: paymentSyncWorkerHere,
+            jobRunsHere: (await jobsRunningFor(tenantId)).some(
+              (j) => j.id === "erp-core-payment-gateway-sync",
+            ),
+            liveElsewhere: () =>
+              liveJobWorker(resyncConn, "erp-core-payment-gateway-sync", schemaOpt),
+            onError: (err) =>
+              console.error("[payment-gateway] could not read whether a worker serves the sync", err),
+          }),
         enqueueRun: async (tenantId, requestId, claimant) => {
           const job = (await jobsRunningFor(tenantId)).find(
             (j) => j.id === "erp-core-payment-gateway-sync",
@@ -9520,6 +9507,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // ADR-0331 and nothing polled it, so this is the half that makes a due timer actually fire. Each
   // worker refuses for a named reason rather than polling uselessly; the supervisor prints which.
   let workflowWorkers: WorkflowWorkerSupervisor | null = null;
+  let jobHeartbeat: ReturnType<typeof buildJobWorkerHeartbeat> | null = null;
   if (options.workflowWorkers && conn !== undefined && workflowEngine !== null) {
     const workerConfig =
       options.workflowWorkerConfig !== null
@@ -9531,6 +9519,22 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // answer "which process is holding this lease" from the row alone. A random id would be unique
     // too and would answer nothing.
     const workerId = `${hostname()}:${process.pid.toString()}`;
+    // ADR-0639: the job worker's own poll loop writes a heartbeat, so the re-sync route can tell a
+    // worker that is turning now from one that claimed a run before it died. Beaten at the start of
+    // every job poll and on a timer while a poll runs a long handler; a loop that stops, stops it.
+    jobHeartbeat =
+      executableJobIds.length > 0
+        ? buildJobWorkerHeartbeat({
+            conn,
+            beat: { workerId, jobIds: executableJobIds, beatEveryMs: JOB_HEARTBEAT_EVERY_MS },
+            options: schemaOpt,
+            onError: rateLimitedWarning(
+              60_000,
+              "[jobs] the job worker heartbeat could not be written; the payment re-sync route may" +
+                " read this worker as stopped until the next beat lands",
+            ),
+          })
+        : null;
     workflowWorkers = buildWorkflowWorkerSupervisor({
       conn,
       engine: workflowEngine.engine,
@@ -9582,8 +9586,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               }),
           }
         : {}),
-      aroundPoll: (kind, run) =>
-        serveTracing.tracing.runBackgroundPass(WORKER_POLL_PASS[kind], run, (r) => r.claimed > 0),
+      aroundPoll: (kind, run) => {
+        const pass = (): ReturnType<typeof run> =>
+          serveTracing.tracing.runBackgroundPass(WORKER_POLL_PASS[kind], run, (r) => r.claimed > 0);
+        if (kind !== "job" || jobHeartbeat === null) return pass();
+        return withJobHeartbeat(jobHeartbeat, JOB_HEARTBEAT_EVERY_MS, pass);
+      },
     });
     // `meta.job_runs` carries one `ALL`-scope tenant-isolation policy and no platform arm, so the job
     // worker claims **per tenant** — the tenant list from `meta.tenants` (no RLS), then each tenant's
@@ -12086,8 +12094,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // case better than a second line at this call site did. Logging it twice was the first thing
         // the live boot showed, including a dangling "drained: " with an empty detail when all three
         // workers had refused and there was nothing to drain.
-        const workersDrained: Promise<unknown> =
-          workflowWorkers?.drain() ?? Promise.resolve(undefined);
+        const workersDrained: Promise<unknown> = (
+          workflowWorkers?.drain() ?? Promise.resolve(undefined)
+        ).then(() => jobHeartbeat?.stop());
         // Both drains, not one after the other: they touch different things (the chain's append
         // queue and the claim tables) and a shutdown should not pay for them serially.
         // Drain any queued audit-chain appends too, so no request's entry is lost on shutdown.

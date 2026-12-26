@@ -42,7 +42,7 @@ export interface StarterAccount {
 }
 
 /** Recorded with each provisioning, so a later reader knows which chart a workspace was given. */
-export const STARTER_CHART_VERSION = "2026-12-5";
+export const STARTER_CHART_VERSION = "2026-12-6";
 
 export const STARTER_CHART_ENTITY = "LedgerAccount";
 
@@ -169,6 +169,13 @@ export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey,
     },
     expenseAccountCode: { code: "6000", name: "Operating expenses", accountType: "expense" },
     bankChargesAccountCode: { code: "6100", name: "Bank charges", accountType: "expense" },
+    // The card gateway's clearing account (ADR-0639, chart 2026-12-6): created, and its setting left
+    // unset (`STARTER_SETTINGS_LEFT_UNSET`) — see there.
+    paymentGatewayClearingAccountCode: {
+      code: "1050",
+      name: "Card gateway clearing",
+      accountType: "asset",
+    },
     payrollSalaryExpenseAccountCode: {
       code: "6300",
       name: "Salaries and wages",
@@ -200,6 +207,21 @@ export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey,
       accountType: "expense",
     },
   };
+
+/**
+ * Settings whose starter account is created and whose setting the starter chart does **not** fill
+ * (ADR-0639). Filling a setting changes where postings go, so it is done only where the starter
+ * account is the right place for every posting that reads the setting.
+ *
+ * `paymentGatewayClearingAccountCode`: only the dispute fee reads it, while the sync's card payments
+ * themselves settle to cash (and to a bank account's ledger account once matched to a statement line).
+ * Filling it by default would credit the fee to a clearing account no receipt was ever debited to, so
+ * the account is offered and a company that books card money through clearing points the setting at
+ * it.
+ */
+export const STARTER_SETTINGS_LEFT_UNSET: ReadonlySet<FinanceAccountCodeKey> = new Set([
+  "paymentGatewayClearingAccountCode",
+]);
 
 /**
  * Accounts no setting names. Nothing in the ERP posts to them automatically — there is no year-end
@@ -473,6 +495,7 @@ export async function ensureStarterChart(
     FinanceAccountCodeKey,
     StarterAccount,
   ][]) {
+    if (STARTER_SETTINGS_LEFT_UNSET.has(key)) continue;
     const rows = after.get(account.code) ?? [];
     if (rows.length === 0) {
       // A refusal is already reported; a code that was there (read first, or created here) and is
@@ -550,8 +573,9 @@ export async function ensureStarterChart(
   const settingsDangling = await danglingSettings(access, fill.inEffect, after);
 
   const nothingInPlace = created.length === 0 && existing.length === 0;
+  // A setting the chart deliberately leaves unset is not one it failed to set.
   const everySettingSet = FINANCE_ACCOUNT_CODE_KEYS.every(
-    (key) => fill.inEffect[key] !== undefined,
+    (key) => STARTER_SETTINGS_LEFT_UNSET.has(key) || fill.inEffect[key] !== undefined,
   );
   const outcome: StarterChartOutcome =
     nothingInPlace && refused.length > 0

@@ -722,11 +722,12 @@ export function buildBankFeedDispatches(
  * the company's finance roles. Three stages: `opened` (nothing moved in the ERP: the money is held
  * by the gateway while the merchant answers it — Adyen excepted, whose settlement report has
  * already moved it), `won` (closed in the merchant's favour; this is the notice that closes the
- * first) and `lost` (the recorded payment was reversed and the invoice reads open again). The
- * correlation id is the provider, the stage, the dispute's own reference and the invoice's id —
+ * first), `lost` (the recorded payment was reversed and the invoice reads open again) and
+ * `reinstated` (ADR-0639: won after it was lost — the gateway gave the money back and the reversed
+ * payment was recorded again). The correlation id is the provider, the stage, the dispute's own reference and the invoice's id —
  * nothing a customer wrote, and no amount. One notice per role per dispute per stage.
  */
-export const PAYMENT_DISPUTE_STAGES = ["opened", "won", "lost"] as const;
+export const PAYMENT_DISPUTE_STAGES = ["opened", "won", "lost", "reinstated"] as const;
 export type PaymentDisputeStage = (typeof PAYMENT_DISPUTE_STAGES)[number];
 /** Who is told: the roles that keep the receivables (`erp-core`'s controller and accountant). */
 export const PAYMENT_DISPUTE_NOTICE_ROLES = ["controller", "erp_accountant"] as const;
@@ -760,7 +761,7 @@ export function buildPaymentDisputeDispatches(
       idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.paymentDispute}:${roleSlug}:${notice.provider}:${notice.disputeRef}:${notice.stage}`,
       correlationId: `${notice.provider}:${notice.stage}:${notice.disputeRef}:${notice.invoiceId ?? "-"}`,
       audience: { kind: "role_in_tenant", tenantId, roleSlug },
-      priority: notice.stage === "won" ? "normal" : "high",
+      priority: notice.stage === "won" || notice.stage === "reinstated" ? "normal" : "high",
       queuedAt: now,
     }),
   );
@@ -799,6 +800,16 @@ function paymentDisputeContent(
         provider === "stripe"
           ? `Stripe closed the dispute (${disputeRef}) in your favour, or the inquiry ended without a chargeback. The payment stands and nothing more is needed. Any dispute fee Stripe kept in the payment's currency was booked to bank charges; a fee in another currency is left to you.`
           : `Adyen reversed the chargeback (${disputeRef}): the money came back, and the payment was recorded again against its invoice. Nothing more is needed.`,
+      href,
+    };
+  }
+  if (stage === "reinstated") {
+    return {
+      title: `A lost card payment dispute was won: the payment was recorded again`,
+      detail:
+        provider === "stripe"
+          ? `Stripe reports the dispute (${disputeRef}) won after it was lost, or gave back disputed money, and returned the funds. The payment this workspace reversed when the dispute was lost was recorded again, so the invoice reads paid. A dispute fee already booked to bank charges stays booked; if Stripe also returned it, correct that by hand.`
+          : `Adyen reversed the chargeback (${disputeRef}) after a second chargeback: the money came back, and the payment was recorded again against its invoice. A fee already booked to bank charges stays booked.`,
       href,
     };
   }
