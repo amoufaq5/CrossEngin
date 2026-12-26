@@ -111,6 +111,9 @@ export const S3_DELETE_BATCH_LIMIT = 1000;
  */
 export const S3_SINGLE_PUT_MAX_BYTES = 5 * 1024 * 1024 * 1024;
 
+/** The largest body `putObject` signs and sends from memory. */
+export const S3_SERVER_PUT_MAX_BYTES = 8 * 1024 * 1024;
+
 function hexToBase64(hex: string): string {
   return Buffer.from(hex, "hex").toString("base64");
 }
@@ -315,6 +318,27 @@ export class S3ObjectStore {
     if (response.status < 200 || response.status >= 300) return this.fail("GetObject", response);
     const bytes = new Uint8Array(await response.arrayBuffer());
     return createHash("sha256").update(bytes).digest("hex");
+  }
+
+  /**
+   * Writes one small text object the server itself produced (ADR-0628: a scheduled report's
+   * result). The body is signed, so the store refuses bytes other than the ones signed; it is capped
+   * at `S3_SERVER_PUT_MAX_BYTES`, because a body held in memory and signed whole is not how a large
+   * object is written — a client upload takes a presigned `PUT` instead.
+   */
+  async putObject(key: string, body: string, contentType: string): Promise<void> {
+    if (Buffer.byteLength(body, "utf8") > S3_SERVER_PUT_MAX_BYTES) {
+      throw new S3RequestFailed("PutObject", 0, "body_too_large");
+    }
+    const response = await this.send(
+      "PutObject",
+      "PUT",
+      key,
+      [],
+      { "content-type": contentType },
+      body,
+    );
+    if (response.status < 200 || response.status >= 300) await this.fail("PutObject", response);
   }
 
   async deleteObject(key: string): Promise<void> {

@@ -512,6 +512,27 @@ describe("the routes", () => {
     } as never);
   };
 
+  it("lets an endpoint subscribe to report.delivered only where the deployment serves it (ADR-0628)", async () => {
+    const event = { kind: "webhook", url: "https://r.example.com/h", events: ["report.delivered"] };
+    expect(await call(routes(), "admin.integrations.create", event)).toMatchObject({
+      status: 422,
+      body: { error: "integration_events_invalid" },
+    });
+    const served = buildIntegrationRoutes({
+      store: fakeStore() as never,
+      service: { queueTest: async () => "whd_x" },
+      secret: SECRET,
+      policy: STRICT,
+      recordEvents: new Set(["invoice.sent"]),
+      extraEvents: ["report.delivered"],
+      consoleUrl: null,
+      principalRoles: () => ({ primaryRole: "erp_admin" }),
+      roles: new Set(["erp_admin"]),
+      audit: async () => undefined,
+    });
+    expect(await call(served, "admin.integrations.create", event)).toMatchObject({ status: 201 });
+  });
+
   it("returns a webhook's signing secret once and a Slack URL never", async () => {
     const store = fakeStore();
     const r = routes(store);

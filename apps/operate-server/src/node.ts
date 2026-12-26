@@ -1002,7 +1002,13 @@ import {
   type ReportRunAuditEvent,
   type ReportRunnerResolution,
 } from "./report-schedule-runner.js";
-import { DeclaredReportScheduleRunner } from "./report-declared-schedule.js";
+import { declaredStoragePort, declaredWebhookPort } from "./report-declared-ports.js";
+import {
+  DECLARED_REPORT_WEBHOOK_EVENT,
+  DeclaredReportScheduleRunner,
+  type DeclaredStoragePort,
+} from "./report-declared-schedule.js";
+import { PostgresDeclaredReportStore } from "./report-declared-store.js";
 import { chatNoticeContent } from "./team-chat-model.js";
 import { finalizeOuterResponse, pathOfUrl, payloadTooLargeResponse } from "./outer-response.js";
 import { ServingMetrics, type RequestObserver } from "./metrics.js";
@@ -4129,8 +4135,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   }
   let fileService: ObjectFileService | null = null;
   let objectStorageEraser: ObjectStorageEraser | null = null;
+  // A declared report's `r2` delivery writes to this store under the company's prefix (ADR-0628).
+  let declaredReportStorage: DeclaredStoragePort | null = null;
   if (objectStorageEnv.kind === "configured" && conn !== undefined) {
     const objectStore = new S3ObjectStore(objectStorageEnv.config, globalS3Fetch);
+    declaredReportStorage = declaredStoragePort(objectStore, objectStorageEnv.keyPrefix);
     const fileStore = new PostgresFileStore(conn, {
       ...schemaOpt,
       onUnreadable: (row) =>
@@ -4382,6 +4391,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           `[report-schedules] a schedule, run or delivery could not be read (${row.identity ?? "unidentified"}): ${row.detail}`,
         ),
     });
+    // A declared report's slots and what each left (ADR-0628), claimed once across every replica.
+    const declaredReportStore = new PostgresDeclaredReportStore(conn, {
+      ...schemaOpt,
+      onUnreadable: (row) =>
+        console.warn(
+          `[report-schedules] a declared report delivery could not be read (${row.identity ?? "unidentified"}): ${row.detail}`,
+        ),
+    });
     const reportAudit = (e: ReportRunAuditEvent): Promise<void> =>
       requireEmitter("--report-builder")
         .emit(
@@ -4418,6 +4435,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           defaultLocale: manifest.i18n?.defaultLocale ?? "en",
         },
         schedulerRunning: options.reportSchedules,
+        declared: declaredReportStore,
       },
     };
   }
@@ -6591,6 +6609,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           designs: manifestStore !== null,
           stripeWebhook: webhookRoute !== undefined,
         }),
+        // A declared report's scheduled webhook delivery is sent as `report.delivered` (ADR-0628).
+        ...(options.reportSchedules && options.reportBuilder
+          ? { extraEvents: [DECLARED_REPORT_WEBHOOK_EVENT] }
+          : {}),
         consoleUrl: options.consoleUrl,
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
         roles: new Set(options.adminRoles),
@@ -8791,24 +8813,56 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // A manifest's declared reports run on their own schedules on the same tick (ADR-0620): each
     // recipient that is an active person here is run as themselves and sent a notice, never the rows.
     const declaredSchedules = bootRunner?.declaredSchedules() ?? [];
+    const declaredWebhooks =
+      integrations !== null ? declaredWebhookPort(integrations.store, integrations.service) : null;
     console.log(
       `[report-schedules] the manifest declares ${declaredSchedules.length.toString()} report schedule(s) run here` +
         (declaredSchedules.length === 0
           ? ""
-          : ` (${declaredSchedules.map((d) => `${d.reportId} "${d.schedule.cron}" ${d.schedule.timezone}`).join(", ")}); each recipient that is an active person of the company is run as themselves and sent a notice`),
+          : ` (${declaredSchedules.map((d) => `${d.reportId} "${d.schedule.cron}" ${d.schedule.timezone}`).join(", ")}); each slot is claimed once across replicas, each recipient that is an active person of the company is run as themselves and given a stored delivery kept ${options.reportRunRetentionDays.toString()} day(s)`),
     );
+    // A storage or webhook delivery the deployment cannot serve is said now, not first at the slot.
+    for (const d of declaredSchedules) {
+      if (d.schedule.storage.length > 0) {
+        const storage = declaredReportStorage;
+        const unserved = d.schedule.storage.filter((x) => storage === null || x.bucket !== storage.bucket);
+        if (unserved.length > 0)
+          console.warn(
+            `[report-schedules] declared report ${d.reportId} stores to ${unserved.map((x) => x.bucket).join(", ")}, ` +
+              (storage === null
+                ? "and this deployment has no object storage (OBJECT_STORAGE_*), so each slot records r2_storage_not_configured"
+                : `and this deployment's object storage is the bucket ${storage.bucket}, so each slot records r2_bucket_not_served`),
+          );
+      }
+      if (d.schedule.webhooks.length > 0 && declaredWebhooks === null)
+        console.warn(
+          `[report-schedules] declared report ${d.reportId} names ${d.schedule.webhooks.length.toString()} webhook(s), and --integrations is off, so each slot records webhook_integrations_not_configured`,
+        );
+      for (const x of d.schedule.channelsNotServed)
+        console.warn(`[report-schedules] declared report ${d.reportId}: ${x.detail}`);
+    }
     reportScheduleScheduler = new ReportScheduleScheduler({
       deps: { ...reportBuilder.schedules.run, runnerFor },
       declared: new DeclaredReportScheduleRunner({
         runnerFor,
-        people: reportBuilder.schedules.run.people,
+        people: new ReportPeopleDirectory(new PostgresUserStore(conn, schemaOpt)),
         notices: reportBuilder.schedules.run.notices,
+        store: reportBuilder.schedules.declared!, // set in the same block as the schedules wiring
+        retentionDays: options.reportRunRetentionDays,
+        defaultLocale: manifest.i18n?.defaultLocale ?? "en",
+        replicaId: `${hostname()}:${process.pid.toString()}`,
+        storage: declaredReportStorage,
+        webhooks: declaredWebhooks,
       }),
       onDeclaredRun: (r) =>
         console.log(
           `[report-schedules] declared report ${r.reportId} (tenant ${r.tenantId}) slot ${r.slot}: ` +
-            `${r.notified.toString()} notified, ${r.alreadyNotified.toString()} already notified for this slot, ${r.suppressed.toString()} empty and suppressed, ` +
-            `${r.notPeople.toString()} address(es) that are no active person here, ${r.refused.toString()} not run for the person`,
+            (r.claimedElsewhere
+              ? "claimed by another replica, not run here"
+              : `${r.retaken ? "claim taken again; " : ""}${r.notified.toString()} delivered and notified, ${r.alreadyNotified.toString()} already delivered for this slot, ${r.suppressed.toString()} empty and suppressed, ` +
+                `${r.notPeople.toString()} address(es) that are no active person here, ${r.refused.toString()} not run for the person, ` +
+                `${r.stored.toString()} stored, ${r.webhooksQueued.toString()} webhook(s) queued` +
+                (r.channelRefusals.length > 0 ? `, refused: ${r.channelRefusals.join(", ")}` : "")),
         ),
       tenants: new PostgresTenantSource(conn, schemaOpt),
       ...(options.reportScheduleTickMs !== null

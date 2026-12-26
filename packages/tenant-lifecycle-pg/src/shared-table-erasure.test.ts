@@ -353,8 +353,9 @@ describe("the erasable set is derived, the retention set is named", () => {
     // with ADR-0624's `meta.notification_device_tokens`, a member's phone-app push tokens. 151 since
     // ADR-0629's `meta.subject_erasure_retention_periods`, the company's own retention periods.
     // Plus ADR-0630's `meta.payment_gateway_disputes`.
-    expect(tenantScoped).toHaveLength(152);
-    expect(partition.erasable).toHaveLength(152 - RETAINED_SHARED_TABLES.length);
+    // Plus ADR-0628's `meta.declared_report_slots` and `meta.declared_report_deliveries`.
+    expect(tenantScoped).toHaveLength(154);
+    expect(partition.erasable).toHaveLength(154 - RETAINED_SHARED_TABLES.length);
     expect(partition.retained).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 

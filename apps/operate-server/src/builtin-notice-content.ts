@@ -7,6 +7,8 @@ import { isCategorySuppressible } from "@crossengin/notifications";
 
 import {
   AUTOMATION_NOTICE_TEMPLATES,
+  declaredReportNoticeParts,
+  declaredReportSlotWhen,
   automationNoticeContent,
   type AutomationNoticeContent,
   DEVICE_TOKEN_PROVIDER_LABEL,
@@ -771,11 +773,30 @@ const DECLARED_REPORT_READY_KIND: BuiltinNoticeKind = {
       ctx,
     );
     if (en === null || language === "en") return en;
-    const [, slot = "", rows = ""] = parts(correlationId);
-    const when = `${slot.slice(0, 4)}-${slot.slice(4, 6)}-${slot.slice(6, 8)} ${slot.slice(9, 11)}:${slot.slice(11, 13)} UTC`;
+    const n = declaredReportNoticeParts(correlationId ?? "");
+    if (n === null) return null;
+    const when = declaredReportSlotWhen(n.slot);
+    if (n.kind === null) {
+      return {
+        title: "تقرير مجدول جاهز",
+        detail: `شُغّل تقرير يعرّفه نظام شركتك وفق جدوله (${when}) بصلاحياتك، وفيه ${n.count ?? "0"} صفًا يحق لك رؤيتها. افتحه لتشغيله من جديد بصلاحياتك الحالية.`,
+        href: en.href,
+      };
+    }
+    const holds: Readonly<Record<NonNullable<typeof n.kind>, string>> = {
+      rows: `وفيه ${n.count ?? "0"} صفًا يحق لك رؤيتها`,
+      groups: `وفيه ${n.count ?? "0"} مجموعة يحق لك رؤيتها`,
+      summary: "وفيه ملخص للسجلات التي يحق لك رؤيتها",
+      empty: "ولم يطابقه أي سجل يحق لك رؤيته",
+      too_large: "ونتيجته أكبر مما يُحفظ",
+    };
     return {
       title: "تقرير مجدول جاهز",
-      detail: `شُغّل تقرير يعرّفه نظام شركتك وفق جدوله (${when}) بصلاحياتك، وفيه ${rows} صفًا يحق لك رؤيتها. افتحه لتشغيله من جديد بصلاحياتك الحالية.`,
+      detail:
+        `شُغّل تقرير يعرّفه نظام شركتك وفق جدوله (${when}) بصلاحياتك، ${holds[n.kind]}. ` +
+        (n.kind === "too_large"
+          ? "افتح التقرير لتشغيله بنفسك."
+          : "افتحه لترى النتيجة كما سمحت بها صلاحياتك عند تشغيله؛ وتُحفظ مدة محدودة."),
       href: en.href,
     };
   },

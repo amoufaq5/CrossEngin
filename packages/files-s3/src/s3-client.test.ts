@@ -6,6 +6,7 @@ import {
   S3ObjectStore,
   S3PrefixNotEmpty,
   S3RequestFailed,
+  S3_SERVER_PUT_MAX_BYTES,
   attachmentDisposition,
   type S3Fetch,
   type S3ObjectStoreConfig,
@@ -100,6 +101,10 @@ function fakeBucket(initial: Record<string, string> = {}): {
     if (init.method === "DELETE") {
       objects.delete(key);
       return Promise.resolve(response(204));
+    }
+    if (init.method === "PUT" && body !== null) {
+      objects.set(key, body);
+      return Promise.resolve(response(200));
     }
     return Promise.resolve(response(400, "<Error><Code>Unsupported</Code></Error>"));
   };
@@ -210,6 +215,38 @@ describe("signed operations", () => {
         .digest("base64"),
     );
     expect(b.objects.size).toBe(0);
+  });
+
+  it("puts a server-produced text object with its content type and payload hash signed", async () => {
+    const b = fakeBucket();
+    const s = new S3ObjectStore(CONFIG, b.fetch, () => NOW);
+    await s.putObject("t_1/reports/r.csv", "a,b\r\n1,2\r\n", "text/csv; charset=utf-8");
+    expect(b.objects.get("t_1/reports/r.csv")).toBe("a,b\r\n1,2\r\n");
+    const call = b.calls[0];
+    expect(call?.method).toBe("PUT");
+    expect(call?.headers["content-type"]).toBe("text/csv; charset=utf-8");
+    expect(call?.headers["x-amz-content-sha256"]).toBe(
+      createHash("sha256").update("a,b\r\n1,2\r\n").digest("hex"),
+    );
+    expect(call?.headers["authorization"]).toContain("SignedHeaders=content-type;host;");
+  });
+
+  it("refuses a put over the in-memory ceiling before sending it, and maps a store refusal", async () => {
+    const b = fakeBucket();
+    const s = new S3ObjectStore(CONFIG, b.fetch, () => NOW);
+    await expect(
+      s.putObject("k", "x".repeat(S3_SERVER_PUT_MAX_BYTES + 1), "text/plain"),
+    ).rejects.toMatchObject({ code: "body_too_large" });
+    expect(b.calls).toHaveLength(0);
+    const refusing = new S3ObjectStore(
+      CONFIG,
+      () => Promise.resolve(response(403, "<Error><Code>AccessDenied</Code></Error>")),
+      () => NOW,
+    );
+    await expect(refusing.putObject("k", "x", "text/plain")).rejects.toMatchObject({
+      code: "AccessDenied",
+      status: 403,
+    });
   });
 
   it("maps a refusal to S3RequestFailed carrying the code and no URL", async () => {

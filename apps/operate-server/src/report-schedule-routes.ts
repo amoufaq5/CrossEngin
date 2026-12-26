@@ -22,6 +22,7 @@ import {
   type ReportPeoplePort,
   type ReportScheduleRunnerDeps,
 } from "./report-schedule-runner.js";
+import type { DeclaredDeliverySummary, DeclaredReportStorePort } from "./report-declared-store.js";
 import type {
   ReportDeliverySummary,
   ReportSchedule,
@@ -48,6 +49,8 @@ export const REPORT_SCHEDULE_OPERATIONS = {
   runHistory: "reportBuilder.runHistory",
   openDelivery: "reportBuilder.openDelivery",
   exportDelivery: "reportBuilder.exportDelivery",
+  listDeclaredDeliveries: "reportBuilder.listDeclaredDeliveries",
+  openDeclaredDelivery: "reportBuilder.openDeclaredDelivery",
 } as const;
 
 export const REPORT_SCHEDULE_REFUSAL_CODES = [
@@ -189,6 +192,8 @@ export const REPORT_SCHEDULE_ROUTE_REFUSALS: Readonly<
   runHistory: [UNAVAILABLE, NOT_FOUND],
   openDelivery: [UNAVAILABLE, DELIVERY_NOT_FOUND, NARROWED],
   exportDelivery: [UNAVAILABLE, DELIVERY_NOT_FOUND, NARROWED],
+  listDeclaredDeliveries: [UNAVAILABLE, NOT_FOUND],
+  openDeclaredDelivery: [UNAVAILABLE, DELIVERY_NOT_FOUND, NARROWED],
 };
 
 export interface ReportScheduleRoutesWiring {
@@ -199,7 +204,29 @@ export interface ReportScheduleRoutesWiring {
   readonly run: Omit<ReportScheduleRunnerDeps, "runnerFor">;
   /** Whether a scheduler runs schedules on this deployment; a schedule is kept either way and said so. */
   readonly schedulerRunning: boolean;
+  /**
+   * What a declared report's scheduled slots left (ADR-0628). Present, the caller's own deliveries of a
+   * declared report are listed and opened; absent, those two routes are not mounted.
+   */
+  readonly declared?: DeclaredReportStorePort;
   readonly now?: () => Date;
+}
+
+function declaredDeliveryView(d: DeclaredDeliverySummary): Record<string, unknown> {
+  return {
+    id: d.id,
+    reportId: d.reportId,
+    slot: d.slot,
+    status: d.status,
+    reason: d.reason,
+    rowsTotal: d.rowsTotal,
+    truncated: d.truncated,
+    columnsShown: d.columnsShown,
+    columnsWithheld: d.columnsWithheld,
+    locale: d.locale,
+    createdAt: d.createdAt,
+    expiresAt: d.expiresAt,
+  };
 }
 
 /** A refusal answered part-way through a handler. */
@@ -583,11 +610,102 @@ export function buildReportScheduleRoutes(
     };
   });
 
+  // ---- a declared report's deliveries (ADR-0628) --------------------------------------------------
+
+  const declaredStore = wiring.declared;
+
+  /** The caller's own deliveries of a declared report, newest first; a report not shown to them is 404. */
+  const listDeclaredDeliveries: Handler = guarded(async (input) => {
+    const c = callerOf(input.principal);
+    if (declaredStore === undefined)
+      return refuse(503, "report_builder_unavailable", "this gateway is not ready to answer");
+    const reportId = input.params["reportId"] ?? "";
+    const shown = runner.declaredShownNow(c.principal, reportId);
+    if (shown.kind === "unavailable")
+      return refuse(503, "report_builder_unavailable", "this gateway is not ready to answer");
+    if (shown.kind === "refused" && shown.code === "report_not_found")
+      return refuse(404, "report_not_found", "no report with this id is shared with you");
+    const mine =
+      c.userId === null
+        ? []
+        : await declaredStore.deliveriesOf(c.tenantId, reportId, c.userId, HISTORY_LIMIT);
+    return json(200, { deliveries: mine.map(declaredDeliveryView) });
+  });
+
+  /**
+   * The caller's own delivery of a declared report: the run's answer as it was at the slot, opened only
+   * by its recipient and only while the report still runs for them and every column it shows is one
+   * they may read now. A narrower access refuses it rather than showing it, as a saved report's does.
+   */
+  const openDeclaredDelivery: Handler = guarded(async (input) => {
+    const c = callerOf(input.principal);
+    const notFound = (): HandlerOutput =>
+      refuse(404, "report_delivery_not_found", "no delivery with this id was left for you");
+    if (declaredStore === undefined)
+      return refuse(503, "report_builder_unavailable", "this gateway is not ready to answer");
+    if (c.userId === null) return notFound();
+    const d = await declaredStore.delivery(c.tenantId, input.params["deliveryId"] ?? "");
+    if (d === null || d.channel !== "person" || d.recipientId !== c.userId) return notFound();
+    const shown = runner.declaredShownNow(c.principal, d.reportId);
+    if (shown.kind === "unavailable")
+      return refuse(503, "report_builder_unavailable", "this gateway is not ready to answer");
+    if (shown.kind === "refused") {
+      if (shown.code === "report_not_found") return notFound();
+      return refuse(
+        403,
+        "report_delivery_access_narrowed",
+        `the report no longer runs for you (${shown.code}); run it yourself to see what you may read now`,
+      );
+    }
+    const lost = d.columnsShown.filter((k) => !shown.keys.has(k));
+    if (lost.length > 0) {
+      return refuse(
+        403,
+        "report_delivery_access_narrowed",
+        `this delivery shows ${lost.length.toString()} column(s) you may no longer read; run the report yourself to see what you may read now`,
+      );
+    }
+    let result: unknown = null;
+    if (d.status === "delivered" && d.resultJson !== null) {
+      try {
+        result = JSON.parse(d.resultJson) as unknown;
+      } catch {
+        result = null;
+      }
+    }
+    return json(200, { delivery: declaredDeliveryView(d), result });
+  });
+
   const O = REPORT_SCHEDULE_OPERATIONS;
   const R = REPORT_SCHEDULE_ROUTE_REFUSALS;
   const base = ["v1", "report-builder"] as const;
   const report = [...base, "reports", { param: "reportId" }] as const;
+  const declaredRoutes: readonly ExtraGatewayRoute[] =
+    declaredStore === undefined
+      ? []
+      : [
+          {
+            route: route(O.listDeclaredDeliveries, "GET", [
+              ...base,
+              "declared",
+              { param: "reportId" },
+              "deliveries",
+            ]),
+            handler: listDeclaredDeliveries,
+            refusals: R.listDeclaredDeliveries,
+          },
+          {
+            route: route(O.openDeclaredDelivery, "GET", [
+              ...base,
+              "declared-deliveries",
+              { param: "deliveryId" },
+            ]),
+            handler: openDeclaredDelivery,
+            refusals: R.openDeclaredDelivery,
+          },
+        ];
   return [
+    ...declaredRoutes,
     {
       route: route(O.readSchedule, "GET", [...report, "schedule"]),
       handler: readSchedule,

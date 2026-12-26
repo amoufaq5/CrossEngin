@@ -921,10 +921,39 @@ export function declaredReportSlotText(slot: Date): string {
 }
 
 /**
- * A declared report's scheduled run (ADR-0620), told to one recipient: the report ran as them at the
- * slot, and how many rows it had then. The rows themselves are never in the notice; the recipient
- * opens the report and it runs as them again. Once per recipient per report per slot, so replicas
- * running the same slot, and a restart re-running it, record one notice.
+ * What a declared report's notice says the delivery holds (ADR-0628). A count of rows means something
+ * only for a detail report; a grouped report has groups, and a report of totals — a KPI among them —
+ * has one summary however many records it sums, so it is told as a summary rather than "1 row".
+ * `empty` is the one state that says no record matched, which is also what `suppressIfEmpty` reads.
+ */
+export const DECLARED_REPORT_NOTICE_KINDS = [
+  "rows",
+  "groups",
+  "summary",
+  "empty",
+  "too_large",
+] as const;
+export type DeclaredReportNoticeKind = (typeof DECLARED_REPORT_NOTICE_KINDS)[number];
+
+/** The notice kind for a run: its mode and how many rows (or groups) it had. */
+export function declaredReportNoticeKind(
+  mode: string,
+  rowsTotal: number,
+  tooLarge: boolean,
+): DeclaredReportNoticeKind {
+  if (tooLarge) return "too_large";
+  if (rowsTotal === 0) return "empty";
+  if (mode === "totals") return "summary";
+  if (mode === "grouped") return "groups";
+  return "rows";
+}
+
+/**
+ * A declared report's scheduled run (ADR-0620, ADR-0628), told to one recipient: the report ran as
+ * them at the slot and its result was kept for them, and what it holds — rows, groups, a summary, or
+ * nothing matched. The rows themselves are never in the notice; it links to the stored delivery, which
+ * opens only for its recipient and only while they may still read every column it shows. Once per
+ * recipient per report per slot, so replicas and restarts record one notice.
  */
 export function buildDeclaredReportReadyDispatch(
   tenantId: string,
@@ -932,24 +961,81 @@ export function buildDeclaredReportReadyDispatch(
     readonly reportId: string;
     readonly slot: Date;
     readonly recipientId: string;
+    readonly deliveryId: string;
+    readonly kind: DeclaredReportNoticeKind;
     readonly rowsTotal: number;
   },
   now: string,
 ): DispatchInput {
-  if (!DECLARED_REPORT_ID.test(notice.reportId) || !RUN_ID.test(notice.recipientId)) {
-    throw new Error("a declared report notice needs an addressable report id and a person's id");
+  if (
+    !DECLARED_REPORT_ID.test(notice.reportId) ||
+    !RUN_ID.test(notice.recipientId) ||
+    !RUN_ID.test(notice.deliveryId)
+  ) {
+    throw new Error(
+      "a declared report notice needs an addressable report id, a delivery's id and a person's id",
+    );
   }
   const slot = declaredReportSlotText(notice.slot);
-  const rows = Math.max(0, Math.min(9_999_999, Math.trunc(notice.rowsTotal))).toString();
+  const count =
+    notice.kind === "rows" || notice.kind === "groups"
+      ? Math.max(0, Math.min(9_999_999, Math.trunc(notice.rowsTotal))).toString()
+      : "-";
   return baseDispatch({
     tenantId,
     templateId: AUTOMATION_NOTICE_TEMPLATES.declaredReportReady,
     idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.declaredReportReady}:${notice.recipientId}:${notice.reportId}:${slot}`,
-    correlationId: `${notice.reportId}:${slot}:${rows}`,
+    correlationId: `${notice.reportId}:${slot}:${notice.deliveryId}:${notice.kind}:${count}`,
     audience: { kind: "specific_user", userId: notice.recipientId },
     priority: "normal",
     queuedAt: now,
   });
+}
+
+/** A declared report notice's parts, from either the current five-part or the earlier three-part id. */
+export function declaredReportNoticeParts(correlationId: string): {
+  readonly reportId: string;
+  readonly slot: string;
+  readonly deliveryId: string | null;
+  readonly kind: DeclaredReportNoticeKind | null;
+  readonly count: string | null;
+} | null {
+  const parts = correlationId.split(":");
+  if (parts.length === 3) {
+    // ADR-0620's form: a row count and no stored delivery.
+    const [reportId, slot, rows] = parts as [string, string, string];
+    if (!DECLARED_REPORT_ID.test(reportId) || !SLOT.test(slot) || !ROWS.test(rows)) return null;
+    return { reportId, slot, deliveryId: null, kind: null, count: rows };
+  }
+  if (parts.length !== 5) return null;
+  const [reportId, slot, deliveryId, kind, count] = parts as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+  if (
+    !DECLARED_REPORT_ID.test(reportId) ||
+    !SLOT.test(slot) ||
+    !RUN_ID.test(deliveryId) ||
+    !(DECLARED_REPORT_NOTICE_KINDS as readonly string[]).includes(kind) ||
+    !(count === "-" || ROWS.test(count))
+  ) {
+    return null;
+  }
+  return {
+    reportId,
+    slot,
+    deliveryId,
+    kind: kind as DeclaredReportNoticeKind,
+    count: count === "-" ? null : count,
+  };
+}
+
+/** A notice's slot as a reader sees it. */
+export function declaredReportSlotWhen(slot: string): string {
+  return `${slot.slice(0, 4)}-${slot.slice(4, 6)}-${slot.slice(6, 8)} ${slot.slice(9, 11)}:${slot.slice(11, 13)} UTC`;
 }
 
 /** A scheduled run its owner's authority did not carry, or that failed: told to the owner only. */
@@ -1345,14 +1431,35 @@ export function automationNoticeContent(
         };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.declaredReportReady) {
-    if (parts.length !== 3) return null;
-    const [reportId, slot, rows] = parts as [string, string, string];
-    if (!DECLARED_REPORT_ID.test(reportId) || !SLOT.test(slot) || !ROWS.test(rows)) return null;
-    const when = `${slot.slice(0, 4)}-${slot.slice(4, 6)}-${slot.slice(6, 8)} ${slot.slice(9, 11)}:${slot.slice(11, 13)} UTC`;
+    const n = declaredReportNoticeParts(correlationId);
+    if (n === null) return null;
+    const when = declaredReportSlotWhen(n.slot);
+    const href =
+      n.deliveryId === null
+        ? `/reports/builder/declared/${n.reportId}`
+        : `/reports/builder/declared/${n.reportId}?delivery=${n.deliveryId}`;
+    const holds: Readonly<Record<DeclaredReportNoticeKind, string>> = {
+      rows: `${n.count ?? "0"} row(s) you may see`,
+      groups: `${n.count ?? "0"} group(s) you may see`,
+      summary: "a summary of the records you may see",
+      empty: "no record you may see matched it",
+      too_large: "a result larger than a delivery keeps",
+    };
+    if (n.kind === null) {
+      return {
+        title: "A scheduled report is ready",
+        detail: `A report your company's system declares ran on its schedule (${when}) as you, with ${n.count ?? "0"} row(s) you may see. Open it to run it again as you now.`,
+        href,
+      };
+    }
     return {
       title: "A scheduled report is ready",
-      detail: `A report your company's system declares ran on its schedule (${when}) as you, with ${rows} row(s) you may see. Open it to run it again as you now.`,
-      href: `/reports/builder/declared/${reportId}`,
+      detail:
+        `A report your company's system declares ran on its schedule (${when}) as you: ${holds[n.kind]}. ` +
+        (n.kind === "too_large"
+          ? "Open the report to run it yourself."
+          : "Open it to see the result as your own access allowed when it ran; it is kept for a limited time."),
+      href,
     };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.reportRunRefused) {

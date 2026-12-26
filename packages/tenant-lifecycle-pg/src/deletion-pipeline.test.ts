@@ -828,7 +828,8 @@ describe("deleteTenantAtomically", () => {
     // one more with ADR-0624's `meta.notification_device_tokens`. 133 since ADR-0629's
     // `meta.subject_erasure_retention_periods`, a company's own retention periods.
     // Plus ADR-0630's `meta.payment_gateway_disputes`.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(134);
+    // Plus ADR-0628's `meta.declared_report_slots` and `meta.declared_report_deliveries`.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(136);
     expect(out.erasedSharedTables.retainedTables).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 
@@ -1333,7 +1334,8 @@ describe("the boot-schema target seam", () => {
     // Plus ADR-0610's two identity tables, examined last, ADR-0624's device tokens and ADR-0629's
     // retention periods.
     // Plus ADR-0630's `meta.payment_gateway_disputes`.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(136);
+    // Plus ADR-0628's `meta.declared_report_slots` and `meta.declared_report_deliveries`.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(138);
     expect(out.erasedSharedTables.examinedTables.slice(-2)).toEqual([
       "meta.user_phone_verifications",
       "meta.users",
@@ -1487,7 +1489,8 @@ describe("the boot-schema target seam", () => {
     // since ADR-0610, the two identity tables; since ADR-0624, the device tokens; since ADR-0629, the
     // company's retention periods).
     // Plus ADR-0630's `meta.payment_gateway_disputes`.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(134);
+    // Plus ADR-0628's `meta.declared_report_slots` and `meta.declared_report_deliveries`.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(136);
     expect(out.stored.record.scope.tables).toEqual([
       "meta.operate_entity_records",
       "meta.operate_sequences",

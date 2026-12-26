@@ -354,6 +354,33 @@ export function runDeclaredReport(id: string): Promise<DeclaredRunResult> {
   return call<DeclaredRunResult>(`/declared/${encodeURIComponent(id)}/run`);
 }
 
+/** What a declared report's scheduled slot left for the reader (ADR-0628). */
+export interface DeclaredDeliveryView {
+  readonly id: string;
+  readonly reportId: string;
+  readonly slot: string;
+  readonly status: "delivered" | "too_large" | "suppressed" | "skipped" | "refused";
+  readonly reason: string | null;
+  readonly rowsTotal: number | null;
+  readonly truncated: boolean;
+  readonly columnsShown: readonly string[];
+  readonly columnsWithheld: readonly string[];
+  readonly locale: string;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+}
+
+export interface OpenedDeclaredDelivery {
+  readonly delivery: DeclaredDeliveryView;
+  /** The report as it ran for the reader at the slot; null when nothing was kept. */
+  readonly result: (ReportResult & { readonly report: DeclaredReport }) | null;
+}
+
+/** Opens the reader's own delivery of a declared report; the server refuses anyone else's. */
+export function openDeclaredDelivery(deliveryId: string): Promise<OpenedDeclaredDelivery> {
+  return call<OpenedDeclaredDelivery>(`/declared-deliveries/${encodeURIComponent(deliveryId)}`);
+}
+
 /** Where the browser downloads a declared report's CSV. */
 export function declaredExportHref(id: string, locale: string): string {
   return `${BASE}/declared/${encodeURIComponent(id)}/export?locale=${encodeURIComponent(locale)}`;

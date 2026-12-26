@@ -955,6 +955,25 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
     link: "mirrors",
     ref: "@crossengin/operate-server:REPORT_DELIVERY_STATUSES",
   },
+  // ADR-0628: a declared report's slots and what each slot left.
+  {
+    table: "declared_report_slots",
+    column: "status",
+    link: "mirrors",
+    ref: "@crossengin/operate-server:DECLARED_SLOT_STATUSES",
+  },
+  {
+    table: "declared_report_deliveries",
+    column: "channel",
+    link: "mirrors",
+    ref: "@crossengin/operate-server:DECLARED_DELIVERY_CHANNELS",
+  },
+  {
+    table: "declared_report_deliveries",
+    column: "status",
+    link: "mirrors",
+    ref: "@crossengin/operate-server:DECLARED_DELIVERY_STATUSES",
+  },
   {
     table: "scim_group_roles",
     column: "match_kind",

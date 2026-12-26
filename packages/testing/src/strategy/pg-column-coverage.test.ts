@@ -730,7 +730,8 @@ describe("the real workspace", () => {
     // ADR-0624 `meta.notification_device_tokens`, a person's phone-app push tokens. 135 since ADR-0629
     // added `meta.subject_erasure_retention_periods`, a company's own longer retention periods.
     // Plus ADR-0630's `meta.payment_gateway_disputes`.
-    expect(byTarget.get("meta.tenants.id")).toBe(136);
+    // Plus ADR-0628's `meta.declared_report_slots` and `meta.declared_report_deliveries`.
+    expect(byTarget.get("meta.tenants.id")).toBe(138);
     // 96 and not 97 since ADR-0370 dropped `notification_templates.approved_by`'s, which is this
     // assertion doing its job rather than a figure to carry: the edit that removed the reference
     // failed here, naming the count, before anything else in the sweep noticed. 96: ADR-0490 added

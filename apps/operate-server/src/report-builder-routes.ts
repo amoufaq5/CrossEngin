@@ -31,6 +31,7 @@ import {
 } from "@crossengin/operate-runtime";
 import { z } from "zod";
 
+import { entityEventShapes } from "./integrations-effect.js";
 import type { OperationDispatcher } from "./operation-dispatch.js";
 import {
   REPORT_HOP_READ_CEILING,
@@ -46,6 +47,7 @@ import {
   type ComputedReport,
   type CsvHeadings,
   type HopAnswer,
+  type HopLabels,
   type ReportDefinition,
   type ReportPlan,
   type ReportWithheld,
@@ -442,14 +444,16 @@ export interface ReportBuilderRunner {
   declaredSchedules(): readonly DeclaredScheduleEntry[];
   /**
    * Runs a declared report as this principal (ADR-0620), refused exactly as its run route would
-   * refuse them — the report's grant, the entity's list grant, the plan — and answering how many rows
-   * it has, which is all a scheduled notice carries.
+   * refuse them — the report's grant, the entity's list grant, the plan — and answering what the run
+   * route would have answered them, so a stored delivery is that answer (ADR-0628).
    */
   runDeclaredForDelivery(
     principal: ResolvedPrincipal,
     reportId: string,
     requestId: string,
   ): Promise<DeclaredDeliveryRun>;
+  /** The keys a declared report shows this principal now, or why it does not run for them now. */
+  declaredShownNow(principal: ResolvedPrincipal, reportId: string): ReportShownNow;
 }
 
 /** A declared report with a schedule this engine runs. */
@@ -458,8 +462,38 @@ export interface DeclaredScheduleEntry {
   readonly schedule: DeclaredSchedule;
 }
 
+/**
+ * A declared report's result shaped for a destination that is not a person (ADR-0628): an object in
+ * the deployment's storage or a webhook. It carries no value of a field the manifest classifies as
+ * `pii`, `phi`, `regulated` or `commercial_sensitive` — the rule every outbound event already keeps
+ * (ADR-0567) — and names what it left out. A report grouped by such a field cannot be stripped of it,
+ * so it is refused instead.
+ */
+export type DeclaredMachineOutput =
+  | {
+      readonly kind: "ok";
+      readonly json: Readonly<Record<string, unknown>>;
+      readonly csv: string;
+      /** The keys left out because a field they read is classified sensitive. */
+      readonly sensitiveWithheld: readonly string[];
+    }
+  | { readonly kind: "refused"; readonly code: string; readonly detail: string };
+
 export type DeclaredDeliveryRun =
-  | { readonly kind: "ran"; readonly rowsTotal: number }
+  | {
+      readonly kind: "ran";
+      /** Rows for a detail report, groups for a grouped one; for totals, 0 exactly when nothing matched. */
+      readonly rowsTotal: number;
+      readonly mode: ReportPlan["mode"];
+      readonly truncated: boolean;
+      /** The run route's own response body for this person: the rows, totals, KPI and report. */
+      readonly body: Readonly<Record<string, unknown>>;
+      readonly shownKeys: readonly string[];
+      readonly withheldKeys: readonly string[];
+      /** The CSV the export route would answer, in `locale`. */
+      csv(locale: string | null): string;
+      machine(locale: string | null): DeclaredMachineOutput;
+    }
   | {
       readonly kind: "refused";
       readonly status: number;
@@ -684,6 +718,8 @@ export function buildReportBuilder(
         readonly computed: ComputedReport;
         readonly recordsRead: number;
         readonly aggregation: ReportAggregation;
+        /** The labels read through a hop, read inside the same snapshot as the figures (ADR-0628). */
+        readonly answers: HopLabels["answers"];
       }
     | { readonly memory: ReportMemoryReason; readonly field: string | null }
   > => {
@@ -711,27 +747,32 @@ export function buildReportBuilder(
     );
     if (probe.kind !== "json" || probe.status >= 400) throw new Answered(probe);
     const compute = async (agg: EntityAggregator, snapshot: boolean) => {
-      if (p.mode === "detail") {
-        // The totals first: the store declines there when it cannot order a page by the sort field.
-        const totals = await agg.aggregateRecords(c.tenantId, p.entity, decision.query);
-        return detailFromAggregate(
-          p,
-          decision,
-          totals,
-          await listRows(c, p, decision.listSort),
-          snapshot,
-        );
-      }
-      const result = await agg.aggregateRecords(c.tenantId, p.entity, decision.query);
-      const totals =
-        result.groupCount > result.groups.length && decision.query.groups.length > 0
-          ? await agg.aggregateRecords(c.tenantId, p.entity, {
-              ...decision.query,
-              groups: [],
-              order: [],
-            })
-          : null;
-      return reportFromAggregate(p, decision, result, totals, snapshot);
+      const figures = await (async () => {
+        if (p.mode === "detail") {
+          // The totals first: the store declines there when it cannot order a page by the sort field.
+          const totals = await agg.aggregateRecords(c.tenantId, p.entity, decision.query);
+          return detailFromAggregate(
+            p,
+            decision,
+            totals,
+            await listRows(c, p, decision.listSort),
+            snapshot,
+          );
+        }
+        const result = await agg.aggregateRecords(c.tenantId, p.entity, decision.query);
+        const totals =
+          result.groupCount > result.groups.length && decision.query.groups.length > 0
+            ? await agg.aggregateRecords(c.tenantId, p.entity, {
+                ...decision.query,
+                groups: [],
+                order: [],
+              })
+            : null;
+        return reportFromAggregate(p, decision, result, totals, snapshot);
+      })();
+      // Read inside the snapshot too (ADR-0628), so a label a hop shows describes the same moment as
+      // the rows and figures it sits beside, not a write that landed after the snapshot closed.
+      return { ...figures, answers: await readHops(c, figures.computed) };
     };
     try {
       return await inOneSnapshot(c, aggregator, compute);
@@ -764,6 +805,39 @@ export function buildReportBuilder(
   };
 
   /**
+   * The labels a computed report's rows name through a hop, read as the viewer through each target's
+   * own read handler, at most `REPORT_HOP_READ_CEILING` of them. One refusal is the grant's answer for
+   * every record of a target, so the rest are not asked.
+   */
+  const readHops = async (c: Caller, computed: ComputedReport): Promise<HopLabels["answers"]> => {
+    const answers = new Map<string, Map<string, HopAnswer>>();
+    let budget = REPORT_HOP_READ_CEILING;
+    for (const [target, ids] of computed.hopIds) {
+      const perTarget = new Map<string, HopAnswer>();
+      answers.set(target, perTarget);
+      for (const id of [...ids].sort()) {
+        if (budget <= 0) break;
+        budget -= 1;
+        const out = await dispatch(c, operationId(target, "read"), { id });
+        if (out.kind === "json" && out.status < 400) {
+          perTarget.set(id, { kind: "found", record: out.body as Rec });
+        } else if (out.kind === "json" && out.status === 403) {
+          perTarget.set(id, { kind: "refused" });
+          // One refusal is the grant's answer for every record of the target; asking again repeats it.
+          for (const other of ids)
+            if (!perTarget.has(other)) perTarget.set(other, { kind: "refused" });
+          break;
+        } else if (out.kind === "json" && out.status < 500) {
+          perTarget.set(id, { kind: "absent" });
+        } else {
+          throw new Answered(out);
+        }
+      }
+    }
+    return answers;
+  };
+
+  /**
    * Runs a plan as the viewer: the groups and totals, then the labels read through a hop.
    *
    * Every read inside it keeps a stored value the serving contract cannot render as a marker the
@@ -789,30 +863,8 @@ export function buildReportBuilder(
       // Every matching record was totalled; a cut in the groups is said by `aggregation` and `truncated`.
       complete = true;
     }
-    const answers = new Map<string, Map<string, HopAnswer>>();
-    let budget = REPORT_HOP_READ_CEILING;
-    for (const [target, ids] of computed.hopIds) {
-      const perTarget = new Map<string, HopAnswer>();
-      answers.set(target, perTarget);
-      for (const id of [...ids].sort()) {
-        if (budget <= 0) break;
-        budget -= 1;
-        const out = await dispatch(c, operationId(target, "read"), { id });
-        if (out.kind === "json" && out.status < 400) {
-          perTarget.set(id, { kind: "found", record: out.body as Rec });
-        } else if (out.kind === "json" && out.status === 403) {
-          perTarget.set(id, { kind: "refused" });
-          // One refusal is the grant's answer for every record of the target; asking again repeats it.
-          for (const other of ids)
-            if (!perTarget.has(other)) perTarget.set(other, { kind: "refused" });
-          break;
-        } else if (out.kind === "json" && out.status < 500) {
-          perTarget.set(id, { kind: "absent" });
-        } else {
-          throw new Answered(out);
-        }
-      }
-    }
+    // The database path read its labels inside its snapshot; the record path reads them now.
+    const answers = "answers" in pushed ? pushed.answers : await readHops(c, computed);
     const finished = attachHops(p, computed, { answers });
     const withheld: ReportWithheld[] = [...p.withheld];
     for (const target of finished.targetsRefused) {
@@ -954,7 +1006,13 @@ export function buildReportBuilder(
                   cron: r.schedule.cron,
                   timezone: r.schedule.timezone,
                   recipients: r.schedule.recipients.length,
-                  channelsNotServed: r.schedule.channelsNotServed,
+                  // How many storage and webhook destinations, never where (ADR-0628).
+                  storage: r.schedule.storage.length,
+                  webhooks: r.schedule.webhooks.length,
+                  channelsNotServed: r.schedule.channelsNotServed.map((x) => ({
+                    kind: x.kind,
+                    reason: x.reason,
+                  })),
                 },
           scheduleNotRun: r.scheduleNotRun,
         }
@@ -1626,6 +1684,125 @@ export function buildReportBuilder(
     };
   };
 
+  /** The keys a plan shows this caller now: a hop's column only while its target is still listable. */
+  const shownOf = (c: Caller, definition: ReportDefinition): ReportShownNow => {
+    const p = plan(c, definition);
+    if ("kind" in p) return { kind: "refused", code: refusalOf(p).code };
+    // A column read through a reference is only shown while the target is still listable for them:
+    // the snapshot holds the label the target answered at run time.
+    const unreadableTargets = new Set([
+      ...p.columns
+        .filter((x) => x.via !== null && x.target !== null && !listable(c, x.target))
+        .map((x) => x.key),
+      ...p.groups
+        .filter((x) => x.via !== null && x.target !== null && !listable(c, x.target))
+        .map((x) => `${x.key}#label`),
+    ]);
+    return {
+      kind: "shown",
+      keys: new Set(shownKeysOf(p).filter((k) => !unreadableTargets.has(k))),
+    };
+  };
+
+  /** Which fields of each entity an outbound body may carry: those no classification marks sensitive. */
+  let shareableCache: ReturnType<typeof entityEventShapes> | null = null;
+  const shareable = (entity: string, field: string): boolean => {
+    shareableCache ??= entityEventShapes(manifest);
+    return shareableCache.get(entity)?.shareable.has(field) ?? false;
+  };
+
+  /** A declared report's result for a storage object or a webhook (ADR-0628): no sensitive value. */
+  const machineOf = (
+    p: ReportPlan,
+    result: Awaited<ReturnType<typeof runKeeping>>,
+    body: Readonly<Record<string, unknown>>,
+    locale: string | null,
+  ): DeclaredMachineOutput => {
+    const sensitiveGroup = p.groups.find((g) => !shareable(p.entity, g.field));
+    if (sensitiveGroup !== undefined) {
+      return {
+        kind: "refused",
+        code: "report_groups_by_sensitive_field",
+        detail: `the report groups by ${sensitiveGroup.field}, which the manifest classifies as sensitive, and a group cannot be left out of its own rows`,
+      };
+    }
+    const moneySensitive = p.currencyField !== null && !shareable(p.entity, p.currencyField);
+    const cols = new Set(
+      p.columns
+        .filter(
+          (x) =>
+            !shareable(p.entity, x.field) ||
+            (x.via !== null && (x.target === null || !shareable(x.target, x.via))),
+        )
+        .map((x) => x.key),
+    );
+    const labels = new Set(
+      p.groups
+        .filter((g) => g.via !== null && (g.target === null || !shareable(g.target, g.via)))
+        .map((g) => g.key),
+    );
+    const aggs = new Set(
+      p.aggregates
+        .filter(
+          (a) =>
+            (a.field !== null && !shareable(p.entity, a.field)) ||
+            (a.money === "transaction" && moneySensitive),
+        )
+        .map((a) => a.key),
+    );
+    const left = [...cols, ...[...labels].map((k) => `${k}#label`), ...aggs];
+    const machinePlan: ReportPlan = {
+      ...p,
+      columns: p.columns.map((x) =>
+        cols.has(x.key) && x.withheld === null ? { ...x, withheld: "field_not_readable" } : x,
+      ),
+      groups: p.groups.map((g) =>
+        labels.has(g.key) && g.labelWithheld === null
+          ? { ...g, labelWithheld: "target_field_not_readable" }
+          : g,
+      ),
+      aggregates: p.aggregates.map((a) =>
+        aggs.has(a.key) && a.withheld === null ? { ...a, withheld: "field_not_readable" } : a,
+      ),
+    };
+    const omit = (o: Readonly<Record<string, unknown>>, drop: ReadonlySet<string>) =>
+      Object.fromEntries(Object.entries(o).filter(([k]) => !drop.has(k)));
+    const rows =
+      p.mode === "detail"
+        ? result.finished.detailRows.map((r) => ({ id: r.id, cells: omit(r.cells, cols) }))
+        : result.finished.groupedRows.map((r) => ({
+            keys: r.keys,
+            labels: omit(r.labels, labels),
+            values: omit(r.values, aggs),
+          }));
+    const json: Record<string, unknown> = {
+      report: body["report"],
+      entity: p.entity,
+      mode: p.mode,
+      columns: p.columns.filter((x) => !cols.has(x.key)),
+      groups: p.groups,
+      aggregates: p.aggregates.filter((a) => !aggs.has(a.key)),
+      rows,
+      totals: omit(result.computed.totals, aggs),
+      rowsShown: body["rowsShown"],
+      rowsTotal: body["rowsTotal"],
+      truncated: body["truncated"],
+      withheld: [
+        ...result.body.withheld,
+        ...left.map((key) => ({ key, reason: "sensitive_class_not_sent" })),
+      ],
+      runAt: body["runAt"],
+      // A KPI's figures are over its aggregate, so it goes only where none was left out.
+      ...(aggs.size === 0 && body["kpi"] !== undefined ? { kpi: body["kpi"] } : {}),
+    };
+    return {
+      kind: "ok",
+      json,
+      csv: `${csvOf(machinePlan, result, locale)}\r\n`,
+      sensitiveWithheld: left,
+    };
+  };
+
   const runner: ReportBuilderRunner = {
     manifest,
     canView: (principal, saved) => {
@@ -1666,22 +1843,16 @@ export function buildReportBuilder(
       const c = backgroundCaller(principal, "req_report_shown");
       if (c === null) return { kind: "unavailable" };
       if (!canView(c, saved)) return { kind: "refused", code: "report_not_found" };
-      const p = plan(c, saved.definition);
-      if ("kind" in p) return { kind: "refused", code: refusalOf(p).code };
-      // A column read through a reference is only shown while the target is still listable for them:
-      // the snapshot holds the label the target answered at run time.
-      const unreadableTargets = new Set([
-        ...p.columns
-          .filter((x) => x.via !== null && x.target !== null && !listable(c, x.target))
-          .map((x) => x.key),
-        ...p.groups
-          .filter((x) => x.via !== null && x.target !== null && !listable(c, x.target))
-          .map((x) => `${x.key}#label`),
-      ]);
-      return {
-        kind: "shown",
-        keys: new Set(shownKeysOf(p).filter((k) => !unreadableTargets.has(k))),
-      };
+      return shownOf(c, saved.definition);
+    },
+    declaredShownNow: (principal, reportId) => {
+      const c = backgroundCaller(principal, "req_report_shown");
+      if (c === null) return { kind: "unavailable" };
+      const r = declared.find((x) => x.id === reportId);
+      if (r === undefined || !canViewDeclared(c, r))
+        return { kind: "refused", code: "report_not_found" };
+      if (!r.runnable) return { kind: "refused", code: "report_not_runnable" };
+      return shownOf(c, r.definition);
     },
     rolesOf: (principal) => {
       const r = wiring.principalRoles(principal);
@@ -1699,7 +1870,27 @@ export function buildReportBuilder(
         const p = plan(c, r.definition);
         if ("kind" in p) return { kind: "refused", ...refusalOf(p) };
         const result = await run(c, p);
-        return { kind: "ran", rowsTotal: result.computed.rowsTotal };
+        const kpi = r.kpi === null ? null : await kpiOf(c, p, r.kpi, result.body.totals);
+        // Exactly what `GET …/declared/{id}/run` answers this person, so a stored delivery opens as
+        // the report as it ran at the slot rather than as it is when opened.
+        const body = {
+          ...result.body,
+          report: declaredView(r),
+          ...(kpi !== null ? { kpi } : {}),
+        };
+        return {
+          kind: "ran",
+          rowsTotal: result.computed.rowsTotal,
+          mode: p.mode,
+          truncated: result.computed.truncated || !result.body.scan.complete,
+          body,
+          shownKeys: shownKeysOf(p).filter(
+            (k) => !result.body.withheld.some((w) => w.key === k || `${w.key}#label` === k),
+          ),
+          withheldKeys: [...new Set(result.body.withheld.map((w) => w.key))],
+          csv: (locale) => `${csvOf(p, result, locale)}\r\n`,
+          machine: (locale) => machineOf(p, result, body, locale),
+        };
       } catch (err) {
         if (err instanceof Answered) return { kind: "refused", ...refusalOf(err.output) };
         throw err;

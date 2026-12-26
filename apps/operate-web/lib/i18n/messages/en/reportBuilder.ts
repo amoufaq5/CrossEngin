@@ -173,4 +173,11 @@ export const reportBuilder = {
     "You may not read the date these figures are bounded by.",
   "reportBuilder.analyticsNotComputedReason.encrypted_at_rest":
     "A field these figures read is encrypted at rest.",
+  "reportBuilder.deliveredFrom":
+    "This is the result this report sent you when it ran on its schedule ({when}), as your access allowed then. It is kept until {until}.",
+  "reportBuilder.deliveredNothingKept":
+    "This report ran on its schedule ({when}), and its result was too large to keep. Run it now instead.",
+  "reportBuilder.runNow": "Run it now instead",
+  "reportBuilder.deliveredNothingSent":
+    "This report ran on its schedule ({when}) and sent you nothing for that time. Run it now to see what you may read.",
 } as const;
