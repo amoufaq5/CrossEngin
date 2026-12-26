@@ -52,6 +52,7 @@ import { platformUsersDetail } from "./platformUsersDetail";
 import { readBillPanel } from "./readBillPanel";
 import { recordQuery } from "./recordQuery";
 import { recordQuestionBox } from "./recordQuestionBox";
+import { recordSearch } from "./recordSearch";
 import { referencePicker } from "./referencePicker";
 import { refusalNotice } from "./refusalNotice";
 import { reportsAging } from "./reportsAging";
@@ -167,6 +168,7 @@ export const AR: Readonly<Record<keyof typeof EN, Message>> = {
   ...readBillPanel,
   ...recordQuery,
   ...recordQuestionBox,
+  ...recordSearch,
   ...referencePicker,
   ...refusalNotice,
   ...reportsAging,

@@ -993,6 +993,7 @@ import {
 } from "./server.js";
 import { backfillChatSearchIndex, PostgresTeamChatStore } from "./team-chat-store.js";
 import { PostgresSavedReportStore } from "./report-builder-store.js";
+import { RECORD_SEARCH_BOUNDS, type RecordSearchWiring } from "./record-search-routes.js";
 import { declaredReports } from "./report-declared.js";
 import { PostgresReportScheduleStore } from "./report-schedule-store.js";
 import {
@@ -4372,6 +4373,22 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     }
   }
   // Team chat ── end
+  // Record search (ADR-0642): one wiring for the boot gateway and every per-tenant one, so a list that
+  // throws during a search is logged under the request id the caller holds, whichever gateway ran it.
+  const recordSearchWiring: RecordSearchWiring = {
+    onFailure: ({ entity, requestId, error }) =>
+      console.error(
+        `[search] request ${requestId}: the ${entity} list threw during a search, so it is named as failed:`,
+        error,
+      ),
+  };
+  if (options.recordSearch) {
+    console.log(
+      `[search] record search: GET /v1/search runs each entity's own list as the caller ` +
+        `(at most ${RECORD_SEARCH_BOUNDS.maxEntities.toString()} entities, ` +
+        `${RECORD_SEARCH_BOUNDS.maxTotal.toString()} hits, ${RECORD_SEARCH_BOUNDS.budgetMs.toString()} ms per search)`,
+    );
+  }
   // Report builder (ADR-0578) ── begin
   let reportBuilder: ReportBuilderServerWiring | undefined;
   if (options.reportBuilder && conn !== undefined) {
@@ -8767,6 +8784,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       : {}), // E-invoicing
     ...(teamChat !== undefined ? { teamChat } : {}), // Team chat (ADR-0566)
     ...(reportBuilder !== undefined ? { reportBuilder } : {}), // Report builder (ADR-0578)
+    ...(options.recordSearch ? { recordSearch: recordSearchWiring } : {}), // Record search (ADR-0642)
     ...(jobInvoker !== undefined ? { jobInvoker } : {}),
     ...(jobInvoker !== undefined && options.jobInvokeRoles.length > 0
       ? { jobInvokeRoles: options.jobInvokeRoles }
@@ -10907,6 +10925,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             : {}), // E-invoicing
           ...(teamChat !== undefined ? { teamChat } : {}), // Team chat (ADR-0566)
           ...(reportBuilder !== undefined ? { reportBuilder } : {}), // Report builder (ADR-0578)
+          ...(options.recordSearch ? { recordSearch: recordSearchWiring } : {}), // Record search (ADR-0642)
           ...(jobInvoker !== undefined ? { jobInvoker } : {}),
           ...(jobInvoker !== undefined && options.jobInvokeRoles.length > 0
             ? { jobInvokeRoles: options.jobInvokeRoles }

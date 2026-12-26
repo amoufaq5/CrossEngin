@@ -2,6 +2,7 @@ import type { Handler, HandlerOutput, HandlerRegistry } from "@crossengin/api-ga
 import type { RouteSpec } from "@crossengin/operate-runtime";
 
 import type { AgentPolicy } from "./agent-identity.js";
+import { RECORD_SEARCH_OPERATION } from "./record-search-routes.js";
 
 /**
  * The autonomy rule (ADR-0501): for every operation this server answers, whether an agent may do it on
@@ -75,6 +76,16 @@ export const AGENT_READABLE_OPERATIONS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Non-entity reads that are made **of entity reads** (ADR-0642): record search runs each entity's own
+ * list handler as the caller, through the registry this gate wraps, so every list it runs for an agent
+ * is decided here again as a `list` — automatic, and refused like any other read the agent's roles do
+ * not allow. Letting the composite through adds nothing the agent could not read one list at a time.
+ */
+export const AGENT_COMPOSITE_READ_OPERATIONS: ReadonlySet<string> = new Set([
+  RECORD_SEARCH_OPERATION,
+]);
+
+/**
  * Non-entity operations about an agent's **own** requests for a person's approval (ADR-0502): filing
  * one, listing its own, withdrawing one. Each acts only on rows the agent itself filed, and filing
  * changes nothing a person has not approved — which is why these are the agent's to call alone while
@@ -127,6 +138,13 @@ export function decideAgentAutonomy(
 ): AgentAutonomyDecision {
   if (AGENT_READABLE_OPERATIONS.has(operationId)) {
     return { level: "automatic", reason: "an agent may read this deployment's own description" };
+  }
+  if (AGENT_COMPOSITE_READ_OPERATIONS.has(operationId)) {
+    return {
+      level: "automatic",
+      reason:
+        "a search runs each entity's own list as the agent, and each list read is decided again",
+    };
   }
   if (AGENT_SELF_SERVICE_OPERATIONS.has(operationId)) {
     return {
