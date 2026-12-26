@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**92 packages + 3 apps, 185 meta-schema tables, 35,197 tests**, all green, no
+**92 packages + 3 apps, 189 meta-schema tables, 35,595 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (94 of the 95
@@ -17771,6 +17771,80 @@ description built; and an erasure ran end to end with an anchored proof and a cl
 The merged CRM passed 4,329 of 4,331 tests (the two SMTP timeouts). Not verified here: any real
 provider, bank, HMRC or Docker.
 
+**UK payroll filing, report engines and schedules, erasure scheduling, chargebacks and scale: nine
+ERP slices and one CRM slice (ERP ADR-0625 – ADR-0633, CRM ADR-0030).** Built in parallel worktrees
+from `ebe1abeb` and merged by hand; each slice was verified live by its own agent, and none of the
+providers or authorities it touches was tried for real.
+
+- **ADR-0625, the UK FPS facts.** NI year-to-date per NI letter (one `NIlettersAndValues` block per
+  letter, CA44 ordering), each payslip line's tax and NI treatment stored and filed as
+  `NonTaxOrNICPmt` / `DednsFromNetPay` / `PayAfterStatDedns`, the tax code, NI letter and RTI facts
+  snapshotted on the payslip at calculation (`Payslip.filing_facts`, `pii`; a payslip without one is
+  refused `payroll_filing_facts_missing`, never filed from today's facts), the directors' alternative
+  NIC arrangement opt-in per director, and a re-hire in the same tax year as a new employment with its
+  own payroll ID. HMRC's CA44 worked examples match to the penny and the documents pass HMRC's 2026-27
+  FPS schema; nothing is submitted.
+- **ADR-0626, Bacs and settlements.** The Bacs processing day skips England and Wales bank holidays
+  (a declared 2025–2028 table from GOV.UK; a date outside it is refused `payroll_bank_holidays_unknown`),
+  sort codes are modulus-checked against Vocalink's tables (version 9.20, shipped as data in
+  `gb-modulus-table.ts`; whether they may be redistributed is the owner's question), one live
+  end-of-service settlement per profile under a profile lock, a paid settlement reversed by two people
+  through the guarded posting, an email change that would break a linked payroll sign-in refused
+  `payroll_user_link_broken`, and GB/EG bases through `enteredNet`/`enteredBase` with no figure moved.
+- **ADR-0627, pivot, funnel and cohort reports** run for declared reports: pivot on both paths with
+  per-currency cells, funnel and cohort in the database inside one read-only snapshot, and a KPI may
+  name its own `timeField`.
+- **ADR-0628, declared report schedules** claim each slot once across replicas
+  (`meta.declared_report_slots`), store what each destination was sent
+  (`meta.declared_report_deliveries`, opened by the recipient only), serve `r2` and signed webhook
+  deliveries (refused by name without config), and look recipients up one address at a time.
+- **ADR-0629, erasure scheduling.** A list route and console view for scheduled retention deletions,
+  a per-row claim so one replica performs each, a company may lengthen a retention period
+  (`meta.subject_erasure_retention_periods`, audited, never below the statutory one), a yearly review
+  notice for pharmacovigilance records, and a restrictive `DELETE` fence on the schedule table that the
+  eraser still passes — the first restrictive policy on a table outside `RETAINED_SHARED_TABLES`, for
+  its own stated reason (a tenant delete would cancel a promised deletion).
+- **ADR-0630, disputes.** A Stripe dispute notifies finance while open and reverses the payment when
+  lost; an Adyen chargeback reverses at once; the dispute fee is booked once to bank charges, all
+  idempotent through `meta.payment_gateway_disputes`. Refunds and disputes older than Stripe's 30-day
+  event window are read from `/v1/refunds` and `/v1/disputes`; a re-sync nobody will claim is 409
+  `payment_gateway_sync_not_running`; a card payment reference is held by one live payment
+  (409 `payment_reference_taken`, a behaviour change); UPS local times are kept apart from the instant.
+- **ADR-0631, bank feeds.** A failed revocation is retried (eight attempts, 60 minutes doubling to
+  24 hours) and then given up with a notice; Plaid keeps a cursor per account; the latest interim
+  reading of a day is kept; Yapily's reconfirm-by date is stored apart from its expiry; the statement
+  picker pages.
+- **ADR-0632, scale.** The notification drain visits only tenants the work probe names (a
+  `notification` kind) and the job scheduler skips a tenant until its next tick (1,000 idle tenants:
+  20,084 → 5,091 transactions a minute); timer and activity workers start for a definition published
+  after boot and the reloader drops deleted ones; agent proposals and webhook deliveries carry their
+  originating `traceparent`; the edge adapter handles `traceparent` like the node listener. The probe
+  body reaches a database only when `app-role.sql` runs.
+- **ADR-0633, small items.** A phone list on `/account`, the record-question translator's own
+  too-many-values refusal, the previous holder of a moved push token told in the move's transaction
+  (503 if the notice cannot be recorded), the payroll sign-in check on the write's own connection, and
+  times of day kept to microseconds on both stores (a finer value is 422).
+- **CRM ADR-0030**: the browser gate follows count approval and passes; the expense away floor is
+  refused by the database too; time-zone changes keep a history; the expense queue asks deciders once
+  per claimant (1.5–6.7 s → 13–41 ms); "already told it is late" is stored outside the notification
+  prune.
+
+Merging needed hand resolution where several branches each added a notice kind, a catalog table or a
+refusal code; the table and erasure count pins were re-derived (189 tables). One stale pin only the full
+sweep could find: the seven-pack sensitive-field tripwire moved to 97 for `Payslip.filing_facts`.
+
+**Verified after the merge**: the full sweep green (build, typecheck and **35,595** tests across 94
+members). Live on PG 16 in compose order (`document-indexes` 74 of 74), the API as `crossengin_app`
+with the shipped compose command plus `--subject-access-role erp_admin --subject-erasure
+--payment-gateway-sync`, 47 of 48 checks passed and the 48th is the correct named refusal
+(`payroll_employer_facts_unset` on the Bacs file): PAYE 390.20 approved by a second person and posted,
+the payslip carrying its filing-facts snapshot, the FPS answering a named refusal without employer
+facts, 10 concurrent runs giving one 201 and nine 409, the erasure schedule and retention periods
+listed, a re-sync with no connection refused `payment_gateway_not_connected`, an unknown delivery 404,
+a device removed by id, and an erasure run end to end with an anchored proof and `verify-chain` exit 0.
+The merged CRM passed its full suite apart from the two SMTP timeouts. Not verified here: any real
+provider, bank, HMRC, Vocalink update, S3, or Docker.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -17794,7 +17868,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 618 records; 539 Accepted, 79 Proposed (the
+title or status change cannot drift. 627 records; 548 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

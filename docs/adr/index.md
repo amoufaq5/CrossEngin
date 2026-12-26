@@ -1,10 +1,10 @@
 # ADR index
 
-618 records. Generated from the ADR files themselves — regenerate rather than
+627 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 539  **Proposed:** 79
+- **Accepted:** 548  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -630,3 +630,12 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0622](0622-gateway-refunds-resync-adyen-and-more-carriers.md) | Gateway refunds, re-sync from Settings, Adyen, and FedEx and UPS tracking | — | Accepted | 2026-12-25 |
 | [0623](0623-idle-tenants-cost-nothing-and-background-passes-are-traced.md) | Idle tenants cost the workflow workers nothing, a published definition is seen without a restart, and background passes are traced | — | Accepted | 2026-12-25 |
 | [0624](0624-phone-push-tokens-and-small-items.md) | A phone app registers its push token, and five small items close | — | Accepted | 2026-12-25 |
+| [0625](0625-payroll-gb-fps-letters-treatment-snapshot-directors-rehire.md) | UK FPS per NI letter, line treatment, a filing snapshot, directors' alternative NICs, re-hires | — | Accepted | 2026-12-26 |
+| [0626](0626-payroll-bacs-checks-and-settlement-reversal.md) | Bacs bank holidays and modulus checking, one live settlement per profile, reversing a paid settlement | — | Accepted | 2026-12-25 |
+| [0627](0627-pivot-funnel-and-cohort-reports.md) | Pivot, funnel and cohort reports, and a KPI comparison's own time field | — | Accepted | 2026-12-26 |
+| [0628](0628-declared-report-schedules-claim-store-and-deliver.md) | Declared report schedules — one run per slot across replicas, stored deliveries, storage and webhooks | — | Accepted | 2026-12-26 |
+| [0629](0629-erasure-schedule-claims-periods-and-reviews.md) | An erasure's schedule is listed, claimed by one replica, fenced, and reviewed where it has no end; a company may lengthen a retention period | — | Accepted | 2026-12-26 |
+| [0630](0630-payment-disputes-old-refunds-resync-workers-and-ups-times.md) | Payment disputes, refunds older than Stripe's event retention, re-sync with no worker, UPS local times, and card payment references | — | Accepted | 2026-12-26 |
+| [0631](0631-bank-feed-follow-ups.md) | A failed bank-feed revocation is retried, Plaid reads per account, interim balances keep the latest reading, and Yapily's reconfirm date is its own fact | — | Accepted | 2026-12-26 |
+| [0632](0632-the-drain-and-scheduler-skip-idle-tenants-and-queued-work-keeps-its-trace.md) | The drain and the scheduler skip idle tenants, workers start on a late definition, and queued work keeps its trace | — | Accepted | 2026-12-26 |
+| [0633](0633-console-device-list-and-small-items.md) | The console lists a person's phones, and four small items close | — | Accepted | 2026-12-26 |
