@@ -70,6 +70,7 @@ export const END_OF_SERVICE_STATES = [
   "approved",
   "posted",
   "paid",
+  "reversal_requested",
   "reversed",
 ] as const;
 
@@ -406,6 +407,10 @@ export const END_OF_SERVICE_SETTLEMENT_ENTITY: Entity = {
     { name: "payment_entry_id", type: { kind: "reference", target: "JournalEntry" } },
     { name: "reversal_entry_id", type: { kind: "reference", target: "JournalEntry" } },
     { name: "paid_at", type: { kind: "datetime" } },
+    // Stamped by asking to reverse a paid award and by reversing it (ADR-0626).
+    { name: "reversal_requested_by", type: { kind: "text", maxLength: 64 } },
+    { name: "reversal_requested_at", type: { kind: "datetime" } },
+    { name: "payment_reversal_entry_id", type: { kind: "reference", target: "JournalEntry" } },
   ],
   indexes: [{ fields: ["profile_id"] }],
 };
@@ -444,6 +449,7 @@ export const ERP_CORE_PAYROLL_RELATIONS: readonly Relation[] = [
   m2o("GratuitySettlement", "journal_entry_id", "JournalEntry", "restrict"),
   m2o("GratuitySettlement", "payment_entry_id", "JournalEntry", "restrict"),
   m2o("GratuitySettlement", "reversal_entry_id", "JournalEntry", "restrict"),
+  m2o("GratuitySettlement", "payment_reversal_entry_id", "JournalEntry", "restrict"),
 ];
 
 export const ROLE_PAYROLL_OFFICER: RoleDefinition = {
@@ -554,6 +560,8 @@ export const END_OF_SERVICE_SETTLEMENT_PERMISSIONS: EntityPermissions = {
     reopen: { roles: PAYROLL_WRITERS },
     post: { roles: PAYROLL_WRITERS },
     pay: { roles: PAYROLL_WRITERS },
+    request_reversal: { roles: PAYROLL_WRITERS },
+    withdraw_reversal: { roles: PAYROLL_WRITERS },
     reverse: { roles: PAYROLL_WRITERS },
   },
   fields: {
@@ -648,7 +656,9 @@ export const PAYROLL_RUN_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
  * A settlement is calculated, approved by somebody other than whoever calculated it, posted to the
  * ledger (Dr end of service expense, Cr the end of service provision, ADR-0617) and paid from the
  * bank. A posted settlement that was wrong is reversed, which posts the mirrored entry; it is then
- * settled again as a new record.
+ * settled again as a new record. A paid one is reversed in two steps by two people (ADR-0626): one
+ * asks (`request_reversal`), another reverses, which mirrors the payment and then the award; the
+ * request can be withdrawn. A profile holds one settlement that is not reversed at a time.
  */
 export const END_OF_SERVICE_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
   kind: "entityLifecycle",
@@ -660,7 +670,8 @@ export const END_OF_SERVICE_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
     { name: "calculated", label: { en: "Calculated" }, category: "active" },
     { name: "approved", label: { en: "Approved" }, category: "active" },
     { name: "posted", label: { en: "Posted" }, category: "active" },
-    { name: "paid", label: { en: "Paid" }, category: "terminal" },
+    { name: "paid", label: { en: "Paid" }, category: "active" },
+    { name: "reversal_requested", label: { en: "Reversal requested" }, category: "active" },
     { name: "reversed", label: { en: "Reversed" }, category: "terminal" },
   ],
   transitions: [
@@ -700,8 +711,22 @@ export const END_OF_SERVICE_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
       guards: permit("GratuitySettlement", "pay"),
     },
     {
+      name: "request_reversal",
+      from: "paid",
+      to: "reversal_requested",
+      trigger: { kind: "userAction" },
+      guards: permit("GratuitySettlement", "request_reversal"),
+    },
+    {
+      name: "withdraw_reversal",
+      from: "reversal_requested",
+      to: "paid",
+      trigger: { kind: "userAction" },
+      guards: permit("GratuitySettlement", "withdraw_reversal"),
+    },
+    {
       name: "reverse",
-      from: "posted",
+      from: ["posted", "reversal_requested"],
       to: "reversed",
       trigger: { kind: "userAction" },
       guards: permit("GratuitySettlement", "reverse"),
@@ -959,6 +984,9 @@ export const PAYROLL_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "field.last_basic_monthly": "آخر أجر أساسي شهري",
   "field.last_monthly_wage": "آخر أجر شهري",
   "field.unpaid_leave_days": "أيام الإجازة بدون أجر",
+  "field.reversal_requested_by": "طلب العكس",
+  "field.reversal_requested_at": "تاريخ طلب العكس",
+  "field.payment_reversal_entry_id": "قيد عكس الدفع",
   // values
   ...JURISDICTION_LABELS_AR,
   "value.GB": "المملكة المتحدة",
@@ -997,4 +1025,8 @@ export const PAYROLL_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "transition.calculate": "احتساب",
   "transition.pay": "دفع",
   "entity.PayrollRun.transition.reverse": "عكس المسير",
+  "value.reversal_requested": "طُلب عكسها",
+  "transition.request_reversal": "طلب العكس",
+  "transition.withdraw_reversal": "سحب طلب العكس",
+  "entity.GratuitySettlement.transition.reverse": "عكس التسوية",
 };

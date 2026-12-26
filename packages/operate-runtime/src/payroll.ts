@@ -190,6 +190,9 @@ export const PAYROLL_REQUIREMENTS = Object.freeze({
     "payment_entry_id",
     "reversal_entry_id",
     "paid_at",
+    "reversal_requested_by",
+    "reversal_requested_at",
+    "payment_reversal_entry_id",
   ],
   Employee: ["given_name", "family_name", "employee_number", "work_email", "personal_email"],
 } satisfies Record<string, readonly string[]>);
@@ -241,6 +244,9 @@ const END_OF_SERVICE_STAMPS = [
   "payment_entry_id",
   "reversal_entry_id",
   "paid_at",
+  "reversal_requested_by",
+  "reversal_requested_at",
+  "payment_reversal_entry_id",
 ] as const;
 
 /** What the effects below stamp: server-owned, refused from a client body (ADR-0421). */
@@ -615,6 +621,12 @@ async function signInGuard(
     );
   }
   const employeeId = str(input.after, "employee_id");
+  // The employee's emails are read under the lock an email change takes (`employeeEmailGuard`), so a
+  // concurrent change cannot slip between this read and the profile write (ADR-0626).
+  if (employeeId !== null) {
+    if (typeof input.store.lockKey !== "function") return LOCK_UNAVAILABLE;
+    await input.store.lockKey(input.tenantId, employeeSignInLockKey(employeeId));
+  }
   const employee =
     employeeId === null
       ? null
@@ -650,6 +662,81 @@ async function signInGuard(
         "payroll_user_linked",
         "this sign-in is already the employee sign-in of another payroll profile",
         { field: "user_id", payrollProfileId: String(other["id"]) },
+      );
+    }
+  }
+  return null;
+}
+
+/** The key both a profile's sign-in check and an employee's email change lock (ADR-0626). */
+function employeeSignInLockKey(employeeId: string): string {
+  return `payroll_employee_sign_in:${employeeId}`;
+}
+
+/** The employee's two addresses, folded as a sign-in compares them. */
+function employeeEmails(r: Record<string, unknown> | null): readonly (string | null)[] {
+  return [foldEmail(r?.["work_email"]), foldEmail(r?.["personal_email"])];
+}
+
+/**
+ * An employee's work or personal email changing can break the rule `signInGuard` checked when a
+ * payroll profile was linked: the linked sign-in's email must be one of the employee's. ADR-0626
+ * refuses such a change rather than unlinking the profile behind the officer's back, because the
+ * link decides who reads payslips as their own, and a silent unlink is a change to that nobody made.
+ * The remedy is explicit and named: change or clear the profile's sign-in first. Only a change that
+ * *breaks* a link is refused; a link already broken (the sign-in's own email moved, or the user is
+ * gone) is not this write's doing.
+ */
+async function employeeEmailGuard(
+  input: WriteGuardInput,
+  options: PayrollGuardOptions,
+): Promise<WriteGuardBlock | null> {
+  if (input.operation !== "update" || input.id === null || input.before === null) return null;
+  const before = employeeEmails(input.before);
+  const after = employeeEmails(input.after);
+  if (before[0] === after[0] && before[1] === after[1]) return null;
+  if (typeof input.store.lockKey !== "function") return LOCK_UNAVAILABLE;
+  await input.store.lockKey(input.tenantId, employeeSignInLockKey(input.id));
+  const profiles = await drainAll(
+    input.store,
+    input.tenantId,
+    PAYROLL_ENTITY.profile,
+    [{ field: "employee_id", op: "eq", value: input.id }],
+    100,
+    "the employee's payroll profiles",
+  );
+  const linked = profiles.filter(
+    (p) => str(p, "employee_id") === input.id && typeof p["user_id"] === "string",
+  );
+  if (linked.length === 0) return null;
+  if (options.signIns === undefined) {
+    return refusal(
+      503,
+      "payroll_user_unverifiable",
+      "this employee has a payroll profile linked to a sign-in, and this deployment has no directory of sign-ins to check the new email against",
+      { payrollProfileId: String(linked[0]!["id"]) },
+    );
+  }
+  for (const profile of linked) {
+    let signIn: PayrollSignIn | null;
+    try {
+      signIn = await options.signIns(input.tenantId, String(profile["user_id"]).toLowerCase());
+    } catch {
+      return refusal(
+        503,
+        "payroll_user_unverifiable",
+        "the sign-in linked to this employee's payroll profile could not be looked up just now; try again",
+        { payrollProfileId: String(profile["id"]) },
+      );
+    }
+    const email = foldEmail(signIn?.email);
+    if (email === null) continue;
+    if (before.includes(email) && !after.includes(email)) {
+      return refusal(
+        409,
+        "payroll_user_link_broken",
+        "this change takes away the email that links the employee's payroll profile to their sign-in; change or clear the profile's sign-in (user_id) first, then change the email",
+        { payrollProfileId: String(profile["id"]) },
       );
     }
   }
@@ -903,7 +990,46 @@ async function runTransitionGuard(input: WriteGuardInput): Promise<WriteGuardBlo
   );
 }
 
-function endOfServiceGuard(input: WriteGuardInput): WriteGuardBlock | null {
+/** A settlement still standing for its profile: anything not reversed (ADR-0626). */
+function settlementIsLive(r: EntityRecord): boolean {
+  return str(r, "status") !== "reversed";
+}
+
+/**
+ * A profile holds one settlement that is not reversed at a time (ADR-0626): two would award one
+ * leaver's end of service twice. Decided under a lock on the profile, so two concurrent creates
+ * queue and the second reads what the first committed, as the run guard does for a period.
+ */
+async function liveSettlementRefusal(input: WriteGuardInput): Promise<WriteGuardBlock | null> {
+  const profileId = str(input.after, "profile_id");
+  if (profileId === null) return null;
+  if (input.operation === "update" && str(input.before, "profile_id") === profileId) return null;
+  if (typeof input.store.lockKey !== "function") return LOCK_UNAVAILABLE;
+  await input.store.lockKey(input.tenantId, `payroll_end_of_service:${profileId}`);
+  const settlements = await drainAll(
+    input.store,
+    input.tenantId,
+    PAYROLL_ENTITY.endOfService,
+    [{ field: "profile_id", op: "eq", value: profileId }],
+    1_000,
+    "the profile's end of service settlements",
+  );
+  const other = settlements.find(
+    (r) =>
+      str(r, "profile_id") === profileId &&
+      settlementIsLive(r) &&
+      (input.id === null || String(r["id"]) !== input.id),
+  );
+  if (other === undefined) return null;
+  return refusal(
+    409,
+    "payroll_end_of_service_exists",
+    `this payroll profile already has a ${str(other, "status") ?? "draft"} end of service settlement; reverse it (or delete it while it is a draft) before settling again`,
+    { endOfServiceId: String(other["id"]) },
+  );
+}
+
+async function endOfServiceGuard(input: WriteGuardInput): Promise<WriteGuardBlock | null> {
   const status = str(input.before, "status") ?? "draft";
   if ((input.operation === "update" || input.operation === "delete") && status !== "draft") {
     return refusal(
@@ -923,11 +1049,50 @@ function endOfServiceGuard(input: WriteGuardInput): WriteGuardBlock | null {
       );
     }
   }
+  if (input.operation === "create" || input.operation === "update") {
+    const live = await liveSettlementRefusal(input);
+    if (live !== null) return live;
+  }
   if (input.operation === "transition" && str(input.after, "status") === "approved") {
     return fourEyesRefusal(
       str(input.before, "calculated_by"),
       str(input.after, "updated_by"),
       "end of service settlement",
+    );
+  }
+  if (
+    input.operation === "transition" &&
+    status === "reversal_requested" &&
+    str(input.after, "status") === "reversed"
+  ) {
+    return reversalFourEyesRefusal(
+      str(input.before, "reversal_requested_by"),
+      str(input.after, "updated_by"),
+    );
+  }
+  return null;
+}
+
+/**
+ * Reversing a paid award moves money the leaver was paid, so it takes two people as approving the
+ * award did (ADR-0626): whoever asked for the reversal may not carry it out.
+ */
+function reversalFourEyesRefusal(
+  requester: string | null,
+  actor: string | null,
+): WriteGuardBlock | null {
+  if (requester === null || actor === null) {
+    return refusal(
+      422,
+      "payroll_four_eyes_unverifiable",
+      "reversing a paid end of service settlement needs a person who did not ask for the reversal, and the request or this reversal names no person",
+    );
+  }
+  if (requester === actor) {
+    return refusal(
+      422,
+      "payroll_four_eyes",
+      "the person who asked to reverse this paid end of service settlement may not reverse it; another person must",
     );
   }
   return null;
@@ -957,6 +1122,8 @@ export function payrollGuards(options: PayrollGuardOptions = {}): readonly Write
           return PAYSLIP_READ_ONLY;
         case PAYROLL_ENTITY.endOfService:
           return endOfServiceGuard(input);
+        case PAYROLL_ENTITY.employee:
+          return employeeEmailGuard(input, options);
         default:
           return null;
       }
@@ -2051,6 +2218,73 @@ async function reverseEndOfService(input: WriteEffectInput, config: PayrollConfi
   });
 }
 
+/**
+ * Reversing a paid settlement (`reverse`, from `reversal_requested`, ADR-0626): the mirror of its
+ * payment (Dr cash, Cr the provision: the award is recorded as returned to the account it was paid
+ * from) and then the mirror of its award (Dr the provision, Cr end of service expense), both through
+ * the same guarded posting a run's reversal takes. The provision nets to nothing and the profile may
+ * be settled again.
+ */
+async function reversePaidEndOfService(
+  input: WriteEffectInput,
+  config: PayrollConfig,
+): Promise<void> {
+  const id = input.id!;
+  const r = input.after;
+  const linesOf = async (entryId: string): Promise<readonly EntityRecord[]> =>
+    (
+      await drainAll(
+        input.store,
+        input.tenantId,
+        "JournalLine",
+        [{ field: "journal_entry_id", op: "eq", value: entryId }],
+        100,
+        "the settlement's journal lines",
+      )
+    ).filter((l) => str(l, "journal_entry_id") === entryId);
+  const paymentId = str(r, "payment_entry_id");
+  const awardId = str(r, "journal_entry_id");
+  const payment =
+    paymentId === null ? null : await input.store.get(input.tenantId, "JournalEntry", paymentId);
+  const award =
+    awardId === null ? null : await input.store.get(input.tenantId, "JournalEntry", awardId);
+  if (paymentId === null || awardId === null || payment === null || award === null) {
+    throw new PostingRefused(
+      409,
+      "payroll_end_of_service_not_posted",
+      "this settlement has no posted award and payment entry to reverse",
+    );
+  }
+  const actor = str(r, "updated_by");
+  const paymentMirror = await postMirror(
+    input,
+    config,
+    {
+      original: payment,
+      lines: await linesOf(paymentId),
+      fallbackNumber: endOfServiceEntryNumber(id, "-PAID"),
+    },
+    `Reversal of the payment of end of service settlement ${id}`,
+    actor,
+  );
+  const awardMirror = await postMirror(
+    input,
+    config,
+    {
+      original: award,
+      lines: await linesOf(awardId),
+      fallbackNumber: endOfServiceEntryNumber(id, ""),
+    },
+    `Reversal of end of service settlement ${id}`,
+    actor,
+  );
+  await input.store.update(input.tenantId, PAYROLL_ENTITY.endOfService, id, {
+    payment_reversal_entry_id: paymentMirror,
+    reversal_entry_id: awardMirror,
+    updated_at: nowIso(config),
+  });
+}
+
 function entered(input: WriteEffectInput, state: string): boolean {
   return input.operation === "transition" && input.transitionTo === state && input.id !== null;
 }
@@ -2092,9 +2326,34 @@ export function payrollEffects(config: PayrollConfig = {}): readonly WriteEffect
           });
           return;
         }
+        const from = str(input.before, "status");
         if (entered(input, "posted")) return postEndOfService(input, config);
-        if (entered(input, "paid")) return payEndOfService(input, config);
-        if (entered(input, "reversed")) return reverseEndOfService(input, config);
+        if (entered(input, "reversal_requested")) {
+          const now = nowIso(config);
+          await input.store.update(input.tenantId, PAYROLL_ENTITY.endOfService, input.id!, {
+            reversal_requested_by: str(input.after, "updated_by"),
+            reversal_requested_at: now,
+            updated_at: now,
+          });
+          return;
+        }
+        if (entered(input, "paid")) {
+          // Withdrawing a reversal request returns to `paid` without paying again.
+          if (from === "reversal_requested") {
+            await input.store.update(input.tenantId, PAYROLL_ENTITY.endOfService, input.id!, {
+              reversal_requested_by: null,
+              reversal_requested_at: null,
+              updated_at: nowIso(config),
+            });
+            return;
+          }
+          return payEndOfService(input, config);
+        }
+        if (entered(input, "reversed")) {
+          return from === "reversal_requested"
+            ? reversePaidEndOfService(input, config)
+            : reverseEndOfService(input, config);
+        }
       }
     },
   ];

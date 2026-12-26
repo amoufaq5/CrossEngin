@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  enteredBase,
+  enteredNet,
   PayrollRefusal,
   ruleSetFor,
   sumMinor,
@@ -180,23 +182,25 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   const prev = (key: string): number => ytd[key] ?? 0;
 
   const earnings = lines.filter((l) => l.kind === "earning");
-  const deductions = lines.filter((l) => l.kind === "deduction");
-  const base = (flag: "taxable" | "insurable" | "pensionable"): number =>
-    sumMinor(earnings.filter((l) => l[flag]).map((l) => l.amountMinor)) -
-    sumMinor(deductions.filter((l) => l[flag]).map((l) => l.amountMinor));
+  // The contract's spellings of a flagged base (ADR-0626): NI earnings are floored at zero, while
+  // pensionable and taxable pay keep a negative figure, as cumulative PAYE needs.
   const gross = sumMinor(earnings.map((l) => l.amountMinor));
-  const niEarnings = Math.max(0, base("insurable"));
+  const niEarnings = enteredBase(lines, "insurable");
   const warnings: string[] = [];
 
   // Pension first: a net-pay arrangement comes off pay before PAYE.
-  const pension = calculatePension(base("pensionable"), facts.pension, period.frequency);
+  const pension = calculatePension(
+    enteredNet(lines, "pensionable"),
+    facts.pension,
+    period.frequency,
+  );
   if (pension.belowMinimum) {
     warnings.push(
       "pension contributions on qualifying earnings are below the automatic-enrolment minimum (8% in total, at least 3% from the employer)",
     );
   }
   const netPayRelief = facts.pension.scheme === "net_pay" ? pension.employeeDeductionPence : 0;
-  const taxablePay = base("taxable") - netPayRelief;
+  const taxablePay = enteredNet(lines, "taxable") - netPayRelief;
 
   const paye = calculatePaye({
     code,

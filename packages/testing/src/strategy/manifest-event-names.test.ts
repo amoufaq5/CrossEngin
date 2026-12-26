@@ -208,7 +208,7 @@ describe("scanPackEventFacts — the walk", () => {
     for (const defect of scan.defects) expect(SCAN_DEFECT_KINDS).toContain(defect.kind);
   });
 
-  it("agrees with resolveManifest on erp-core: 68 entities, 26 lifecycles, 314 producible names", () => {
+  it("agrees with resolveManifest on erp-core: 68 entities, 26 lifecycles, 315 producible names", () => {
     // Measured against the real async `resolveManifest` over the seven built packs, with the
     // grammar re-implemented in a throwaway oracle so a wrong scan could not confirm itself. Exact
     // rather than a floor: a dead `: Entity = {` const would add three names nothing can emit, and
@@ -218,16 +218,16 @@ describe("scanPackEventFacts — the walk", () => {
     // ADR-0565's Activity one entity, one lifecycle and 3 targets; ADR-0594 two lifecycle-less
     // entities (BankStatementBalance, InventoryOpeningBalance); ADR-0606's payroll seven entities and
     // two lifecycles (the run's six targets and the settlement's three); ADR-0617 the settlement's
-    // three more (posted, paid, reversed).
+    // three more (posted, paid, reversed); ADR-0626 one more (reversal_requested).
     expect(core.entities.length).toBe(68);
     expect(core.lifecycles.length).toBe(26);
-    expect(core.producibleEventNames.length).toBe(314);
+    expect(core.producibleEventNames.length).toBe(315);
   });
 
-  it("decomposes core's 314 as 68 entities x 3 verbs plus 110 transition targets, with no collision", () => {
+  it("decomposes core's 315 as 68 entities x 3 verbs plus 111 transition targets, with no collision", () => {
     const core = pack("operate-erp/core");
     const pairs = new Set(core.lifecycles.flatMap((l) => l.targets.map((t) => `${l.entity}|${t}`)));
-    expect(pairs.size).toBe(110);
+    expect(pairs.size).toBe(111);
     expect(core.entities.length * 3 + pairs.size).toBe(core.producibleEventNames.length);
   });
 
@@ -249,31 +249,32 @@ describe("scanPackEventFacts — the walk", () => {
       // ADR-0564: every pack inherits core's recruiting, 4 entities x 3 verbs + 14 targets = 26;
       // ADR-0565's Activity adds 1 entity x 3 verbs + 3 transition targets = 6 more; ADR-0594's two
       // lifecycle-less entities x 3 verbs = 6 more; ADR-0606's payroll, 7 entities x 3 verbs + 9
-      // transition targets = 30 more in every pack; ADR-0617 the settlement's 3 more targets.
-      "operate-erp/construction": 317,
-      "operate-erp/core": 314,
-      "operate-erp/education": 327,
-      "operate-erp/government": 327,
-      "operate-erp/grocery": 331,
-      "operate-erp/healthcare": 327,
+      // transition targets = 30 more in every pack; ADR-0617 the settlement's 3 more targets;
+      // ADR-0626 its `reversal_requested`, one more in every pack.
+      "operate-erp/construction": 318,
+      "operate-erp/core": 315,
+      "operate-erp/education": 328,
+      "operate-erp/government": 328,
+      "operate-erp/grocery": 332,
+      "operate-erp/healthcare": 328,
       // ADR-0533: core's 243 + 16 entities x 3 verbs + 16 transition targets; ADR-0542 adds one entity
       // and ADR-0543 three lifecycle-less ones (PackSerial, TrackTraceLocation, TrackTraceParty), x 3;
       // ADR-0544 pharmacovigilance's 3 entities x 3 verbs + 8 transition targets; ADR-0549's
       // lifecycle-less LogisticUnit x 3.
-      "operate-erp/pharma": 410,
-      "operate-erp/retail": 322,
+      "operate-erp/pharma": 411,
+      "operate-erp/retail": 323,
     });
   });
 
-  it("unions to 474 names across the eight packs", () => {
+  it("unions to 475 names across the eight packs", () => {
     const union = new Set(scan.packs.flatMap((p) => p.producibleEventNames));
     // 313 across the seven (ADR-0565's Activity adds six); pharma's 96 names (24 entities x 3 + 24 targets) are its own — ADR-0542's
     // PharmaLotBalance, ADR-0543's three serialisation entities, ADR-0544's three pharmacovigilance
     // entities and ADR-0549's LogisticUnit among them.
     // 435 since ADR-0564's 26 recruiting names and ADR-0565's 6 activity names, which every pack shares;
     // 441 since ADR-0594's six (two entities x 3 verbs); 471 since ADR-0606's thirty payroll names;
-    // 474 since ADR-0617's three settlement targets.
-    expect(union.size).toBe(474);
+    // 474 since ADR-0617's three settlement targets; 475 since ADR-0626's reversal request.
+    expect(union.size).toBe(475);
   });
 
   it("merges workflows by key, so an overlay that re-keys a lifecycle takes its targets away", () => {

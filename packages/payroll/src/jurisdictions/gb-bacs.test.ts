@@ -34,8 +34,8 @@ function entry(id: string, netMinor: number, bankFacts: Record<string, unknown>)
 
 const bacs = {
   serviceUserNumber: "123456",
-  originatingSortCode: "401234",
-  originatingAccountNumber: "87654321",
+  originatingSortCode: "107999",
+  originatingAccountNumber: "88837491",
   originatingAccountName: "Acme Trading Ltd",
 };
 
@@ -52,11 +52,11 @@ function input(over: Partial<PaymentFileInput> = {}): PaymentFileInput {
     currency: "GBP",
     employerFacts: { bacs },
     entries: [
-      entry("e1", 245_364, { sortCode: "200000", accountNumber: "12345678" }),
+      entry("e1", 245_364, { sortCode: "089999", accountNumber: "66374958" }),
       entry("e2", 0, { sortCode: "200000", accountNumber: "11111111" }),
       entry("e3", 100_001, {
-        sortCode: "309999",
-        accountNumber: "22222222",
+        sortCode: "202959",
+        accountNumber: "63748472",
         accountName: "J Smith",
         rollNumber: "ROLL/123-A",
       }),
@@ -110,9 +110,9 @@ describe("Bacs Standard 18 file", () => {
       "HDR1",
       "HDR2",
       "UHL1",
-      "2000",
-      "3099",
-      "4012",
+      "0899",
+      "2029",
+      "1079",
       "EOF1",
       "EOF2",
       "UTL1",
@@ -145,8 +145,8 @@ describe("Bacs Standard 18 file", () => {
     expect(uhl1.slice(4, 10)).toBe(" 27028"); // processing day 28 January
     expect(uhl1.slice(10, 40)).toBe("999999    00000000" + "1 DAILY  001");
     // Credit: destination, account type, code 99, originator, free format, amount, names.
-    expect(credit1.slice(0, 17)).toBe("2000001234567809" + "9");
-    expect(credit1.slice(17, 31)).toBe("40123487654321");
+    expect(credit1.slice(0, 17)).toBe("0899996637495809" + "9");
+    expect(credit1.slice(17, 31)).toBe("10799988837491");
     expect(credit1.slice(31, 35)).toBe("    ");
     expect(credit1.slice(35, 46)).toBe("00000245364");
     expect(credit1.slice(46, 64)).toBe("ACME TRADING LTD  ");
@@ -156,7 +156,7 @@ describe("Bacs Standard 18 file", () => {
     expect(credit2.slice(64, 82)).toBe("ROLL/123-A        ");
     expect(credit2.slice(82, 100)).toBe("J SMITH           ");
     // Contra debits the employer for the total.
-    expect(contra.slice(0, 17)).toBe("40123487654321017");
+    expect(contra.slice(0, 17)).toBe("10799988837491017");
     expect(contra.slice(35, 46)).toBe("00000345365");
     expect(contra.slice(46, 64)).toBe("PAYROLL 26-27 M10 ");
     expect(contra.slice(64, 82)).toBe("CONTRA            ");
@@ -218,5 +218,94 @@ describe("Bacs Standard 18 file", () => {
         ),
       ),
     ).toContain("no employee");
+  });
+});
+
+describe("Bacs processing day and bank holidays (ADR-0626)", () => {
+  it("skips an England and Wales bank holiday as well as a weekend", () => {
+    // Tuesday 29 December 2026: Monday 28th is the Boxing Day substitute, Christmas is Friday 25th.
+    expect(bacsProcessingDay(day("2026-12-29"))).toBe(day("2026-12-24"));
+    // Tuesday 30 March 2027: Easter Monday 29th, the weekend and Good Friday 26th are skipped.
+    expect(bacsProcessingDay(day("2027-03-30"))).toBe(day("2027-03-25"));
+    // Tuesday 4 January 2028: the New Year's Day substitute on Monday 3rd.
+    expect(bacsProcessingDay(day("2028-01-04"))).toBe(day("2027-12-31"));
+  });
+
+  it("refuses a day outside the years the holiday table covers rather than guessing", () => {
+    expect(refusal(() => bacsProcessingDay(day("2029-01-31")))).toMatch(/^bank_holidays_unknown/);
+    // 2 January 2025: the day before is a holiday, and the one before that is 2024.
+    expect(refusal(() => bacsProcessingDay(day("2025-01-02")))).toMatch(/^bank_holidays_unknown/);
+    expect(
+      refusal(() =>
+        gbBacsStandard18File(
+          input({
+            period: { ...input().period, payDate: "2029-01-31" },
+            createdAt: "2029-01-20T10:00:00.000Z",
+          }),
+        ),
+      ),
+    ).toMatch(/^bank_holidays_unknown.*2025 to 2028/);
+  });
+
+  it("refuses a pay date that is a bank holiday", () => {
+    expect(
+      refusal(() =>
+        gbBacsStandard18File(
+          input({
+            period: { ...input().period, payDate: "2027-05-31" },
+            createdAt: "2027-05-20T10:00:00.000Z",
+          }),
+        ),
+      ),
+    ).toMatch(/^payment_facts_invalid.*bank holiday \(Spring bank holiday\)/);
+  });
+
+  it("refuses a processing day override that is a bank holiday", () => {
+    expect(
+      refusal(() =>
+        gbBacsStandard18File(
+          input({
+            period: { ...input().period, payDate: "2027-01-05" },
+            employerFacts: { bacs: { ...bacs, processingDay: "2027-01-01" } },
+            createdAt: "2026-12-20T10:00:00.000Z",
+          }),
+        ),
+      ),
+    ).toContain("must be a banking day");
+  });
+});
+
+describe("Bacs file and modulus checking (ADR-0626)", () => {
+  it("refuses an employee whose account fails the modulus check, naming the employee only", () => {
+    const r = refusal(() =>
+      gbBacsStandard18File(
+        input({
+          entries: [
+            entry("e1", 100, { sortCode: "089999", accountNumber: "66374958" }),
+            entry("e7", 100, { sortCode: "089999", accountNumber: "66374959" }),
+          ],
+        }),
+      ),
+    );
+    expect(r).toMatch(/^bank_account_invalid: employee\(s\) e7:/);
+    expect(r).not.toContain("66374959");
+    expect(r).not.toContain("089999");
+  });
+
+  it("refuses the employer's own failing account before anything else is built", () => {
+    const r = refusal(() =>
+      gbBacsStandard18File(
+        input({ employerFacts: { bacs: { ...bacs, originatingAccountNumber: "88837493" } } }),
+      ),
+    );
+    expect(r).toMatch(/^bank_account_invalid: the employer's originating account/);
+    expect(r).not.toContain("88837493");
+  });
+
+  it("lets a sort code the tables do not cover through, as the specification says", () => {
+    const f = gbBacsStandard18File(
+      input({ entries: [entry("e1", 100, { sortCode: "000001", accountNumber: "12345678" })] }),
+    );
+    expect(f.content).toContain("00000112345678099");
   });
 });
