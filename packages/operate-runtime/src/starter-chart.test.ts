@@ -26,6 +26,7 @@ import {
   STARTER_CHART_OUTCOMES,
   STARTER_CHART_VERSION,
   STARTER_REMITTANCE_POSTING_OUTCOMES,
+  STARTER_SETTINGS_LEFT_UNSET,
   type StarterChartReport,
 } from "./starter-chart.js";
 import type { TaxRemittanceWiring } from "./tax-remittance.js";
@@ -183,26 +184,39 @@ async function run(
   });
 }
 
+/** Every account-code setting the chart fills: all but the ones it deliberately leaves unset. */
+const FILLED_KEYS = FINANCE_ACCOUNT_CODE_KEYS.filter((k) => !STARTER_SETTINGS_LEFT_UNSET.has(k));
+
 describe("the starter chart", () => {
   it("maps exactly the finance settings that name an account, read off the schema both ways", () => {
     expect(Object.keys(STARTER_ACCOUNTS_BY_SETTING).sort()).toEqual(SCHEMA_KEYS);
     expect([...FINANCE_ACCOUNT_CODE_KEYS].sort()).toEqual(SCHEMA_KEYS);
-    expect(SCHEMA_KEYS).toHaveLength(36);
+    expect(SCHEMA_KEYS).toHaveLength(37);
   });
 
-  it("holds 43 accounts with unique four-digit codes that fit the account_code column", () => {
+  it("holds 44 accounts with unique four-digit codes that fit the account_code column", () => {
     const field = ledgerAccountEntity().fields.find((f) => f.name === "account_code");
     const maxLength = field?.type.kind === "text" ? field.type.maxLength : undefined;
     expect(maxLength).toBe(32);
     expect(STARTER_CHART).toHaveLength(
       SCHEMA_KEYS.length + STARTER_ACCOUNTS_WITHOUT_SETTING.length,
     );
-    expect(STARTER_CHART).toHaveLength(43);
-    expect(new Set(CODES).size).toBe(43);
+    expect(STARTER_CHART).toHaveLength(44);
+    expect(new Set(CODES).size).toBe(44);
     for (const code of CODES) {
       expect(code).toMatch(/^[0-9]{4}$/);
       expect(code.length).toBeLessThanOrEqual(maxLength ?? 0);
     }
+  });
+
+  it("creates a card gateway clearing account and leaves its setting for the company to choose (ADR-0639)", () => {
+    expect(STARTER_ACCOUNTS_BY_SETTING.paymentGatewayClearingAccountCode).toEqual({
+      code: "1050",
+      name: "Card gateway clearing",
+      accountType: "asset",
+    });
+    expect([...STARTER_SETTINGS_LEFT_UNSET]).toEqual(["paymentGatewayClearingAccountCode"]);
+    expect(STARTER_CHART_VERSION).toBe("2026-12-7");
   });
 
   it("serves withholding tax payable from its own liability account, apart from output tax", () => {
@@ -240,7 +254,7 @@ describe("the starter chart", () => {
 });
 
 describe("ensureStarterChart", () => {
-  it("creates all 43 accounts for a fresh tenant and points all 36 settings at them", async () => {
+  it("creates all 44 accounts for a fresh tenant and points all 36 settings it fills at them", async () => {
     const fake = fakeAccess();
     const settings = new InMemorySettingsStore();
     const report = await run(fake, settings);
@@ -250,14 +264,15 @@ describe("ensureStarterChart", () => {
       created: CODES,
       existing: [],
       refused: [],
-      settingsFilled: [...FINANCE_ACCOUNT_CODE_KEYS],
+      settingsFilled: FILLED_KEYS,
       remittancePosting: "skipped_unwired",
       settingsSkipped: [],
       settingsDangling: [],
     });
     expect(report.settingsFilled).toHaveLength(36);
     const finance = (await settings.get(TENANT)).finance ?? {};
-    for (const key of FINANCE_ACCOUNT_CODE_KEYS) expect(finance[key]).toBe(codeOf(key));
+    for (const key of FILLED_KEYS) expect(finance[key]).toBe(codeOf(key));
+    expect(finance.paymentGatewayClearingAccountCode).toBeUndefined();
     expect(fake.tenants).toEqual([TENANT]);
     expect(fake.actors).toEqual([ACTOR]);
   });
@@ -265,7 +280,7 @@ describe("ensureStarterChart", () => {
   it("sends the code, name and type and leaves currency to the handler's default", async () => {
     const fake = fakeAccess();
     await run(fake);
-    expect(fake.bodies).toHaveLength(43);
+    expect(fake.bodies).toHaveLength(44);
     for (const body of fake.bodies) {
       expect(Object.keys(body).sort()).toEqual(["account_code", "account_type", "name"]);
     }
@@ -288,7 +303,7 @@ describe("ensureStarterChart", () => {
     const report = await run(fake);
     expect(report.outcome).toBe("complete");
     expect(report.existing).toEqual(["1100", "4000"]);
-    expect(report.created).toHaveLength(41);
+    expect(report.created).toHaveLength(42);
     const sent = fake.bodies.map((b) => b["account_code"]);
     expect(sent).not.toContain("1100");
     expect(sent).not.toContain("4000");
@@ -304,7 +319,7 @@ describe("ensureStarterChart", () => {
     expect(report.outcome).toBe("refused");
     expect(report.created).toEqual([]);
     expect(report.existing).toEqual([]);
-    expect(report.refused).toHaveLength(43);
+    expect(report.refused).toHaveLength(44);
     expect(report.refused[0]).toEqual({ code: "1000", status: 403, error: "forbidden" });
     expect(report.settingsFilled).toEqual([]);
     expect(await settings.get(TENANT)).toEqual({});
@@ -334,7 +349,7 @@ describe("ensureStarterChart", () => {
       );
       expect(report.outcome).toBe("partial");
       expect(report.refused).toEqual([{ code: "1100", status, error }]);
-      expect(report.created).toHaveLength(42);
+      expect(report.created).toHaveLength(43);
       expect(report.settingsFilled).not.toContain("arAccountCode");
       expect(report.settingsFilled).toHaveLength(35);
       expect((await settings.get(TENANT)).finance?.arAccountCode).toBeUndefined();
@@ -497,7 +512,7 @@ describe("ensureStarterChart", () => {
     expect(report.outcome).toBe("duplicates_present");
     expect(report.existing).toEqual(["1100"]);
     expect(report.refused).toEqual([{ code: "4000", status: 422, error: "validation_failed" }]);
-    expect(report.created).toHaveLength(41);
+    expect(report.created).toHaveLength(42);
   });
 
   it("keeps a 409 a refusal when there is no re-read to say the code exists", async () => {
@@ -571,7 +586,7 @@ describe("ensureStarterChart", () => {
     expect(report.outcome).toBe("settings_unwritten");
     expect(report.settingsError).toBe("SettingsRowUnreadable");
     expect(report.existing).toEqual(["1000"]);
-    expect(report.created).toHaveLength(41);
+    expect(report.created).toHaveLength(42);
     expect(report.refused).toEqual([{ code: "1100", status: 403, error: "forbidden" }]);
     expect(report.settingsFilled).toEqual([]);
     expect(report.settingsDangling).toBeNull();
@@ -705,7 +720,7 @@ describe("ensureStarterChart", () => {
     const rows = await compiled.systemEntityAccess
       .forTenant(TENANT, ACTOR)
       .readAll(STARTER_CHART_ENTITY, {}, { ceiling: 100, computing: "x" });
-    expect(rows).toHaveLength(43);
+    expect(rows).toHaveLength(44);
     expect(rows.every((r) => r["currency"] === "USD" && r["status"] === "active")).toBe(true);
     const second = await ensureStarterChart(input);
     expect(second).toMatchObject({
@@ -753,7 +768,7 @@ describe("ensureStarterChart", () => {
       expect(report.outcome).toBe("complete");
       expect((await settings.get(TENANT)).finance?.taxRemittancePosting).toBe("on_mark_paid");
       // The mode is reported beside the account codes, never among them.
-      expect(report.settingsFilled).toEqual([...FINANCE_ACCOUNT_CODE_KEYS]);
+      expect(report.settingsFilled).toEqual(FILLED_KEYS);
       expect(fake.taxReturnReads).toEqual([
         {
           query: { filters: [{ field: "state", op: "in", value: ["filed", "amended", "paid"] }] },

@@ -127,6 +127,8 @@ export type AdyenSettlementRow =
       readonly amount: string;
       /** Adyen's fees on the row in its currency (possibly zero); null when in another currency. */
       readonly fee: string | null;
+      /** The `Dispute Reference` column (ADR-0639), shared by every stage of one dispute; null when absent. */
+      readonly disputeReference: string | null;
     }
   /** A chargeback reversed in the merchant's favour (`ChargebackReversed`): the money came back. */
   | {
@@ -135,6 +137,8 @@ export type AdyenSettlementRow =
       readonly modificationReference: string;
       readonly currency: string;
       readonly amount: string;
+      /** The `Dispute Reference` column (ADR-0639): which chargeback this reverses; null when absent. */
+      readonly disputeReference: string | null;
     }
   | { readonly kind: "other"; readonly type: string };
 
@@ -228,6 +232,14 @@ export const ADYEN_REQUIRED_COLUMNS = [
 const FEE_COLUMNS = ["Commission (NC)", "Markup (NC)", "Scheme Fees (NC)", "Interchange (NC)"];
 
 /**
+ * An optional column a merchant adds through the report's column configuration (ADR-0639): Adyen's
+ * own 16-character reference for a dispute. Every stage of one dispute carries the same one (Adyen's
+ * dispute webhooks say so of their `pspReference`), so a `ChargebackReversed` row names the chargeback
+ * it reverses by it. Read when present; never required, because the default report does not carry it.
+ */
+export const ADYEN_DISPUTE_REFERENCE_COLUMN = "Dispute Reference";
+
+/**
  * An amount cell at the currency's ISO minor unit, or null when it is not a plain non-negative
  * decimal or is finer than the currency — refused, never rounded (ADR-0528). Empty is zero.
  */
@@ -315,6 +327,12 @@ export function parseAdyenSettlementReport(
       const modification = cell(r.cells, "Modification Reference");
       if (!/^[A-Za-z0-9]{1,32}$/.test(modification))
         return { ok: false, detail: `${where}: Modification Reference` };
+      const disputeCell = col.has(ADYEN_DISPUTE_REFERENCE_COLUMN)
+        ? cell(r.cells, ADYEN_DISPUTE_REFERENCE_COLUMN)
+        : "";
+      if (disputeCell !== "" && !/^[A-Za-z0-9]{1,32}$/.test(disputeCell))
+        return { ok: false, detail: `${where}: ${ADYEN_DISPUTE_REFERENCE_COLUMN}` };
+      const disputeReference = disputeCell === "" ? null : disputeCell;
       const column = chargeback === "chargeback_reversed" ? "Gross Credit (GC)" : "Gross Debit (GC)";
       const gross = adyenAmount(cell(r.cells, column), currency);
       if (gross === null || gross <= 0n) return { ok: false, detail: `${where}: ${column}` };
@@ -325,6 +343,7 @@ export function parseAdyenSettlementReport(
           modificationReference: modification,
           currency,
           amount: renderMinor(gross, currency),
+          disputeReference,
         });
       } else {
         const fee = rowFee();
@@ -337,6 +356,7 @@ export function parseAdyenSettlementReport(
           amount: renderMinor(gross, currency),
           // Zero is kept as zero: null means the fee is in another currency and is not booked here.
           fee: fee === null ? null : renderMinor(fee, currency),
+          disputeReference,
         });
       }
       continue;

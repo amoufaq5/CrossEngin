@@ -1,15 +1,12 @@
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { HandlerInput, HandlerOutput } from "@crossengin/api-gateway-runtime";
-import type { JobDeclaration } from "@crossengin/jobs";
 import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
 import { describe, expect, it } from "vitest";
 
 import {
   buildPaymentGatewayRoutes,
   PAYMENT_GATEWAY_OPERATIONS,
-  RESYNC_CLAIM_WINDOW_MAX_MS,
-  RESYNC_CLAIM_WINDOW_MIN_MS,
-  resyncClaimWindowMs,
+  decideResyncWorker,
   type PaymentGatewayResyncEvent,
   type PaymentGatewayRoutesContext,
 } from "./payment-gateway-routes.js";
@@ -240,7 +237,11 @@ describe("re-sync and the job worker (ADR-0630)", () => {
 
   it("names who is expected to claim the run: another worker seen claiming it, or nobody confirmed", async () => {
     const elsewhere = harness({
-      worker: async () => ({ kind: "elsewhere", lastClaimedAt: "2026-12-20T11:45:00.000Z" }),
+      worker: async () => ({
+        kind: "elsewhere",
+        workerId: "api-2:7",
+        lastBeatAt: "2026-12-20T11:59:40.000Z",
+      }),
     });
     expect((await resync(elsewhere)).body["run"]).toMatchObject({
       kind: "enqueued",
@@ -253,17 +254,44 @@ describe("re-sync and the job worker (ADR-0630)", () => {
     });
   });
 
-  it("counts a claim as recent within four of the job's ticks, between an hour and eight days", () => {
-    const job = (cron: string) =>
-      ({
-        id: "erp-core-payment-gateway-sync",
-        trigger: { kind: "scheduled", cron, timezone: "UTC" },
-      }) as unknown as JobDeclaration;
-    const at = new Date("2026-12-20T12:00:00.000Z");
-    expect(resyncClaimWindowMs(job("*/15 * * * *"), at)).toBe(RESYNC_CLAIM_WINDOW_MIN_MS);
-    expect(resyncClaimWindowMs(job("0 * * * *"), at)).toBe(4 * 3_600_000);
-    expect(resyncClaimWindowMs(job("0 3 * * *"), at)).toBe(4 * 86_400_000);
-    expect(resyncClaimWindowMs(job("0 3 1 * *"), at)).toBe(RESYNC_CLAIM_WINDOW_MAX_MS);
+  it("decides the claimant from a live heartbeat, not from a past claim (ADR-0639)", async () => {
+    const live = {
+      workerId: "api-2:7",
+      beatAt: "2026-12-20T11:59:40.000Z",
+      ageMs: 20_000,
+    };
+    expect(
+      await decideResyncWorker({
+        workerHere: true,
+        jobRunsHere: true,
+        liveElsewhere: async () => {
+          throw new Error("never asked");
+        },
+      }),
+    ).toEqual({ kind: "here" });
+    expect(
+      await decideResyncWorker({ workerHere: false, jobRunsHere: true, liveElsewhere: async () => live }),
+    ).toEqual({ kind: "elsewhere", workerId: "api-2:7", lastBeatAt: "2026-12-20T11:59:40.000Z" });
+    // A worker that died recently has no live heartbeat, so nothing is expected to claim the run.
+    expect(
+      await decideResyncWorker({ workerHere: false, jobRunsHere: true, liveElsewhere: async () => null }),
+    ).toMatchObject({ kind: "none", reason: expect.stringContaining("heartbeat") });
+    // A company whose served manifest does not run the sync is refused whatever any worker does.
+    expect(
+      await decideResyncWorker({ workerHere: false, jobRunsHere: false, liveElsewhere: async () => live }),
+    ).toMatchObject({ kind: "none", reason: expect.stringContaining("does not run for this company") });
+    const errors: unknown[] = [];
+    expect(
+      await decideResyncWorker({
+        workerHere: false,
+        jobRunsHere: true,
+        liveElsewhere: async () => {
+          throw new Error("down");
+        },
+        onError: (e) => errors.push(e),
+      }),
+    ).toEqual({ kind: "unknown" });
+    expect(errors).toHaveLength(1);
   });
 });
 
@@ -352,6 +380,9 @@ describe("PostgresPaymentDisputeLedger (ADR-0630)", () => {
     payment_ref: "ch_1",
     status: "lost",
     fee_journal_entry_id: null,
+    gateway_dispute_ref: null,
+    reverses_ref: null,
+    created_at: "2026-03-01T00:00:00.000Z",
   };
 
   it("writes under the tenant's context and never reopens a closed dispute", async () => {
@@ -366,8 +397,38 @@ describe("PostgresPaymentDisputeLedger (ADR-0630)", () => {
     expect(got.status).toBe("lost");
     expect(c.calls[0]!.sql).toMatch(/set_config\('app\.current_tenant_id'/);
     const insert = c.calls.find((x) => /INSERT INTO meta\.payment_gateway_disputes/.test(x.sql))!;
-    expect(insert.sql).toMatch(/CASE WHEN d\.status = 'open' THEN EXCLUDED\.status ELSE d\.status END/);
-    expect(insert.params).toEqual([TENANT, "stripe", "dp_1", "ch_1", "open"]);
+    expect(insert.sql).toMatch(/CASE WHEN d\.status = 'open' THEN EXCLUDED\.status/);
+    // A late win is the one move out of a closed status (ADR-0639); nothing reopens.
+    expect(insert.sql).toMatch(/WHEN d\.status = 'lost' AND EXCLUDED\.status = 'won' THEN 'won'/);
+    expect(insert.sql).toMatch(/ELSE d\.status END/);
+    expect(insert.params).toEqual([TENANT, "stripe", "dp_1", "ch_1", "open", null, null]);
+  });
+
+  it("keeps an Adyen dispute reference and the chargeback a reversal reverses once known", async () => {
+    const c = conn([{ ...row, provider: "adyen", gateway_dispute_ref: "DR0001", reverses_ref: "PSP1~CB1" }]);
+    const got = await new PostgresPaymentDisputeLedger(c).upsert({
+      tenantId: TENANT,
+      provider: "adyen",
+      disputeRef: "PSP1~CR1",
+      paymentRef: "PSP1",
+      status: "won",
+      gatewayDisputeRef: "DR0001",
+      reversesRef: "PSP1~CB1",
+    });
+    expect(got).toMatchObject({ gatewayDisputeRef: "DR0001", reversesRef: "PSP1~CB1" });
+    const insert = c.calls.find((x) => /INSERT INTO/.test(x.sql))!;
+    expect(insert.sql).toMatch(/COALESCE\(d\.gateway_dispute_ref, EXCLUDED\.gateway_dispute_ref\)/);
+    expect(insert.sql).toMatch(/COALESCE\(d\.reverses_ref, EXCLUDED\.reverses_ref\)/);
+  });
+
+  it("lists a payment's disputes under the tenant's context, oldest first", async () => {
+    const c = conn([row]);
+    const got = await new PostgresPaymentDisputeLedger(c).listForPayment(TENANT, "stripe", "ch_1");
+    expect(got).toHaveLength(1);
+    expect(c.calls[0]!.sql).toMatch(/set_config\('app\.current_tenant_id'/);
+    const select = c.calls.find((x) => /FROM meta\.payment_gateway_disputes/.test(x.sql))!;
+    expect(select.sql).toMatch(/ORDER BY created_at, dispute_ref/);
+    expect(select.params).toEqual([TENANT, "stripe", "ch_1"]);
   });
 
   it("names a fee entry only where none is named, and answers the one named", async () => {

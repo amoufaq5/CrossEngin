@@ -6,6 +6,7 @@ export const financeSettings: TranslationOf<typeof en> = {
   "financeSettings.apAccountCode": "رمز حساب الذمم الدائنة",
   "financeSettings.arAccountCode": "رمز حساب الذمم المدينة",
   "financeSettings.bankChargesCode": "رمز الرسوم البنكية",
+  "financeSettings.paymentGatewayClearingCode": "رمز حساب تسوية بوابة البطاقات",
   "financeSettings.cashBankAccountCode": "رمز حساب النقدية / البنك",
   "financeSettings.costGoodsSoldCode": "رمز تكلفة البضاعة المباعة",
   "financeSettings.depreciationExpenseCode": "رمز مصروف الإهلاك",

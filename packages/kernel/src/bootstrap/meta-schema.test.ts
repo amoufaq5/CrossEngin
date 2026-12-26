@@ -326,13 +326,14 @@ describe("no table carries the permissive platform arm any more", () => {
 });
 
 describe("META_TABLES", () => {
-  it("contains 189 tables", () => {
+  it("contains 190 tables", () => {
     // 186 since ADR-0629's `meta.subject_erasure_retention_periods`, a company's longer periods.
     // 187 with ADR-0630's `meta.payment_gateway_disputes`.
     // 189 with ADR-0628's `meta.declared_report_slots` and `meta.declared_report_deliveries`.
     // Plus ADR-0630's `meta.payment_gateway_disputes`.
     // Plus ADR-0628's `meta.declared_report_slots` and `meta.declared_report_deliveries`.
-    expect(META_TABLES).toHaveLength(189);
+    // Plus ADR-0639's `meta.job_worker_heartbeats`, a job worker's poll-loop heartbeat.
+    expect(META_TABLES).toHaveLength(190);
   });
 
   it("each table is in the meta schema with a unique name", () => {
@@ -433,6 +434,7 @@ describe("META_TABLES", () => {
       "invoices",
       "job_costs",
       "job_runs",
+      "job_worker_heartbeats",
       "legal_holds",
       "lineage_edges",
       "lineage_nodes",

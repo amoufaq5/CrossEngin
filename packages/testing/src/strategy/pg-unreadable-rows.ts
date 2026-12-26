@@ -1999,7 +1999,15 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     refusedIn: "apps/operate-server/src/read-state-routes.ts",
     note: "The watermark half of the same method and the same refusal: a watermark read as absent would re-show every notice below it, which is the one answer worse than a 503.",
   },
-  /* -------------------------- throwing is the answer this read owes (11) */
+  /* -------------------------- throwing is the answer this read owes (12) */
+  {
+    file: "apps/operate-server/src/payment-gateway-store.ts",
+    scope: "listForPayment",
+    conversion: "rowToDispute",
+    reason: "page_is_indivisible",
+    consumedBy: "adyenReversalTarget",
+    note: "The disputes recorded on one Adyen payment, read to decide which chargeback a ChargebackReversed row reverses (ADR-0639). The decision is 'exactly one unreversed chargeback', so a set missing an unreadable row could match the reversal to the wrong chargeback and settle it won. The throw escapes the sync run, which is retried, and nothing is settled from a partial set.",
+  },
   {
     file: "packages/workflow-runtime-pg/src/due-work-probe.ts",
     scope: "readDefinitionFingerprints",

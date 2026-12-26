@@ -267,9 +267,10 @@ describe("FINANCE_ACCOUNT_CODE_KEYS", () => {
     expect([...FINANCE_ACCOUNT_CODE_KEYS].sort()).toEqual(
       shapeKeys.filter((k) => k.endsWith("AccountCode")).sort(),
     );
-    // 35 since ADR-0617's end of service expense account; 36 with ADR-0635's employee receivable.
-    expect(FINANCE_ACCOUNT_CODE_KEYS).toHaveLength(36);
-    expect(new Set(FINANCE_ACCOUNT_CODE_KEYS).size).toBe(36);
+    // 35 since ADR-0617's end of service expense account; 36 with ADR-0635's employee receivable;
+    // 37 with ADR-0639's card gateway clearing account.
+    expect(FINANCE_ACCOUNT_CODE_KEYS).toHaveLength(37);
+    expect(new Set(FINANCE_ACCOUNT_CODE_KEYS).size).toBe(37);
   });
 
   it("includes the withholding-tax-payable code", () => {
@@ -397,8 +398,8 @@ describe("mergeUnsetFinanceAccountCodes", () => {
       FINANCE_ACCOUNT_CODE_KEYS.map((k, i) => [k, String(1000 + i)]),
     );
     const out = mergeUnsetFinanceAccountCodes(EMPTY_TENANT_SETTINGS, codes);
-    expect(out.filled).toHaveLength(36);
-    expect(Object.keys(out.inEffect)).toHaveLength(36);
+    expect(out.filled).toHaveLength(37);
+    expect(Object.keys(out.inEffect)).toHaveLength(37);
     expect(TenantSettingsSchema.safeParse(out.settings).success).toBe(true);
   });
 

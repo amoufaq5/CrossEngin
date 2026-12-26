@@ -16103,14 +16103,68 @@ export const META_PAYMENT_GATEWAY_DISPUTES: TableDefinition = {
       type: "TEXT",
       check: "char_length(fee_journal_entry_id) BETWEEN 1 AND 64",
     },
+    // The gateway's own reference for the whole dispute, shared by every stage of it (ADR-0639):
+    // Adyen's `Dispute Reference` settlement column, which a `ChargebackReversed` row carries too, so
+    // the reversal closes the chargeback it reverses. Null when the report did not carry the column.
+    {
+      name: "gateway_dispute_ref",
+      type: "TEXT",
+      check: "gateway_dispute_ref ~ '^[A-Za-z0-9]{1,32}$'",
+    },
+    // On an Adyen `ChargebackReversed` row: the `dispute_ref` of the chargeback it reverses, named
+    // once when the reversal is first read so every later run settles the same one (ADR-0639).
+    {
+      name: "reverses_ref",
+      type: "TEXT",
+      check: "reverses_ref ~ '^[A-Za-z0-9_~]{1,140}$'",
+    },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
   primaryKey: ["tenant_id", "provider", "dispute_ref"],
+  // A reversal finds the chargeback it reverses among the disputes of one payment (ADR-0639).
+  indexes: [
+    {
+      name: "idx_payment_gateway_disputes_payment",
+      columns: ["tenant_id", "provider", "payment_ref"],
+    },
+  ],
   rls: {
     enabled: true,
     policies: [{ name: "payment_gateway_disputes_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
+};
+
+/**
+ * One job worker's heartbeat (ADR-0639): which jobs its poll loop executes and when it last polled.
+ * Written by the worker's own poll loop at most once per `beat_every_ms`, so a fresh row means the
+ * loop is turning rather than that a process once claimed a run; a row older than three beats is a
+ * worker that stopped. Read by a request that would only enqueue a run (the payment-gateway re-sync,
+ * ADR-0630) to ask whether anything will claim it. Platform-wide, because a worker serves every
+ * company: it names a host and a process id and no tenant data. A worker deletes its row when it
+ * stops; rows a crashed worker left are swept a day after their last beat.
+ */
+export const META_JOB_WORKER_HEARTBEATS: TableDefinition = {
+  schema: "meta",
+  name: "job_worker_heartbeats",
+  columns: [
+    {
+      name: "worker_id",
+      type: "TEXT",
+      notNull: true,
+      check: "worker_id ~ '^[A-Za-z0-9_.:-]{1,200}$'",
+    },
+    { name: "job_ids", type: "TEXT[]", notNull: true },
+    {
+      name: "beat_every_ms",
+      type: "INTEGER",
+      notNull: true,
+      check: "beat_every_ms BETWEEN 1000 AND 86400000",
+    },
+    { name: "started_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "beat_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["worker_id"],
 };
 
 // ── Bank feeds (ADR-0616) ── begin ─────────────────────────────────────────────────────────────────
@@ -16895,6 +16949,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_PAYMENT_GATEWAY_DISPUTES,
   META_DECLARED_REPORT_SLOTS,
   META_DECLARED_REPORT_DELIVERIES,
+  META_JOB_WORKER_HEARTBEATS,
 ];
 
 /**

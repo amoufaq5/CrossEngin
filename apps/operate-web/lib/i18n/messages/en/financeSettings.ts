@@ -3,6 +3,7 @@ export const financeSettings = {
   "financeSettings.apAccountCode": "AP account code",
   "financeSettings.arAccountCode": "AR account code",
   "financeSettings.bankChargesCode": "Bank charges code",
+  "financeSettings.paymentGatewayClearingCode": "Card gateway clearing code",
   "financeSettings.cashBankAccountCode": "Cash / bank account code",
   "financeSettings.costGoodsSoldCode": "Cost of goods sold code",
   "financeSettings.depreciationExpenseCode": "Depreciation expense code",

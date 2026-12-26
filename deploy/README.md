@@ -2891,7 +2891,7 @@ from; the reversal debits cash, as before). A request without it is refused
 same way when someone tries to carry it out: withdraw it, set the recovery, and ask again.
 
 The receivable is a new finance setting, `payrollEmployeeReceivableAccountCode`. A new workspace's
-starter chart (version `2026-12-6`) gives it account 1150 *Amounts owed by employees*; rerunning the
+starter chart (version `2026-12-7`, which also adds account 1050 for ADR-0639) gives it account 1150 *Amounts owed by employees*; rerunning the
 starter chart on an existing workspace adds only that account and fills the setting if it is unset.
 Until it is set, a `receivable` reversal is refused `422 payroll_account_unset` naming the setting,
 and nothing is written. When the leaver later repays, record it as an ordinary journal entry

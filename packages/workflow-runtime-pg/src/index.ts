@@ -9,6 +9,7 @@ export * from "./job-engine.js";
 export * from "./job-enqueue.js";
 export * from "./job-handlers.js";
 export * from "./job-worker.js";
+export * from "./job-worker-heartbeat.js";
 export * from "./definition-authoring.js";
 export * from "./definition-reloader.js";
 export * from "./definition-store.js";

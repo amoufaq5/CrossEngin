@@ -6,6 +6,7 @@ import {
   currencyMinorUnits,
   deadlineStanding,
   exchangeRateSourceRank,
+  financeAccountCodeIsSet,
   functionalCurrencyOf,
   isApproveClassTransition,
   parseDecimal,
@@ -61,11 +62,15 @@ import {
   AdyenUnavailable,
   type AdyenSettlementRow,
 } from "./payment-gateway-adyen.js";
-import type {
-  AdyenGatewaySource,
-  OpenedAdyenGateway,
-  OpenedPaymentGateway,
-  PaymentGatewaySource,
+import {
+  nextDisputeStatus,
+  PAYMENT_DISPUTE_LIST_LIMIT,
+  type AdyenGatewaySource,
+  type OpenedAdyenGateway,
+  type OpenedPaymentGateway,
+  type PaymentDisputeLedger,
+  type PaymentDisputeRecord,
+  type PaymentGatewaySource,
 } from "./payment-gateway-store.js";
 import {
   FxRatesUnavailable,
@@ -197,7 +202,7 @@ const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
   "erp-pharma-pv-deadlines":
     "raises an in-app notice to the tenant's pharmacovigilance officers two days before a reporting deadline and again when it is missed (and to its administrators when missed) only where the deployment has a notification store; without one it counts into the run's output alone; on a deployment selling the pack per company it runs for each company holding the pack and stops while the pack is lapsed (ADR-0541)",
   "erp-core-payment-gateway-sync":
-    "records a settled Stripe charge only when its metadata names an invoice (crossengin_invoice_id or crossengin_invoice_number), and an Adyen settled row only when its merchant reference names one (its number, else its id), in the payment's own currency; records the provider's fee only when it is in that currency; reads each charge once — one naming an invoice that does not exist yet is counted and passed, and a person records it or re-syncs the window from Settings (ADR-0622); a later refund reverses the recorded payment by recording what the charge kept and refunding the rest (a window older than Stripe's 30-day event retention is also read from Stripe's refund and dispute lists), and carries the provider's fee onto the replacement only where it still fits; a dispute or chargeback raises a notice to the finance roles, a lost Stripe dispute and every Adyen chargeback reverse the payment the same way and book the dispute fee to bank charges once (ADR-0630); the Stripe and Adyen clients have been verified against local stand-ins only",
+    "records a settled Stripe charge only when its metadata names an invoice (crossengin_invoice_id or crossengin_invoice_number), and an Adyen settled row only when its merchant reference names one (its number, else its id), in the payment's own currency; records the provider's fee only when it is in that currency; reads each charge once — one naming an invoice that does not exist yet is counted and passed, and a person records it or re-syncs the window from Settings (ADR-0622); a later refund reverses the recorded payment by recording what the charge kept and refunding the rest (a window older than Stripe's 30-day event retention is also read from Stripe's refund and dispute lists), and carries the provider's fee onto the replacement only where it still fits; a dispute or chargeback raises a notice to the finance roles, a lost Stripe dispute and every Adyen chargeback reverse the payment the same way and book the dispute fee to bank charges once, against the gateway clearing account when finance.paymentGatewayClearingAccountCode names one and cash otherwise (ADR-0630, ADR-0639); money Stripe gives back after a lost dispute is recorded again once, and an Adyen ChargebackReversed row closes the chargeback it reverses when its Dispute Reference, or the payment's one unreversed chargeback, says which (ADR-0639); the Stripe and Adyen clients have been verified against local stand-ins only",
   "erp-core-shipment-tracking-sync":
     "asks the configured carriers (DHL, FedEx, UPS) only about shipments in 'shipped' whose carrier text names one of them; it records the carrier's status and moves a delivered shipment to 'delivered', and asks at most --shipment-tracking-per-run shipments a run against each carrier's deployment-wide credentials, whose quota every company shares; UPS's GMT time is recorded as the status instant, and where UPS gives only a local time with no zone it is kept as tracking_status_local_time and no instant is invented (ADR-0630); every carrier client has been verified against a local stand-in only",
   "erp-construction-milestone-reminder":
@@ -3229,7 +3234,7 @@ async function applyChargeWork(
   const dispute = charge.dispute ?? w.dispute;
   const outcome: PaymentDisputeStatus | null =
     dispute === null ? null : (STRIPE_DISPUTE_OUTCOME[dispute.status] ?? null);
-  const lost = dispute !== null && outcome === "lost" ? dispute.amount : 0;
+  const lost = dispute === null ? 0 : stripeDisputeLostUnits(dispute, outcome);
   const before = run.tally.refused.length;
   if (charge.amountRefunded > 0 || lost > 0) {
     const kept = stripeAmountToDecimal(
@@ -3254,18 +3259,31 @@ async function applyChargeWork(
     run.tally.count("dispute_status_unknown");
     return;
   }
+  // ADR-0639: money Stripe gave back after a dispute this ERP already reversed — a late win, or a
+  // reinstatement on a dispute still lost — is recorded again, once. Only for a dispute the ledger
+  // holds as `lost`: that is the evidence the reversal was the sync's, so a payment a person refunded
+  // by hand is never brought back up by this.
+  if (run.tally.refused.length === before) {
+    await reinstateStripeDispute(run, source, {
+      chargeId,
+      charge,
+      dispute,
+      outcome,
+      lost,
+    });
+  }
   // A lost dispute whose reversal was refused is not told as lost, nor its fee booked: the run holds
   // the watermark at it and the next one tries the reversal again first.
   if (run.tally.refused.length > before) return;
-  const original = (
+  const original = earliestRecorded(
     await readAll(
       run,
       "Payment",
       [{ field: "reference", value: chargeId }],
       "the payment a disputed charge was recorded as",
-    )
-  )[0];
-  if (original === undefined) {
+    ),
+  );
+  if (original === null) {
     run.tally.count("dispute_charge_not_recorded");
     return;
   }
@@ -3294,6 +3312,86 @@ async function applyChargeWork(
 }
 
 /**
+ * The disputed money a Stripe dispute has taken and kept, in the charge currency's minor units
+ * (ADR-0630, ADR-0639): nothing while it is open (Stripe holds the funds, and the payment still
+ * settles its invoice until the dispute is decided) or once it is won; once it is lost, what its
+ * balance transactions withdrew less what they reinstated — Stripe gives back the over-debited part
+ * of a partly refunded payment, and an issuer may correct the amount — and the disputed amount where
+ * those are unreadable or show no withdrawal (a dispute can open already `lost`).
+ */
+export function stripeDisputeLostUnits(
+  dispute: StripeDispute,
+  outcome: PaymentDisputeStatus | null,
+): number {
+  if (outcome !== "lost") return 0;
+  const withdrawn = dispute.withdrawn ?? null;
+  const reinstated = dispute.reinstated ?? null;
+  if (withdrawn === null || reinstated === null || withdrawn <= 0) return dispute.amount;
+  return Math.max(0, withdrawn - reinstated);
+}
+
+/**
+ * Records again the money Stripe gave back on a dispute the ERP reversed (ADR-0639). Stripe documents
+ * two ways this happens after a loss: a late win (the card issuer changes the outcome from `lost` to
+ * `won` and Stripe credits the disputed amount, raising `charge.dispute.funds_reinstated`), and a
+ * reinstatement on a dispute that stays lost (an issuer correcting the amount). Either way the charge
+ * now keeps more than the ERP holds, so the payments are brought **up** to what it keeps by the
+ * refund rule run the other way ({@link reconcileChargeRefund} with `direction: "up"`): one
+ * replacement for the kept amount, then every other payment of the charge refunded. The replacement's
+ * reference names the reinstated amount, `<charge>~r<refunded>[~l<lost>]~i<reinstated>`, so it can
+ * never be a reference an earlier reversal used, and a second run finds it complete and does nothing.
+ *
+ * Only for a dispute the ledger holds as `lost`, because that is the one fact that says the reversal
+ * was the sync's: with no ledger nothing is brought up, and a payment a person refunded by hand is
+ * never undone by this. A reinstatement refused by the write path holds the dispute at `lost`, so the
+ * next run tries again before the dispute is told as won.
+ */
+async function reinstateStripeDispute(
+  run: Run,
+  source: PaymentGatewaySource,
+  d: {
+    readonly chargeId: string;
+    readonly charge: StripeCharge;
+    readonly dispute: StripeDispute;
+    readonly outcome: PaymentDisputeStatus;
+    readonly lost: number;
+  },
+): Promise<void> {
+  const reinstated = d.dispute.reinstated ?? null;
+  const givenBack =
+    d.outcome === "won" || (d.outcome === "lost" && reinstated !== null && reinstated > 0);
+  if (!givenBack) return;
+  const ledger = source.disputeLedger;
+  if (ledger === null) {
+    run.tally.count("dispute_reinstatement_unverifiable");
+    return;
+  }
+  const record = await ledger.get(run.access.tenantId, "stripe", d.dispute.id);
+  if (record === null || record.status !== "lost") return;
+  // A late win whose balance transactions this binary cannot read gave back the disputed amount.
+  const back = reinstated !== null && reinstated > 0 ? reinstated : d.dispute.amount;
+  const kept = stripeAmountToDecimal(
+    Math.max(0, d.charge.amountCaptured - d.charge.amountRefunded - d.lost),
+    d.charge.currency,
+  );
+  if (kept === null) {
+    run.tally.count("dispute_reinstatement_currency_unsupported");
+    return;
+  }
+  const targetRef =
+    `${d.chargeId}~r${d.charge.amountRefunded.toString()}` +
+    `${d.lost > 0 ? `~l${d.lost.toString()}` : ""}~i${back.toString()}`;
+  const skip = await reconcileChargeRefund(run, {
+    chargeRef: d.chargeId,
+    targetRef,
+    kept: () => kept,
+    direction: "up",
+  });
+  if (skip !== null) run.tally.count(`dispute_reinstatement_${skip}`);
+  else run.tally.count("dispute_reinstatements_applied");
+}
+
+/**
  * Keeps one dispute's state, tells the finance roles, and books its fee (ADR-0630).
  *
  * `fee`: `"not_yet"` for a dispute whose fee is not booked at this point (an open Stripe dispute),
@@ -3313,35 +3411,50 @@ async function settleDispute(
     readonly status: PaymentDisputeStatus;
     readonly invoiceId: string | null;
     readonly fee: { readonly units: bigint; readonly currency: string } | null | "not_yet";
+    /** The gateway's reference for the whole dispute (Adyen's `Dispute Reference`), when known. */
+    readonly gatewayDisputeRef?: string | null;
   },
 ): Promise<void> {
   const ledger = source.disputeLedger;
   let status = d.status;
   let feeEntryId: string | null = null;
+  // The stage is decided from the status stored before this run and the one it moves to, and told
+  // **before** the move is stored (ADR-0639): a run stopped in between tells the same stage again
+  // next time under the same idempotency key, and a run that finds nothing changed tells nothing —
+  // so a dispute won after it was lost is told "reinstated" once and never "won" afterwards.
+  let prior: PaymentDisputeStatus | null = null;
   if (ledger === null) run.tally.count("dispute_ledger_unavailable");
-  else {
+  else prior = (await ledger.get(run.access.tenantId, d.provider, d.disputeRef))?.status ?? null;
+  const next = prior === null ? d.status : nextDisputeStatus(prior, d.status);
+  // A dispute won after it was lost is its own stage: the money came back and the reversed payment
+  // was recorded again, which the plain "won" notice (nothing moved) does not say.
+  const stage: PaymentDisputeStage =
+    next === "open" ? "opened" : next === "won" && prior === "lost" ? "reinstated" : next;
+  if (prior === null || prior !== next) {
+    if (run.notices === null) run.tally.count("notices_not_configured");
+    else {
+      for (const dispatch of buildPaymentDisputeDispatches(
+        run.access.tenantId,
+        { provider: d.provider, stage, disputeRef: d.disputeRef, invoiceId: d.invoiceId },
+        run.at.toISOString(),
+      )) {
+        if (await run.notices.record(dispatch)) run.tally.count("notices_raised");
+      }
+    }
+  }
+  if (ledger !== null) {
     const record = await ledger.upsert({
       tenantId: run.access.tenantId,
       provider: d.provider,
       disputeRef: d.disputeRef,
       paymentRef: d.paymentRef,
       status: d.status,
+      gatewayDisputeRef: d.gatewayDisputeRef ?? null,
     });
     status = record.status;
     feeEntryId = record.feeJournalEntryId;
   }
   run.tally.count(`disputes_${status}`);
-  const stage: PaymentDisputeStage = status === "open" ? "opened" : status;
-  if (run.notices === null) run.tally.count("notices_not_configured");
-  else {
-    for (const dispatch of buildPaymentDisputeDispatches(
-      run.access.tenantId,
-      { provider: d.provider, stage, disputeRef: d.disputeRef, invoiceId: d.invoiceId },
-      run.at.toISOString(),
-    )) {
-      if (await run.notices.record(dispatch)) run.tally.count("notices_raised");
-    }
-  }
   // A stale `open` read after the dispute closed must not stop a closing run's fee from being booked;
   // it is the ledger's status that decides.
   if (d.fee === "not_yet" && status === "open") return;
@@ -3377,7 +3490,11 @@ async function bookDisputeFee(
   const where = `PaymentDispute ${d.disputeRef} fee`;
   const finance = (await run.settings.get(run.access.tenantId)).finance;
   const chargesCode = finance?.bankChargesAccountCode ?? finance?.expenseAccountCode;
-  const cashCode = finance?.cashAccountCode;
+  // The credit side is where the gateway's money sits (ADR-0639): its clearing account when the
+  // company books card money through one, else cash, as before. A clearing code that names no
+  // account is refused below rather than quietly falling back to cash.
+  const clearingCode = finance?.paymentGatewayClearingAccountCode;
+  const cashCode = financeAccountCodeIsSet(clearingCode) ? clearingCode : finance?.cashAccountCode;
   const charges = chargesCode === undefined ? null : await accountId(run, chargesCode);
   const cash = cashCode === undefined ? null : await accountId(run, cashCode);
   if (charges === null || cash === null) {
@@ -3417,6 +3534,12 @@ async function bookDisputeFee(
     "a dispute fee entry's lines",
   );
   const has = new Set(lines.map((l) => str(l, "ledger_account_id")));
+  // A draft a stopped run left with a line on another account (the clearing setting changed between
+  // the two runs) would post unbalanced if finished: held, named, for a person to correct.
+  if ([...has].some((a) => a !== charges && a !== cash)) {
+    run.tally.refused.push({ where, status: 409, error: "dispute_fee_entry_accounts_changed" });
+    return;
+  }
   const value = renderUnits(d.fee.units, LEDGER_SCALE);
   const wanted: readonly [string, Record<string, unknown>][] = [
     [charges, { debit: value, credit: "0" }],
@@ -3479,8 +3602,17 @@ async function reconcileChargeRefund(
     readonly chargeRef: string;
     readonly targetRef: string;
     readonly kept: (liveUnits: bigint) => string | null;
+    /**
+     * `down` (a refund, a lost dispute, a chargeback; the default) brings the payments down to
+     * `kept` and does nothing when they already hold no more; `up` (money given back on a dispute
+     * the sync reversed, ADR-0639) brings them up to it and does nothing when they already hold no
+     * less. Either way it is one replacement for `kept`, recorded first, and every other payment
+     * of the charge refunded after it.
+     */
+    readonly direction?: "down" | "up";
   },
 ): Promise<RefundSkip | null> {
+  const up = args.direction === "up";
   if (args.targetRef.length > PAYMENT_REFERENCE_MAX) return "reference_too_long";
   const originals = await readAll(
     run,
@@ -3488,10 +3620,20 @@ async function reconcileChargeRefund(
     [{ field: "reference", value: args.chargeRef }],
     "the payment a refunded charge was recorded as",
   );
-  const original = originals[0] ?? null;
+  // The sync records a charge under its bare reference once and never again (a second read is
+  // `already_recorded`), so a second payment holding the bare reference was typed in by a person —
+  // before ADR-0639 refused re-using a refunded card payment's reference. It is not the charge's: it is
+  // left out of what the charge holds, so a later refund or dispute of the charge neither counts it nor
+  // refunds it, and it is counted so the run says so. The charge's own is the earliest recorded.
+  const original = earliestRecorded(originals);
   if (original === null) return "charge_not_recorded";
+  const originalId = str(original, "id");
+  const rerecorded = new Set(
+    originals.map((p) => str(p, "id")).filter((id): id is string => id !== null && id !== originalId),
+  );
+  if (rerecorded.size > 0) run.tally.count("charge_reference_rerecorded_ignored");
   const invoiceId = str(original, "invoice_id");
-  const siblings =
+  const siblings = (
     invoiceId === null
       ? originals
       : (
@@ -3504,7 +3646,8 @@ async function reconcileChargeRefund(
         ).filter((p) => {
           const ref = str(p, "reference") ?? "";
           return ref === args.chargeRef || ref.startsWith(`${args.chargeRef}~`);
-        });
+        })
+  ).filter((p) => !rerecorded.has(str(p, "id") ?? ""));
   let target = siblings.find((p) => str(p, "reference") === args.targetRef) ?? null;
   const targetPreExisted = target !== null;
   if (target !== null && str(target, "state") === "refunded") return "already_applied";
@@ -3530,7 +3673,7 @@ async function reconcileChargeRefund(
     const kept = args.kept(liveUnits);
     if (kept === null) return "currency_unsupported";
     const keptUnits = units(kept, LEDGER_SCALE) ?? 0n;
-    if (liveUnits <= keptUnits) return "already_applied";
+    if (up ? liveUnits >= keptUnits : liveUnits <= keptUnits) return "already_applied";
     if (keptUnits > 0n) {
       const fee = units(original["fee_amount"], LEDGER_SCALE);
       const feeFits = fee !== null && fee > 0n && fee < keptUnits;
@@ -3587,6 +3730,28 @@ async function reconcileChargeRefund(
   // A replacement found already complete with nothing older left to refund: applied by an earlier run.
   else if (targetPreExisted) return "already_applied";
   return null;
+}
+
+/**
+ * The payment recorded first of several holding one reference: the earliest creation time, then the
+ * lowest id. An unreadable creation time sorts last, so it is never chosen over a readable one.
+ */
+function earliestRecorded(payments: readonly EntityRecord[]): EntityRecord | null {
+  let best: EntityRecord | null = null;
+  let bestAt = Number.POSITIVE_INFINITY;
+  for (const p of payments) {
+    const parsed = Date.parse(str(p, "created_at") ?? "");
+    const at = Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed;
+    if (
+      best === null ||
+      at < bestAt ||
+      (at === bestAt && (str(p, "id") ?? "") < (str(best, "id") ?? ""))
+    ) {
+      best = p;
+      bestAt = at;
+    }
+  }
+  return best;
 }
 
 /** Submits and completes a draft or pending payment; the payment as it then stands, or null when refused. */
@@ -3887,6 +4052,7 @@ async function applyAdyenChargeback(
     invoiceId: original === undefined ? null : str(original, "invoice_id"),
     // The money moved with the row, so its fee did too: booked now, open or not.
     fee: fee === null ? null : { units: fee, currency: row.currency },
+    gatewayDisputeRef: row.disputeReference,
   });
 }
 
@@ -3960,14 +4126,89 @@ async function applyAdyenChargebackReversal(
   if (skip !== null) run.tally.count(`adyen_chargeback_reversal_${skip}`);
   else run.tally.count("adyen_chargeback_reversed_rows");
   if (run.tally.refused.length > before) return;
+  // The reversal closes the chargeback it reverses (ADR-0639), so the "won" notice names the dispute
+  // the finance roles were told was opened, not the reversal's own modification reference.
+  const ledger = gateway.disputeLedger;
+  const reverses = ledger === null ? null : await adyenReversalTarget(run, ledger, row, reference);
   await settleDispute(run, gateway, {
     provider: "adyen",
-    disputeRef: reference,
+    disputeRef: reverses ?? reference,
     paymentRef: row.pspReference,
     status: "won",
     invoiceId,
     fee: "not_yet",
+    gatewayDisputeRef: row.disputeReference,
   });
+}
+
+/**
+ * Which recorded chargeback an Adyen `ChargebackReversed` row reverses (ADR-0639): the `dispute_ref`
+ * to settle as won, or null when none can be told, and the reversal is then settled under its own
+ * reference as ADR-0630 did.
+ *
+ * Adyen's documented link is the dispute's own reference: every stage of one dispute carries the same
+ * one (the dispute webhooks' `pspReference`, the settlement report's optional `Dispute Reference`
+ * column). With it, the reversal reverses the latest unreversed chargeback of that dispute. Without
+ * it — the column is not in the default report — the only fact is the payment's PSP reference, and
+ * the reversal is matched only when exactly one unreversed chargeback is recorded for that payment:
+ * Adyen's own sequence (`Chargeback`, defended and `ChargebackReversed`, then `SecondChargeback`)
+ * leaves one at a time, and a payment with two disputes open at once is left unmatched, counted,
+ * rather than matched to a guess.
+ *
+ * The match is named once, on the reversal's own ledger row (`reverses_ref`), **before** the
+ * chargeback is settled, so a run stopped in between settles the same chargeback next time rather
+ * than re-matching against a ledger where it already reads won.
+ */
+async function adyenReversalTarget(
+  run: Run,
+  ledger: PaymentDisputeLedger,
+  row: Extract<AdyenSettlementRow, { kind: "chargeback_reversed" }>,
+  reference: string,
+): Promise<string | null> {
+  const tenantId = run.access.tenantId;
+  const marker = await ledger.get(tenantId, "adyen", reference);
+  // Named by an earlier run, or a reversal ADR-0630 settled under its own reference: as it was.
+  if (marker !== null) return marker.reversesRef;
+  const listed = await ledger.listForPayment(tenantId, "adyen", row.pspReference);
+  // A full page may not be every dispute on the payment, so "exactly one candidate" cannot be told.
+  if (listed.length >= PAYMENT_DISPUTE_LIST_LIMIT) {
+    run.tally.count("adyen_chargeback_reversal_unmatched");
+    return null;
+  }
+  const records = listed.filter(
+    (r) => r.disputeRef !== reference && r.reversesRef === null && r.status !== "won",
+  );
+  let target: PaymentDisputeRecord | null = null;
+  const inDispute =
+    row.disputeReference === null
+      ? []
+      : records.filter((r) => r.gatewayDisputeRef === row.disputeReference);
+  if (inDispute.length > 0) {
+    target = inDispute[inDispute.length - 1] ?? null;
+  } else {
+    // A chargeback read before the column was configured carries no dispute reference; one that
+    // carries a different one is another dispute and is never this reversal's.
+    const unlabelled = records.filter(
+      (r) => row.disputeReference === null || r.gatewayDisputeRef === null,
+    );
+    if (unlabelled.length === 1) target = unlabelled[0] ?? null;
+    else if (unlabelled.length > 1) run.tally.count("adyen_chargeback_reversal_unmatched");
+  }
+  if (target === null) {
+    if (records.length === 0) run.tally.count("adyen_chargeback_reversal_no_chargeback");
+    return null;
+  }
+  await ledger.upsert({
+    tenantId,
+    provider: "adyen",
+    disputeRef: reference,
+    paymentRef: row.pspReference,
+    status: "won",
+    gatewayDisputeRef: row.disputeReference,
+    reversesRef: target.disputeRef,
+  });
+  run.tally.count("adyen_chargeback_reversals_matched");
+  return target.disputeRef;
 }
 
 // ---- carrier tracking (ADR-0604, ADR-0622) ------------------------------------------------------

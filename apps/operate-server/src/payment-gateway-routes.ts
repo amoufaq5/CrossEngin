@@ -7,7 +7,6 @@ import {
   type RouteDefinition,
 } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
-import { cronNextAfter, type JobDeclaration } from "@crossengin/jobs";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import { z } from "zod";
 
@@ -66,41 +65,64 @@ export type ResyncRunOutcome =
   /** The job does not run for this company here, or the enqueue failed; said, not refused. */
   | { readonly kind: "not_enqueued"; readonly reason: string };
 
-/** The floor and ceiling on how recent a claim must be to count as a worker serving the sync. */
-export const RESYNC_CLAIM_WINDOW_MIN_MS = 60 * 60_000;
-export const RESYNC_CLAIM_WINDOW_MAX_MS = 8 * 86_400_000;
-
-/**
- * How recently a run of the sync must have been claimed for a worker to count as serving it
- * (ADR-0630): four of the company's own scheduled ticks (a design may reschedule the job, ADR-0548),
- * never less than an hour and never more than eight days. Four, so one slow or skipped tick does not
- * make a working deployment refuse a re-sync.
- */
-export function resyncClaimWindowMs(job: JobDeclaration, now: Date): number {
-  if (job.trigger.kind !== "scheduled") return RESYNC_CLAIM_WINDOW_MIN_MS;
-  const tz = job.trigger.timezone;
-  const first = cronNextAfter(job.trigger.cron, now, tz);
-  const second = first === null ? null : cronNextAfter(job.trigger.cron, first, tz);
-  if (first === null || second === null) return RESYNC_CLAIM_WINDOW_MIN_MS;
-  const gap = second.getTime() - first.getTime();
-  return Math.min(RESYNC_CLAIM_WINDOW_MAX_MS, Math.max(RESYNC_CLAIM_WINDOW_MIN_MS, gap * 4));
-}
-
 export type ResyncClaimant = "this_server" | "another_worker" | "unconfirmed";
 
 /**
  * Whether any worker will claim a run of the sync for this company (ADR-0630). `here` is decided by
- * the boot (this server mounts the job worker and executes the sync); `elsewhere` by evidence, a run
- * of the sync claimed for this company recently enough that a worker is plainly serving it; `none`
- * when there is neither, and a re-sync is then refused before anything is recorded, because the
- * rewound window would wait for a worker that does not exist and the run enqueued for it would never
- * be claimed. `unknown` when the evidence could not be read: the re-sync proceeds and says so.
+ * the boot (this server mounts the job worker and executes the sync); `elsewhere` by a heartbeat
+ * (ADR-0639): another worker whose poll loop executes the sync beat within three of its own beats, so
+ * it is turning now — not merely a worker that once claimed a run, which is what ADR-0630 read and
+ * which kept a worker that had died counting as serving the job for up to four scheduled ticks;
+ * `none` when there is neither, and a re-sync is then refused before anything is recorded, because
+ * the rewound window would wait for a worker that does not exist and the run enqueued for it would
+ * never be claimed. `unknown` when the evidence could not be read: the re-sync proceeds and says so.
  */
 export type ResyncWorker =
   | { readonly kind: "here" }
-  | { readonly kind: "elsewhere"; readonly lastClaimedAt: string }
+  | { readonly kind: "elsewhere"; readonly workerId: string; readonly lastBeatAt: string }
   | { readonly kind: "none"; readonly reason: string }
   | { readonly kind: "unknown" };
+
+/** The heartbeat evidence the re-sync asks for: the freshest other worker executing the sync. */
+export interface ResyncHeartbeat {
+  readonly workerId: string;
+  readonly beatAt: string;
+  readonly ageMs: number;
+}
+
+/**
+ * Decides {@link ResyncWorker} (ADR-0630, ADR-0639). `jobRunsHere` is whether the sync runs for this
+ * company under this server's served manifest at all — a company whose design declines it is `none`
+ * whatever any worker does; `workerHere` is the boot's answer for this process; `liveElsewhere`
+ * asks the heartbeat table for another process, and a throw there is `unknown`, never `none`.
+ */
+export async function decideResyncWorker(input: {
+  readonly workerHere: boolean;
+  readonly jobRunsHere: boolean;
+  readonly liveElsewhere: () => Promise<ResyncHeartbeat | null>;
+  readonly onError?: (err: unknown) => void;
+}): Promise<ResyncWorker> {
+  if (input.workerHere) return { kind: "here" };
+  if (!input.jobRunsHere)
+    return {
+      kind: "none",
+      reason:
+        "erp-core-payment-gateway-sync does not run for this company here, so nothing would read the re-synced window",
+    };
+  let live: ResyncHeartbeat | null;
+  try {
+    live = await input.liveElsewhere();
+  } catch (err) {
+    input.onError?.(err);
+    return { kind: "unknown" };
+  }
+  if (live !== null) return { kind: "elsewhere", workerId: live.workerId, lastBeatAt: live.beatAt };
+  return {
+    kind: "none",
+    reason:
+      "no job worker runs here (--workflow-workers) and no other worker executing the sync has reported a heartbeat within three of its beats, so a re-synced window would wait for a worker that is not running",
+  };
+}
 
 export interface PaymentGatewayRoutesContext {
   readonly store: Pick<PostgresPaymentGatewayStore, "list" | "get" | "rewind">;

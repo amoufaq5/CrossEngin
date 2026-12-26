@@ -194,6 +194,16 @@ export interface StripeDispute {
    * currency or the dispute carried none this binary could read.
    */
   readonly fee: number | null;
+  /**
+   * The disputed money Stripe took from the balance and the money it gave back, across the dispute's
+   * balance transactions (ADR-0639), each in the dispute's currency's minor units and never negative;
+   * null when a balance transaction is in another currency or carried no readable amount. Stripe
+   * documents zero, one or two of them: the withdrawal when the dispute opened, and the reinstatement
+   * when it was won — including a late win after it was lost, and the over-debited part of a partly
+   * refunded payment (`charge.dispute.funds_reinstated`).
+   */
+  readonly withdrawn?: number | null;
+  readonly reinstated?: number | null;
 }
 
 /** One Stripe refund (`GET /v1/refunds`, ADR-0630): only what finds its charge again. */
@@ -520,20 +530,45 @@ function parseDispute(raw: unknown): StripeDispute | null {
   // when the funds are withdrawn and, in some countries, returns it when the merchant wins; a balance
   // transaction in another currency (a settlement-currency conversion) leaves the fee unknown here.
   let fee: number | null = null;
+  // The money itself, the same way (ADR-0639): a negative balance transaction is the withdrawal, a
+  // positive one the reinstatement. Only read when every one of them is in the dispute's currency.
+  let withdrawn: number | null = null;
+  let reinstated: number | null = null;
   const bts = o["balance_transactions"];
   if (Array.isArray(bts)) {
     fee = 0;
+    withdrawn = 0;
+    reinstated = 0;
     for (const bt of bts) {
       const b = bt !== null && typeof bt === "object" ? (bt as Record<string, unknown>) : null;
       const f = b === null ? null : int(b["fee"]);
-      if (b === null || f === null || b["currency"] !== currency) {
+      const a = b === null ? null : int(b["amount"]);
+      if (b === null || b["currency"] !== currency) {
         fee = null;
+        withdrawn = null;
+        reinstated = null;
         break;
       }
-      fee += f;
+      fee = f === null || fee === null ? null : fee + f;
+      if (a === null || withdrawn === null || reinstated === null) {
+        withdrawn = null;
+        reinstated = null;
+      } else if (a < 0) withdrawn -= a;
+      else reinstated += a;
     }
   }
-  return { id, chargeId, created, amount, currency, status, livemode: o["livemode"] === true, fee };
+  return {
+    id,
+    chargeId,
+    created,
+    amount,
+    currency,
+    status,
+    livemode: o["livemode"] === true,
+    fee,
+    withdrawn,
+    reinstated,
+  };
 }
 
 function parseCharge(raw: unknown): StripeCharge | null {
