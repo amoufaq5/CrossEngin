@@ -78,6 +78,12 @@ const REPORTS = {
     columns: ["currency"],
     measures: [{ name: "n", kind: "count" }],
   },
+  customSql: {
+    kind: "custom",
+    entity: "Invoice",
+    curatedBy: "finance",
+    sqlTemplate: "select 1",
+  },
   medianInvoice: {
     kind: "kpi",
     entity: "Invoice",
@@ -157,7 +163,7 @@ describe("declaredReports translates a manifest's own reports (ADR-0598)", () =>
     );
     expect(reasons).toEqual({
       weeklyBilling: "bucket_not_runnable",
-      pivotByState: "kind_not_runnable",
+      customSql: "kind_not_runnable",
       medianInvoice: "aggregation_not_runnable",
       draftsOnly: "filter_not_runnable",
       guarded: "obligation_not_discharged",
@@ -282,10 +288,11 @@ describe("the declared reports' routes (ADR-0598)", () => {
       reason?: string;
     }[];
     expect(declared.every((d) => d.builtIn && !d.canEdit)).toBe(true);
-    expect(declared.find((d) => d.id === "pivotByState")).toMatchObject({
+    expect(declared.find((d) => d.id === "customSql")).toMatchObject({
       runnable: false,
       reason: "kind_not_runnable",
     });
+    expect(declared.find((d) => d.id === "pivotByState")).toMatchObject({ runnable: true });
     expect(declared.find((d) => d.id === "invoicesByCurrency")).toMatchObject({ runnable: true });
   });
 
@@ -358,8 +365,13 @@ describe("a declared KPI's parts (ADR-0620)", () => {
     expect(r.kpi).toEqual({
       measureKey: "sum:total",
       timeField: "issue_date",
-      comparison: { declared: "prev_quarter", period: "quarter", showAsPercent: false },
-      sparkline: { bucket: "month", points: 6 },
+      comparison: {
+        declared: "prev_quarter",
+        period: "quarter",
+        showAsPercent: false,
+        timeField: "issue_date",
+      },
+      sparkline: { bucket: "month", points: 6, timeField: "issue_date" },
       threshold: { critical: 10, direction: "lower_is_better" },
     });
   });
@@ -387,6 +399,7 @@ describe("a declared KPI's parts (ADR-0620)", () => {
       declared: "prev_week",
       period: "week",
       showAsPercent: true,
+      timeField: "issue_date",
     });
     expect(r.kpi?.sparkline).toBeNull();
   });
@@ -457,5 +470,243 @@ describe("a declared report's schedule (ADR-0620)", () => {
       "too_many_recipients",
     );
     expect(declaredScheduleOf("r", undefined)).toEqual({ schedule: null, scheduleNotRun: null });
+  });
+});
+
+describe("declared pivot, funnel and cohort reports (ADR-0627)", () => {
+  it("translates a pivot into a grouped run by its row field then its column field", async () => {
+    const r = find(
+      declaredReports(
+        await withReports({
+          p: {
+            kind: "pivot",
+            entity: "Invoice",
+            rows: ["account_id.name"],
+            columns: ["currency"],
+            measures: [
+              { name: "n", kind: "count" },
+              { name: "billed", kind: "sum", field: "total" },
+            ],
+            filters: [{ field: "state", operator: "neq", value: "void" }],
+          },
+        }),
+      ),
+      "p",
+    );
+    if (!r.runnable) throw new Error(r.detail);
+    expect(r.definition.groupBy).toEqual([
+      { field: "account_id", via: "name" },
+      { field: "currency" },
+    ]);
+    expect(r.definition.aggregates).toEqual([{ fn: "count" }, { fn: "sum", field: "total" }]);
+    expect(r.pivot).toEqual({
+      rowKey: "account_id.name",
+      columnKey: "currency",
+      measureKeys: ["count", "sum:total"],
+    });
+    expect([r.funnel, r.cohort, r.kpi]).toEqual([null, null, null]);
+  });
+
+  it("refuses a pivot it cannot lay out, naming why", async () => {
+    const all = declaredReports(
+      await withReports({
+        twoRows: {
+          kind: "pivot",
+          entity: "Invoice",
+          rows: ["state", "document_type"],
+          columns: ["currency"],
+          measures: [{ name: "n", kind: "count" }],
+        },
+        byInstant: {
+          kind: "pivot",
+          entity: "Invoice",
+          rows: ["sent_at"],
+          columns: ["currency"],
+          measures: [{ name: "n", kind: "count" }],
+        },
+        byItself: {
+          kind: "pivot",
+          entity: "Invoice",
+          rows: ["currency"],
+          columns: ["currency"],
+          measures: [{ name: "n", kind: "count" }],
+        },
+        median: {
+          kind: "pivot",
+          entity: "Invoice",
+          rows: ["state"],
+          columns: ["currency"],
+          measures: [{ name: "m", kind: "median", field: "total" }],
+        },
+      }),
+    );
+    expect(Object.fromEntries(all.map((r) => [r.id, r.runnable ? "runnable" : r.reason]))).toEqual({
+      byInstant: "shape_not_runnable",
+      byItself: "shape_not_runnable",
+      median: "aggregation_not_runnable",
+      twoRows: "shape_not_runnable",
+    });
+  });
+
+  it("translates a funnel's steps into list filters and bounds its window by created_at", async () => {
+    const r = find(
+      declaredReports(
+        await withReports({
+          f: {
+            kind: "funnel",
+            entity: "Invoice",
+            steps: [
+              {
+                name: "issued",
+                filter: { field: "state", operator: "in", values: ["sent", "paid"] },
+              },
+              { name: "paid", filter: { field: "state", operator: "eq", value: "paid" } },
+            ],
+            timeWindow: "P3M",
+          },
+        }),
+      ),
+      "f",
+    );
+    if (!r.runnable) throw new Error(r.detail);
+    expect(r.definition.aggregates).toEqual([{ fn: "count" }]);
+    expect(r.funnel).toEqual({
+      steps: [
+        { name: "issued", filters: [{ field: "state", op: "in", value: "sent,paid" }] },
+        { name: "paid", filters: [{ field: "state", op: "eq", value: "paid" }] },
+      ],
+      window: { declared: "P3M", amount: 3, unit: "M" },
+      windowField: "created_at",
+    });
+    expect(r.omitted).toEqual([]);
+  });
+
+  it("names a window it cannot bound on an entity that records no created_at, and refuses too many steps", async () => {
+    const core = await loadBuiltinPack("erp-core");
+    const manifest = ManifestSchema.parse({
+      ...core,
+      entities: (core.entities ?? []).map((e) => (e.name === "Lead" ? { ...e, traits: [] } : e)),
+      reports: {
+        noWindow: {
+          kind: "funnel",
+          entity: "Lead",
+          steps: [
+            { name: "working", filter: { field: "state", operator: "eq", value: "working" } },
+            { name: "qualified", filter: { field: "state", operator: "eq", value: "qualified" } },
+          ],
+        },
+        tooLong: {
+          kind: "funnel",
+          entity: "Invoice",
+          steps: Array.from({ length: 11 }, (_, i) => ({
+            name: `s${i.toString()}`,
+            filter: { field: "state", operator: "eq", value: "sent" },
+          })),
+        },
+      },
+    });
+    const all = declaredReports(manifest);
+    const noWindow = find(all, "noWindow");
+    if (!noWindow.runnable) throw new Error(noWindow.detail);
+    expect(noWindow.omitted).toEqual(["timeWindow"]);
+    expect(noWindow.funnel).toMatchObject({ window: null, windowField: null });
+    expect(find(all, "tooLong")).toMatchObject({ runnable: false, reason: "shape_not_runnable" });
+  });
+
+  it("translates a cohort into a size reading and a (cohort, activity) reading", async () => {
+    const r = find(
+      declaredReports(
+        await withReports({
+          c: {
+            kind: "cohort",
+            entity: "Invoice",
+            cohortField: "issue_date",
+            cohortBucket: "month",
+            retentionEvent: { field: "paid_at", operator: "is_not_null" },
+            retentionBuckets: 4,
+          },
+        }),
+      ),
+      "c",
+    );
+    if (!r.runnable) throw new Error(r.detail);
+    expect(r.definition.groupBy).toEqual([{ field: "issue_date", bucket: "month" }]);
+    expect(r.cohort).toMatchObject({
+      cohortField: "issue_date",
+      cohortKind: "date",
+      activityField: "paid_at",
+      activityKind: "datetime",
+      bucket: "month",
+      retentionBuckets: 4,
+      retentionFilters: [],
+    });
+    expect(r.cohort?.activityDefinition.groupBy).toEqual([
+      { field: "issue_date", bucket: "month" },
+      { field: "paid_at", bucket: "month" },
+    ]);
+  });
+
+  it("refuses a cohort it cannot cut, naming why", async () => {
+    const event = { field: "paid_at", operator: "is_not_null" };
+    const all = declaredReports(
+      await withReports({
+        weekly: {
+          kind: "cohort",
+          entity: "Invoice",
+          cohortField: "issue_date",
+          cohortBucket: "week",
+          retentionEvent: event,
+        },
+        notADate: {
+          kind: "cohort",
+          entity: "Invoice",
+          cohortField: "currency",
+          retentionEvent: event,
+        },
+        throughReference: {
+          kind: "cohort",
+          entity: "Invoice",
+          cohortField: "account_id.created_at",
+          retentionEvent: event,
+        },
+        noActivity: {
+          kind: "cohort",
+          entity: "Invoice",
+          cohortField: "issue_date",
+          retentionEvent: { field: "paid_at", operator: "is_null" },
+        },
+      }),
+    );
+    expect(Object.fromEntries(all.map((r) => [r.id, r.runnable ? "runnable" : r.reason]))).toEqual({
+      noActivity: "filter_not_runnable",
+      notADate: "shape_not_runnable",
+      throughReference: "field_path_not_runnable",
+      weekly: "bucket_not_runnable",
+    });
+  });
+
+  it("lets a KPI's comparison bound its own time field, with no sparkline", async () => {
+    const r = find(
+      declaredReports(
+        await withReports({
+          k: {
+            kind: "kpi",
+            entity: "Invoice",
+            measure: { name: "n", kind: "count" },
+            timeField: "sent_at",
+            comparison: { period: "prev_month" },
+            sparkline: { timeField: "issue_date", bucket: "month", points: 3 },
+          },
+        }),
+      ),
+      "k",
+    );
+    if (!r.runnable) throw new Error(r.detail);
+    expect(r.omitted).toEqual([]);
+    expect(r.kpi).toMatchObject({
+      timeField: "sent_at",
+      comparison: { timeField: "sent_at" },
+      sparkline: { timeField: "issue_date" },
+    });
   });
 });

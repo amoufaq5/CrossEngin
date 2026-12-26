@@ -138,4 +138,39 @@ export const reportBuilder = {
   "reportBuilder.omittedPart.comparison": "the comparison with an earlier period",
   "reportBuilder.omittedPart.sparkline": "the trend line",
   "reportBuilder.omittedPart.threshold": "the warning thresholds",
+  "reportBuilder.omittedPart.timeWindow": "the time window",
+  "reportBuilder.pivotTitle": "Pivot table",
+  "reportBuilder.pivotTruncated": "Not every cell is shown: {shown} of {total}.",
+  "reportBuilder.pivotColumnsCut": "{count} more columns are not shown.",
+  "reportBuilder.pivotEmptyCell": "–",
+  "reportBuilder.funnelTitle": "Funnel",
+  "reportBuilder.funnelStep": "Step",
+  "reportBuilder.funnelCount": "Records",
+  "reportBuilder.funnelFromPrevious": "Of the step before",
+  "reportBuilder.funnelFromFirst": "Of the first step",
+  "reportBuilder.funnelWindow": "Records created since {from}.",
+  "reportBuilder.cohortTitle": "Cohorts",
+  "reportBuilder.cohortColumn": "Cohort",
+  "reportBuilder.cohortSize": "Records",
+  "reportBuilder.cohortOffset": "+{offset}",
+  "reportBuilder.cohortBefore": "Earlier",
+  "reportBuilder.cohortBeyond": "Later",
+  "reportBuilder.cohortWithout": "No activity",
+  "reportBuilder.cohortHint":
+    "Each cell counts the cohort's records whose {activity} fell that many periods after their {cohort}.",
+  "reportBuilder.cohortTruncated":
+    "Only the latest {shown} of {total} cohorts are shown, or not every activity period was read.",
+  "reportBuilder.percent": "{value}%",
+  "reportBuilder.analyticsNotComputed":
+    "These figures are computed in the database, and are not computed here.",
+  "reportBuilder.analyticsNotComputedReason.pushdown_disabled":
+    "This deployment computes reports record by record.",
+  "reportBuilder.analyticsNotComputedReason.row_policy":
+    "Your list of these records is filtered one record at a time.",
+  "reportBuilder.analyticsNotComputedReason.store_does_not_aggregate":
+    "This deployment's store does not compute totals.",
+  "reportBuilder.analyticsNotComputedReason.time_field_withheld":
+    "You may not read the date these figures are bounded by.",
+  "reportBuilder.analyticsNotComputedReason.encrypted_at_rest":
+    "A field these figures read is encrypted at rest.",
 } as const;

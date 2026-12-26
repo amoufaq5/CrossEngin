@@ -1312,3 +1312,303 @@ describe("a database report's figures come from one snapshot (ADR-0620)", () => 
     expect(res.json["aggregation"]).toMatchObject({ path: "database", snapshot: false });
   });
 });
+
+describe("declared pivot, funnel and cohort reports, run as the viewer (ADR-0627)", () => {
+  async function declaredHarness(
+    reports: Record<string, unknown>,
+    opts: { readonly snapshots?: boolean } = {},
+  ) {
+    const core = await loadBuiltinPack("erp-core");
+    const manifest = ManifestSchema.parse({ ...core, reports });
+    const h = await harness({ manifest, ...opts });
+    const accounts = await seedInvoices(h.seed);
+    const run = async (server: OperateHttpServer, id: string, key = "key-acct") => {
+      const res = await server.dispatch(
+        {
+          method: "GET",
+          url: `/v1/report-builder/declared/${id}/run`,
+          headers: { "x-api-key": key, host: "api.example.com" },
+          remoteAddress: "203.0.113.1",
+        },
+        null,
+      );
+      const text = res.body === null ? "" : new TextDecoder().decode(res.body);
+      return { status: res.status, json: JSON.parse(text) as Record<string, unknown> };
+    };
+    return { ...h, run, accounts };
+  }
+
+  it("lays a pivot out the same on the database and the record path, money per currency", async () => {
+    const { database, memory, run } = await declaredHarness({
+      byStateAndCurrency: {
+        kind: "pivot",
+        entity: "Invoice",
+        rows: ["state"],
+        columns: ["currency"],
+        measures: [
+          { name: "n", kind: "count" },
+          { name: "billed", kind: "sum", field: "total" },
+        ],
+      },
+    });
+    const viaDatabase = await run(database, "byStateAndCurrency");
+    const viaMemory = await run(memory, "byStateAndCurrency");
+    expect(viaDatabase.status).toBe(200);
+    expect(viaDatabase.json["aggregation"]).toMatchObject({ path: "database" });
+    expect(viaMemory.json["aggregation"]).toMatchObject({ path: "memory" });
+    const pivot = viaDatabase.json["pivot"] as Record<string, unknown>;
+    expect(pivot).toEqual(viaMemory.json["pivot"]);
+    expect(pivot).toMatchObject({
+      computed: true,
+      rowKey: "state",
+      columnKey: "currency",
+      columns: [
+        { key: "EUR", label: null },
+        { key: "KWD", label: null },
+        { key: "USD", label: null },
+      ],
+      rows: [
+        {
+          key: "draft",
+          cells: [
+            {
+              count: { count: 1 },
+              "sum:total": { byCurrency: [{ currency: "EUR", value: "10.250" }] },
+            },
+            null,
+            null,
+          ],
+        },
+        {
+          key: "sent",
+          cells: [
+            null,
+            {
+              count: { count: 1 },
+              "sum:total": { byCurrency: [{ currency: "KWD", value: "7.125" }] },
+            },
+            {
+              count: { count: 3 },
+              "sum:total": { byCurrency: [{ currency: "USD", value: "147.167" }] },
+            },
+          ],
+        },
+      ],
+      cellsShown: 3,
+      cellsTotal: 3,
+      truncated: false,
+    });
+  });
+
+  it("withholds a pivot measure the viewer may not read, in every cell, and names it", async () => {
+    const { database, seed, run } = await declaredHarness({
+      ages: {
+        kind: "pivot",
+        entity: "Employee",
+        rows: ["status"],
+        columns: ["given_name"],
+        measures: [
+          { name: "n", kind: "count" },
+          { name: "eldest", kind: "min", field: "date_of_birth" },
+        ],
+      },
+    });
+    await seed("Employee", {
+      employee_number: "E-1",
+      given_name: "Ada",
+      family_name: "Lovelace",
+      work_email: "ada@corp.example",
+      status: "active",
+      date_of_birth: "1990-01-02",
+    });
+    const res = await run(database, "ages", "key-viewer");
+    expect(res.status).toBe(200);
+    expect(res.json["withheld"]).toEqual([
+      {
+        key: "min:date_of_birth",
+        entity: "Employee",
+        field: "date_of_birth",
+        reason: "field_not_readable",
+      },
+    ]);
+    const pivot = res.json["pivot"] as { rows: { cells: unknown[] }[] };
+    expect(pivot.rows[0]!.cells).toEqual([
+      { count: { count: 1 }, "min:date_of_birth": { value: null } },
+    ]);
+    expect(JSON.stringify(res.json)).not.toContain("1990-01-02");
+  });
+
+  it("counts a funnel's steps in the database in one snapshot, each step within the ones before", async () => {
+    const { database, memory, seed, store, run, accounts } = await declaredHarness(
+      {
+        invoicePipeline: {
+          kind: "funnel",
+          entity: "Invoice",
+          steps: [
+            {
+              name: "issued",
+              filter: { field: "state", operator: "in", values: ["sent", "paid", "overdue"] },
+            },
+            { name: "paid", filter: { field: "state", operator: "eq", value: "paid" } },
+          ],
+          timeWindow: "P3M",
+        },
+      },
+      { snapshots: true },
+    );
+    await seed("Invoice", {
+      account_id: accounts.acme.id,
+      invoice_number: "INV-P",
+      state: "paid",
+      document_type: "invoice",
+      currency: "USD",
+      subtotal: "5.000",
+      tax_total: "0.000",
+      total: "5.000",
+      issue_date: "2026-12-10",
+      due_date: "2026-12-31",
+      created_at: "2026-12-10T09:00:00.000Z",
+    });
+    const before = (store as unknown as { snapshots: number }).snapshots;
+    const res = await run(database, "invoicePipeline");
+    expect(res.status).toBe(200);
+    // INV-4 was created in June 2025, outside the three months the window reaches back.
+    expect(res.json["funnel"]).toEqual({
+      computed: true,
+      window: {
+        declared: "P3M",
+        field: "created_at",
+        from: "2026-09-23T10:00:00.000Z",
+        to: "2026-12-23T10:00:00.000Z",
+      },
+      steps: [
+        { name: "issued", count: 4, fromPrevious: null, fromFirst: null },
+        { name: "paid", count: 1, fromPrevious: 25, fromFirst: 25 },
+      ],
+      snapshot: true,
+    });
+    // One for the report's own total, one for the steps.
+    expect((store as unknown as { snapshots: number }).snapshots - before).toBe(2);
+    const viaMemory = await run(memory, "invoicePipeline");
+    expect(viaMemory.json["funnel"]).toMatchObject({
+      computed: false,
+      reason: "pushdown_disabled",
+    });
+    // The report's own total is every record its filters match; only the steps are windowed.
+    expect(viaMemory.json["totals"]).toEqual({ count: { count: 6 } });
+  });
+
+  it("refuses a funnel whose step addresses rows by a field the viewer may not read", async () => {
+    const { database, run } = await declaredHarness({
+      byAge: {
+        kind: "funnel",
+        entity: "Employee",
+        steps: [
+          { name: "active", filter: { field: "status", operator: "eq", value: "active" } },
+          {
+            name: "older",
+            filter: { field: "date_of_birth", operator: "lt", value: "1980-01-01" },
+          },
+        ],
+      },
+    });
+    const res = await run(database, "byAge", "key-viewer");
+    expect([res.status, res.json["error"]]).toEqual([403, "report_field_not_readable"]);
+    // Someone who may read it is refused as the list would refuse the filter: it does not filter by it.
+    const admin = await run(database, "byAge", "key-admin");
+    expect([admin.status, admin.json["error"]]).toEqual([400, "report_filter_not_served"]);
+  });
+
+  it("cuts a cohort by month and places each record's activity in the period it fell in", async () => {
+    const { database, memory, seed, run, accounts } = await declaredHarness({
+      paidByIssueMonth: {
+        kind: "cohort",
+        entity: "Invoice",
+        cohortField: "issue_date",
+        cohortBucket: "month",
+        retentionEvent: { field: "paid_at", operator: "is_not_null" },
+        retentionBuckets: 3,
+      },
+    });
+    const paid = (n: string, issue: string, paidAt: string) =>
+      seed("Invoice", {
+        account_id: accounts.zeta.id,
+        invoice_number: n,
+        state: "paid",
+        document_type: "invoice",
+        currency: "USD",
+        subtotal: "1.000",
+        tax_total: "0.000",
+        total: "1.000",
+        issue_date: issue,
+        due_date: "2026-12-31",
+        paid_at: paidAt,
+      });
+    await paid("INV-P1", "2026-10-05", "2026-10-20T10:00:00.000Z");
+    await paid("INV-P2", "2026-10-07", "2026-12-02T10:00:00.000Z");
+    await paid("INV-P3", "2026-11-01", "2026-11-30T23:00:00.000Z");
+    const res = await run(database, "paidByIssueMonth");
+    expect(res.status).toBe(200);
+    const cohort = res.json["cohort"] as Record<string, unknown>;
+    expect(cohort).toMatchObject({
+      computed: true,
+      cohortField: "issue_date",
+      activityField: "paid_at",
+      bucket: "month",
+      retentionBuckets: 3,
+      cohortsShown: 4,
+      cohortsTotal: 4,
+      withoutCohortDate: 0,
+      truncated: false,
+    });
+    const rows = cohort["rows"] as { cohort: string; size: number; cells: { count: number }[] }[];
+    expect(rows.map((r) => [r.cohort, r.size, r.cells.map((c) => c.count)])).toEqual([
+      ["2025-06", 1, [0, 0, 0]],
+      ["2026-10", 2, [1, 0, 1]],
+      ["2026-11", 2, [1, 0, 0]],
+      ["2026-12", 3, [0, 0, 0]],
+    ]);
+    expect(rows[1]).toMatchObject({ withoutEvent: 0, beforeCohort: 0, beyondWindow: 0 });
+    expect(rows[3]).toMatchObject({ withoutEvent: 3 });
+    const viaMemory = await run(memory, "paidByIssueMonth");
+    expect(viaMemory.json["cohort"]).toMatchObject({
+      computed: false,
+      reason: "pushdown_disabled",
+    });
+  });
+
+  it("refuses a cohort cut by a date the viewer may not read", async () => {
+    const { database, run } = await declaredHarness({
+      byBirth: {
+        kind: "cohort",
+        entity: "Employee",
+        cohortField: "date_of_birth",
+        cohortBucket: "year",
+        retentionEvent: { field: "created_at", operator: "is_not_null" },
+      },
+    });
+    const res = await run(database, "byBirth", "key-viewer");
+    expect([res.status, res.json["error"]]).toEqual([403, "report_field_not_readable"]);
+  });
+
+  it("compares a KPI over its own time field with no sparkline", async () => {
+    const { database, run } = await declaredHarness({
+      k: {
+        kind: "kpi",
+        entity: "Invoice",
+        measure: { name: "invoices", kind: "count" },
+        timeField: "issue_date",
+        comparison: { period: "prev_month" },
+      },
+    });
+    const res = await run(database, "k");
+    const kpi = res.json["kpi"] as Record<string, unknown>;
+    expect(kpi["comparison"]).toMatchObject({
+      computed: true,
+      timeField: "issue_date",
+      current: { from: "2026-12-01", to: "2026-12-24", value: { count: 3 } },
+      previous: { from: "2026-11-01", to: "2026-11-24", value: { count: 1 } },
+    });
+    expect(kpi["sparkline"]).toBeUndefined();
+  });
+});

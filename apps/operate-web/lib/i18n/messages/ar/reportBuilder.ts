@@ -133,4 +133,37 @@ export const reportBuilder: TranslationOf<typeof en> = {
   "reportBuilder.omittedPart.comparison": "المقارنة مع فترة سابقة",
   "reportBuilder.omittedPart.sparkline": "خط الاتجاه",
   "reportBuilder.omittedPart.threshold": "حدود التنبيه",
+  "reportBuilder.omittedPart.timeWindow": "النافذة الزمنية",
+  "reportBuilder.pivotTitle": "جدول محوري",
+  "reportBuilder.pivotTruncated": "لا تظهر كل الخلايا: {shown} من {total}.",
+  "reportBuilder.pivotColumnsCut": "لا تظهر {count} أعمدة أخرى.",
+  "reportBuilder.pivotEmptyCell": "–",
+  "reportBuilder.funnelTitle": "مسار التحويل",
+  "reportBuilder.funnelStep": "المرحلة",
+  "reportBuilder.funnelCount": "السجلات",
+  "reportBuilder.funnelFromPrevious": "من المرحلة السابقة",
+  "reportBuilder.funnelFromFirst": "من المرحلة الأولى",
+  "reportBuilder.funnelWindow": "السجلات المنشأة منذ {from}.",
+  "reportBuilder.cohortTitle": "المجموعات",
+  "reportBuilder.cohortColumn": "المجموعة",
+  "reportBuilder.cohortSize": "السجلات",
+  "reportBuilder.cohortOffset": "+{offset}",
+  "reportBuilder.cohortBefore": "أسبق",
+  "reportBuilder.cohortBeyond": "لاحقًا",
+  "reportBuilder.cohortWithout": "بلا نشاط",
+  "reportBuilder.cohortHint":
+    "تعدّ كل خلية سجلات المجموعة التي وقع {activity} فيها بعد {cohort} بذلك العدد من الفترات.",
+  "reportBuilder.cohortTruncated":
+    "لا تظهر إلا أحدث {shown} من {total} مجموعة، أو لم تُقرأ كل فترات النشاط.",
+  "reportBuilder.percent": "{value}%",
+  "reportBuilder.analyticsNotComputed": "تُحسب هذه الأرقام في قاعدة البيانات، ولا تُحسب هنا.",
+  "reportBuilder.analyticsNotComputedReason.pushdown_disabled":
+    "يحسب هذا النشر التقارير سجلًا سجلًا.",
+  "reportBuilder.analyticsNotComputedReason.row_policy": "تُصفّى قائمتك لهذه السجلات سجلًا سجلًا.",
+  "reportBuilder.analyticsNotComputedReason.store_does_not_aggregate":
+    "لا يحسب مخزن هذا النشر الإجماليات.",
+  "reportBuilder.analyticsNotComputedReason.time_field_withheld":
+    "لا يحق لك قراءة التاريخ الذي تُحدّ به هذه الأرقام.",
+  "reportBuilder.analyticsNotComputedReason.encrypted_at_rest":
+    "أحد الحقول التي تقرؤها هذه الأرقام مشفّر في التخزين.",
 };

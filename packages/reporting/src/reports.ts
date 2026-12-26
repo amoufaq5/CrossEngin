@@ -214,6 +214,12 @@ export const TimeseriesReportSchema = BaseReportSchema.extend({
 export const KpiReportSchema = BaseReportSchema.extend({
   kind: z.literal("kpi"),
   measure: AggregationSchema,
+  /**
+   * The date or instant a comparison bounds its two periods by. Optional, and additive: a KPI that
+   * declares none bounds its comparison by its sparkline's `timeField`, as it always did, and one with
+   * neither has no comparison anybody can compute.
+   */
+  timeField: z.string().regex(FIELD_PATH_REGEX).optional(),
   comparison: KpiComparisonSchema.optional(),
   sparkline: z
     .object({

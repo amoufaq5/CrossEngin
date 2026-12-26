@@ -5,6 +5,7 @@ import {
   REPORT_MAX_GROUPS,
   REPORT_ROW_LIMIT_MAX,
   ReportDefinitionSchema,
+  reportFields,
   aggregateKey,
   columnKey,
   groupKey,
@@ -12,6 +13,13 @@ import {
   type ReportDateBucket,
   type ReportDefinition,
 } from "./report-builder-model.js";
+import {
+  COHORT_BUCKETS,
+  FUNNEL_MAX_STEPS,
+  parseFunnelWindow,
+  type CohortBucket,
+  type FunnelWindow,
+} from "./report-analytics.js";
 import {
   KPI_COMPARISON_PERIOD,
   KPI_SPARKLINE_BUCKETS,
@@ -33,17 +41,23 @@ import {
  * Two rules decide what is runnable, and both are the report builder's own:
  *
  *  - **What the engine cannot compute is listed as not runnable, with the reason, never hidden and
- *    never approximated.** A pivot, a funnel, a cohort and a custom SQL template have no engine here;
- *    a distinct count, a median or a 95th percentile are not totals the builder takes; a week or a
- *    quarter is not a bucket it cuts; an `nin`, `starts_with`, `ends_with`, `is_null` or
- *    `is_not_null` filter is not one the list serves. A report showing a figure computed some other
- *    way than declared would be a wrong answer under the declaration's name.
+ *    never approximated.** A custom SQL template has no engine here; a distinct count, a median or
+ *    a 95th percentile are not totals the builder takes; a week or a quarter is not a bucket it
+ *    cuts; an `nin`, `starts_with`, `ends_with`, `is_null` or `is_not_null` filter is not one the
+ *    list serves. A report showing a figure computed some other way than declared would be a wrong
+ *    answer under the declaration's name. Since ADR-0627 a pivot, a funnel and a cohort have engines
+ *    (a pivot of one row field by one column field, a funnel of up to ten steps, a cohort cut by
+ *    day, month or year); only a custom SQL template is still a kind the engine does not run.
  *  - **The report's own grant is enforced, and an obligation on it is not guessed at.** A declared
  *    `permissions` grant names the roles that may run the report, checked over the viewer's effective
  *    roles; one carrying an ABAC policy key is listed as not runnable, because no surface here
  *    discharges an obligation on a report grant (the boot survey says so too) and running it would
  *    serve the grant with its qualifier removed. Every run is still bounded by the entity's own list
  *    grant, so the report grant can only narrow who may run it.
+ *
+ * A pivot runs as the builder's grouped report and is laid out as a table, on either path. A funnel's
+ * steps and a cohort's periods are computed in the database only, as a KPI's periods are, and say why
+ * when they are not (ADR-0627).
  *
  * A KPI runs as its one total, and since ADR-0620 its comparison period and sparkline are computed in
  * the database over the sparkline's time field and its threshold is judged on the total; a part this
@@ -87,22 +101,72 @@ export interface DeclaredReportBase {
 export interface DeclaredKpi {
   /** The total's key in the report's answer. */
   readonly measureKey: string;
-  /** The field each window and bucket bounds: the sparkline's time field. */
+  /**
+   * The field the comparison bounds, or else the sparkline's; null when neither part is computed.
+   * Each part carries its own field too, since ADR-0627 lets a comparison name one of its own.
+   */
   readonly timeField: string | null;
   readonly comparison: {
     readonly declared: string;
     readonly period: KpiPeriod;
     readonly showAsPercent: boolean;
+    /** The KPI's own `timeField`, or the sparkline's when it declares none (ADR-0627). */
+    readonly timeField: string;
   } | null;
   readonly sparkline: {
     readonly bucket: KpiSparklineBucket;
     readonly points: number;
+    readonly timeField: string;
   } | null;
   readonly threshold: {
     readonly warning?: number;
     readonly critical?: number;
     readonly direction: "higher_is_better" | "lower_is_better";
   } | null;
+}
+
+/**
+ * A declared pivot (ADR-0627): the report's grouped run by its row field then its column field, laid
+ * out as a table. The keys are the grouped run's own group keys.
+ */
+export interface DeclaredPivot {
+  readonly rowKey: string;
+  readonly columnKey: string;
+  readonly measureKeys: readonly string[];
+}
+
+/**
+ * A declared funnel (ADR-0627). Each step counts the records that meet its own condition and every
+ * condition before it, computed in the database in one snapshot. The window bounds `created_at`: a
+ * record enters the funnel when it is created, so a funnel over the last thirty days counts the
+ * records created in them.
+ */
+export interface DeclaredFunnel {
+  readonly steps: readonly {
+    readonly name: string;
+    readonly filters: ReportDefinition["filters"];
+  }[];
+  readonly window: FunnelWindow | null;
+  /** The instant the window bounds, when there is a window. */
+  readonly windowField: string | null;
+}
+
+/**
+ * A declared cohort (ADR-0627): records grouped by the period of one date (`cohortField`), and for
+ * each cohort how many had their activity date (the retention condition's field) in the same period,
+ * the next, and so on. Computed in the database in one snapshot.
+ */
+export interface DeclaredCohort {
+  readonly cohortField: string;
+  readonly cohortKind: "date" | "datetime";
+  readonly activityField: string;
+  readonly activityKind: "date" | "datetime";
+  readonly bucket: CohortBucket;
+  readonly retentionBuckets: number;
+  /** The retention condition as list filters, beyond the activity date being present. */
+  readonly retentionFilters: ReportDefinition["filters"];
+  /** The definition that reads (cohort period, activity period) pairs. */
+  readonly activityDefinition: ReportDefinition;
 }
 
 /**
@@ -160,6 +224,12 @@ export type DeclaredReport =
       readonly omittedReasons: Readonly<Record<string, string>>;
       /** A KPI's comparison, sparkline and threshold (ADR-0620); null for every other kind. */
       readonly kpi: DeclaredKpi | null;
+      /** A pivot's layout (ADR-0627); null for every other kind. */
+      readonly pivot: DeclaredPivot | null;
+      /** A funnel's steps (ADR-0627); null for every other kind. */
+      readonly funnel: DeclaredFunnel | null;
+      /** A cohort's fields and periods (ADR-0627); null for every other kind. */
+      readonly cohort: DeclaredCohort | null;
     })
   | (DeclaredReportBase & {
       readonly runnable: false;
@@ -291,11 +361,15 @@ const RUNNABLE_BUCKETS = new Set<string>(["day", "month", "year", "hour", "minut
 function translate(
   id: string,
   r: ReportDeclaration,
+  manifest: Manifest,
 ): {
   definition: ReportDefinition;
   omitted: string[];
   omittedReasons: Record<string, string>;
   kpi: DeclaredKpi | null;
+  pivot: DeclaredPivot | null;
+  funnel: DeclaredFunnel | null;
+  cohort: DeclaredCohort | null;
 } {
   const filters = filtersOf(id, r.filters ?? []);
   const omitted: string[] = [];
@@ -305,6 +379,27 @@ function translate(
     omittedReasons[part] = why;
   };
   let kpi: DeclaredKpi | null = null;
+  let pivot: DeclaredPivot | null = null;
+  let funnel: DeclaredFunnel | null = null;
+  let cohort: DeclaredCohort | null = null;
+  const fields = reportFields(manifest, r.entity);
+  /** A date or an instant of the entity's own, or why it is not one. */
+  const temporal = (path: string, role: string): "date" | "datetime" => {
+    if (path.includes(".")) {
+      throw new NotRunnable(
+        "field_path_not_runnable",
+        `${id} takes its ${role} ${path} through a reference; it must be ${r.entity}'s own date`,
+      );
+    }
+    const use = fields?.get(path)?.use;
+    if (use !== "date" && use !== "datetime") {
+      throw new NotRunnable(
+        "shape_not_runnable",
+        `${id}'s ${role} ${path} is not a date or an instant of ${r.entity}`,
+      );
+    }
+    return use;
+  };
   let definition: ReportDefinition;
   switch (r.kind) {
     case "tabular": {
@@ -383,20 +478,19 @@ function translate(
     case "kpi": {
       const aggregates = aggregatesOf(id, [r.measure]);
       const measure = aggregates[0]!;
-      // The comparison's windows and the sparkline's buckets bound one time field, and a KPI
-      // declares one only on its sparkline (ADR-0620).
-      const timeField = r.sparkline?.timeField ?? null;
-      const pathless = timeField !== null && !timeField.includes(".");
+      // A comparison bounds its two periods by the KPI's own `timeField` (ADR-0627), or by the
+      // sparkline's when it declares none (ADR-0620); a sparkline buckets its own field.
+      const comparisonField = r.timeField ?? r.sparkline?.timeField ?? null;
       let comparison: DeclaredKpi["comparison"] = null;
       if (r.comparison !== undefined) {
         const period = KPI_COMPARISON_PERIOD[r.comparison.period];
-        if (timeField === null) {
+        if (comparisonField === null) {
           omit(
             "comparison",
-            "a comparison bounds a time field, and this KPI declares none (a sparkline's timeField is that field)",
+            "a comparison bounds a time field, and this KPI declares none (its timeField, or else its sparkline's)",
           );
-        } else if (!pathless) {
-          omit("comparison", `the time field ${timeField} is read through a reference`);
+        } else if (comparisonField.includes(".")) {
+          omit("comparison", `the time field ${comparisonField} is read through a reference`);
         } else if (period === undefined) {
           omit("comparison", `the period ${r.comparison.period} is not one this engine compares`);
         } else {
@@ -404,12 +498,13 @@ function translate(
             declared: r.comparison.period,
             period,
             showAsPercent: r.comparison.showAsPercent,
+            timeField: comparisonField,
           };
         }
       }
       let sparkline: DeclaredKpi["sparkline"] = null;
       if (r.sparkline !== undefined) {
-        if (!pathless) {
+        if (r.sparkline.timeField.includes(".")) {
           omit("sparkline", `the time field ${r.sparkline.timeField} is read through a reference`);
         } else if (!(KPI_SPARKLINE_BUCKETS as readonly string[]).includes(r.sparkline.bucket)) {
           omit(
@@ -420,6 +515,7 @@ function translate(
           sparkline = {
             bucket: r.sparkline.bucket as KpiSparklineBucket,
             points: r.sparkline.points,
+            timeField: r.sparkline.timeField,
           };
         }
       }
@@ -433,7 +529,7 @@ function translate(
             };
       kpi = {
         measureKey: aggregateKey(measure.fn, measure.field),
-        timeField: comparison !== null || sparkline !== null ? timeField : null,
+        timeField: comparison?.timeField ?? sparkline?.timeField ?? null,
         comparison,
         sparkline,
         threshold,
@@ -449,9 +545,146 @@ function translate(
       };
       break;
     }
-    case "pivot":
-    case "funnel":
-    case "cohort":
+    case "pivot": {
+      // One row field by one column field: the grouped run groups by both, and a report groups by
+      // at most two things (`REPORT_MAX_GROUPS`).
+      if (r.rows.length + r.columns.length > REPORT_MAX_GROUPS) {
+        throw new NotRunnable(
+          "shape_not_runnable",
+          `${id} pivots ${r.rows.length.toString()} row field(s) by ${r.columns.length.toString()} column field(s); a pivot here is one row field by one column field`,
+        );
+      }
+      const row = pathOf(id, r.rows[0]!);
+      const col = pathOf(id, r.columns[0]!);
+      for (const g of [row, col]) {
+        if (fields?.get(g.field)?.use === "datetime") {
+          throw new NotRunnable(
+            "shape_not_runnable",
+            `${id} pivots by ${g.field}, an instant; an instant is not a row or a column, and a pivot names no bucket`,
+          );
+        }
+      }
+      const measures = aggregatesOf(id, r.measures);
+      const keys = measures.map((m) => aggregateKey(m.fn, m.field));
+      if (new Set(keys).size !== keys.length) {
+        throw new NotRunnable("shape_not_runnable", `${id} takes the same measure twice`);
+      }
+      const rowKey = groupKey(row.field, row.via, undefined);
+      const columnKey = groupKey(col.field, col.via, undefined);
+      if (rowKey === columnKey) {
+        throw new NotRunnable(
+          "shape_not_runnable",
+          `${id} pivots ${rowKey} by itself; its row and column fields must differ`,
+        );
+      }
+      pivot = { rowKey, columnKey, measureKeys: keys };
+      definition = {
+        entity: r.entity,
+        columns: [],
+        filters,
+        groupBy: [row, col],
+        aggregates: measures,
+        sort: [],
+        limit: REPORT_ROW_LIMIT_MAX,
+      };
+      break;
+    }
+    case "funnel": {
+      if (r.steps.length > FUNNEL_MAX_STEPS) {
+        throw new NotRunnable(
+          "shape_not_runnable",
+          `${id} has ${r.steps.length.toString()} steps; a funnel has at most ${FUNNEL_MAX_STEPS.toString()}`,
+        );
+      }
+      const steps = r.steps.map((st) => ({ name: st.name, filters: filtersOf(id, [st.filter]) }));
+      const window = parseFunnelWindow(r.timeWindow);
+      if (window === null) {
+        throw new NotRunnable(
+          "shape_not_runnable",
+          `${id}'s time window ${r.timeWindow} is not a window of at least one day, week, month or year`,
+        );
+      }
+      // A record enters the funnel when it is created, so the window bounds `created_at`; an entity
+      // that records no creation instant has no window to bound, which is said rather than ignored.
+      const created = fields?.get("created_at")?.use === "datetime";
+      if (!created) {
+        omit(
+          "timeWindow",
+          `${r.entity} records no created_at instant, so the window ${r.timeWindow} bounds nothing and every record is counted`,
+        );
+      }
+      funnel = {
+        steps,
+        window: created ? window : null,
+        windowField: created ? "created_at" : null,
+      };
+      definition = {
+        entity: r.entity,
+        columns: [],
+        filters,
+        groupBy: [],
+        aggregates: [{ fn: "count" }],
+        sort: [],
+        limit: 1,
+      };
+      break;
+    }
+    case "cohort": {
+      if (!(COHORT_BUCKETS as readonly string[]).includes(r.cohortBucket)) {
+        throw new NotRunnable(
+          "bucket_not_runnable",
+          `${id} cuts its cohorts by ${r.cohortBucket}; a cohort is cut by day, month or year`,
+        );
+      }
+      const bucket = r.cohortBucket as CohortBucket;
+      const cohortKind = temporal(r.cohortField, "cohort field");
+      const activityField = r.retentionEvent.field;
+      const activityKind = temporal(activityField, "retention event's field");
+      // The activity's period is read from its field, so "the event happened" is the field holding a
+      // date. An `is_not_null` condition says exactly that and adds nothing; `is_null` asks for the
+      // records with no activity, which have no period to place.
+      let retentionFilters: ReportDefinition["filters"] = [];
+      if (r.retentionEvent.operator === "is_null") {
+        throw new NotRunnable(
+          "filter_not_runnable",
+          `${id}'s retention event asks for ${activityField} to be empty, and a record with no activity date has no period to count it in`,
+        );
+      } else if (r.retentionEvent.operator !== "is_not_null") {
+        retentionFilters = filtersOf(id, [r.retentionEvent]);
+      }
+      const cohortGroup = { field: r.cohortField, bucket };
+      cohort = {
+        cohortField: r.cohortField,
+        cohortKind,
+        activityField,
+        activityKind,
+        bucket,
+        retentionBuckets: r.retentionBuckets,
+        retentionFilters,
+        activityDefinition: {
+          entity: r.entity,
+          columns: [],
+          filters: [...filters, ...retentionFilters],
+          groupBy:
+            activityField === r.cohortField
+              ? [cohortGroup]
+              : [cohortGroup, { field: activityField, bucket }],
+          aggregates: [{ fn: "count" }],
+          sort: [],
+          limit: REPORT_ROW_LIMIT_MAX,
+        },
+      };
+      definition = {
+        entity: r.entity,
+        columns: [],
+        filters,
+        groupBy: [cohortGroup],
+        aggregates: [{ fn: "count" }],
+        sort: [],
+        limit: REPORT_ROW_LIMIT_MAX,
+      };
+      break;
+    }
     case "custom":
       throw new NotRunnable(
         "kind_not_runnable",
@@ -466,7 +699,30 @@ function translate(
       `${id} does not translate into a report: ${issue?.path.join(".") ?? "definition"}: ${issue?.message ?? "invalid"}`,
     );
   }
-  return { definition: parsed.data, omitted, omittedReasons, kpi };
+  if (funnel !== null) {
+    for (const st of funnel.steps) {
+      const step = ReportDefinitionSchema.safeParse({ ...parsed.data, filters: st.filters });
+      if (!step.success) {
+        const issue = step.error.issues[0];
+        throw new NotRunnable(
+          "definition_invalid",
+          `${id}'s step ${st.name} does not translate into a report: ${issue?.path.join(".") ?? "definition"}: ${issue?.message ?? "invalid"}`,
+        );
+      }
+    }
+  }
+  if (cohort !== null) {
+    const activity = ReportDefinitionSchema.safeParse(cohort.activityDefinition);
+    if (!activity.success) {
+      const issue = activity.error.issues[0];
+      throw new NotRunnable(
+        "definition_invalid",
+        `${id}'s retention reading does not translate into a report: ${issue?.path.join(".") ?? "definition"}: ${issue?.message ?? "invalid"}`,
+      );
+    }
+    cohort = { ...cohort, activityDefinition: activity.data };
+  }
+  return { definition: parsed.data, omitted, omittedReasons, kpi, pivot, funnel, cohort };
 }
 
 /** A declared schedule as this engine runs it, or why it does not. Pure. */
@@ -567,7 +823,11 @@ export function declaredReports(manifest: Manifest): readonly DeclaredReport[] {
       continue;
     }
     try {
-      const { definition, omitted, omittedReasons, kpi } = translate(id, r);
+      const { definition, omitted, omittedReasons, kpi, pivot, funnel, cohort } = translate(
+        id,
+        r,
+        manifest,
+      );
       out.push({
         ...base,
         runnable: true,
@@ -575,6 +835,9 @@ export function declaredReports(manifest: Manifest): readonly DeclaredReport[] {
         omitted,
         omittedReasons,
         kpi,
+        pivot,
+        funnel,
+        cohort,
         ...declaredScheduleOf(id, r.schedule),
       });
     } catch (err) {
