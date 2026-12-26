@@ -170,9 +170,28 @@ export const EarlierEmploymentSchema = z
   .object({
     yearToDate: YearToDateSchema,
     filingFacts: z.record(z.unknown()).nullable(),
+    /**
+     * The payroll ID the earlier employment was reported under, when the caller knows it (read from
+     * its last payslip's filing facts, or named with its opening figures; ADR-0634). A module that
+     * refuses a reused payroll ID reads this first.
+     */
+    payrollId: z.string().min(1).max(64).nullable().optional(),
   })
   .strict();
 export type EarlierEmployment = z.infer<typeof EarlierEmploymentSchema>;
+
+/**
+ * The previous payment of this same employment, for a module that reports a change between two
+ * payments (the UK FPS's payroll ID changed indicator, ADR-0634): the payroll ID that payment was
+ * reported under, `null` when it carried none. The caller passes nothing when there is no previous
+ * payment of this employment, or when it cannot tell what that payment was reported under.
+ */
+export const PreviousPaymentSchema = z
+  .object({
+    payrollId: z.string().min(1).max(64).nullable(),
+  })
+  .strict();
+export type PreviousPayment = z.infer<typeof PreviousPaymentSchema>;
 
 export const PayrollCalculationInputSchema = z
   .object({
@@ -182,6 +201,7 @@ export const PayrollCalculationInputSchema = z
     lines: z.array(PayLineInputSchema).max(200),
     yearToDate: YearToDateSchema,
     earlierEmployment: EarlierEmploymentSchema.nullable().optional(),
+    previousPayment: PreviousPaymentSchema.nullable().optional(),
   })
   .strict();
 export type PayrollCalculationInput = z.infer<typeof PayrollCalculationInputSchema>;
@@ -371,6 +391,14 @@ export interface JurisdictionModule {
    * the caller hands its figures over as {@link EarlierEmployment} instead.
    */
   readonly yearToDatePerEmployment?: boolean;
+  /**
+   * The payroll ID a payslip was reported under, read from the filing facts it stored (ADR-0634):
+   * the ID, `null` when it carried none, `undefined` when the filing facts are absent or unreadable
+   * (nothing can be said, which is not the same as "none"). The caller uses it to fill
+   * {@link EarlierEmployment.payrollId} and {@link PreviousPayment}. A module with no payroll ID in
+   * its filings leaves it out.
+   */
+  payrollIdOf?(filingFacts: Readonly<Record<string, unknown>> | null): string | null | undefined;
   endOfService?(input: EndOfServiceInput): EndOfServiceResult;
   paymentFile?(input: PaymentFileInput): PayrollPaymentFile;
   /**

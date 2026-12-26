@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import { z } from "zod";
+
 import { resolvedFields } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import {
@@ -18,6 +20,7 @@ import {
   type PayrollLiability,
   type YearToDate,
   type EarlierEmployment,
+  type PreviousPayment,
 } from "@crossengin/payroll";
 
 import { drainList } from "./list-drain.js";
@@ -487,6 +490,38 @@ function asObject(v: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/**
+ * A profile's opening year to date per employment (ADR-0634), for a module whose figures run per
+ * employment (GB): one entry per employment in the tax year, identified by the date it began. Each
+ * carries that employment's own opening figures (keyed as the module keys them, previous-employment
+ * figures included, as a P45 would carry them) and the payroll ID it was last reported under before
+ * these figures were entered, when there is one (the previous payroll software's, say). Keyed by
+ * hire date rather than payroll ID because the payroll ID is the one thing that can change inside an
+ * employment. The single `{taxYear, figures}` form still means the opening figures of the profile's
+ * current employment.
+ */
+export const OpeningYearToDatePerEmploymentSchema = z
+  .object({
+    taxYear: z.string().min(1).max(16),
+    employments: z
+      .array(
+        z
+          .object({
+            hireDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+            figures: YearToDateSchema.shape.figures,
+            payrollId: z.string().min(1).max(35).optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(8)
+      .refine((es) => new Set(es.map((e) => e.hireDate)).size === es.length, {
+        message: "two employments begin on the same date",
+      }),
+  })
+  .strict();
+export type OpeningYearToDatePerEmployment = z.infer<typeof OpeningYearToDatePerEmploymentSchema>;
+
 /** The paths of a failed parse, never its values: facts carry identity numbers. */
 function issuePaths(issues: readonly { path: readonly (string | number)[] }[]): string[] {
   return [...new Set(issues.map((i) => i.path.join(".") || "(root)"))];
@@ -542,12 +577,23 @@ async function profileGuard(
   }
   const opening = r["opening_year_to_date"];
   if (opening !== undefined && opening !== null && !YearToDateSchema.safeParse(opening).success) {
-    return refusal(
-      422,
-      "payroll_profile_invalid",
-      'opening_year_to_date must be {"taxYear": "<label>", "figures": {"<key>": <whole minor units>}}',
-      { field: "opening_year_to_date" },
-    );
+    const perEmployment = OpeningYearToDatePerEmploymentSchema.safeParse(opening);
+    if (!perEmployment.success) {
+      return refusal(
+        422,
+        "payroll_profile_invalid",
+        'opening_year_to_date must be {"taxYear": "<label>", "figures": {"<key>": <whole minor units>}}, or per employment {"taxYear": "<label>", "employments": [{"hireDate": "<YYYY-MM-DD>", "figures": {...}, "payrollId": "<optional>"}]}',
+        { field: "opening_year_to_date", paths: issuePaths(perEmployment.error.issues) },
+      );
+    }
+    if (module.yearToDatePerEmployment !== true) {
+      return refusal(
+        422,
+        "payroll_profile_invalid",
+        `${jurisdiction} payroll carries one set of figures through the tax year, so its opening figures are one set: {"taxYear": "<label>", "figures": {...}}`,
+        { field: "opening_year_to_date" },
+      );
+    }
   }
   const userId = r["user_id"];
   if (
@@ -1249,12 +1295,19 @@ async function lineInputsFor(
  * For a module whose figures run per employment (GB, ADR-0625), a payslip for a period that ended
  * before the profile's current hire date belongs to an earlier employment — the employee left and
  * was re-hired in the same tax year. Its figures are not carried into this one: they are handed to
- * the module as the earlier employment, and the profile's opening figures (which were the first
- * employment's) are not read.
+ * the module as the earlier employment, and the profile's single-form opening figures (which were
+ * the first employment's) are not read.
+ *
+ * Opening figures per employment (ADR-0634) are read by hire date: the entry for the current hire
+ * date opens this employment (with the payroll ID it was last reported under, as its previous
+ * payment), and when no payslip of an earlier employment is posted here, the latest entry before it
+ * is the earlier employment. The previous payment of this employment is the payslip the figures came
+ * from, read through the module's {@link JurisdictionModule.payrollIdOf}.
  */
 interface StartingYearToDate {
   readonly yearToDate: YearToDate;
   readonly earlierEmployment: EarlierEmployment | null;
+  readonly previousPayment: PreviousPayment | null;
 }
 
 async function yearToDateFor(
@@ -1263,8 +1316,11 @@ async function yearToDateFor(
   runId: string,
   taxYear: string,
   start: string,
-  perEmployment: boolean,
+  module: Pick<JurisdictionModule, "yearToDatePerEmployment" | "payrollIdOf">,
 ): Promise<StartingYearToDate | PayslipRefusal> {
+  const perEmployment = module.yearToDatePerEmployment === true;
+  const payrollIdOf = (p: EntityRecord): string | null | undefined =>
+    module.payrollIdOf?.(asObject(p["filing_facts"]));
   const profileId = String(profile["id"]);
   const earlier = (
     await drainAll(
@@ -1307,28 +1363,64 @@ async function yearToDateFor(
     }
     return parsed.data;
   };
+  // Opening figures per employment, for this tax year (ADR-0634).
+  const perEmploymentOpening = OpeningYearToDatePerEmploymentSchema.safeParse(
+    profile["opening_year_to_date"],
+  );
+  const openings =
+    perEmployment && perEmploymentOpening.success && perEmploymentOpening.data.taxYear === taxYear
+      ? perEmploymentOpening.data.employments
+      : [];
   const previousEmployment = posted.find(ofEarlierEmployment);
   let earlierEmployment: EarlierEmployment | null = null;
   if (previousEmployment !== undefined) {
     const ytd = readYtd(previousEmployment);
     if (isRefusal(ytd)) return ytd;
+    const id = payrollIdOf(previousEmployment);
     earlierEmployment = {
       yearToDate: ytd,
       filingFacts: asObject(previousEmployment["filing_facts"]),
+      ...(id !== undefined ? { payrollId: id } : {}),
     };
+  } else if (hire !== null) {
+    // No payslip of an earlier employment here: the latest opening entry before this employment.
+    const earlierOpening = openings
+      .filter((e) => e.hireDate < hire)
+      .sort((a, b) => b.hireDate.localeCompare(a.hireDate))[0];
+    if (earlierOpening !== undefined) {
+      earlierEmployment = {
+        yearToDate: { taxYear, figures: earlierOpening.figures },
+        filingFacts: null,
+        payrollId: earlierOpening.payrollId ?? null,
+      };
+    }
   }
   const latest = posted.find((p) => !ofEarlierEmployment(p));
   if (latest !== undefined) {
     const ytd = readYtd(latest);
     if (isRefusal(ytd)) return ytd;
-    return { yearToDate: ytd, earlierEmployment };
+    const id = payrollIdOf(latest);
+    return {
+      yearToDate: ytd,
+      earlierEmployment,
+      previousPayment: id === undefined ? null : { payrollId: id },
+    };
+  }
+  const ownOpening = hire === null ? undefined : openings.find((e) => e.hireDate === hire);
+  if (ownOpening !== undefined) {
+    return {
+      yearToDate: { taxYear, figures: ownOpening.figures },
+      earlierEmployment,
+      previousPayment:
+        ownOpening.payrollId === undefined ? null : { payrollId: ownOpening.payrollId },
+    };
   }
   if (earlierEmployment === null) {
     const opening = YearToDateSchema.safeParse(profile["opening_year_to_date"]);
     if (opening.success && opening.data.taxYear === taxYear)
-      return { yearToDate: opening.data, earlierEmployment };
+      return { yearToDate: opening.data, earlierEmployment, previousPayment: null };
   }
-  return { yearToDate: { taxYear, figures: {} }, earlierEmployment };
+  return { yearToDate: { taxYear, figures: {} }, earlierEmployment, previousPayment: null };
 }
 
 function ruleSetVerified(module: JurisdictionModule, ruleSetId: string | null): boolean | null {
@@ -1455,14 +1547,7 @@ async function calculateRun(input: WriteEffectInput, config: PayrollConfig): Pro
       const lines = await lineInputsFor(input, profileId, start, end, currency, components);
       const ytd = isRefusal(lines)
         ? lines
-        : await yearToDateFor(
-            input,
-            profile,
-            runId,
-            taxYear,
-            start,
-            module.yearToDatePerEmployment === true,
-          );
+        : await yearToDateFor(input, profile, runId, taxYear, start, module);
       if (isRefusal(lines)) outcome = lines;
       else if (isRefusal(ytd)) outcome = ytd;
       else {
@@ -1474,6 +1559,7 @@ async function calculateRun(input: WriteEffectInput, config: PayrollConfig): Pro
             lines,
             yearToDate: ytd.yearToDate,
             ...(ytd.earlierEmployment !== null ? { earlierEmployment: ytd.earlierEmployment } : {}),
+            ...(ytd.previousPayment !== null ? { previousPayment: ytd.previousPayment } : {}),
           });
         } catch (e) {
           if (!(e instanceof PayrollRefusal)) throw e;
