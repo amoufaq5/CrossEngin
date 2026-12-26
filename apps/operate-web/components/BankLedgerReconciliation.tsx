@@ -164,6 +164,10 @@ export function BankLedgerReconciliation({
   const [asOf, setAsOf] = useState("");
   const [statementId, setStatementId] = useState("");
   const [statements, setStatements] = useState<readonly RecordedStatement[]>([]);
+  // The cursor for the next, older page of statements (ADR-0631), or null once every page is shown.
+  const [statementsCursor, setStatementsCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderFailed, setOlderFailed] = useState(false);
   const [result, setResult] = useState<LedgerReconciliation | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -172,10 +176,41 @@ export function BankLedgerReconciliation({
   // empty and the date input working, which is how the panel behaved before the list existed.
   useEffect(() => {
     setStatementId("");
+    setOlderFailed(false);
+    let current = true;
     recordedStatements(bankAccountId)
-      .then((r) => setStatements(r.data))
-      .catch(() => setStatements([]));
+      .then((r) => {
+        if (!current) return;
+        setStatements(r.data);
+        setStatementsCursor(r.page?.nextCursor ?? null);
+      })
+      .catch(() => {
+        if (!current) return;
+        setStatements([]);
+        setStatementsCursor(null);
+      });
+    return () => {
+      current = false;
+    };
   }, [bankAccountId, refreshKey]);
+
+  // The next page of older statements, added below those already listed (ADR-0631). A page may come
+  // back short, or even empty, with a cursor still set; the button stays until the cursor is null.
+  const loadOlder = useCallback(() => {
+    if (statementsCursor === null) return;
+    setLoadingOlder(true);
+    setOlderFailed(false);
+    recordedStatements(bankAccountId, statementsCursor)
+      .then((r) => {
+        setStatements((prev) => {
+          const seen = new Set(prev.map((st) => st.id));
+          return [...prev, ...r.data.filter((st) => !seen.has(st.id))];
+        });
+        setStatementsCursor(r.page?.nextCursor ?? null);
+      })
+      .catch(() => setOlderFailed(true))
+      .finally(() => setLoadingOlder(false));
+  }, [bankAccountId, statementsCursor]);
 
   const load = useCallback(() => {
     setBusy(true);
@@ -220,6 +255,21 @@ export function BankLedgerReconciliation({
                 </option>
               ))}
             </select>
+            {statementsCursor !== null && (
+              <button
+                type="button"
+                disabled={loadingOlder}
+                onClick={loadOlder}
+                className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink disabled:opacity-50"
+              >
+                {loadingOlder
+                  ? tr("bank.ledgerStatementsLoading")
+                  : tr("bank.ledgerStatementsOlder")}
+              </button>
+            )}
+            {olderFailed && (
+              <span className="text-sm text-red-600">{tr("bank.ledgerStatementsOlderFailed")}</span>
+            )}
           </>
         )}
         <label className="text-sm text-ink-muted" htmlFor="ledger-as-of">

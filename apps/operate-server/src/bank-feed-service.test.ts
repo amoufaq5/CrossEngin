@@ -29,6 +29,8 @@ const SECRET = randomBytes(32);
 const NOW = new Date("2026-12-20T09:00:00Z");
 
 class MemoryStore implements BankFeedStorePort {
+  /** The store's clock, for the revocation claim (the database's `now()` in Postgres). */
+  clock: () => Date = () => NOW;
   readonly conns = new Map<string, BankFeedConnection>();
   readonly links_ = new Map<string, BankFeedLink>();
   async insertConnection(i: BankFeedConnectionInsert): Promise<BankFeedConnection> {
@@ -39,6 +41,11 @@ class MemoryStore implements BankFeedStorePort {
       statusChangedAt: null,
       createdAt: NOW.toISOString(),
       updatedAt: NOW.toISOString(),
+      consentReconfirmBy: null,
+      revocationStatus: null,
+      revocationAttempts: 0,
+      revocationNextAt: null,
+      revocationLastError: null,
     };
     this.conns.set(i.connectionId, c);
     return c;
@@ -67,11 +74,31 @@ class MemoryStore implements BankFeedStorePort {
   ): Promise<BankFeedConnection | null> {
     const c = this.conns.get(id);
     if (c === undefined) return null;
+    if (p.onlyWhileRevocationPending === true && c.revocationStatus !== "pending") return null;
+    const { onlyWhileRevocationPending: _only, ...patch } = p;
     const next: BankFeedConnection = {
       ...c,
-      ...p,
+      ...patch,
       ...(p.status !== undefined ? { statusChangedAt: NOW.toISOString() } : {}),
     } as BankFeedConnection;
+    this.conns.set(id, next);
+    return next;
+  }
+  async claimRevocation(
+    _t: string,
+    id: string,
+    leaseMs: number,
+  ): Promise<BankFeedConnection | null> {
+    const c = this.conns.get(id);
+    const at = this.clock().getTime();
+    if (
+      c === undefined ||
+      c.revocationStatus !== "pending" ||
+      c.revocationNextAt === null ||
+      Date.parse(c.revocationNextAt) > at
+    )
+      return null;
+    const next = { ...c, revocationNextAt: new Date(at + leaseMs).toISOString() };
     this.conns.set(id, next);
     return next;
   }
@@ -220,12 +247,19 @@ function fakeAccess(bankAccounts: Record<string, Record<string, unknown>>) {
             detail: "dup",
           };
         lines.push(body);
-      } else balances.push(body);
+      } else balances.push({ id: `bal${balances.length.toString()}`, ...body });
       return {
         kind: "written" as const,
         status: 201,
         record: { id: `r${(lines.length + balances.length).toString()}`, ...body },
       };
+    },
+    update: async (entity: string, id: string, patch: Record<string, unknown>) => {
+      const row = entity === "BankStatementBalance" ? balances.find((b) => b["id"] === id) : null;
+      if (row === undefined || row === null)
+        return { kind: "refused" as const, status: 404, error: "not_found", detail: "none" };
+      Object.assign(row, patch);
+      return { kind: "written" as const, status: 200, record: row };
     },
   } as unknown as TenantEntityAccess;
   return {
@@ -236,8 +270,9 @@ function fakeAccess(bankAccounts: Record<string, Record<string, unknown>>) {
   };
 }
 
-function setup() {
+function setup(clock: { now: Date } = { now: NOW }) {
   const store = new MemoryStore();
+  store.clock = () => clock.now;
   const provider = new ScriptedProvider();
   const notices: Record<string, unknown>[] = [];
   const bank = fakeAccess({
@@ -252,7 +287,7 @@ function setup() {
     accessFor: async () => ({ kind: "access", access: bank.access }),
     notices: { record: async (d: Record<string, unknown>) => void notices.push(d) } as never,
     adminRoles: ["erp_admin"],
-    now: () => NOW,
+    now: () => clock.now,
     log: () => undefined,
   });
   return { store, provider, notices, bank, service };
@@ -635,7 +670,7 @@ describe("BankFeedService", () => {
       expect(revoked).toHaveLength(1);
     });
 
-    it("reports a failed revocation and forgets the credentials anyway", async () => {
+    it("reports a failed revocation and stops reading at once, whatever the provider said", async () => {
       const s = setup();
       Object.assign(s.provider, {
         revoke: async () => {
@@ -732,6 +767,271 @@ describe("BankFeedService", () => {
       expect(view.lastResult).toMatchObject({ balancesRecorded: 2, balanceSkipped: "x: nope" });
       expect(s.bank.balances[0]).not.toHaveProperty("balance_type");
       expect(s.bank.balances[1]).toMatchObject({ balance_type: "interim_available" });
+    });
+  });
+
+  describe("ADR-0631", () => {
+    const ADR0631_TOKEN_FIELD = "token";
+
+    function failingRevoke(s: ReturnType<typeof setup>, script: () => Error | null) {
+      const calls: string[] = [];
+      Object.assign(s.provider, {
+        revoke: async (c: CredentialHolder) => {
+          calls.push(String(c.current()[ADR0631_TOKEN_FIELD]));
+          const err = script();
+          if (err !== null) throw err;
+        },
+      });
+      return calls;
+    }
+
+    it("retries a failed revocation on the scheduled run with growing waits, then forgets", async () => {
+      const clock = { now: NOW };
+      const s = setup(clock);
+      let failures = 2;
+      const calls = failingRevoke(s, () =>
+        failures-- > 0 ? new BankFeedError("retryable", "provider_http_503", "down") : null,
+      );
+      await connectedLink(s);
+      const c = [...s.store.conns.values()][0]!;
+      const out = await s.service.disconnect(TENANT, c.connectionId);
+      expect(out.revocation).toMatchObject({ outcome: "failed", code: "provider_http_503" });
+      expect(out.connection.revocation).toEqual({
+        status: "pending",
+        attempts: 1,
+        maxAttempts: 8,
+        nextAttemptAt: "2026-12-20T10:00:00.000Z",
+        lastError: "provider_http_503",
+      });
+      expect(out.connection.statusReason).toContain("is being retried");
+      // Nothing can be read from it meanwhile.
+      await expect(s.service.accounts(TENANT, c.connectionId)).rejects.toMatchObject({
+        code: "bank_feed_connection_not_active",
+      });
+      // Not yet due: nothing is asked; a webhook-driven run never retries.
+      expect(await s.service.syncTenant(s.bank.access, "schedule")).toMatchObject({
+        revocationsRetried: 0,
+      });
+      clock.now = new Date("2026-12-20T10:00:00Z");
+      expect(await s.service.syncTenant(s.bank.access, "webhook")).toMatchObject({
+        revocationsRetried: 0,
+      });
+      // Due: retried with the credentials kept, fails again, waits twice as long.
+      expect(await s.service.syncTenant(s.bank.access, "schedule")).toMatchObject({
+        revocationsRetried: 1,
+        revocationsCompleted: 0,
+      });
+      expect(calls).toEqual(["t", "t"]);
+      let view = (await s.service.overview(TENANT)).connections[0];
+      expect(view?.revocation).toMatchObject({
+        attempts: 2,
+        nextAttemptAt: "2026-12-20T12:00:00.000Z",
+      });
+      clock.now = new Date("2026-12-20T12:00:00Z");
+      expect(await s.service.syncTenant(s.bank.access, "schedule")).toMatchObject({
+        revocationsRetried: 1,
+        revocationsCompleted: 1,
+      });
+      view = (await s.service.overview(TENANT)).connections[0];
+      expect(view?.revocation).toBeNull();
+      expect(view?.statusReason).toContain("confirmed the revocation on attempt 3");
+      // The credentials are gone: a later run has nothing to retry.
+      clock.now = new Date("2026-12-25T12:00:00Z");
+      expect((await s.service.syncTenant(s.bank.access, "schedule")).revocationsRetried).toBe(0);
+      expect(calls).toHaveLength(3);
+      expect(s.notices).toHaveLength(0);
+    });
+
+    it("gives up after the last attempt, forgets the credentials, and tells the admins once", async () => {
+      const clock = { now: NOW };
+      const s = setup(clock);
+      const calls = failingRevoke(
+        s,
+        () => new BankFeedError("retryable", "provider_unreachable", "down"),
+      );
+      await connectedLink(s);
+      const c = [...s.store.conns.values()][0]!;
+      await s.service.disconnect(TENANT, c.connectionId);
+      for (let i = 0; i < 20; i += 1) {
+        clock.now = new Date(clock.now.getTime() + 24 * 3_600_000);
+        await s.service.syncTenant(s.bank.access, "schedule");
+      }
+      expect(calls).toHaveLength(8);
+      const view = (await s.service.overview(TENANT)).connections[0];
+      expect(view?.revocation).toEqual({
+        status: "given_up",
+        attempts: 8,
+        maxAttempts: 8,
+        nextAttemptAt: null,
+        lastError: "provider_unreachable",
+      });
+      expect(view?.statusReason).toContain("revoke it with the bank");
+      expect(s.notices.map((n) => n["correlationId"])).toEqual([
+        `truelayer:revocation_failed:${c.connectionId}`,
+      ]);
+      // Nothing is kept: the sealed credentials open to all-null.
+      expect(JSON.stringify(await s.service.overview(TENANT))).not.toContain('"token"');
+    });
+
+    it("ends the retry, saying so, when the provider reports the consent already gone", async () => {
+      const clock = { now: NOW };
+      const s = setup(clock);
+      let first = true;
+      failingRevoke(s, () => {
+        if (first) {
+          first = false;
+          return new BankFeedError("retryable", "provider_http_503", "down");
+        }
+        return new BankFeedError("consent_ended", "provider_consent_gone", "gone");
+      });
+      await connectedLink(s);
+      const c = [...s.store.conns.values()][0]!;
+      await s.service.disconnect(TENANT, c.connectionId);
+      clock.now = new Date("2026-12-20T10:00:00Z");
+      expect(await s.service.syncTenant(s.bank.access, "schedule")).toMatchObject({
+        revocationsRetried: 1,
+        revocationsCompleted: 1,
+      });
+      const view = (await s.service.overview(TENANT)).connections[0];
+      expect(view?.revocation).toBeNull();
+      expect(view?.statusReason).toContain("already ended");
+      expect(view?.statusReason).not.toContain("confirmed the revocation");
+      expect(s.notices).toHaveLength(0);
+    });
+
+    it("gives up at once on a refusal a retry would meet again", async () => {
+      const s = setup();
+      const calls = failingRevoke(
+        s,
+        () => new BankFeedError("rejected", "provider_http_400", "no"),
+      );
+      await connectedLink(s);
+      const c = [...s.store.conns.values()][0]!;
+      const out = await s.service.disconnect(TENANT, c.connectionId);
+      expect(out.connection.revocation).toMatchObject({ status: "given_up", attempts: 1 });
+      expect(s.notices).toHaveLength(1);
+      expect(calls).toHaveLength(1);
+    });
+
+    it("does not cancel a pending retry when disconnect is pressed again", async () => {
+      const s = setup();
+      failingRevoke(s, () => new BankFeedError("retryable", "provider_unreachable", "down"));
+      await connectedLink(s);
+      const c = [...s.store.conns.values()][0]!;
+      await s.service.disconnect(TENANT, c.connectionId);
+      const again = await s.service.disconnect(TENANT, c.connectionId);
+      expect(again.revocation).toEqual({ outcome: "nothing_held" });
+      expect(again.connection.revocation?.status).toBe("pending");
+    });
+
+    it("stops retrying and forgets the credentials when a person asks", async () => {
+      const clock = { now: NOW };
+      const s = setup(clock);
+      const calls = failingRevoke(
+        s,
+        () => new BankFeedError("retryable", "provider_unreachable", "down"),
+      );
+      await connectedLink(s);
+      const c = [...s.store.conns.values()][0]!;
+      await s.service.disconnect(TENANT, c.connectionId);
+      const stopped = await s.service.stopRevocation(TENANT, c.connectionId);
+      expect(stopped.revocation).toMatchObject({ status: "abandoned", nextAttemptAt: null });
+      expect(stopped.statusReason).toContain("was stopped");
+      clock.now = new Date("2026-12-22T00:00:00Z");
+      expect((await s.service.syncTenant(s.bank.access, "schedule")).revocationsRetried).toBe(0);
+      expect(calls).toHaveLength(1);
+      // Asking again changes nothing; an unknown connection is refused.
+      expect((await s.service.stopRevocation(TENANT, c.connectionId)).revocation?.status).toBe(
+        "abandoned",
+      );
+      await expect(s.service.stopRevocation(TENANT, "bfc_nope")).rejects.toMatchObject({
+        code: "bank_feed_connection_unknown",
+      });
+    });
+
+    it("does not reopen a retry a person stopped while an attempt was running", async () => {
+      const clock = { now: NOW };
+      const s = setup(clock);
+      let stopDuringNext = false;
+      let id = "";
+      Object.assign(s.provider, {
+        revoke: async () => {
+          if (stopDuringNext) await s.service.stopRevocation(TENANT, id);
+          throw new BankFeedError("retryable", "provider_unreachable", "down");
+        },
+      });
+      await connectedLink(s);
+      id = [...s.store.conns.values()][0]!.connectionId;
+      await s.service.disconnect(TENANT, id);
+      stopDuringNext = true;
+      clock.now = new Date("2026-12-20T11:00:00Z");
+      await s.service.syncTenant(s.bank.access, "schedule");
+      expect(s.store.conns.get(id)?.revocationStatus).toBe("abandoned");
+    });
+
+    it("keeps the latest interim reading of the day and leaves a closing balance as first written", async () => {
+      const s = setup();
+      const linkId = await connectedLink(s);
+      const page = (interim: string, closing: string) => () => ({
+        transactions: [],
+        balances: [
+          {
+            statementReference: "tl:closing:2026-12-19",
+            closingDate: "2026-12-19",
+            closingBalance: closing,
+            currency: "GBP",
+          },
+          {
+            balanceType: "interim_booked" as const,
+            statementReference: "tl:interim_booked:2026-12-20",
+            closingDate: "2026-12-20",
+            closingBalance: interim,
+            currency: "GBP",
+          },
+        ],
+        state: null,
+        more: false,
+      });
+      s.provider.next = page("12.50", "10.00");
+      await s.service.syncNow(TENANT, linkId);
+      s.provider.next = page("12.5", "10.00");
+      const same = await s.service.syncNow(TENANT, linkId);
+      expect(same.lastResult?.["balancesRefreshed"]).toBeUndefined();
+      s.provider.next = page("15.25", "99.00");
+      const later = await s.service.syncNow(TENANT, linkId);
+      expect(later.lastResult).toMatchObject({ balancesRefreshed: 1 });
+      expect(s.bank.balances.map((b) => [b["statement_reference"], b["closing_balance"]])).toEqual([
+        ["tl:closing:2026-12-19", "10.00"],
+        ["tl:interim_booked:2026-12-20", "15.25"],
+      ]);
+    });
+
+    it("keeps a consent's reconfirmation date apart from its expiry", async () => {
+      const clock = { now: NOW };
+      const s = setup(clock);
+      const linkId = await connectedLink(s);
+      s.provider.next = () => ({
+        transactions: [],
+        balances: [],
+        state: null,
+        more: false,
+        consentState: { expiresAt: null, reconfirmBy: "2026-12-21T00:00:00.000Z" },
+      });
+      await s.service.syncNow(TENANT, linkId);
+      let view = (await s.service.overview(TENANT)).connections[0];
+      expect(view).toMatchObject({
+        consentExpiresAt: null,
+        consentReconfirmBy: "2026-12-21T00:00:00.000Z",
+        needsReconfirm: false,
+        needsReconsent: false,
+      });
+      // Past the reconfirmation date the person is told, and the sync still runs.
+      clock.now = new Date("2026-12-22T00:00:00Z");
+      view = (await s.service.overview(TENANT)).connections[0];
+      expect(view).toMatchObject({ needsReconfirm: true, needsReconsent: false });
+      expect((await s.service.syncNow(TENANT, linkId)).lastResult?.["outcome"]).not.toBe(
+        "consent_ended",
+      );
     });
   });
 });

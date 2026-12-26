@@ -63,8 +63,12 @@ function standIn(consent: Record<string, unknown> = {}) {
           id: CONSENT_ID,
           status,
           consentToken: "tok-1",
-          expiresAt: consent["expiresAt"] ?? "2027-03-01T00:00:00Z",
-          reconfirmBy: consent["reconfirmBy"] ?? "2027-02-01T10:00:00.000Z",
+          expiresAt:
+            consent["expiresAt"] === undefined ? "2027-03-01T00:00:00Z" : consent["expiresAt"],
+          reconfirmBy:
+            consent["reconfirmBy"] === undefined
+              ? "2027-02-01T10:00:00.000Z"
+              : consent["reconfirmBy"],
         },
       });
     }
@@ -112,8 +116,21 @@ describe("YapilyProvider (ADR-0619)", () => {
     expect(start.credentials).toEqual({ institutionId: "modelo-sandbox", consentId: CONSENT_ID });
     const done = await p.complete(start.credentials, { consent: "tok-1" }, ctx);
     expect(done.credentials).toMatchObject({ consent: "tok-1", consentId: CONSENT_ID });
-    // The earlier of expiresAt and reconfirmBy.
-    expect(done.consentExpiresAt).toBe("2027-02-01T10:00:00.000Z");
+    // The two are kept apart (ADR-0631): the expiry is `expiresAt`, the reconfirmation date its own.
+    expect(done.consentExpiresAt).toBe("2027-03-01T00:00:00.000Z");
+    expect(done.consentReconfirmBy).toBe("2027-02-01T10:00:00.000Z");
+  });
+
+  it("states a missing instant as null rather than borrowing the other one (ADR-0631)", async () => {
+    const s = standIn({ expiresAt: null });
+    const p = new YapilyProvider({ ...opts, fetch: s.fetch });
+    const page = await p.sync(
+      holder({ consent: "tok-1", consentId: CONSENT_ID }),
+      account,
+      null,
+      NOW,
+    );
+    expect(page.consentState).toEqual({ expiresAt: null, reconfirmBy: "2027-02-01T10:00:00.000Z" });
   });
 
   it("finds an older connection's consent id among the user's consents, once", async () => {
@@ -121,7 +138,11 @@ describe("YapilyProvider (ADR-0619)", () => {
     const p = new YapilyProvider({ ...opts, fetch: s.fetch });
     const h = holder({ institutionId: "modelo-sandbox", consent: "tok-1" });
     const page = await p.sync(h, account, null, NOW);
-    expect(page.consentExpiresAt).toBe("2027-02-01T10:00:00.000Z");
+    expect(page.consentState).toEqual({
+      expiresAt: "2027-03-01T00:00:00.000Z",
+      reconfirmBy: "2027-02-01T10:00:00.000Z",
+    });
+    expect(page.consentExpiresAt).toBeUndefined();
     expect(h.stored).toEqual([
       { institutionId: "modelo-sandbox", consent: "tok-1", consentId: CONSENT_ID },
     ]);

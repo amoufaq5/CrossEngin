@@ -17,7 +17,21 @@ export interface BankFeedConnection {
   readonly consentExpiresAt: string | null;
   /** The bank's consent has ended or passed its expiry, so the person must give it again (ADR-0619). */
   readonly needsReconsent: boolean;
+  /** When the bank asks for the consent to be reconfirmed, apart from its expiry (ADR-0631). */
+  readonly consentReconfirmBy?: string | null;
+  /** The reconfirmation date has passed on an active connection; the sync still runs (ADR-0631). */
+  readonly needsReconfirm?: boolean;
+  /** A revocation at the provider owed after a disconnect, and where it stands (ADR-0631). */
+  readonly revocation?: BankFeedRevocationState | null;
   readonly createdAt: string;
+}
+
+export interface BankFeedRevocationState {
+  readonly status: "pending" | "given_up" | "abandoned";
+  readonly attempts: number;
+  readonly maxAttempts: number;
+  readonly nextAttemptAt: string | null;
+  readonly lastError: string | null;
 }
 
 /** What disconnecting asked the provider to do, as the server reports it (ADR-0619). */
@@ -48,6 +62,8 @@ export interface BankFeedSyncResult {
   readonly alreadyImported?: number;
   readonly refused?: readonly { readonly externalId: string; readonly error: string }[];
   readonly balancesRecorded?: number;
+  /** Interim readings of a day replaced by a later reading (ADR-0631). */
+  readonly balancesRefreshed?: number;
   readonly filesImported?: number;
   readonly filesRefused?: readonly { readonly name: string; readonly detail: string | null }[];
   readonly removedReported?: readonly string[];
@@ -131,6 +147,17 @@ export function disconnectBankFeed(
   connectionId: string,
 ): Promise<{ readonly connection: BankFeedConnection; readonly revocation: BankFeedRevocation }> {
   return call("POST", `${BASE}/connections/${encodeURIComponent(connectionId)}/disconnect`, {});
+}
+
+/** Stops retrying a revocation that failed at disconnect, forgetting what was kept for it (ADR-0631). */
+export function stopBankFeedRevocation(
+  connectionId: string,
+): Promise<{ readonly connection: BankFeedConnection }> {
+  return call(
+    "POST",
+    `${BASE}/connections/${encodeURIComponent(connectionId)}/stop-revocation`,
+    {},
+  );
 }
 
 export function setBankFeedInterval(
@@ -225,6 +252,8 @@ export function resultSentence(r: BankFeedSyncResult | null): string {
     parts.push(tr("bankFeeds.resultRefused", { count: r.refused?.length ?? 0 }));
   if ((r.balancesRecorded ?? 0) > 0)
     parts.push(tr("bankFeeds.resultBalances", { count: r.balancesRecorded ?? 0 }));
+  if ((r.balancesRefreshed ?? 0) > 0)
+    parts.push(tr("bankFeeds.resultBalancesRefreshed", { count: r.balancesRefreshed ?? 0 }));
   if ((r.filesRefused?.length ?? 0) > 0)
     parts.push(tr("bankFeeds.resultFilesRefused", { count: r.filesRefused?.length ?? 0 }));
   if ((r.removedReported?.length ?? 0) > 0)

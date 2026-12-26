@@ -1374,7 +1374,8 @@ export const BINDING_GAPS: readonly BindingGap[] = [
     kind: "value_not_a_parameter",
     note:
       "`updateConnection` is one statement whatever the patch names: `status = CASE WHEN $3::boolean THEN $4 ELSE status END`, " +
-      "so a status the patch leaves out keeps its value. `$4` is a `BankFeedConnectionStatus`, which the CHECK mirrors (ADR-0616).",
+      "so a status the patch leaves out keeps its value. `$4` is a `BankFeedConnectionStatus`, which the CHECK mirrors (ADR-0616); " +
+      "`revocation_status = CASE WHEN $15::boolean THEN $16 …` the same way, `$16` a `BankFeedRevocationStatus` (ADR-0631).",
   },
   {
     file: "apps/operate-server/src/bank-feed-store.ts",

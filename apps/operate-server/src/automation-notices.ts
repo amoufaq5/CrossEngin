@@ -585,12 +585,18 @@ export function buildLotBalanceDriftDispatches(
 }
 
 /**
- * A bank feed that stopped or refused a file (ADR-0616): told to the people who may connect and link
- * a feed. The correlation id is the provider, the event and the connection — never a bank name, an
+ * A bank feed that stopped or refused a file (ADR-0616), or whose provider would not confirm that it
+ * revoked the access after a disconnect (ADR-0631): told to the people who may connect and link a
+ * feed. The correlation id is the provider, the event and the connection — never a bank name, an
  * account, a file name or an amount. A consent that ends is told once per time it ends (the stop's
- * instant discriminates), and a refused statement file once per file identity.
+ * instant discriminates), a refused statement file once per file identity, and a revocation given up
+ * once per connection.
  */
-export const BANK_FEED_NOTICE_EVENTS = ["consent_ended", "file_refused"] as const;
+export const BANK_FEED_NOTICE_EVENTS = [
+  "consent_ended",
+  "file_refused",
+  "revocation_failed",
+] as const;
 export type BankFeedNoticeEvent = (typeof BANK_FEED_NOTICE_EVENTS)[number];
 const BANK_FEED_PROVIDER = /^(lean|truelayer|yapily|plaid|tink|sftp)$/;
 const BANK_FEED_CONNECTION_ID = /^bfc_[0-9a-f]{32}$/;
@@ -1199,6 +1205,13 @@ export function automationNoticeContent(
           provider === "sftp"
             ? "The SFTP source stopped because its server refused the credential or presented a different host key. Nothing more is imported from it until it is connected again with corrected settings."
             : `The bank's consent for this ${name} feed expired, was withdrawn, or needs someone to sign in to the bank again. Nothing more is imported from it until a person reconnects it on the Bank feeds page.`,
+        href: "/bank/feeds",
+      };
+    }
+    if (event === "revocation_failed") {
+      return {
+        title: `Revoke the ${name} bank access with your bank`,
+        detail: `This ${name} feed was disconnected and nothing more is read from it, but ${name} did not confirm that it ended the bank access, however often it was asked. The consent may stay live at the bank until it expires: revoke the access in your bank's online banking, under connected apps or third-party access.`,
         href: "/bank/feeds",
       };
     }

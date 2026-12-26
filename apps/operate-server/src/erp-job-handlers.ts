@@ -784,6 +784,9 @@ export interface BankFeedSyncer {
     access: TenantEntityAccess,
     reason: "schedule",
   ): Promise<{
+    readonly revocationsRetried: number;
+    readonly revocationsCompleted: number;
+    readonly revocationsGivenUp: number;
     readonly links: number;
     readonly imported: number;
     readonly alreadyImported: number;
@@ -1110,6 +1113,9 @@ async function bankStatementSync(run: Run): Promise<JobHandlerResult | null> {
   run.tally.count("bank_feed_links_stopped", sum.stoppedLinks);
   run.tally.count("bank_feed_links_busy", sum.skippedLinks);
   run.tally.count("bank_feed_links_deferred", sum.deferredLinks);
+  run.tally.count("bank_feed_revocations_retried", sum.revocationsRetried);
+  run.tally.count("bank_feed_revocations_completed", sum.revocationsCompleted);
+  run.tally.count("bank_feed_revocations_given_up", sum.revocationsGivenUp);
   return null;
 }
 
@@ -3029,8 +3035,7 @@ async function stripeSync(
               500,
             ),
   });
-  if (refundError !== null)
-    return failed("payment_gateway_refunds_unavailable", refundError, true);
+  if (refundError !== null) return failed("payment_gateway_refunds_unavailable", refundError, true);
   return null;
 }
 
@@ -3197,8 +3202,7 @@ async function reconcileChargeRefund(
         ...(feeFits ? { fee_amount: renderUnits(fee, LEDGER_SCALE) } : {}),
       });
       if (created.kind === "refused" || created.record === null) {
-        if (created.kind === "refused")
-          run.tally.refuse(`Payment for ${args.targetRef}`, created);
+        if (created.kind === "refused") run.tally.refuse(`Payment for ${args.targetRef}`, created);
         return null;
       }
       target = created.record;

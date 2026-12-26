@@ -57,6 +57,36 @@ export type BankFeedLinkStatus = (typeof BANK_FEED_LINK_STATUSES)[number];
 export const BANK_FEED_WEBHOOK_DEDUP_PROVIDERS = ["lean", "tink"] as const;
 export type BankFeedWebhookDedupProvider = (typeof BANK_FEED_WEBHOOK_DEDUP_PROVIDERS)[number];
 
+/**
+ * Where a revocation that failed at disconnect stands (ADR-0631). `pending`: it is retried on the
+ * bank-feed job's runs, with the credentials kept sealed for that one call; `given_up`: the last
+ * attempt failed and the company was told to revoke the access at its bank; `abandoned`: a person
+ * stopped the retries. The credentials are forgotten in the last two.
+ */
+export const BANK_FEED_REVOCATION_STATUSES = ["pending", "given_up", "abandoned"] as const;
+export type BankFeedRevocationStatus = (typeof BANK_FEED_REVOCATION_STATUSES)[number];
+
+/** Attempts in all, the one at disconnect included, before a revocation is given up. */
+export const BANK_FEED_REVOCATION_MAX_ATTEMPTS = 8;
+/** The wait after the first failed attempt; each later one doubles it, up to the most. */
+export const BANK_FEED_REVOCATION_FIRST_RETRY_MINUTES = 60;
+export const BANK_FEED_REVOCATION_MAX_RETRY_MINUTES = 24 * 60;
+/** How long one attempt holds a revocation before another run may take it. */
+export const BANK_FEED_REVOCATION_LEASE_MS = 10 * 60 * 1000;
+
+/**
+ * Minutes to wait after `attemptsMade` failed attempts: 60, 120, 240, … up to a day. The job runs
+ * hourly, so a retry happens at the first run at or after the time; with eight attempts the last is
+ * about three and a half days after the disconnect.
+ */
+export function revocationRetryDelayMinutes(attemptsMade: number): number {
+  const n = Math.max(1, Math.floor(attemptsMade));
+  return Math.min(
+    BANK_FEED_REVOCATION_MAX_RETRY_MINUTES,
+    BANK_FEED_REVOCATION_FIRST_RETRY_MINUTES * 2 ** Math.min(n - 1, 30),
+  );
+}
+
 /** The least and most time a link may ask between two scheduled syncs, in minutes (ADR-0619). */
 export const BANK_FEED_SYNC_INTERVAL_MIN_MINUTES = 60;
 export const BANK_FEED_SYNC_INTERVAL_MAX_MINUTES = 10080;
@@ -153,7 +183,8 @@ export interface FeedTransaction {
  * A balance a provider stated. A booked closing balance for a day (ADR-0594) is what Lean, Yapily and
  * a statement file state; a current or available balance (TrueLayer, Plaid, Tink) is what the account
  * held at a moment, and is recorded with its `balanceType` so it is never read as a day's closing
- * balance (ADR-0619). One interim reading of each type is kept per day: the first a sync records.
+ * balance (ADR-0619). One interim reading of each type is kept per day, and it is the latest a sync
+ * read (ADR-0631): a later sync the same day replaces the balance of the day's row.
  */
 export interface FeedBalance {
   /** Absent means a closing booked balance, which is all a feed stated before ADR-0619. */
@@ -197,6 +228,18 @@ export interface BankFeedConnectComplete {
   readonly credentials: ProviderCredentials;
   readonly lookupHandle: string | null;
   readonly consentExpiresAt: string | null;
+  /** When the bank asks for the consent to be reconfirmed, where the provider states it (ADR-0631). */
+  readonly consentReconfirmBy?: string | null;
+}
+
+/**
+ * What a provider read from its own consent resource (ADR-0631): both instants, each null when the
+ * provider states none. Unlike a page's `consentExpiresAt`, a null here is a statement and clears the
+ * stored value, because the resource was read and said so.
+ */
+export interface FeedConsentState {
+  readonly expiresAt: string | null;
+  readonly reconfirmBy: string | null;
 }
 
 export interface BankFeedConnectContext {
@@ -225,6 +268,8 @@ export interface BankFeedSyncPage {
   readonly modifiedExternalIds?: readonly string[];
   readonly files?: readonly FeedFileOutcome[];
   readonly consentExpiresAt?: string | null;
+  /** The consent resource as the provider read it this sync (Yapily, ADR-0631); absent when not read. */
+  readonly consentState?: FeedConsentState;
   /**
    * Why the page's balances could not be read when its lines could (ADR-0619): a provider error on the
    * balance call is recorded on the link's result and does not cost the page its lines.

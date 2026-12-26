@@ -13,7 +13,9 @@ import {
   BANK_FEED_CONNECTION_STATUSES,
   BANK_FEED_LINK_STATUSES,
   BANK_FEED_PROVIDERS,
+  BANK_FEED_REVOCATION_STATUSES,
   type BankFeedConnectionStatus,
+  type BankFeedRevocationStatus,
   type BankFeedWebhookDedupProvider,
   type BankFeedLinkStatus,
   type BankFeedProviderName,
@@ -32,7 +34,8 @@ const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 
 const CONNECTION_COLUMNS =
   "tenant_id, connection_id, provider, status, credentials_sealed, lookup_digest, consent_expires_at, status_reason," +
-  " status_changed_at, created_by, created_at, updated_at";
+  " status_changed_at, created_by, created_at, updated_at, consent_reconfirm_by, revocation_status," +
+  " revocation_attempts, revocation_next_at, revocation_last_error";
 
 const LINK_COLUMNS =
   "tenant_id, link_id, connection_id, bank_account_id, provider_account_digest, provider_account_sealed, currency, status," +
@@ -52,6 +55,11 @@ interface BankFeedConnectionRow {
   readonly created_by: unknown;
   readonly created_at: unknown;
   readonly updated_at: unknown;
+  readonly consent_reconfirm_by: unknown;
+  readonly revocation_status: unknown;
+  readonly revocation_attempts: unknown;
+  readonly revocation_next_at: unknown;
+  readonly revocation_last_error: unknown;
 }
 
 interface BankFeedAccountRow {
@@ -87,6 +95,13 @@ export interface BankFeedConnection {
   readonly createdBy: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** When the bank asks for the consent to be reconfirmed (ADR-0631); null when none is stated. */
+  readonly consentReconfirmBy: string | null;
+  /** A revocation owed at the provider after a disconnect (ADR-0631); null when none is. */
+  readonly revocationStatus: BankFeedRevocationStatus | null;
+  readonly revocationAttempts: number;
+  readonly revocationNextAt: string | null;
+  readonly revocationLastError: string | null;
 }
 
 export interface BankFeedLink {
@@ -171,6 +186,14 @@ function rowToConnection(row: BankFeedConnectionRow): BankFeedConnection {
     createdBy: optionalText(row.created_by),
     createdAt: requireIsoInstant(row.created_at, "created_at"),
     updatedAt: requireIsoInstant(row.updated_at, "updated_at"),
+    consentReconfirmBy: optionalInstant(row.consent_reconfirm_by, "consent_reconfirm_by"),
+    revocationStatus:
+      row.revocation_status === null || row.revocation_status === undefined
+        ? null
+        : member(t, "revocation_status", BANK_FEED_REVOCATION_STATUSES, row.revocation_status),
+    revocationAttempts: optionalInteger(t, "revocation_attempts", row.revocation_attempts) ?? 0,
+    revocationNextAt: optionalInstant(row.revocation_next_at, "revocation_next_at"),
+    revocationLastError: optionalText(row.revocation_last_error),
   };
 }
 
@@ -237,6 +260,16 @@ export interface BankFeedConnectionPatch {
   readonly consentExpiresAt?: string | null;
   /** Set with a status change; null clears it. */
   readonly statusReason?: string | null;
+  readonly consentReconfirmBy?: string | null;
+  readonly revocationStatus?: BankFeedRevocationStatus | null;
+  readonly revocationAttempts?: number;
+  readonly revocationNextAt?: string | null;
+  readonly revocationLastError?: string | null;
+  /**
+   * Applies the patch only while a revocation is still pending (ADR-0631), so an attempt that ends
+   * after a person stopped the retries cannot put the credentials back or reopen the retry.
+   */
+  readonly onlyWhileRevocationPending?: boolean;
 }
 
 export interface BankFeedLinkInsert {
@@ -290,6 +323,15 @@ export interface BankFeedStorePort {
   /** Keeps the lease a little longer while a long sync is still writing; false when it was lost. */
   renewLink(tenantId: string, linkId: string, leaseMs: number): Promise<boolean>;
   releaseLink(tenantId: string, linkId: string, release: BankFeedLinkRelease): Promise<void>;
+  /**
+   * Takes a pending revocation that is due (ADR-0631): moves its next attempt a lease ahead and answers
+   * the connection, or null when it is not pending, not yet due, or another run took it first.
+   */
+  claimRevocation(
+    tenantId: string,
+    connectionId: string,
+    leaseMs: number,
+  ): Promise<BankFeedConnection | null>;
   /** Sets the least minutes between scheduled syncs, or null; null when the link is gone. */
   setLinkSyncInterval(
     tenantId: string,
@@ -410,6 +452,17 @@ export class PostgresBankFeedStore implements BankFeedStorePort {
       patch.consentExpiresAt ?? null,
       given(patch.statusReason),
       patch.statusReason ?? null,
+      given(patch.consentReconfirmBy),
+      patch.consentReconfirmBy ?? null,
+      given(patch.revocationStatus),
+      patch.revocationStatus ?? null,
+      given(patch.revocationAttempts),
+      patch.revocationAttempts ?? 0,
+      given(patch.revocationNextAt),
+      patch.revocationNextAt ?? null,
+      given(patch.revocationLastError),
+      patch.revocationLastError ?? null,
+      patch.onlyWhileRevocationPending === true,
     ];
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const r = await tx.query<BankFeedConnectionRow>(
@@ -420,9 +473,37 @@ export class PostgresBankFeedStore implements BankFeedStorePort {
            lookup_digest = CASE WHEN $7::boolean THEN $8 ELSE lookup_digest END,
            consent_expires_at = CASE WHEN $9::boolean THEN $10::timestamptz ELSE consent_expires_at END,
            status_reason = CASE WHEN $11::boolean THEN $12 ELSE status_reason END,
+           consent_reconfirm_by = CASE WHEN $13::boolean THEN $14::timestamptz ELSE consent_reconfirm_by END,
+           revocation_status = CASE WHEN $15::boolean THEN $16 ELSE revocation_status END,
+           revocation_attempts = CASE WHEN $17::boolean THEN $18::integer ELSE revocation_attempts END,
+           revocation_next_at = CASE WHEN $19::boolean THEN $20::timestamptz ELSE revocation_next_at END,
+           revocation_last_error = CASE WHEN $21::boolean THEN $22 ELSE revocation_last_error END,
            updated_at = now()
-         WHERE tenant_id = $1 AND connection_id = $2 RETURNING ${CONNECTION_COLUMNS}`,
+         WHERE tenant_id = $1 AND connection_id = $2
+           AND (NOT $23::boolean OR revocation_status = 'pending')
+         RETURNING ${CONNECTION_COLUMNS}`,
         params,
+      );
+      const row = r.rows[0];
+      return row === undefined ? null : rowToConnection(row);
+    });
+  }
+
+  async claimRevocation(
+    tenantId: string,
+    connectionId: string,
+    leaseMs: number,
+  ): Promise<BankFeedConnection | null> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      // One conditional statement: two runs that both find the revocation due cannot both take it,
+      // and the clock it is due by is the database's, as the link lease's is.
+      const r = await tx.query<BankFeedConnectionRow>(
+        `UPDATE ${this.connectionsTable}
+            SET revocation_next_at = now() + ($3::bigint * interval '1 millisecond'), updated_at = now()
+          WHERE tenant_id = $1 AND connection_id = $2 AND revocation_status = 'pending'
+            AND revocation_next_at IS NOT NULL AND revocation_next_at <= now()
+          RETURNING ${CONNECTION_COLUMNS}`,
+        [tenantId, connectionId, leaseMs],
       );
       const row = r.rows[0];
       return row === undefined ? null : rowToConnection(row);

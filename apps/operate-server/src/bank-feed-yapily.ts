@@ -21,6 +21,7 @@ import {
   type CredentialHolder,
   type FeedAccount,
   type FeedBalance,
+  type FeedConsentState,
   type FeedTransaction,
   type ProviderCredentials,
 } from "./bank-feed-model.js";
@@ -43,9 +44,11 @@ import {
  * by. Reauthorisation will be needed to retain access") and, for a UK consent, `reconfirmBy` ("the time
  * by which the consent should be reconfirmed to ensure continued access")
  * (https://docs.yapily.com/api-reference/consents/get-consent,
- * https://docs.yapily.com/data/financial-data-resources/financial-data-consents). The connection's
- * expiry is the earlier of the two, so a consent ending by date is shown as needing a new consent
- * before a call is refused. Disconnecting deletes it with `DELETE /consents/{consentId}`, which "by
+ * https://docs.yapily.com/data/financial-data-resources/financial-data-consents). The two are kept
+ * apart (ADR-0631): `expiresAt` is the connection's expiry, past which nothing is read and a new
+ * consent is needed; `reconfirmBy` is when the person is asked to reconfirm, which Yapily says it does
+ * not enforce for a regulated provider, so passing it is shown to a person and does not stop the sync
+ * (a bank that then refuses the consent stops it, as any refusal does). Disconnecting deletes it with `DELETE /consents/{consentId}`, which "by
  * default … will attempt to delete the Consent both in the Yapily system and from the Institution"
  * (https://docs.yapily.com/api-reference/consents/delete-consent).
  */
@@ -180,11 +183,16 @@ export class YapilyProvider implements BankFeedProvider {
       consent,
       ...(str(rec(pending)["consentId"]) !== null ? { consentId: rec(pending)["consentId"] } : {}),
     };
-    const consentExpiresAt = await this.consentExpiryIfReadable(
+    const stated = await this.consentStateIfReadable(
       { current: () => held, replace: (next) => Promise.resolve(void (held = next)) },
       ctx.connectionId,
     );
-    return { credentials: held, lookupHandle: null, consentExpiresAt: consentExpiresAt ?? null };
+    return {
+      credentials: held,
+      lookupHandle: null,
+      consentExpiresAt: stated?.expiresAt ?? null,
+      consentReconfirmBy: stated?.reconfirmBy ?? null,
+    };
   }
 
   /**
@@ -208,14 +216,14 @@ export class YapilyProvider implements BankFeedProvider {
   }
 
   /**
-   * The consent's expiry from its resource: the earlier of `expiresAt` and `reconfirmBy`, or a stop
-   * when its status says it can no longer read data. Null when Yapily states neither, or when the
-   * consent cannot be found among the user's (nothing then is known ahead of a refused call).
+   * The consent's `expiresAt` and `reconfirmBy` from its resource, each null when Yapily states none,
+   * or a stop when its status says it can no longer read data. Null when the consent cannot be found
+   * among the user's (nothing then is known ahead of a refused call).
    */
-  private async consentExpiry(
+  private async consentState(
     creds: CredentialHolder,
     connectionId: string,
-  ): Promise<string | null> {
+  ): Promise<FeedConsentState | null> {
     const consentId = await this.consentIdOf(creds, connectionId);
     if (consentId === null) return null;
     let body: unknown;
@@ -240,11 +248,11 @@ export class YapilyProvider implements BankFeedProvider {
         `the Yapily consent is ${status}; reconnect the bank`,
       );
     }
-    const instants = [data["expiresAt"], data["reconfirmBy"]]
-      .map((v) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : null))
-      .filter((v): v is string => v !== null)
-      .sort((a, b) => Date.parse(a) - Date.parse(b));
-    return instants[0] === undefined ? null : new Date(Date.parse(instants[0])).toISOString();
+    const instant = (v: unknown): string | null =>
+      typeof v === "string" && Number.isFinite(Date.parse(v))
+        ? new Date(Date.parse(v)).toISOString()
+        : null;
+    return { expiresAt: instant(data["expiresAt"]), reconfirmBy: instant(data["reconfirmBy"]) };
   }
 
   async revoke(creds: CredentialHolder, ctx: { readonly connectionId: string }): Promise<void> {
@@ -274,13 +282,16 @@ export class YapilyProvider implements BankFeedProvider {
     }
   }
 
-  /** The expiry, or undefined when the consent resource could not be read for a reason that is not its end. */
-  private async consentExpiryIfReadable(
+  /**
+   * The consent's instants, null when the consent is not found, or undefined when its resource could
+   * not be read for a reason that is not its end.
+   */
+  private async consentStateIfReadable(
     creds: CredentialHolder,
     connectionId: string,
-  ): Promise<string | null | undefined> {
+  ): Promise<FeedConsentState | null | undefined> {
     try {
-      return await this.consentExpiry(creds, connectionId);
+      return await this.consentState(creds, connectionId);
     } catch (err) {
       if (err instanceof BankFeedError && err.kind !== "consent_ended") return undefined;
       throw err;
@@ -335,7 +346,7 @@ export class YapilyProvider implements BankFeedProvider {
   ): Promise<BankFeedSyncPage> {
     const consent = this.consentOf(creds);
     // Read first, so a consent the resource says has ended stops the sync before data is asked for.
-    const consentExpiresAt = await this.consentExpiryIfReadable(creds, account.connectionId);
+    const consentState = await this.consentStateIfReadable(creds, account.connectionId);
     const from = windowStart(state, now);
     const to = todayOf(now);
     const path = `/accounts/${encodeURIComponent(account.providerAccountId)}`;
@@ -402,7 +413,9 @@ export class YapilyProvider implements BankFeedProvider {
       balances,
       state: to,
       more: false,
-      ...(consentExpiresAt !== undefined ? { consentExpiresAt } : {}),
+      // Only a consent resource that was read and found states both instants; one not found states
+      // nothing, and leaves what the connection holds as it is.
+      ...(consentState !== undefined && consentState !== null ? { consentState } : {}),
     };
   }
 }

@@ -579,6 +579,33 @@ export const BANK_STATEMENT_FIXED_FIELDS = [
  */
 const BANK_STATEMENT_FIXED_WHEN_DECLARED = ["balance_type"] as const;
 
+/** The readings a bank feed takes during the day (ADR-0619), as `balance_type` names them. */
+const INTERIM_BALANCE_TYPES: ReadonlySet<unknown> = new Set([
+  "interim_booked",
+  "interim_available",
+]);
+
+/**
+ * The one field an interim reading may change after it is written (ADR-0631): its balance, so the
+ * day's row holds the latest reading a feed took rather than the first. Only while the row is an
+ * interim reading before and after the write and its day is unchanged: a closing balance is still
+ * fixed, and a reading cannot be moved to another day. This adds no way to put a figure the bank did
+ * not state where a reconciliation reads it — an interim reading takes part in neither the statement
+ * chain nor the ledger comparison, and whoever may update a statement may already delete and create one.
+ */
+const INTERIM_REFRESHABLE_FIELDS: ReadonlySet<string> = new Set(["closing_balance"]);
+
+function isInterimRefresh(
+  before: Readonly<Record<string, unknown>> | null,
+  after: Readonly<Record<string, unknown>>,
+): boolean {
+  return (
+    before !== null &&
+    INTERIM_BALANCE_TYPES.has(before["balance_type"]) &&
+    after["balance_type"] === before["balance_type"]
+  );
+}
+
 /** Whether the manifest declares statement balances with the fields the guard and the reconciliation read. */
 export function bankStatementsWired(manifest: Manifest): boolean {
   const entity = (manifest.entities ?? []).find((e) => e.name === BANK_STATEMENT_BALANCE_ENTITY);
@@ -596,8 +623,11 @@ export function bankStatementGuard(): WriteGuard {
   return async (input) => {
     if (input.entity !== BANK_STATEMENT_BALANCE_ENTITY) return null;
     if (input.operation === "update") {
+      const refresh = isInterimRefresh(input.before, input.after);
       const moved = [...BANK_STATEMENT_FIXED_FIELDS, ...BANK_STATEMENT_FIXED_WHEN_DECLARED].filter(
-        (f) => JSON.stringify(input.before?.[f] ?? null) !== JSON.stringify(input.after[f] ?? null),
+        (f) =>
+          !(refresh && INTERIM_REFRESHABLE_FIELDS.has(f)) &&
+          JSON.stringify(input.before?.[f] ?? null) !== JSON.stringify(input.after[f] ?? null),
       );
       if (moved.length > 0) {
         return {

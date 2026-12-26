@@ -527,7 +527,7 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "deadline_extension_reason",
     ]);
     // ADR-0616's bank-feed tables: text-length bounds and the result's JSON shape, named for the
-    // same reason.
+    // same reason; ADR-0631 added the failed revocation's error text.
     const bankFeedChecks = unclassified.filter((d) => d.table.startsWith("meta.bank_feed_"));
     expect(bankFeedChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
       "meta.bank_feed_accounts.bank_account_id",
@@ -536,6 +536,7 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.bank_feed_accounts.stop_reason",
       "meta.bank_feed_accounts.sync_state",
       "meta.bank_feed_connections.created_by",
+      "meta.bank_feed_connections.revocation_last_error",
       "meta.bank_feed_connections.status_reason",
     ]);
     // ADR-0621's scheduled deletions: the record id's and the last error's text bounds, named for the

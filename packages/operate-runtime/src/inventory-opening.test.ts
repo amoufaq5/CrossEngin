@@ -482,4 +482,58 @@ describe("a bank statement's stated balances", () => {
       ).error,
     ).toBe("bank_statement_fixed");
   });
+
+  it("lets an interim reading's balance be refreshed, and nothing else (ADR-0631)", async () => {
+    const h = await harness();
+    const acct = await h.ok("bankAccount.create", { body: { name: "Main", currency: "USD" } });
+    const base = {
+      bank_account_id: acct["id"],
+      file_format: "open_banking",
+      closing_date: "2026-06-14",
+      closing_balance: "100.00",
+      currency: "USD",
+    };
+    const interim = await h.ok("bankStatementBalance.create", {
+      body: {
+        ...base,
+        statement_reference: "tl:interim_booked:2026-06-14",
+        balance_type: "interim_booked",
+      },
+    });
+    const id = String(interim["id"]);
+    const refreshed = await h.ok("bankStatementBalance.update", {
+      params: { id },
+      body: { closing_balance: "125.50" },
+    });
+    expect(String(refreshed["closing_balance"])).toMatch(/^125\.5/);
+    // Its day and its type stay fixed, even beside a balance change.
+    expect(
+      (
+        await h.refused("bankStatementBalance.update", {
+          params: { id },
+          body: { closing_balance: "130.00", closing_date: "2026-06-15" },
+        })
+      ).error,
+    ).toBe("bank_statement_fixed");
+    expect(
+      (
+        await h.refused("bankStatementBalance.update", {
+          params: { id },
+          body: { closing_balance: "130.00", balance_type: "closing_booked" },
+        })
+      ).error,
+    ).toBe("bank_statement_fixed");
+    // A closing balance is still fixed.
+    const closing = await h.ok("bankStatementBalance.create", {
+      body: { ...base, statement_reference: "S-1" },
+    });
+    expect(
+      (
+        await h.refused("bankStatementBalance.update", {
+          params: { id: String(closing["id"]) },
+          body: { closing_balance: "90.00" },
+        })
+      ).error,
+    ).toBe("bank_statement_fixed");
+  });
 });

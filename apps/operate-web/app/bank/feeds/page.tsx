@@ -15,6 +15,7 @@ import {
   reconnectBankFeed,
   resultSentence,
   setBankFeedInterval,
+  stopBankFeedRevocation,
   BANK_FEED_SYNC_INTERVALS,
   completeBankFeed,
   syncBankFeed,
@@ -435,6 +436,21 @@ export default function BankFeedsPage() {
                         {tr("bankFeeds.consentUntil", { date: when(c.consentExpiresAt) })}
                       </span>
                     )}
+                    {c.consentReconfirmBy != null &&
+                      c.status === "active" &&
+                      !c.needsReconsent &&
+                      c.needsReconfirm !== true && (
+                        <span className="text-xs text-ink-muted">
+                          {tr("bankFeeds.reconfirmBy", { date: when(c.consentReconfirmBy) })}
+                        </span>
+                      )}
+                    {c.status === "active" && !c.needsReconsent && c.needsReconfirm === true && (
+                      <span className="text-xs font-semibold text-ink">
+                        {tr("bankFeeds.reconfirmOverdue", {
+                          date: when(c.consentReconfirmBy ?? null),
+                        })}
+                      </span>
+                    )}
                     {c.status === "active" && c.needsReconsent && (
                       <span className="text-xs font-semibold text-ink">
                         {tr("bankFeeds.consentExpired")}
@@ -464,7 +480,7 @@ export default function BankFeedsPage() {
                         {tr("bankFeeds.finishConnecting")}
                       </button>
                     )}
-                    {c.needsReconsent && c.provider !== "sftp" && (
+                    {(c.needsReconsent || c.needsReconfirm === true) && c.provider !== "sftp" && (
                       <button
                         type="button"
                         className={button}
@@ -490,7 +506,13 @@ export default function BankFeedsPage() {
                               const res = await disconnectBankFeed(c.connectionId);
                               if (res.revocation.outcome === "failed")
                                 setRevocationNotice(
-                                  tr("bankFeeds.revocationFailed", { code: res.revocation.code }),
+                                  res.connection.revocation?.status === "pending"
+                                    ? tr("bankFeeds.revocationRetrying", {
+                                        code: res.revocation.code,
+                                      })
+                                    : tr("bankFeeds.revocationFailed", {
+                                        code: res.revocation.code,
+                                      }),
                                 );
                             });
                         }}
@@ -499,6 +521,40 @@ export default function BankFeedsPage() {
                       </button>
                     )}
                   </div>
+                  {c.revocation != null && (
+                    <div
+                      className={`flex flex-wrap items-center gap-3 rounded-lg p-2 text-xs ${
+                        c.revocation.status === "pending"
+                          ? "bg-surface-muted text-ink-muted"
+                          : "border border-amber-200 bg-amber-50 text-amber-900"
+                      }`}
+                    >
+                      <span>
+                        {c.revocation.status === "pending"
+                          ? tr("bankFeeds.revocationPending", {
+                              attempts: c.revocation.attempts,
+                              max: c.revocation.maxAttempts,
+                              date: when(c.revocation.nextAttemptAt),
+                            })
+                          : c.revocation.status === "given_up"
+                            ? tr("bankFeeds.revocationGivenUp", { count: c.revocation.attempts })
+                            : tr("bankFeeds.revocationAbandoned")}
+                      </span>
+                      {c.revocation.status === "pending" && (
+                        <button
+                          type="button"
+                          className={quiet}
+                          disabled={busy}
+                          onClick={() => {
+                            if (window.confirm(tr("bankFeeds.confirmStopRevocation")))
+                              void run(() => stopBankFeedRevocation(c.connectionId));
+                          }}
+                        >
+                          {tr("bankFeeds.stopRevocation")}
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {openConnection === c.connectionId && (
                     <div className="space-y-2 rounded-lg bg-surface-muted p-3">
                       <h3 className="text-sm font-semibold text-ink">
