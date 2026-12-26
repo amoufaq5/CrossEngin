@@ -61,6 +61,7 @@ export * from "./locked-documents.js";
 export * from "./period-stamps.js";
 export * from "./tax-remittance.js";
 export * from "./payment-allocation.js";
+export * from "./payment-reference.js";
 
 export * from "./aging.js";
 export * from "./aging-handler.js";

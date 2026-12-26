@@ -12,6 +12,7 @@ import {
   buildPackTenancyLapsedDispatch,
   buildPackReminderDispatches,
   buildBankFeedDispatches,
+  buildPaymentDisputeDispatches,
   buildDeclaredReportReadyDispatch,
   buildPvDeadlineDispatches,
   buildReportDeliveredDispatch,
@@ -229,6 +230,11 @@ function samples(): Record<string, DispatchInput> {
       { payslipId: "slip_1", payDate: "2026-12-28", userId: USER },
       NOW,
     ),
+    [AUTOMATION_NOTICE_TEMPLATES.paymentDispute]: buildPaymentDisputeDispatches(
+      TENANT,
+      { provider: "stripe", stage: "opened", disputeRef: "dp_1AbC", invoiceId: "inv_1" },
+      NOW,
+    )[0] as DispatchInput,
     [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: buildApplicationReceivedDispatches(
       TENANT,
       { applicationId: "app_1", openingId: "open_1", openingTitle: "Warehouse supervisor" },

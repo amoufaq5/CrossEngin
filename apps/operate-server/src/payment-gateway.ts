@@ -149,6 +149,58 @@ export interface StripeCharge {
   readonly metadata: Readonly<Record<string, string>>;
   /** The fee Stripe took, when the balance transaction is in the charge's own currency; null otherwise. */
   readonly fee: number | null;
+  /** Whether a dispute (a chargeback or an inquiry) was ever opened on the charge (ADR-0630). */
+  readonly disputed?: boolean;
+  /** The charge's dispute as it stands now, when the read expanded it; null otherwise (ADR-0630). */
+  readonly dispute?: StripeDispute | null;
+}
+
+/**
+ * The statuses Stripe documents for a Dispute object, and what each means to the ERP (ADR-0630):
+ * still open, closed in the merchant's favour, or lost. A status this binary does not know is left
+ * to a person rather than guessed at.
+ */
+export const STRIPE_DISPUTE_OUTCOME: Readonly<Record<string, PaymentDisputeStatus>> = Object.freeze({
+  warning_needs_response: "open",
+  warning_under_review: "open",
+  needs_response: "open",
+  under_review: "open",
+  // An inquiry (an early warning) that closed without becoming a chargeback: no money moved.
+  warning_closed: "won",
+  won: "won",
+  lost: "lost",
+});
+
+/**
+ * A payment dispute's state as the ERP keeps it (ADR-0630): `meta.payment_gateway_disputes.status`.
+ * `open` moves no money in the ERP; `won` closes it; `lost` reverses the recorded payment.
+ */
+export const PAYMENT_DISPUTE_STATUSES = ["open", "won", "lost"] as const;
+export type PaymentDisputeStatus = (typeof PAYMENT_DISPUTE_STATUSES)[number];
+
+/** The slice of a Stripe Dispute object the sync reads (ADR-0630). */
+export interface StripeDispute {
+  readonly id: string;
+  readonly chargeId: string;
+  readonly created: number;
+  /** The disputed amount, in the charge currency's minor units. */
+  readonly amount: number;
+  readonly currency: string;
+  readonly status: string;
+  readonly livemode: boolean;
+  /**
+   * The net fee Stripe kept for the dispute across its balance transactions (a withdrawal's fee less
+   * any fee it returned), in the dispute's currency; null when a balance transaction is in another
+   * currency or the dispute carried none this binary could read.
+   */
+  readonly fee: number | null;
+}
+
+/** One Stripe refund (`GET /v1/refunds`, ADR-0630): only what finds its charge again. */
+export interface StripeRefund {
+  readonly id: string;
+  readonly chargeId: string;
+  readonly created: number;
 }
 
 export class StripeUnavailable extends Error {
@@ -178,20 +230,69 @@ export interface StripeChargeReader {
   /** Every charge created at or after `createdGte` (Unix seconds), oldest first. */
   chargesSince(key: string, createdGte: number): Promise<readonly StripeCharge[]>;
   /**
-   * Every `charge.refunded` event created at or after `createdGte` (Unix seconds), oldest first
-   * (ADR-0622). Each carries the charge as it stood when the event was raised, so its
-   * `amountRefunded` is the cumulative refunded total at that moment.
+   * Every `charge.refunded` and `charge.dispute.*` event created at or after `createdGte` (Unix
+   * seconds), oldest first (ADR-0622, ADR-0630). A refund event carries the charge as it stood when
+   * the event was raised, so its `amountRefunded` is the cumulative refunded total at that moment; a
+   * dispute event carries the dispute.
    */
-  refundEventsSince(key: string, createdGte: number): Promise<readonly StripeRefundEvent[]>;
+  eventsSince(key: string, createdGte: number): Promise<readonly StripeGatewayEvent[]>;
+  /**
+   * Every refund created at or after `createdGte`, oldest first (`GET /v1/refunds`, ADR-0630). Read
+   * only for a window older than Stripe's event retention, where the events no longer exist.
+   */
+  refundsSince(key: string, createdGte: number): Promise<readonly StripeRefund[]>;
+  /** Every dispute created at or after `createdGte`, oldest first (`GET /v1/disputes`, ADR-0630). */
+  disputesSince(key: string, createdGte: number): Promise<readonly StripeDispute[]>;
+  /**
+   * One charge as it stands now, with its balance transaction and its dispute expanded
+   * (`GET /v1/charges/{id}`, ADR-0630); null when Stripe has no such charge.
+   */
+  charge(key: string, chargeId: string): Promise<StripeCharge | null>;
 }
 
 /** One `charge.refunded` event (ADR-0622): its id, when it was raised, and the charge it carries. */
 export interface StripeRefundEvent {
+  readonly kind: "refund";
   readonly id: string;
   readonly created: number;
   readonly livemode: boolean;
   readonly charge: StripeCharge;
 }
+
+/** One `charge.dispute.*` event (ADR-0630): the dispute as it stood when the event was raised. */
+export interface StripeDisputeEvent {
+  readonly kind: "dispute";
+  readonly id: string;
+  readonly created: number;
+  readonly livemode: boolean;
+  readonly dispute: StripeDispute;
+}
+
+export type StripeGatewayEvent = StripeRefundEvent | StripeDisputeEvent;
+
+/** The event types the sync reads (ADR-0622, ADR-0630). */
+export const STRIPE_SYNC_EVENT_TYPES = [
+  "charge.refunded",
+  "charge.dispute.created",
+  "charge.dispute.updated",
+  "charge.dispute.closed",
+  "charge.dispute.funds_withdrawn",
+  "charge.dispute.funds_reinstated",
+] as const;
+
+/**
+ * How long Stripe keeps an event (its documented 30 days), less a day: a window that starts earlier
+ * than this is also read from `GET /v1/refunds` and `GET /v1/disputes`, because its events are gone
+ * (ADR-0630).
+ */
+export const STRIPE_EVENT_RETENTION_SECONDS = 29 * 86_400;
+/**
+ * Every Stripe read after the first starts this far before the stored watermark (ADR-0630). An
+ * object can become listable a moment after its `created` second, so a read from exactly the
+ * watermark could pass one created just before it; re-reading is harmless, because a refund or a
+ * dispute is applied by state, never by count.
+ */
+export const STRIPE_READ_OVERLAP_SECONDS = 300;
 
 const DEFAULT_STRIPE_BASE = "https://api.stripe.com";
 
@@ -202,15 +303,45 @@ const DEFAULT_STRIPE_BASE = "https://api.stripe.com";
  * hand back its newest part — acting on a prefix would leave the older charges unrecorded with the
  * watermark already past them. `baseUrl` is `STRIPE_API_BASE_URL`'s, so a stand-in can answer.
  *
- * Refunds (ADR-0622) are read the same way from `GET /v1/events?type=charge.refunded`: a refund is
- * made on a charge the watermark is already past, so it is found by the event it raises and not by
- * re-reading charges. Stripe keeps events for 30 days, so a refund older than that is not found.
+ * Refunds (ADR-0622) and disputes (ADR-0630) are read the same way from `GET /v1/events` with
+ * `types[]` naming `charge.refunded` and the `charge.dispute.*` events: a refund or a dispute is made
+ * on a charge the watermark is already past, so it is found by the event it raises and not by
+ * re-reading charges. Stripe keeps events for 30 days, so for a window that starts earlier the sync
+ * also lists `GET /v1/refunds` and `GET /v1/disputes` (ADR-0630), and fetches each charge they name
+ * with `GET /v1/charges/{id}`.
  */
 export function buildStripeChargeReader(opts: {
   readonly fetch: StripeFetch;
   readonly baseUrl?: string | null;
 }): StripeChargeReader {
   const base = (opts.baseUrl ?? DEFAULT_STRIPE_BASE).replace(/\/+$/, "");
+  /** One GET; the parsed JSON body, or null on a 404. Every other failure is a `StripeUnavailable`. */
+  async function getJson(key: string, url: string, what: string): Promise<unknown> {
+    let res: Awaited<ReturnType<StripeFetch>>;
+    try {
+      res = await opts.fetch(url, {
+        method: "GET",
+        headers: { authorization: `Bearer ${key}`, "stripe-version": "2024-06-20" },
+      });
+    } catch {
+      throw new StripeUnavailable("Stripe could not be reached", true);
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new StripeUnavailable(
+        `Stripe refused the key (${res.status.toString()}): it may be revoked, or lack read access to ${what}`,
+        false,
+      );
+    }
+    if (res.status === 404) return null;
+    if (res.status === 429 || res.status >= 500)
+      throw new StripeUnavailable(`Stripe answered ${res.status.toString()}`, true);
+    if (!res.ok) throw new StripeUnavailable(`Stripe answered ${res.status.toString()}`, false);
+    try {
+      return JSON.parse(await res.text());
+    } catch {
+      throw new StripeUnavailable("Stripe's answer was not JSON", true);
+    }
+  }
   /**
    * Reads every page of one Stripe list, following `starting_after` until `has_more` is false, and
    * refuses past {@link STRIPE_CHARGE_CEILING} rather than hand back the newest part of a window.
@@ -218,41 +349,18 @@ export function buildStripeChargeReader(opts: {
   async function listAll<T extends { readonly id: string }>(
     key: string,
     path: string,
-    params: Readonly<Record<string, string>>,
-    expand: readonly string[],
+    params: readonly (readonly [string, string])[],
     parse: (raw: unknown) => T | null,
     what: string,
   ): Promise<T[]> {
     const out: T[] = [];
     let startingAfter: string | null = null;
     for (;;) {
-      const q = new URLSearchParams({ ...params, limit: String(STRIPE_PAGE) });
-      for (const e of expand) q.append("expand[]", e);
+      const q = new URLSearchParams(params.map(([k, v]): [string, string] => [k, v]));
+      q.append("limit", String(STRIPE_PAGE));
       if (startingAfter !== null) q.set("starting_after", startingAfter);
-      let res: Awaited<ReturnType<StripeFetch>>;
-      try {
-        res = await opts.fetch(`${base}${path}?${q.toString()}`, {
-          method: "GET",
-          headers: { authorization: `Bearer ${key}`, "stripe-version": "2024-06-20" },
-        });
-      } catch {
-        throw new StripeUnavailable("Stripe could not be reached", true);
-      }
-      if (res.status === 401 || res.status === 403) {
-        throw new StripeUnavailable(
-          `Stripe refused the key (${res.status.toString()}): it may be revoked, or lack read access to ${what}`,
-          false,
-        );
-      }
-      if (res.status === 429 || res.status >= 500)
-        throw new StripeUnavailable(`Stripe answered ${res.status.toString()}`, true);
-      if (!res.ok) throw new StripeUnavailable(`Stripe answered ${res.status.toString()}`, false);
-      let body: unknown;
-      try {
-        body = JSON.parse(await res.text());
-      } catch {
-        throw new StripeUnavailable("Stripe's answer was not JSON", true);
-      }
+      const body = await getJson(key, `${base}${path}?${q.toString()}`, what);
+      if (body === null) throw new StripeUnavailable(`Stripe answered 404 for ${what}`, false);
       const page = body as { data?: unknown; has_more?: unknown };
       if (!Array.isArray(page.data) || typeof page.has_more !== "boolean")
         throw new StripeUnavailable("Stripe's answer was not a list", false);
@@ -269,7 +377,10 @@ export function buildStripeChargeReader(opts: {
         }
       }
       if (!page.has_more || page.data.length === 0) break;
-      startingAfter = out[out.length - 1]!.id;
+      // The cursor is the last raw item's id, which every list above has (an event's, a refund's).
+      const last = page.data[page.data.length - 1] as { id?: unknown } | null;
+      if (last === null || typeof last.id !== "string") break;
+      startingAfter = last.id;
     }
     return out;
   }
@@ -277,55 +388,158 @@ export function buildStripeChargeReader(opts: {
     a: T,
     b: T,
   ): number => a.created - b.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const since = (createdGte: number): [string, string] => ["created[gte]", String(createdGte)];
   return {
     async chargesSince(key, createdGte) {
       const out = await listAll(
         key,
         "/v1/charges",
-        { "created[gte]": String(createdGte) },
-        ["data.balance_transaction"],
+        [since(createdGte), ["expand[]", "data.balance_transaction"]],
         parseCharge,
         "charges",
       );
       return out.sort(byCreated);
     },
-    async refundEventsSince(key, createdGte) {
+    async eventsSince(key, createdGte) {
       const out = await listAll(
         key,
         "/v1/events",
-        { type: "charge.refunded", "created[gte]": String(createdGte) },
-        [],
-        parseRefundEvent,
+        [...STRIPE_SYNC_EVENT_TYPES.map((t): [string, string] => ["types[]", t]), since(createdGte)],
+        parseGatewayEvent,
         "events",
       );
       return out.sort(byCreated);
     },
+    async refundsSince(key, createdGte) {
+      const out = await listAll(key, "/v1/refunds", [since(createdGte)], parseRefund, "refunds");
+      return out.sort(byCreated);
+    },
+    async disputesSince(key, createdGte) {
+      const out = await listAll(key, "/v1/disputes", [since(createdGte)], parseDispute, "disputes");
+      return out.sort(byCreated);
+    },
+    async charge(key, chargeId) {
+      if (!CHARGE_ID.test(chargeId)) return null;
+      const q = new URLSearchParams([
+        ["expand[]", "balance_transaction"],
+        ["expand[]", "dispute"],
+      ]);
+      const body = await getJson(
+        key,
+        `${base}/v1/charges/${encodeURIComponent(chargeId)}?${q.toString()}`,
+        "charges",
+      );
+      if (body === null) return null;
+      const c = parseCharge(body);
+      if (c === null) throw new StripeUnavailable("Stripe returned a charge this binary cannot read", false);
+      return c;
+    },
   };
 }
 
-/** A `charge.refunded` event; anything else (another type, an unreadable charge) is unreadable. */
-function parseRefundEvent(raw: unknown): StripeRefundEvent | null {
+const CHARGE_ID = /^ch_[A-Za-z0-9]{1,200}$/;
+const DISPUTE_ID = /^dp_[A-Za-z0-9]{1,120}$/;
+
+/**
+ * A `charge.refunded` or `charge.dispute.*` event; anything else (another type, an unreadable object)
+ * is unreadable, so the whole read refuses rather than pass it.
+ */
+function parseGatewayEvent(raw: unknown): StripeGatewayEvent | null {
   if (raw === null || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
   const id = typeof o["id"] === "string" && /^evt_[A-Za-z0-9]{1,200}$/.test(o["id"]) ? o["id"] : null;
   const created =
     typeof o["created"] === "number" && Number.isSafeInteger(o["created"]) ? o["created"] : null;
-  if (id === null || created === null || o["type"] !== "charge.refunded") return null;
+  const type = typeof o["type"] === "string" ? o["type"] : null;
+  if (id === null || created === null || type === null) return null;
   const data = o["data"];
   const object =
     data !== null && typeof data === "object" ? (data as Record<string, unknown>)["object"] : null;
-  const charge = parseCharge(object);
-  if (charge === null) return null;
-  return { id, created, livemode: o["livemode"] === true, charge };
+  const livemode = o["livemode"] === true;
+  if (type === "charge.refunded") {
+    const charge = parseCharge(object);
+    return charge === null ? null : { kind: "refund", id, created, livemode, charge };
+  }
+  if ((STRIPE_SYNC_EVENT_TYPES as readonly string[]).includes(type)) {
+    const dispute = parseDispute(object);
+    return dispute === null ? null : { kind: "dispute", id, created, livemode, dispute };
+  }
+  return null;
+}
+
+function int(v: unknown): number | null {
+  return typeof v === "number" && Number.isSafeInteger(v) ? v : null;
+}
+
+function parseRefund(raw: unknown): StripeRefund | null {
+  if (raw === null || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const id = typeof o["id"] === "string" && /^(re|pyr)_[A-Za-z0-9]{1,200}$/.test(o["id"]) ? o["id"] : null;
+  const created = int(o["created"]);
+  // A refund names its charge by id (or, expanded, as an object); one naming none (a refund of a
+  // payment with no charge) is read and counted as naming nothing.
+  const c = o["charge"];
+  const chargeId =
+    typeof c === "string"
+      ? c
+      : c !== null && typeof c === "object" && typeof (c as { id?: unknown }).id === "string"
+        ? (c as { id: string }).id
+        : "";
+  if (id === null || created === null) return null;
+  return { id, created, chargeId: CHARGE_ID.test(chargeId) ? chargeId : "" };
+}
+
+function parseDispute(raw: unknown): StripeDispute | null {
+  if (raw === null || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const id = typeof o["id"] === "string" && DISPUTE_ID.test(o["id"]) ? o["id"] : null;
+  const c = o["charge"];
+  const chargeId =
+    typeof c === "string"
+      ? c
+      : c !== null && typeof c === "object" && typeof (c as { id?: unknown }).id === "string"
+        ? (c as { id: string }).id
+        : null;
+  const created = int(o["created"]);
+  const amount = int(o["amount"]);
+  const currency =
+    typeof o["currency"] === "string" && /^[a-z]{3}$/.test(o["currency"]) ? o["currency"] : null;
+  const status = typeof o["status"] === "string" ? o["status"] : null;
+  if (
+    id === null ||
+    chargeId === null ||
+    !CHARGE_ID.test(chargeId) ||
+    created === null ||
+    amount === null ||
+    amount < 0 ||
+    currency === null ||
+    status === null
+  )
+    return null;
+  // The net fee across the dispute's balance transactions, in its own currency. Stripe takes a fee
+  // when the funds are withdrawn and, in some countries, returns it when the merchant wins; a balance
+  // transaction in another currency (a settlement-currency conversion) leaves the fee unknown here.
+  let fee: number | null = null;
+  const bts = o["balance_transactions"];
+  if (Array.isArray(bts)) {
+    fee = 0;
+    for (const bt of bts) {
+      const b = bt !== null && typeof bt === "object" ? (bt as Record<string, unknown>) : null;
+      const f = b === null ? null : int(b["fee"]);
+      if (b === null || f === null || b["currency"] !== currency) {
+        fee = null;
+        break;
+      }
+      fee += f;
+    }
+  }
+  return { id, chargeId, created, amount, currency, status, livemode: o["livemode"] === true, fee };
 }
 
 function parseCharge(raw: unknown): StripeCharge | null {
   if (raw === null || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
-  const int = (v: unknown): number | null =>
-    typeof v === "number" && Number.isSafeInteger(v) ? v : null;
-  const id =
-    typeof o["id"] === "string" && /^ch_[A-Za-z0-9]{1,200}$/.test(o["id"]) ? o["id"] : null;
+  const id = typeof o["id"] === "string" && CHARGE_ID.test(o["id"]) ? o["id"] : null;
   const created = int(o["created"]);
   const amount = int(o["amount"]);
   const currency =
@@ -343,6 +557,7 @@ function parseCharge(raw: unknown): StripeCharge | null {
     const b = bt as Record<string, unknown>;
     if (b["currency"] === currency && int(b["fee"]) !== null) fee = int(b["fee"]);
   }
+  const d = o["dispute"];
   return {
     id,
     created,
@@ -355,6 +570,8 @@ function parseCharge(raw: unknown): StripeCharge | null {
     livemode: o["livemode"] === true,
     metadata,
     fee,
+    disputed: o["disputed"] === true || (d !== null && d !== undefined),
+    dispute: d !== null && typeof d === "object" ? parseDispute(d) : null,
   };
 }
 

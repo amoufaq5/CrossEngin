@@ -116,6 +116,7 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice,
   AUTOMATION_NOTICE_TEMPLATES.bankFeed,
   AUTOMATION_NOTICE_TEMPLATES.payslipReady,
+  AUTOMATION_NOTICE_TEMPLATES.paymentDispute,
   RECRUITING_NOTICE_TEMPLATES.applicationReceived,
   APPLICANT_NOTICE_TEMPLATES.acknowledgement,
   APPLICANT_NOTICE_TEMPLATES.interview,
@@ -556,6 +557,47 @@ const BANK_FEED_KIND: BuiltinNoticeKind = {
               : "انتهت موافقة البنك على هذه التغذية أو سُحبت أو تحتاج إلى تسجيل دخول جديد إلى البنك. لن يُستورد منها شيء حتى يعيد شخص ربطها من صفحة الربط المصرفي.",
           href: en.href,
         };
+  },
+};
+
+/**
+ * A dispute on a recorded card payment (ADR-0630). Email and push, because a Stripe dispute has a
+ * response deadline days away and the opened notice is what tells someone to answer it; no text.
+ */
+const PAYMENT_DISPUTE_KIND: BuiltinNoticeKind = {
+  producer: "scheduled_job_notice",
+  reader: MEMBER,
+  copies: { email: true, sms: false, push_mobile: true },
+  read: (correlationId, language, ctx) => {
+    const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.paymentDispute, correlationId, ctx);
+    if (en === null || language === "en") return en;
+    const [provider = "", stage = "", ref = ""] = parts(correlationId);
+    const name = provider === "stripe" ? "Stripe" : "Adyen";
+    if (stage === "opened") {
+      return {
+        title: `اعتراض على دفعة بطاقة: أجب عنه في ${name}`,
+        detail:
+          provider === "stripe"
+            ? `فتح بنك العميل اعتراضًا (${ref}) على دفعة بطاقة سجّلتها مساحة العمل هذه. لم يتغير شيء في الدفاتر: ما زالت الدفعة تسوّي فاتورتها ما دام الاعتراض مفتوحًا. أجب عنه في لوحة Stripe قبل موعده النهائي. إن خُسر عُكست الدفعة وعادت الفاتورة مفتوحة، وإن رُبح يصلك إشعار.`
+            : `يُظهر تقرير التسوية من Adyen استردادًا قسريًا (${ref}) على دفعة بطاقة سجّلتها مساحة العمل هذه. أخذت Adyen المبلغ فعلًا، فعُكست الدفعة وعادت الفاتورة مفتوحة. دافع عنه في بوابة Adyen، وإن ألغت Adyen الاسترداد تُسجَّل الدفعة من جديد.`,
+        href: en.href,
+      };
+    }
+    if (stage === "won") {
+      return {
+        title: "أُغلق اعتراض على دفعة بطاقة لصالحك",
+        detail:
+          provider === "stripe"
+            ? `أغلقت Stripe الاعتراض (${ref}) لصالحك، أو انتهى الاستفسار دون استرداد. تبقى الدفعة كما هي ولا حاجة إلى أي إجراء. أي رسوم اعتراض احتفظت بها Stripe بعملة الدفعة قُيدت على الرسوم البنكية، والرسوم بعملة أخرى متروكة لك.`
+            : `ألغت Adyen الاسترداد القسري (${ref}): عاد المبلغ وسُجّلت الدفعة من جديد على فاتورتها. لا حاجة إلى أي إجراء.`,
+        href: en.href,
+      };
+    }
+    return {
+      title: "خُسر اعتراض على دفعة بطاقة: عُكست الدفعة",
+      detail: `أبلغت ${name} أن الاعتراض (${ref}) خُسر. عُكست الدفعة المسجلة بانتقال الاسترداد، فعادت الفاتورة مفتوحة. أي رسوم اعتراض بعملة الدفعة قُيدت على الرسوم البنكية، والرسوم بعملة أخرى متروكة لك. قرّر هل تطالب العميل أم تشطب المبلغ؛ لم يُشطب شيء.`,
+      href: en.href,
+    };
   },
 };
 
@@ -1035,6 +1077,7 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice]: SUBJECT_ACCESS_EXTENSION_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.bankFeed]: BANK_FEED_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.payslipReady]: PAYSLIP_READY_KIND,
+  [AUTOMATION_NOTICE_TEMPLATES.paymentDispute]: PAYMENT_DISPUTE_KIND,
   [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: APPLICATION_RECEIVED_KIND,
   [APPLICANT_NOTICE_TEMPLATES.acknowledgement]: ACKNOWLEDGEMENT_KIND,
   [APPLICANT_NOTICE_TEMPLATES.interview]: INTERVIEW_KIND,

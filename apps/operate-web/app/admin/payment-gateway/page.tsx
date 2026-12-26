@@ -64,7 +64,9 @@ function ConnectionPanel({
         onResynced(a.connection);
         setMessage(
           a.run.kind === "enqueued"
-            ? tr("adminPaymentGateway.enqueued")
+            ? a.run.claimant === "unconfirmed"
+              ? tr("adminPaymentGateway.enqueuedUnconfirmed")
+              : tr("adminPaymentGateway.enqueued")
             : tr("adminPaymentGateway.notEnqueued", { reason: a.run.reason }),
         );
       })

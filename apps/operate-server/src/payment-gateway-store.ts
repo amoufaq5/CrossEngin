@@ -16,9 +16,13 @@ import {
   type PaymentGatewayEnvironment,
   type PaymentGatewayProvider,
   type PaymentGatewayStatus,
+  PAYMENT_DISPUTE_STATUSES,
+  type PaymentDisputeStatus,
   type StripeCharge,
   type StripeChargeReader,
-  type StripeRefundEvent,
+  type StripeDispute,
+  type StripeGatewayEvent,
+  type StripeRefund,
 } from "./payment-gateway.js";
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]{0,62}$/;
@@ -348,10 +352,163 @@ export interface PaymentGatewaySource {
   /** The company's active Stripe connection with its key opened, or null when none is connected or it is disabled. */
   open(tenantId: string): Promise<OpenedPaymentGateway | null>;
   charges(key: string, createdGte: number): Promise<readonly StripeCharge[]>;
-  refundEvents(key: string, createdGte: number): Promise<readonly StripeRefundEvent[]>;
+  /** `charge.refunded` and `charge.dispute.*` events (ADR-0622, ADR-0630). */
+  events(key: string, createdGte: number): Promise<readonly StripeGatewayEvent[]>;
+  /** Refunds listed directly, for a window older than Stripe's event retention (ADR-0630). */
+  refunds(key: string, createdGte: number): Promise<readonly StripeRefund[]>;
+  /** Disputes listed directly, for a window older than Stripe's event retention (ADR-0630). */
+  disputes(key: string, createdGte: number): Promise<readonly StripeDispute[]>;
+  /** One charge as it stands now, its dispute expanded; null when Stripe has none (ADR-0630). */
+  charge(key: string, chargeId: string): Promise<StripeCharge | null>;
   record(tenantId: string, outcome: StripeSyncOutcome): Promise<void>;
   /** Adyen, or null where the deployment reads Stripe alone. */
   readonly adyen: AdyenGatewaySource | null;
+  /**
+   * The disputes the sync has seen (ADR-0630): their state, and the journal entry a closed dispute's
+   * fee was booked in, so the fee is booked once. Null where none is kept; the sync then books no
+   * dispute fee and says so in its output.
+   */
+  readonly disputeLedger: PaymentDisputeLedger | null;
+}
+
+// ── Disputes (ADR-0630) ───────────────────────────────────────────────────────────────────────────
+
+/** One dispute the sync has seen, as `meta.payment_gateway_disputes` holds it. */
+export interface PaymentDisputeRecord {
+  readonly tenantId: string;
+  readonly provider: PaymentGatewayProvider;
+  /** Stripe's dispute id (`dp_…`), or Adyen's `<psp>~<modification>` for one chargeback row. */
+  readonly disputeRef: string;
+  /** The reference of the payment it disputes: the Stripe charge id, or the Adyen PSP reference. */
+  readonly paymentRef: string;
+  readonly status: PaymentDisputeStatus;
+  /** The journal entry the dispute's fee was booked in; null until one is made. */
+  readonly feeJournalEntryId: string | null;
+}
+
+/** What the sync writes about a dispute it has seen. */
+export interface PaymentDisputeUpsert {
+  readonly tenantId: string;
+  readonly provider: PaymentGatewayProvider;
+  readonly disputeRef: string;
+  readonly paymentRef: string;
+  readonly status: PaymentDisputeStatus;
+}
+
+export interface PaymentDisputeLedger {
+  get(
+    tenantId: string,
+    provider: PaymentGatewayProvider,
+    disputeRef: string,
+  ): Promise<PaymentDisputeRecord | null>;
+  /** Records the dispute's current status; a closed dispute (`won`, `lost`) is never reopened. */
+  upsert(input: PaymentDisputeUpsert): Promise<PaymentDisputeRecord>;
+  /**
+   * Names the journal entry the dispute's fee is booked in, only if none is named yet; the entry
+   * named afterwards, which is this one unless another run named one first.
+   */
+  setFeeEntry(
+    tenantId: string,
+    provider: PaymentGatewayProvider,
+    disputeRef: string,
+    feeJournalEntryId: string,
+  ): Promise<string | null>;
+}
+
+interface PaymentDisputeRow {
+  readonly tenant_id: unknown;
+  readonly provider: unknown;
+  readonly dispute_ref: unknown;
+  readonly payment_ref: unknown;
+  readonly status: unknown;
+  readonly fee_journal_entry_id: unknown;
+}
+
+function rowToDispute(row: PaymentDisputeRow): PaymentDisputeRecord {
+  return {
+    tenantId: text("tenant_id", row.tenant_id),
+    provider: member("provider", PAYMENT_GATEWAY_PROVIDERS, row.provider),
+    disputeRef: text("dispute_ref", row.dispute_ref),
+    paymentRef: text("payment_ref", row.payment_ref),
+    status: member("status", PAYMENT_DISPUTE_STATUSES, row.status),
+    feeJournalEntryId:
+      typeof row.fee_journal_entry_id === "string" ? row.fee_journal_entry_id : null,
+  };
+}
+
+const DISPUTE_COLUMNS = "tenant_id, provider, dispute_ref, payment_ref, status, fee_journal_entry_id";
+
+/**
+ * `meta.payment_gateway_disputes` (ADR-0630). Every statement runs under the row's own tenant
+ * context, the table's isolation policy being its only arm, as for the connection table.
+ */
+export class PostgresPaymentDisputeLedger implements PaymentDisputeLedger {
+  private readonly conn: PgConnection;
+  private readonly disputesTable: string;
+
+  constructor(conn: PgConnection, opts: { readonly schema?: string } = {}) {
+    const schema = opts.schema ?? "meta";
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    this.conn = conn;
+    this.disputesTable = `${schema}.payment_gateway_disputes`;
+  }
+
+  async get(
+    tenantId: string,
+    provider: PaymentGatewayProvider,
+    disputeRef: string,
+  ): Promise<PaymentDisputeRecord | null> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const r = await tx.query<PaymentDisputeRow>(
+        `SELECT ${DISPUTE_COLUMNS} FROM ${this.disputesTable}
+          WHERE tenant_id = $1 AND provider = $2 AND dispute_ref = $3`,
+        [tenantId, provider, disputeRef],
+      );
+      const row = r.rows[0];
+      return row === undefined ? null : rowToDispute(row);
+    });
+  }
+
+  async upsert(input: PaymentDisputeUpsert): Promise<PaymentDisputeRecord> {
+    return withTenantContext(this.conn, input.tenantId, async (tx) => {
+      // A closed dispute keeps its outcome: a stale `open` read after a `lost` one changes nothing.
+      const r = await tx.query<PaymentDisputeRow>(
+        `INSERT INTO ${this.disputesTable} AS d (tenant_id, provider, dispute_ref, payment_ref, status)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (tenant_id, provider, dispute_ref) DO UPDATE SET
+           status = CASE WHEN d.status = 'open' THEN EXCLUDED.status ELSE d.status END,
+           updated_at = now()
+         RETURNING ${DISPUTE_COLUMNS}`,
+        [input.tenantId, input.provider, input.disputeRef, input.paymentRef, input.status],
+      );
+      const row = r.rows[0];
+      if (row === undefined) throw new Error("the payment dispute was not written");
+      return rowToDispute(row);
+    });
+  }
+
+  async setFeeEntry(
+    tenantId: string,
+    provider: PaymentGatewayProvider,
+    disputeRef: string,
+    feeJournalEntryId: string,
+  ): Promise<string | null> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      await tx.query(
+        `UPDATE ${this.disputesTable} SET fee_journal_entry_id = $4, updated_at = now()
+          WHERE tenant_id = $1 AND provider = $2 AND dispute_ref = $3 AND fee_journal_entry_id IS NULL`,
+        [tenantId, provider, disputeRef, feeJournalEntryId],
+      );
+      const r = await tx.query<PaymentDisputeRow>(
+        `SELECT ${DISPUTE_COLUMNS} FROM ${this.disputesTable}
+          WHERE tenant_id = $1 AND provider = $2 AND dispute_ref = $3`,
+        [tenantId, provider, disputeRef],
+      );
+      const row = r.rows[0];
+      return row === undefined ? null : rowToDispute(row).feeJournalEntryId;
+    });
+  }
 }
 
 export interface AdyenGatewaySource {
@@ -375,9 +532,11 @@ export function buildPaymentGatewaySource(input: {
   readonly secret: Uint8Array;
   readonly reader: StripeChargeReader;
   readonly adyenReader?: AdyenReportReader | null;
+  readonly disputeLedger?: PaymentDisputeLedger | null;
 }): PaymentGatewaySource {
   const adyenReader = input.adyenReader ?? null;
   return {
+    disputeLedger: input.disputeLedger ?? null,
     async open(tenantId) {
       const c = await input.store.get(tenantId, "stripe");
       if (c === null || c.status !== "active") return null;
@@ -389,7 +548,10 @@ export function buildPaymentGatewaySource(input: {
       };
     },
     charges: (key, createdGte) => input.reader.chargesSince(key, createdGte),
-    refundEvents: (key, createdGte) => input.reader.refundEventsSince(key, createdGte),
+    events: (key, createdGte) => input.reader.eventsSince(key, createdGte),
+    refunds: (key, createdGte) => input.reader.refundsSince(key, createdGte),
+    disputes: (key, createdGte) => input.reader.disputesSince(key, createdGte),
+    charge: (key, chargeId) => input.reader.charge(key, chargeId),
     record: (tenantId, outcome) =>
       input.store.recordSync({ tenantId, provider: "stripe", ...outcome }),
     adyen:

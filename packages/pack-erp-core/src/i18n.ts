@@ -398,6 +398,7 @@ const CORE_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "field.tracking_number": "رقم التتبّع",
   "field.tracking_status": "حالة التتبّع",
   "field.tracking_status_at": "وقت حالة التتبّع",
+  "field.tracking_status_local_time": "وقت حالة التتبّع (توقيت الناقل المحلي)",
   "field.transfer_out_movement_id": "حركة التحويل الصادرة",
   "field.unit_of_measure": "وحدة القياس",
   "field.unit_price": "سعر الوحدة",

@@ -55,6 +55,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   subjectAccessDeadline: "automation.subject_access_deadline",
   bankFeed: "automation.bank_feed",
   payslipReady: "automation.payslip_ready",
+  paymentDispute: "automation.payment_dispute",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -631,6 +632,98 @@ export function buildBankFeedDispatches(
   );
 }
 
+/**
+ * A dispute (a chargeback) on a card payment the payment-gateway sync recorded (ADR-0630), told to
+ * the company's finance roles. Three stages: `opened` (nothing moved in the ERP: the money is held
+ * by the gateway while the merchant answers it — Adyen excepted, whose settlement report has
+ * already moved it), `won` (closed in the merchant's favour; this is the notice that closes the
+ * first) and `lost` (the recorded payment was reversed and the invoice reads open again). The
+ * correlation id is the provider, the stage, the dispute's own reference and the invoice's id —
+ * nothing a customer wrote, and no amount. One notice per role per dispute per stage.
+ */
+export const PAYMENT_DISPUTE_STAGES = ["opened", "won", "lost"] as const;
+export type PaymentDisputeStage = (typeof PAYMENT_DISPUTE_STAGES)[number];
+/** Who is told: the roles that keep the receivables (`erp-core`'s controller and accountant). */
+export const PAYMENT_DISPUTE_NOTICE_ROLES = ["controller", "erp_accountant"] as const;
+const PAYMENT_DISPUTE_PROVIDER = /^(stripe|adyen)$/;
+const PAYMENT_DISPUTE_REF = /^[A-Za-z0-9_~]{1,140}$/;
+
+export interface PaymentDisputeNotice {
+  readonly provider: "stripe" | "adyen";
+  readonly stage: PaymentDisputeStage;
+  /** Stripe's dispute id, or Adyen's `<psp>~<modification>`. */
+  readonly disputeRef: string;
+  /** The invoice the disputed payment settled; null when the payment named none. */
+  readonly invoiceId: string | null;
+}
+
+export function buildPaymentDisputeDispatches(
+  tenantId: string,
+  notice: PaymentDisputeNotice,
+  now: string,
+): readonly DispatchInput[] {
+  if (
+    !PAYMENT_DISPUTE_REF.test(notice.disputeRef) ||
+    (notice.invoiceId !== null && !RECORD_ID.test(notice.invoiceId))
+  ) {
+    throw new Error("a payment dispute notice needs a dispute reference and an invoice id or none");
+  }
+  return PAYMENT_DISPUTE_NOTICE_ROLES.map((roleSlug) =>
+    baseDispatch({
+      tenantId,
+      templateId: AUTOMATION_NOTICE_TEMPLATES.paymentDispute,
+      idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.paymentDispute}:${roleSlug}:${notice.provider}:${notice.disputeRef}:${notice.stage}`,
+      correlationId: `${notice.provider}:${notice.stage}:${notice.disputeRef}:${notice.invoiceId ?? "-"}`,
+      audience: { kind: "role_in_tenant", tenantId, roleSlug },
+      priority: notice.stage === "won" ? "normal" : "high",
+      queuedAt: now,
+    }),
+  );
+}
+
+/** The English words of a payment dispute notice, from its correlation id; null when unreadable. */
+function paymentDisputeContent(
+  parts: readonly string[],
+): { title: string; detail: string; href: string } | null {
+  if (parts.length !== 4) return null;
+  const [provider, stage, disputeRef, invoiceId] = parts as [string, string, string, string];
+  if (
+    !PAYMENT_DISPUTE_PROVIDER.test(provider) ||
+    !(PAYMENT_DISPUTE_STAGES as readonly string[]).includes(stage) ||
+    !PAYMENT_DISPUTE_REF.test(disputeRef) ||
+    (invoiceId !== "-" && !RECORD_ID.test(invoiceId))
+  ) {
+    return null;
+  }
+  const name = provider === "stripe" ? "Stripe" : "Adyen";
+  const href = invoiceId === "-" ? "/admin/payment-gateway" : `/e/invoices/${invoiceId}`;
+  if (stage === "opened") {
+    return {
+      title: `A card payment is disputed: answer it in ${name}`,
+      detail:
+        provider === "stripe"
+          ? `The customer's bank opened a dispute (${disputeRef}) on a card payment this workspace recorded. Nothing was changed in the ledger: the payment still settles its invoice while the dispute is open. Answer it in the Stripe Dashboard before its deadline. If it is lost, the payment is reversed and the invoice reads open again; if it is won, you are told.`
+          : `Adyen's settlement report shows a chargeback (${disputeRef}) on a card payment this workspace recorded. Adyen has already taken the money, so the payment was reversed and the invoice reads open again. Defend it in the Adyen Customer Area; if Adyen reverses the chargeback, the payment is recorded again.`,
+      href,
+    };
+  }
+  if (stage === "won") {
+    return {
+      title: `A card payment dispute was closed in your favour`,
+      detail:
+        provider === "stripe"
+          ? `Stripe closed the dispute (${disputeRef}) in your favour, or the inquiry ended without a chargeback. The payment stands and nothing more is needed. Any dispute fee Stripe kept in the payment's currency was booked to bank charges; a fee in another currency is left to you.`
+          : `Adyen reversed the chargeback (${disputeRef}): the money came back, and the payment was recorded again against its invoice. Nothing more is needed.`,
+      href,
+    };
+  }
+  return {
+    title: `A card payment dispute was lost: the payment was reversed`,
+    detail: `${name} reports the dispute (${disputeRef}) lost. The recorded payment was reversed through its refund transition, so the invoice reads open again. Any dispute fee kept in the payment's currency was booked to bank charges; a fee in another currency is left to you. Decide whether to pursue the customer or write the amount off; nothing was written off.`,
+    href,
+  };
+}
+
 const MODULE_NAMES: Readonly<Record<string, string>> = Object.freeze({
   erp_core: "ERP Core",
   erp_industry_pack: "Industry pack",
@@ -977,6 +1070,7 @@ export function automationNoticeContent(
 ): AutomationNoticeContent | null {
   if (correlationId === null) return null;
   const parts = correlationId.split(":");
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.paymentDispute) return paymentDisputeContent(parts);
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.jobFailed) {
     if (parts.length !== 3) return null;
     const [jobId, code, runId] = parts as [string, string, string];

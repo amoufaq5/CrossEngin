@@ -26,5 +26,7 @@ export const adminPaymentGateway = {
   "adminPaymentGateway.resync": "Re-sync",
   "adminPaymentGateway.working": "Working…",
   "adminPaymentGateway.enqueued": "Re-sync started. The run reads the window shortly.",
+  "adminPaymentGateway.enqueuedUnconfirmed":
+    "Re-sync started, but the server could not confirm that a job worker will pick the run up. If nothing changes within the hour, ask an administrator.",
   "adminPaymentGateway.notEnqueued": "Re-sync recorded. {reason}",
 } as const;

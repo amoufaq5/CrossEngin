@@ -2501,6 +2501,18 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
     ref: "@crossengin/operate-server:SMS_SENDER_MODES",
   },
   {
+    table: "payment_gateway_disputes",
+    column: "provider",
+    link: "mirrors",
+    ref: "@crossengin/operate-server:PAYMENT_GATEWAY_PROVIDERS",
+  },
+  {
+    table: "payment_gateway_disputes",
+    column: "status",
+    link: "mirrors",
+    ref: "@crossengin/operate-server:PAYMENT_DISPUTE_STATUSES",
+  },
+  {
     table: "tenant_payment_gateways",
     column: "environment",
     link: "mirrors",

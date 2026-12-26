@@ -1,15 +1,20 @@
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { HandlerInput, HandlerOutput } from "@crossengin/api-gateway-runtime";
+import type { JobDeclaration } from "@crossengin/jobs";
 import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
 import { describe, expect, it } from "vitest";
 
 import {
   buildPaymentGatewayRoutes,
   PAYMENT_GATEWAY_OPERATIONS,
+  RESYNC_CLAIM_WINDOW_MAX_MS,
+  RESYNC_CLAIM_WINDOW_MIN_MS,
+  resyncClaimWindowMs,
   type PaymentGatewayResyncEvent,
   type PaymentGatewayRoutesContext,
 } from "./payment-gateway-routes.js";
 import {
+  PostgresPaymentDisputeLedger,
   PostgresPaymentGatewayStore,
   type PaymentGatewayConnection,
 } from "./payment-gateway-store.js";
@@ -75,10 +80,11 @@ function harness(over: Partial<PaymentGatewayRoutesContext> = {}, rows = [connec
     audit: async (e) => {
       events.push(e);
     },
-    enqueueRun: async (_t, requestId) => {
+    enqueueRun: async (_t, requestId, claimant) => {
       enqueued.push(requestId);
-      return { kind: "enqueued", runId: "run-1" };
+      return { kind: "enqueued", runId: "run-1", claimant };
     },
+    worker: async () => ({ kind: "here" }),
     now: () => NOW,
     ...over,
   };
@@ -126,7 +132,7 @@ describe("Settings → Payment gateway routes (ADR-0622)", () => {
       { provider: "stripe" },
     );
     expect(out.status).toBe(200);
-    expect(out.body["run"]).toEqual({ kind: "enqueued", runId: "run-1" });
+    expect(out.body["run"]).toEqual({ kind: "enqueued", runId: "run-1", claimant: "this_server" });
     expect(out.body["connection"]).toMatchObject({
       syncedThrough: "2026-12-10T00:00:00.000Z",
       lastSyncError: null,
@@ -214,6 +220,53 @@ describe("Settings → Payment gateway routes (ADR-0622)", () => {
   });
 });
 
+describe("re-sync and the job worker (ADR-0630)", () => {
+  const resync = (h: ReturnType<typeof harness>) =>
+    h.call(O.resync, person("erp_admin"), { since: "2026-12-10T00:00:00Z" }, { provider: "stripe" });
+
+  it("refuses by name, before recording or rewinding anything, when no worker would claim the run", async () => {
+    const h = harness({
+      worker: async () => ({ kind: "none", reason: "no job worker runs here" }),
+    });
+    const out = await resync(h);
+    expect(out).toMatchObject({
+      status: 409,
+      body: { error: "payment_gateway_sync_not_running", detail: "no job worker runs here" },
+    });
+    expect(h.events).toHaveLength(0);
+    expect(h.rewinds).toHaveLength(0);
+    expect(h.enqueued).toHaveLength(0);
+  });
+
+  it("names who is expected to claim the run: another worker seen claiming it, or nobody confirmed", async () => {
+    const elsewhere = harness({
+      worker: async () => ({ kind: "elsewhere", lastClaimedAt: "2026-12-20T11:45:00.000Z" }),
+    });
+    expect((await resync(elsewhere)).body["run"]).toMatchObject({
+      kind: "enqueued",
+      claimant: "another_worker",
+    });
+    const unknown = harness({ worker: async () => ({ kind: "unknown" }) });
+    expect((await resync(unknown)).body["run"]).toMatchObject({
+      kind: "enqueued",
+      claimant: "unconfirmed",
+    });
+  });
+
+  it("counts a claim as recent within four of the job's ticks, between an hour and eight days", () => {
+    const job = (cron: string) =>
+      ({
+        id: "erp-core-payment-gateway-sync",
+        trigger: { kind: "scheduled", cron, timezone: "UTC" },
+      }) as unknown as JobDeclaration;
+    const at = new Date("2026-12-20T12:00:00.000Z");
+    expect(resyncClaimWindowMs(job("*/15 * * * *"), at)).toBe(RESYNC_CLAIM_WINDOW_MIN_MS);
+    expect(resyncClaimWindowMs(job("0 * * * *"), at)).toBe(4 * 3_600_000);
+    expect(resyncClaimWindowMs(job("0 3 * * *"), at)).toBe(4 * 86_400_000);
+    expect(resyncClaimWindowMs(job("0 3 1 * *"), at)).toBe(RESYNC_CLAIM_WINDOW_MAX_MS);
+  });
+});
+
 describe("PostgresPaymentGatewayStore watermarks (ADR-0622)", () => {
   function conn(): PgConnection & { calls: { sql: string; params: readonly unknown[] }[] } {
     const calls: { sql: string; params: readonly unknown[] }[] = [];
@@ -271,5 +324,57 @@ describe("PostgresPaymentGatewayStore watermarks (ADR-0622)", () => {
       "2026-12-10T00:00:00.000Z",
     ]);
     expect(updates[1]!.params).toEqual([TENANT, "adyen", 34]);
+  });
+});
+
+describe("PostgresPaymentDisputeLedger (ADR-0630)", () => {
+  function conn(rows: Record<string, unknown>[]) {
+    const calls: { sql: string; params: readonly unknown[] }[] = [];
+    const c = {
+      calls,
+      async query<R>(sql: string, params: readonly unknown[] = []): Promise<PgQueryResult<R>> {
+        calls.push({ sql, params });
+        if (/^\s*SELECT set_config/i.test(sql)) return { rows: [], rowCount: 1 };
+        if (/RETURNING|^\s*SELECT/i.test(sql)) return { rows: rows as R[], rowCount: rows.length };
+        return { rows: [], rowCount: 0 };
+      },
+      async transaction<T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> {
+        return fn(c as unknown as PgConnection);
+      },
+      async close(): Promise<void> {},
+    };
+    return c as unknown as PgConnection & { calls: typeof calls };
+  }
+  const row = {
+    tenant_id: TENANT,
+    provider: "stripe",
+    dispute_ref: "dp_1",
+    payment_ref: "ch_1",
+    status: "lost",
+    fee_journal_entry_id: null,
+  };
+
+  it("writes under the tenant's context and never reopens a closed dispute", async () => {
+    const c = conn([row]);
+    const got = await new PostgresPaymentDisputeLedger(c).upsert({
+      tenantId: TENANT,
+      provider: "stripe",
+      disputeRef: "dp_1",
+      paymentRef: "ch_1",
+      status: "open",
+    });
+    expect(got.status).toBe("lost");
+    expect(c.calls[0]!.sql).toMatch(/set_config\('app\.current_tenant_id'/);
+    const insert = c.calls.find((x) => /INSERT INTO meta\.payment_gateway_disputes/.test(x.sql))!;
+    expect(insert.sql).toMatch(/CASE WHEN d\.status = 'open' THEN EXCLUDED\.status ELSE d\.status END/);
+    expect(insert.params).toEqual([TENANT, "stripe", "dp_1", "ch_1", "open"]);
+  });
+
+  it("names a fee entry only where none is named, and answers the one named", async () => {
+    const c = conn([{ ...row, fee_journal_entry_id: "je_first" }]);
+    const got = await new PostgresPaymentDisputeLedger(c).setFeeEntry(TENANT, "stripe", "dp_1", "je_2");
+    expect(got).toBe("je_first");
+    const update = c.calls.find((x) => /^\s*UPDATE/.test(x.sql))!;
+    expect(update.sql).toMatch(/fee_journal_entry_id IS NULL/);
   });
 });

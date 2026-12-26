@@ -261,9 +261,10 @@ describe("entitySchemas over the real erp-core pack", () => {
     // 579 and 823 with ADR-0604's `Shipment.tracking_status` and `tracking_status_at`; 678 and 950
     // since ADR-0606's seven payroll entities (+99 own, each with four auditable fields); 682 and 954
     // since ADR-0617's four settlement posting stamps; 684 and 956 with ADR-0619's
-    // `BankStatementBalance.balance_type` and ADR-0624's `opening_balance_basis`.
-    expect(own).toBe(684);
-    expect(resolved).toBe(956);
+    // `BankStatementBalance.balance_type` and ADR-0624's `opening_balance_basis`; 685 and 957 with
+    // ADR-0630's `Shipment.tracking_status_local_time`.
+    expect(own).toBe(685);
+    expect(resolved).toBe(957);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });

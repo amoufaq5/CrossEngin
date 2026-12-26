@@ -727,8 +727,9 @@ describe("the real workspace", () => {
     // `meta.tenant_payment_gateways`, a company's own Stripe connection. 132 since ADR-0616 added
     // `meta.bank_feed_connections` and `meta.bank_feed_accounts`, a company's bank feeds. 133 since
     // ADR-0621 added `meta.subject_erasure_retentions`, the retained records an erasure scheduled, and
-    // ADR-0624 `meta.notification_device_tokens`, a person's phone-app push tokens.
-    expect(byTarget.get("meta.tenants.id")).toBe(134);
+    // ADR-0624 `meta.notification_device_tokens`, a person's phone-app push tokens. 135:
+    // ADR-0630's `meta.payment_gateway_disputes`, the disputes a company's gateway sync has seen.
+    expect(byTarget.get("meta.tenants.id")).toBe(135);
     // 96 and not 97 since ADR-0370 dropped `notification_templates.approved_by`'s, which is this
     // assertion doing its job rather than a figure to carry: the edit that removed the reference
     // failed here, naming the count, before anything else in the sweep noticed. 96: ADR-0490 added
