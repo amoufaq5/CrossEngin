@@ -17,8 +17,11 @@ import { taxWeekOf } from "./gb-period.js";
  * The weeks run from and including the tax week of appointment to the end of the tax year, with an
  * appointment in week 53 treated as week 52.
  *
- * Only the standard method is implemented. The "alternative arrangements" (regulation 8(6): NICs
- * per pay period, recalculated on the annual basis at the last payment) are not.
+ * This module gives the earnings period. The "alternative arrangements" (regulation 8(6): NICs on
+ * account per pay period, reassessed on the annual basis at the last payment of the tax year or of
+ * the directorship) are worked out by the GB calculation over it (ADR-0625, ADR-0634). A directorship
+ * that ends part-way through the year keeps this earnings period for the rest of the year (CA44
+ * 2026-27, paragraphs 26 and 34).
  */
 
 const pounds = (n: number): number => n * 100;

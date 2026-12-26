@@ -37,6 +37,13 @@ export const GbFilingFactsSchema = z
     postgraduateLoan: z.boolean(),
     pensionScheme: z.enum(["none", "relief_at_source", "net_pay"]),
     payrollId: z.string().min(1).max(35).nullable(),
+    /**
+     * The payroll ID the previous payment of this employment was reported under, when this payment
+     * is the first under a new one (ADR-0634): the FPS then carries `PayIdChgd` with it as
+     * `OldPayrollId` (RTI data items 39 and 40). `null` when the ID did not change; absent on a
+     * snapshot taken before this was kept, which the FPS reads as no change.
+     */
+    payrollIdChangedFrom: z.string().min(1).max(35).nullable().optional(),
     /** `AN` annual earnings period, `AL` alternative arrangement; `null` when not a director. */
     directorsNic: z.enum(["AN", "AL"]).nullable(),
     /** Reported once, on the first payment after an appointment after tax week 1. */
@@ -58,7 +65,17 @@ export const GbFilingFactsSchema = z
       })
       .strict(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (f) =>
+      f.payrollIdChangedFrom === undefined ||
+      f.payrollIdChangedFrom === null ||
+      (f.payrollId !== null && f.payrollId !== f.payrollIdChangedFrom),
+    {
+      message: "payrollIdChangedFrom needs a different payrollId",
+      path: ["payrollIdChangedFrom"],
+    },
+  );
 export type GbFilingFacts = z.infer<typeof GbFilingFactsSchema>;
 
 export interface GbFilingFactsInput {
@@ -74,6 +91,7 @@ export interface GbFilingFactsInput {
   readonly employee: PayrollEmployeeFacts;
   readonly starter: boolean;
   readonly rehire: boolean;
+  readonly payrollIdChangedFrom: string | null;
   readonly directorsNic: "AN" | "AL" | null;
   readonly taxWeekOfAppointment: number | null;
   readonly lettersKnown: boolean;
@@ -90,6 +108,7 @@ export function gbFilingFacts(input: GbFilingFactsInput): GbFilingFacts {
     postgraduateLoan: facts.postgraduateLoan,
     pensionScheme: facts.pension.scheme,
     payrollId: facts.payrollId ?? null,
+    payrollIdChangedFrom: input.payrollIdChangedFrom,
     directorsNic: input.directorsNic,
     // HMRC: an appointment in week 53 is treated as week 52, and the schema has no week 53 here.
     taxWeekOfAppointment:

@@ -33,8 +33,9 @@ import { parseTaxCode, type ParsedTaxCode } from "./gb-tax-code.js";
  * leaves out: benefits in kind, statutory payments, pensions in payment and secondments, which this
  * build does not model.
  *
- * The tax code, NI letter, RTI facts, starter and director details are read from the filing facts the
- * payslip froze at calculation (ADR-0625), never from the employee's current facts; a payslip
+ * The tax code, NI letter, RTI facts, starter and director details, and a payroll ID changed within
+ * the employment (`PayIdChgd`, ADR-0634), are read from the filing facts the payslip froze at
+ * calculation (ADR-0625), never from the employee's current facts; a payslip
  * calculated before those were kept is refused by name (`filing_facts_missing`). The name is read
  * as it is now.
  */
@@ -491,6 +492,14 @@ export function gbRtiFpsDocument(input: PayrollFilingInput): PayrollPaymentFile 
       if (rti.workplacePostcode !== undefined)
         x.leaf("EmployeeWorkplacePostcode", rti.workplacePostcode);
       if (f.payrollId !== null) x.leaf("PayId", f.payrollId);
+      // Items 39 and 40 (ADR-0634): only on the payment the calculation found to be the first under
+      // a new payroll ID in this employment, with the ID the previous payment was reported under.
+      if (typeof f.payrollIdChangedFrom === "string") {
+        x.open("PayIdChgd")
+          .leaf("PayrollIdChangedIndicator", "yes")
+          .leaf("OldPayrollId", f.payrollIdChangedFrom)
+          .close("PayIdChgd");
+      }
       if (leaving !== null) x.leaf("LeavingDate", leaving);
 
       x.open("FiguresToDate")

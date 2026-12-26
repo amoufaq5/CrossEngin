@@ -117,12 +117,28 @@ export const GbPayrollFactsSchema = z
       .regex(/^\d{4}-\d{2}-\d{2}$/)
       .optional(),
     /**
+     * The last day of the directorship, when it ends and the person stays an employee (ADR-0634).
+     * It is not a leaving date: the employment goes on. HMRC CA44 2026-27: the earnings period does
+     * not change when a director resigns (paragraph 26), and earnings paid for the rest of the tax
+     * year, as an employee too, are assessed on the director's earnings period (paragraph 34); under
+     * the alternative arrangement, the payment in the period the directorship ends is the last
+     * payment of the directorship, which is reassessed on the annual basis (paragraph 7). A date
+     * before the tax year means the person is not a director in it.
+     */
+    directorUntil: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+    /**
      * How a director's NICs are paid in the year (ADR-0625). `standard`: on the annual (or pro-rata
      * annual) earnings period at every payment. `alternative`: the arrangement of regulation 8(6)
      * (HMRC CA44 2026-27, paragraphs 6 to 9), which the director must agree to — NICs on account at
      * each payment on the ordinary period thresholds, reassessed on the annual basis at the last
      * payment of the tax year or of the directorship. Switching an alternative director to `standard`
      * during the year is the early reassessment CA44 paragraph 8 allows; the other way is refused.
+     * HMRC gives an early reassessment no path of its own: after it "you must then continue to use
+     * the appropriate annual (or pro rata annual) earnings period rules ... for the rest of that tax
+     * year", which is the standard method, and the FPS still reports `AL` for the year (ADR-0634).
      */
     directorNicMethod: z.enum(["standard", "alternative"]).default("standard"),
     /** Facts the RTI Full Payment Submission carries; see {@link GbRtiFactsSchema}. */
@@ -136,7 +152,18 @@ export const GbPayrollFactsSchema = z
   .refine((f) => f.directorNicMethod === "standard" || f.director, {
     message: "directorNicMethod is alternative but director is not set",
     path: ["directorNicMethod"],
-  });
+  })
+  .refine((f) => f.directorUntil === undefined || f.director, {
+    message: "directorUntil is set but director is not",
+    path: ["directorUntil"],
+  })
+  .refine(
+    (f) =>
+      f.directorUntil === undefined ||
+      f.directorSince === undefined ||
+      f.directorUntil >= f.directorSince,
+    { message: "directorUntil is before directorSince", path: ["directorUntil"] },
+  );
 export type GbPayrollFacts = z.infer<typeof GbPayrollFactsSchema>;
 
 function refuse(code: ConstructorParameters<typeof PayrollRefusal>[0], message: string): never {
@@ -201,7 +228,8 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   if (earlier !== null) {
     // A re-hire in the same tax year is a new employment: HMRC wants a payroll ID it has not seen,
     // and this employment's figures start again (RTI data item guide 2026-27, item 38).
-    const earlierId = (earlier.filingFacts as { payrollId?: unknown } | null)?.payrollId;
+    const earlierId =
+      earlier.payrollId ?? (earlier.filingFacts as { payrollId?: unknown } | null)?.payrollId;
     if (facts.payrollId === undefined) {
       refuse(
         "facts_invalid",
@@ -220,6 +248,26 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
         `the earlier employment's figures are for ${earlier.yearToDate.taxYear}`,
       );
     }
+  }
+  // A payroll ID changed within one employment is reported once, on the FPS of the first payment
+  // under the new one, with the ID the previous payment was reported under (RTI data item guide
+  // 2026-27, items 39 and 40; ADR-0634). A first payment of an employment has no previous one.
+  const previousPayrollId = firstOfEmployment ? null : (input.previousPayment?.payrollId ?? null);
+  let payrollIdChangedFrom: string | null = null;
+  if (previousPayrollId !== null) {
+    if (facts.payrollId === undefined) {
+      refuse(
+        "facts_invalid",
+        "this employment's previous payment was reported to HMRC under a payroll ID, which cannot be removed within the employment: give the payroll ID (or its replacement)",
+      );
+    }
+    if (previousPayrollId.length > 35) {
+      refuse(
+        "facts_invalid",
+        "the payroll ID this employment's previous payment was reported under is longer than the 35 characters an FPS carries",
+      );
+    }
+    if (facts.payrollId !== previousPayrollId) payrollIdChangedFrom = previousPayrollId;
   }
   const ytd: Record<string, number> = { ...input.yearToDate.figures };
   if (earlier !== null && firstOfEmployment) {
@@ -284,6 +332,11 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   });
   if (table.extraWeek)
     warnings.push(`tax week ${table.taxPeriod} payment taxed on the non-cumulative basis`);
+  if (payrollIdChangedFrom !== null) {
+    warnings.push(
+      "the payroll ID changed since this employment's previous payment; this payment's RTI Full Payment Submission reports the change with the previous payroll ID",
+    );
+  }
   if (paye.regulatoryShortfallPence > 0) {
     warnings.push(
       `the 50% regulatory limit held tax back by ${formatGbp(paye.regulatoryShortfallPence)}` +
@@ -301,9 +354,29 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
       "NI figures to date carry no split by category letter (earlier pay this year was calculated before letters were kept); this year's RTI Full Payment Submission can report them under one letter only",
     );
   }
-  const directorPeriod = facts.director
-    ? directorEarningsPeriod(facts.directorSince, period.payDate, GB_TAX_YEAR_2026_27.start)
-    : null;
+  // A directorship that ended before this tax year leaves an ordinary employee in it.
+  const directorshipBeforeYear =
+    facts.directorUntil !== undefined && facts.directorUntil < GB_TAX_YEAR_2026_27.start;
+  const directorPeriod =
+    facts.director && !directorshipBeforeYear
+      ? directorEarningsPeriod(facts.directorSince, period.payDate, GB_TAX_YEAR_2026_27.start)
+      : null;
+  if (facts.director && directorshipBeforeYear) {
+    warnings.push(
+      "directorUntil is before this tax year, so this person is paid as an ordinary employee in it",
+    );
+  }
+  if (
+    (!facts.director || directorshipBeforeYear) &&
+    ((ytd["director_payments"] ?? 0) > 0 || (ytd["director_ni_earnings"] ?? 0) > 0)
+  ) {
+    // CA44 2026-27, paragraphs 26 and 34: the earnings period does not change when a director
+    // resigns, and the rest of the year's earnings, as an employee too, stay on it.
+    refuse(
+      "facts_invalid",
+      "this employment's NICs were worked out as a director's this tax year, and a director who stops being one stays on the director's earnings period for the rest of the tax year: keep director set and give directorUntil, the last day of the directorship, in this tax year",
+    );
+  }
 
   // A director on the alternative arrangement pays NICs on account at the ordinary period
   // thresholds until the last payment of the tax year or of the directorship, which reassesses on
@@ -311,9 +384,13 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   // earnings period applies (CA44 2026-27, paragraphs 6 to 8).
   const alternativeOnFile = prev("director_nic_alternative") === 1;
   const reassessed = prev("director_al_reassessed") === 1;
+  const directorshipEnds =
+    facts.directorUntil !== undefined && facts.directorUntil <= period.periodEnd;
+  const leaves = employee.terminationDate !== null && employee.terminationDate <= period.periodEnd;
   const lastPayment =
     isLastRegularPaymentOfYear(period.frequency, period.payDate, table) ||
-    (employee.terminationDate !== null && employee.terminationDate <= period.periodEnd);
+    leaves ||
+    directorshipEnds;
   if (
     directorPeriod !== null &&
     facts.directorNicMethod === "alternative" &&
@@ -506,7 +583,9 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
       : `director, ${directorPeriod.kind === "annual" ? "annual" : `pro-rata annual (${directorPeriod.weeks} weeks)`} earnings period` +
         (reassessingNow
           ? lastPayment
-            ? " (alternative arrangement reassessed at the last payment)"
+            ? directorshipEnds && !leaves
+              ? " (alternative arrangement reassessed at the last payment of the directorship)"
+              : " (alternative arrangement reassessed at the last payment)"
             : " (alternative arrangement reassessed early)"
           : "") +
         `: due to date on ${formatGbp(directorEarningsAfter)} is `;
@@ -711,6 +790,7 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
       employee,
       starter: employee.hireDate >= GB_TAX_YEAR_2026_27.start && firstOfEmployment,
       rehire: earlier !== null,
+      payrollIdChangedFrom,
       directorsNic,
       taxWeekOfAppointment:
         directorPeriod !== null &&
@@ -772,12 +852,23 @@ export function isLastRegularPaymentOfYear(
   return addDays(payDate, 7 * WEEKS_PER_PERIOD[frequency]) > GB_TAX_YEAR_2026_27.end;
 }
 
+/** The payroll ID a GB payslip was reported under, from the filing facts it froze (ADR-0634). */
+function payrollIdOf(
+  filingFacts: Readonly<Record<string, unknown>> | null,
+): string | null | undefined {
+  if (filingFacts === null) return undefined;
+  const id = filingFacts["payrollId"];
+  if (id === null) return null;
+  return typeof id === "string" && id.length > 0 ? id : undefined;
+}
+
 /** GB payroll rules for tax year 2026-27. */
 export const gbPayroll: JurisdictionModule = {
   jurisdiction: "GB",
   currency: "GBP",
   implemented: true,
   yearToDatePerEmployment: true,
+  payrollIdOf,
   ruleSets: [GB_2026_27_RULE_SET],
   factsSchema: GbPayrollFactsSchema,
   calculate,
