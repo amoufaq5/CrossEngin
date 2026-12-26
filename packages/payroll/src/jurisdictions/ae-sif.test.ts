@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { PayrollRefusal, type PaymentFileEntry, type PaymentFileInput } from "../contract.js";
 import { aePayroll } from "./ae.js";
+import type { AeFilingFacts } from "./ae-filing-facts.js";
 
 function employee(personCode: string): PaymentFileEntry["employee"] {
   return {
@@ -16,6 +17,25 @@ function employee(personCode: string): PaymentFileEntry["employee"] {
       pensionRegistrationDate: null,
       molPersonCode: personCode,
     },
+  };
+}
+
+/** The snapshot a payslip of this employee stored at calculation (ADR-0643). */
+function frozen(personCode: string): AeFilingFacts {
+  return {
+    v: 1,
+    nationality: "IN",
+    emirate: "dubai",
+    pensionScheme: "none",
+    pensionRegistrationDate: null,
+    pensionLaw: null,
+    contributionSalarySource: null,
+    contributionAccountSalaryMinor: null,
+    gccEmployeeRate: null,
+    gccEmployerRate: null,
+    molPersonCode: personCode,
+    hireDate: "2020-01-01",
+    terminationDate: null,
   };
 }
 
@@ -39,6 +59,7 @@ function fixture(): PaymentFileInput {
     entries: [
       {
         employee: employee("00915012345663"),
+        filingFacts: frozen("00915012345663"),
         displayName: "Ravi Kumar",
         netMinor: 650_000,
         basicMinor: 400_000,
@@ -53,6 +74,7 @@ function fixture(): PaymentFileInput {
       },
       {
         employee: employee("00915012345664"),
+        filingFacts: frozen("00915012345664"),
         displayName: "Maria Santos",
         netMinor: 420_050,
         basicMinor: 420_050,
@@ -193,7 +215,79 @@ describe("UAE SIF refusals", () => {
     const first = input.entries[0];
     if (first === undefined) throw new Error("fixture has no entry");
     expect(refusal({ ...input, entries: [first, first] }).code).toBe("payment_facts_invalid");
-    expect(refusal(withEntry({ employee: employee("123") })).code).toBe("payment_facts_invalid");
+    expect(refusal(withEntry({ filingFacts: frozen("123") })).code).toBe("payment_facts_invalid");
     expect(refusal({ ...input, entries: [] }).code).toBe("payment_facts_invalid");
+  });
+});
+
+describe("the UAE SIF reads the payslip's frozen facts (ADR-0643)", () => {
+  it("reports the person code frozen at calculation, not the profile's current one", () => {
+    const input = fixture();
+    const [first, second] = input.entries;
+    if (first === undefined || second === undefined) throw new Error("fixture has two entries");
+    const out = file({
+      ...input,
+      entries: [{ ...first, employee: employee("00915099999999") }, second],
+    });
+    expect(out.content).toContain("EDR,00915012345663,");
+    expect(out.content).not.toContain("00915099999999");
+  });
+  it("refuses payslips with no snapshot by name", () => {
+    const input = fixture();
+    const [first, second] = input.entries;
+    if (first === undefined || second === undefined) throw new Error("fixture has two entries");
+    const { filingFacts: _a, ...noneAtAll } = second;
+    const e = refusal({ ...input, entries: [first, noneAtAll] });
+    expect(e.code).toBe("filing_facts_missing");
+    expect(e.message).toContain("00915012345664");
+  });
+  it("builds a file from what aePayroll.calculate stored, for a GPSSA member", () => {
+    const emp: PaymentFileEntry["employee"] = {
+      employeeId: "n1",
+      jurisdiction: "AE",
+      nationality: "AE",
+      birthDate: null,
+      hireDate: "2024-01-01",
+      terminationDate: null,
+      jurisdictionFacts: {
+        emirate: "dubai",
+        pensionScheme: "gpssa",
+        pensionRegistrationDate: "2024-01-01",
+        molPersonCode: "00915012345665",
+      },
+    };
+    const result = aePayroll.calculate({
+      employee: emp,
+      period: fixture().period,
+      currency: "AED",
+      lines: [
+        {
+          code: "basic",
+          label: "Basic",
+          kind: "earning",
+          amountMinor: 2_000_000,
+          taxable: false,
+          insurable: true,
+          pensionable: false,
+          basic: true,
+        },
+      ],
+      yearToDate: { taxYear: "2026", figures: {} },
+    });
+    expect(result.filingFacts).toMatchObject({
+      pensionScheme: "gpssa",
+      pensionLaw: "decree_law_57_2023",
+      contributionSalarySource: "period_earnings",
+      molPersonCode: "00915012345665",
+    });
+    const input = fixture();
+    const [first] = input.entries;
+    if (first === undefined) throw new Error("fixture has an entry");
+    expect(
+      file({
+        ...input,
+        entries: [{ ...first, employee: emp, filingFacts: result.filingFacts ?? null }],
+      }).content,
+    ).toContain("EDR,00915012345665,");
   });
 });

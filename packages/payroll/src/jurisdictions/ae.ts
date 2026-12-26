@@ -10,6 +10,7 @@ import {
 } from "../contract.js";
 import { aeEndOfService } from "./ae-end-of-service.js";
 import { AeFactsSchema } from "./ae-facts.js";
+import { aeFilingFacts } from "./ae-filing-facts.js";
 import { aePensionContributions } from "./ae-pension.js";
 import { AE_RULE_SETS, type AeRuleSet } from "./ae-rules.js";
 import { aeSifFile } from "./ae-sif.js";
@@ -40,7 +41,11 @@ export const aePayroll: JurisdictionModule = {
     const facts = parseFacts(AeFactsSchema, input.employee.jurisdictionFacts, "AE");
     const rules = aeRules(input.period.periodEnd);
     const pension = aePensionContributions(input, facts, rules);
-    return assembleResult(input, rules.id, pension.lines, pension.warnings);
+    return {
+      ...assembleResult(input, rules.id, pension.lines, pension.warnings),
+      // What the SIF and a later GPSSA report read, as it was at this calculation (ADR-0643).
+      filingFacts: aeFilingFacts(input, facts, rules),
+    };
   },
   endOfService(input: EndOfServiceInput): EndOfServiceResult {
     epochDay(input.terminationDate, "terminationDate");

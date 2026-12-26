@@ -11,6 +11,7 @@ import {
 import { assembleResult, checkGulfInput, epochDay, parseFacts } from "./gulf-common.js";
 import { saEndOfService } from "./sa-end-of-service.js";
 import { SaFactsSchema } from "./sa-facts.js";
+import { saFilingFacts } from "./sa-filing-facts.js";
 import { saGosiContributions } from "./sa-gosi.js";
 import { SA_RULE_SETS, type SaRuleSet } from "./sa-rules.js";
 import { saWpsFile } from "./sa-wps.js";
@@ -38,7 +39,11 @@ export const saPayroll: JurisdictionModule = {
     const facts = parseFacts(SaFactsSchema, input.employee.jurisdictionFacts, "SA");
     const rules = saRules(input.period.periodEnd);
     const gosi = saGosiContributions(input, facts, rules);
-    return assembleResult(input, rules.id, gosi.lines, gosi.warnings);
+    return {
+      ...assembleResult(input, rules.id, gosi.lines, gosi.warnings),
+      // What the WPS file and a later GOSI report read, as it was at this calculation (ADR-0643).
+      filingFacts: saFilingFacts(input, facts, rules),
+    };
   },
   endOfService(input: EndOfServiceInput): EndOfServiceResult {
     epochDay(input.terminationDate, "terminationDate");

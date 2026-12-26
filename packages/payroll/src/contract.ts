@@ -304,6 +304,14 @@ export interface PaymentFileEntry {
   readonly daysOnLeave: number;
   /** IBAN, routing code, agent id, labour-card number: validated by the module. */
   readonly bankFacts: Readonly<Record<string, unknown>>;
+  /**
+   * The filing facts the payslip stored at calculation (ADR-0643); `null` or absent for a payslip
+   * calculated before them. A module whose file reports the worker's identity to an authority (the
+   * Saudi WPS file's `[MOL-ID]`, the UAE SIF's person code) reads it from here and refuses an entry
+   * without one (`filing_facts_missing`) rather than reading the employee's current facts. The UK
+   * Bacs file does not read it.
+   */
+  readonly filingFacts?: Readonly<Record<string, unknown>> | null;
 }
 
 export interface PaymentFileInput {

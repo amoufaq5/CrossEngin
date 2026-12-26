@@ -823,6 +823,38 @@ describe("a Saudi run and its WPS file", () => {
       expect(text).toContain("SA4420000001234567891234");
       expect(text).toContain("1012345678");
     }
+    // ADR-0643: the payslip froze the worker's identity and GOSI coverage at calculation, and the WPS
+    // file reads that, not the profile: a correction to the profile afterwards does not rewrite
+    // whose wage the file reports.
+    expect(slip!["filing_facts"]).toMatchObject({
+      v: 1,
+      nationality: "SA",
+      iqamaOrNationalId: "1012345678",
+      gosiCoverage: "annuities_saned_hazards",
+      annuityScheme: "legacy",
+    });
+    const profileId = String(profile["id"]);
+    const stored = await h.get("PayrollProfile", profileId);
+    await h.store.update(TENANT, "PayrollProfile", profileId, {
+      jurisdiction_facts: {
+        ...(stored["jurisdiction_facts"] as Record<string, unknown>),
+        iqamaOrNationalId: "1099999999",
+      },
+    });
+    const later = await h.call(PAYROLL_PAYMENT_FILE_OPERATION_ID, { params: { id: runId } });
+    expect(later.kind).toBe("bytes");
+    if (later.kind === "bytes") {
+      const text = new TextDecoder().decode(later.bodyBytes);
+      expect(text).toContain("\t1012345678\t");
+      expect(text).not.toContain("1099999999");
+    }
+    // A payslip with no snapshot is refused by name rather than read from the profile.
+    const slipId = String(slip!["id"]);
+    const frozen = slip!["filing_facts"];
+    await h.store.update(TENANT, "Payslip", slipId, { filing_facts: null });
+    const legacy = await h.refused(PAYROLL_PAYMENT_FILE_OPERATION_ID, { params: { id: runId } });
+    expect(legacy).toMatchObject({ status: 422, error: "payroll_filing_facts_missing" });
+    await h.store.update(TENANT, "Payslip", slipId, { filing_facts: frozen });
     await h.ok("payrollRun.post", { params: { id: runId }, as: OFFICER_B });
     const posted = await h.get("PayrollRun", runId);
     expect(await h.entryImbalance(String(posted["journal_entry_id"]))).toBe(0);

@@ -5,6 +5,7 @@ import {
   enteredBase,
   sumMinor,
   type CalculatedPayLine,
+  type PaymentFileEntry,
   type PayPeriod,
   type PayrollCalculationInput,
   type PayrollCalculationResult,
@@ -312,4 +313,36 @@ export function ibanChecksumValid(iban: string): boolean {
 export function unsafeFieldChar(value: string, delimiter: string): boolean {
   // eslint-disable-next-line no-control-regex
   return value.includes(delimiter) || /[\u0000-\u001f\u007f]/.test(value);
+}
+
+/**
+ * The frozen facts of every entry in a salary-transfer file, in entry order, or a refusal. A payslip
+ * with no snapshot (calculated before snapshots were kept) is refused by name, naming the employees,
+ * rather than read from the employee's current facts, which is the defect the snapshot closes. A
+ * snapshot that does not parse is refused as unreadable.
+ */
+export function frozenFactsOf<T>(
+  entries: readonly PaymentFileEntry[],
+  schema: z.ZodType<T>,
+  what: string,
+): T[] {
+  const unfrozen = entries
+    .filter((e) => e.filingFacts === undefined || e.filingFacts === null)
+    .map((e) => e.employee.employeeId);
+  if (unfrozen.length > 0) {
+    throw new PayrollRefusal(
+      "filing_facts_missing",
+      `the ${what} reads each worker's identity as it was when the pay was calculated, and the payslips of these employees were calculated before that was kept: ${unfrozen.slice(0, 20).join(", ")}${unfrozen.length > 20 ? ` and ${(unfrozen.length - 20).toString()} more` : ""}; calculate the run again (a run already posted is reversed and run again)`,
+    );
+  }
+  return entries.map((entry, index) => {
+    const parsed = schema.safeParse(entry.filingFacts);
+    if (!parsed.success) {
+      throw new PayrollRefusal(
+        "payment_facts_invalid",
+        `entry ${(index + 1).toString()}: the payslip's filing facts are unreadable at ${parsed.error.issues.map((i) => i.path.join(".") || "(root)").join(", ")}; calculate the run again`,
+      );
+    }
+    return parsed.data;
+  });
 }
