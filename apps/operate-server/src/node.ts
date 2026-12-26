@@ -3878,6 +3878,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // Where an erasure schedules the deletion of a record it kept under an obligation (ADR-0621); the
   // sweep that makes those deletions reads it too.
   let subjectErasureRetentions: PostgresSubjectErasureRetentionStore | null = null;
+  let subjectErasureRetentionPeriods: PostgresSubjectErasureRetentionPeriodStore | null = null;
   if (
     options.subjectAccessRoles.length > 0 &&
     auditEmitter !== null &&
@@ -3956,9 +3957,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                         currentTransaction: () => ambient.current(),
                       }),
                       // The schedule the erasure keeps, and the company's own periods (ADR-0629).
-                      schedule: buildScheduleSource(subjectErasureRetentions),
+                      schedule: buildScheduleSource({
+                        store: subjectErasureRetentions,
+                        emit: (entry) => emitter.emit(entry),
+                      }),
                       retentionPeriods: buildRetentionPeriodSource({
-                        store: new PostgresSubjectErasureRetentionPeriodStore(conn, schemaOpt),
+                        store: (subjectErasureRetentionPeriods =
+                          new PostgresSubjectErasureRetentionPeriodStore(conn, schemaOpt)),
                         emit: (entry) => emitter.emit(entry),
                       }),
                     },
@@ -4019,9 +4024,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               ` the entity's own delete as ${options.jobActorRoles.join(", ")}, checked every` +
               ` ${String((options.subjectErasureRetentionSweepMs ?? DEFAULT_SUBJECT_ERASURE_RETENTION_SWEEP_MS) / 1000)}s` +
               " by whichever replica claims each row first; a pharmacovigilance record is put in front of the" +
-              " pharmacovigilance officers and administrators for review every year instead; a company may lengthen" +
-              " a period (PUT .../retention-periods/{obligation}) and the schedule is listed at" +
-              " GET .../erasure-schedule"
+              " pharmacovigilance officers and administrators for review instead, every year unless the company" +
+              " sets another interval (PUT .../retention-periods/{obligation}/review-interval); a company may" +
+              " lengthen a period (PUT .../retention-periods/{obligation}, optionally moving what is already" +
+              " scheduled later) and the schedule is listed at GET .../erasure-schedule, where a person retries a" +
+              " failed row or closes it with a reason"
           : "[subject-access] erasure NOT served: it needs the request store (a Postgres connection) and an" +
               " audit chain key (AUDIT_CHAIN_SIGNING_KEY) to anchor the proof; an erasure request is refused" +
               " subject_erasure_not_served",
@@ -9060,6 +9067,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         now: () => new Date(),
         // Two replicas sweep disjoint rows (ADR-0629): the claim names this process.
         claimant: `${hostname()}:${process.pid.toString()}`,
+        // The company's own review interval (ADR-0638), read when a review comes due.
+        reviewIntervalsFor: (() => {
+          const periods = subjectErasureRetentionPeriods;
+          return periods === null ? null : (tenantId: string) => periods.reviewIntervals(tenantId);
+        })(),
         announceReviews: (() => {
           const notices = automationNoticeStore();
           if (notices === null) return null;

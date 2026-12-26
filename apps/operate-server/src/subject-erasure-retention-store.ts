@@ -26,6 +26,9 @@ import { setTenantContextWithin, withTenantContext } from "@crossengin/operate-r
  * `gone` — the record was already gone when its time came; `failed` — the delete was refused (a
  * document lock, a `restrict` reference, a missing grant) and a person has to look. A transient
  * failure stays `scheduled` with `attempts` and `last_error`, and is tried again next pass.
+ * `closed` (ADR-0638) — a person closed the row: a failed deletion they dealt with, or a review whose
+ * obligation ended; nothing acts on it again. A person may also put a `failed` row back to
+ * `scheduled` (a retry), which the next pass takes.
  *
  * Actions (ADR-0629): `delete` deletes the record when `retain_until` passes; `review` — an obligation
  * with no fixed period — puts the record in front of a person then, and moves `retain_until` on by the
@@ -40,7 +43,13 @@ import { setTenantContextWithin, withTenantContext } from "@crossengin/operate-r
  * No statement here deletes a row: the table is fenced against a tenant `DELETE` (ADR-0629), and only
  * the whole-tenant erasure, as the deletion role, removes rows.
  */
-export const SUBJECT_ERASURE_RETENTION_STATUSES = ["scheduled", "deleted", "gone", "failed"] as const;
+export const SUBJECT_ERASURE_RETENTION_STATUSES = [
+  "scheduled",
+  "deleted",
+  "gone",
+  "failed",
+  "closed",
+] as const;
 export type SubjectErasureRetentionStatus = (typeof SUBJECT_ERASURE_RETENTION_STATUSES)[number];
 export const SUBJECT_ERASURE_RETENTION_ACTIONS = ["delete", "review"] as const;
 export type SubjectErasureRetentionAction = (typeof SUBJECT_ERASURE_RETENTION_ACTIONS)[number];
@@ -62,6 +71,11 @@ export interface SubjectErasureRetention {
   readonly remindersSent: number;
   readonly lastError: string | null;
   readonly completedAt: string | null;
+  /** For a `delete` row: the period its date was counted with (ADR-0638); `null` on an older row. */
+  readonly periodYears: number | null;
+  readonly closedBy: string | null;
+  readonly closedAt: string | null;
+  readonly closeReason: string | null;
 }
 
 interface SubjectErasureRetentionRow {
@@ -79,11 +93,16 @@ interface SubjectErasureRetentionRow {
   readonly reminders_sent: number;
   readonly last_error: string | null;
   readonly completed_at: unknown;
+  readonly period_years: number | null;
+  readonly closed_by: string | null;
+  readonly closed_at: unknown;
+  readonly close_reason: string | null;
 }
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 const COLUMNS = `id::text AS id, tenant_id::text AS tenant_id, request_id, entity, record_id, obligation,
-  retain_until, depth, status, action, attempts, reminders_sent, last_error, completed_at`;
+  retain_until, depth, status, action, attempts, reminders_sent, last_error, completed_at,
+  period_years, closed_by, closed_at, close_reason`;
 const CLAIMANT_MAX = 200;
 /** The longest `last_error` the column admits; a longer refusal detail is cut, never refused. */
 export const RETENTION_LAST_ERROR_MAX = 300;
@@ -102,6 +121,11 @@ function rowToRetention(row: SubjectErasureRetentionRow): SubjectErasureRetentio
   if (!Number.isInteger(row.depth) || row.depth < 0) throw new Error("depth: not a whole number");
   if (!Number.isInteger(row.reminders_sent) || row.reminders_sent < 0)
     throw new Error("reminders_sent: not a whole number");
+  if (row.period_years !== null && (!Number.isInteger(row.period_years) || row.period_years < 1))
+    throw new Error("period_years: not a whole number of years");
+  const closedAt = isoInstant(row.closed_at);
+  if ((row.status === "closed") !== (closedAt !== null && row.closed_by !== null))
+    throw new Error("closed_at: a closed row names who closed it and when, and no other row does");
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -117,6 +141,10 @@ function rowToRetention(row: SubjectErasureRetentionRow): SubjectErasureRetentio
     remindersSent: row.reminders_sent,
     lastError: row.last_error,
     completedAt: isoInstant(row.completed_at),
+    periodYears: row.period_years,
+    closedBy: row.closed_by,
+    closedAt,
+    closeReason: row.close_reason,
   };
 }
 
@@ -135,6 +163,9 @@ export function scheduleEntryOf(r: SubjectErasureRetention): SubjectErasureSched
     remindersSent: r.remindersSent,
     lastError: r.lastError,
     completedAt: r.completedAt,
+    closedBy: r.closedBy,
+    closedAt: r.closedAt,
+    closeReason: r.closeReason,
   };
 }
 
@@ -181,13 +212,21 @@ export class PostgresSubjectErasureRetentionStore {
     if (rows.length === 0) return;
     await setTenantContextWithin(tx, tenantId);
     for (const row of rows) {
+      // The period goes with whichever date is kept, so a later re-date moves that date by the
+      // right difference (ADR-0638).
       await tx.query(
         `INSERT INTO ${this.table}
-           (tenant_id, request_id, entity, record_id, obligation, retain_until, depth, action)
-         VALUES ($1::uuid, $2, $3, $4, $5, $6::timestamptz, $7, $8)
+           (tenant_id, request_id, entity, record_id, obligation, retain_until, depth, action,
+            period_years)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6::timestamptz, $7, $8, $9::integer)
          ON CONFLICT (tenant_id, entity, record_id) DO UPDATE
             SET request_id = EXCLUDED.request_id,
                 obligation = EXCLUDED.obligation,
+                period_years = CASE
+                  WHEN EXCLUDED.retain_until >= subject_erasure_retentions.retain_until
+                    THEN EXCLUDED.period_years
+                  ELSE subject_erasure_retentions.period_years
+                END,
                 retain_until = GREATEST(subject_erasure_retentions.retain_until, EXCLUDED.retain_until),
                 depth = EXCLUDED.depth,
                 action = EXCLUDED.action,
@@ -198,6 +237,9 @@ export class PostgresSubjectErasureRetentionStore {
                 completed_at = NULL,
                 claimed_by = NULL,
                 claim_expires_at = NULL,
+                closed_by = NULL,
+                closed_at = NULL,
+                close_reason = NULL,
                 updated_at = now()`,
         [
           tenantId,
@@ -208,6 +250,7 @@ export class PostgresSubjectErasureRetentionStore {
           row.retainUntil,
           row.depth,
           row.action,
+          row.action === "delete" ? (row.periodYears ?? null) : null,
         ],
       );
     }
@@ -271,6 +314,82 @@ export class PostgresSubjectErasureRetentionStore {
         [tenantId, limit, statuses === null ? null : [...statuses]],
       );
       return readRowsWithUnreadable(res.rows, rowToRetention, (row) => textIdentity(row, "id"));
+    });
+  }
+
+  /** One row of the tenant, or `null` when there is none; throws when the row cannot be read. */
+  async read(tenantId: string, id: string): Promise<SubjectErasureRetention | null> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const res = await tx.query<SubjectErasureRetentionRow>(
+        `SELECT ${COLUMNS} FROM ${this.table} WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+        [tenantId, id],
+      );
+      const row = res.rows[0];
+      return row === undefined ? null : rowToRetention(row);
+    });
+  }
+
+  /**
+   * A person puts a `failed` row back in the sweep's queue (ADR-0638). Only from `failed`, decided in
+   * the statement's own predicate so a concurrent act wins the row rather than being overwritten; the
+   * row keeps its date, its attempts and its last refusal. `null` when the row was not `failed`.
+   */
+  async retry(tenantId: string, id: string): Promise<SubjectErasureRetention | null> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const res = await tx.query<SubjectErasureRetentionRow>(
+        `UPDATE ${this.table}
+            SET status = 'scheduled', claimed_by = NULL, claim_expires_at = NULL, updated_at = now()
+          WHERE tenant_id = $1::uuid AND id = $2::uuid AND status = 'failed'
+          RETURNING ${COLUMNS}`,
+        [tenantId, id],
+      );
+      const row = res.rows[0];
+      return row === undefined ? null : rowToRetention(row);
+    });
+  }
+
+  /**
+   * A person closes a row (ADR-0638) from one of `from`. The row is locked and read first, so a row
+   * a sweep holds under an unexpired claim answers `claimed` — the sweep may be raising a review for
+   * it this moment — rather than being closed under it.
+   */
+  async close(
+    tenantId: string,
+    id: string,
+    from: readonly SubjectErasureRetentionStatus[],
+    by: string,
+    at: string,
+    reason: string,
+  ): Promise<
+    | { readonly kind: "written"; readonly row: SubjectErasureRetention }
+    | { readonly kind: "changed" }
+    | { readonly kind: "claimed" }
+  > {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const locked = await tx.query<{ status: string; claimed: boolean }>(
+        `SELECT status, (claim_expires_at IS NOT NULL AND claim_expires_at > now()) AS claimed
+           FROM ${this.table}
+          WHERE tenant_id = $1::uuid AND id = $2::uuid
+          FOR UPDATE`,
+        [tenantId, id],
+      );
+      const current = locked.rows[0];
+      if (current === undefined || !(from as readonly string[]).includes(current.status)) {
+        return { kind: "changed" as const };
+      }
+      if (current.claimed) return { kind: "claimed" as const };
+      const res = await tx.query<SubjectErasureRetentionRow>(
+        `UPDATE ${this.table}
+            SET status = 'closed', closed_by = $3, closed_at = $4::timestamptz, close_reason = $5,
+                claimed_by = NULL, claim_expires_at = NULL, updated_at = now()
+          WHERE tenant_id = $1::uuid AND id = $2::uuid AND status = ANY($6::text[])
+          RETURNING ${COLUMNS}`,
+        [tenantId, id, by, at, reason, [...from]],
+      );
+      const row = res.rows[0];
+      return row === undefined
+        ? { kind: "changed" as const }
+        : { kind: "written" as const, row: rowToRetention(row) };
     });
   }
 

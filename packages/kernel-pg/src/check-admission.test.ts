@@ -266,8 +266,9 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     // `confirmed_at`), plus ADR-0595's `subject_access_requests.deadline_extended_at`, plus ADR-0600's
     // `subject_access_requests.extension_notice_queued_at`, plus ADR-0621's
     // `subject_erasure_retentions.retain_until`, plus ADR-0629's
-    // `subject_erasure_retention_periods.set_at`.
-    expect(instantRanges.length).toBe(69);
+    // `subject_erasure_retention_periods.set_at`, plus ADR-0638's
+    // `subject_erasure_retentions.closed_at`.
+    expect(instantRanges.length).toBe(70);
     // ADR-0464's six text-length bounds use the catalog's `char_length(x) BETWEEN …` idiom, which
     // this taxonomy leaves unclassified like the nine siblings already in the tail. Named rather
     // than absorbed into the ceiling, so the fence still holds at 25 for everything else.
@@ -552,9 +553,11 @@ describe("declaredAdmissionChecks over the real catalog", () => {
         d.table === "meta.subject_erasure_retentions" &&
         d.expression !== instantRangeCheck(d.column),
     );
-    // ADR-0629 added the claim's holder, bounded the same way.
+    // ADR-0629 added the claim's holder, bounded the same way, and ADR-0638 the reason a row was
+    // closed.
     expect(retentionChecks.map((d) => d.column).sort()).toEqual([
       "claimed_by",
+      "close_reason",
       "last_error",
       "record_id",
     ]);

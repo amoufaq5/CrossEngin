@@ -1814,6 +1814,42 @@ table (the compose runs it on every `up`).
   a violating row is one written outside the platform and should be looked at before adding the
   constraint. An empty table gets the constraints with no step.
 
+### Repairing the erasure schedule and setting review intervals (ADR-0638)
+
+With `--subject-erasure`, the schedule a person's erasure leaves behind can now be repaired, and the
+console's **Subject access** page offers each act:
+
+- **Try again** a deletion or review the sweep could not complete (`POST
+  /v1/meta/subject-access/erasure-schedule/{id}/retry`). The row goes back to waiting and keeps its
+  date, its count of attempts and its last refusal; only a `failed` row can be retried.
+- **Close** a row with a reason (`POST …/erasure-schedule/{id}/close`, body `{"reason": "…"}`): a
+  failed deletion the company has handled another way, or a review that has been done. The row records
+  who closed it, when and why. Closing never deletes the record; if it should go, a person deletes it.
+  A waiting deletion cannot be closed, and a row the sweep holds at that moment answers 409 and can be
+  tried again.
+- **Review interval**: for an obligation kept with no fixed end (pharmacovigilance records), a company
+  may set how often the record is put up for review, 1 to 36 months (`PUT
+  …/retention-periods/{obligation}/review-interval`, `{"months": 6}`, or `null` for the default of a
+  year). It applies to the next review raised; a review already raised keeps its date.
+- **Re-dating**: lengthening a period may move the deletions already scheduled under it later by the
+  same amount, when the change asks for it (`"redateScheduled": true`). Without it they keep their
+  dates, as before. A deletion is never moved earlier, and a row the sweep holds at that moment keeps its
+  date and is counted in the answer (`redate.skippedClaimed`).
+
+Each act is recorded in `meta.audit_log` before it is written (503 if it cannot be), naming the row and
+never the reason. The company's periods table is now fenced against a tenant `DELETE` like the schedule:
+clearing a setting writes `NULL`, it never deletes the row.
+
+**Upgrading**: `crossengin apply` adds the new columns, widens the two status CHECKs and adds the
+`DELETE` fence with no manual step. It also declares two table CHECKs over the new columns
+(`subject_erasure_retentions_closed_triple`, `subject_erasure_retention_periods_one_setting`); on a
+table that holds rows it reports each with `constraint_widening_unproven` and the
+`BEGIN; ALTER TABLE … ADD CONSTRAINT …; COMMIT;` block rather than running it. No row the platform has
+written can break them, so run the printed blocks once. `eraser-role` must run again so the deletion
+role keeps `DELETE` on the fenced periods table (the compose runs it on every `up`). Rows already
+scheduled have no recorded period; a re-date treats them as scheduled under the statutory period, so a
+row scheduled after an earlier company lengthening (ADR-0629) is moved too far, later and never earlier.
+
 ## Rate limiting
 
 Out of the box the gateway limits at 10,000 requests per 60s window, in memory — so the

@@ -10,6 +10,7 @@ import {
   ERASURE_RETENTION_REVIEW_INTERVAL_YEARS,
   erasureRetentionEndsAfter,
   erasureReviewDueAfter,
+  erasureReviewDueAfterMonths,
   isErasureRetentionObligation,
   erasureReplacementFor,
   erasureReplacementValue,
@@ -106,6 +107,12 @@ export interface SubjectErasurePlanEntry {
    * erasure; nothing deletes the record on a date.
    */
   readonly reviewEveryYears?: number;
+  /**
+   * For `retained` under an obligation with no fixed period, when the company set its own review
+   * interval (ADR-0638): how often, in months, the record is reviewed. Present instead of
+   * `reviewEveryYears`, so the plan's digest changes when the interval does.
+   */
+  readonly reviewEveryMonths?: number;
 }
 
 /**
@@ -226,6 +233,8 @@ export interface SubjectErasureScheduledDeletion {
   readonly obligation: string;
   readonly retainUntil: string;
   readonly depth: number;
+  /** For `delete`: the period `retainUntil` was counted with (ADR-0638), so a later re-date moves it by the difference. */
+  readonly periodYears?: number;
 }
 
 /**
@@ -276,21 +285,60 @@ export interface SubjectErasureScheduleEntry {
   readonly action: "delete" | "review";
   /** When the record is deleted (`delete`) or next reviewed (`review`). */
   readonly retainUntil: string;
-  readonly status: "scheduled" | "deleted" | "gone" | "failed";
+  readonly status: SubjectErasureScheduleStatus;
   readonly attempts: number;
   readonly remindersSent: number;
   /** The last refusal or error, for a `failed` row or a retried one. */
   readonly lastError: string | null;
   readonly completedAt: string | null;
+  /** For a `closed` row (ADR-0638): who closed it, when, and the reason they gave. */
+  readonly closedBy: string | null;
+  readonly closedAt: string | null;
+  readonly closeReason: string | null;
 }
 
+/**
+ * A schedule row's states. `closed` (ADR-0638): a person dealt with a failed deletion, or ended a
+ * review whose obligation no longer holds; nothing acts on the row again.
+ */
 export const SUBJECT_ERASURE_SCHEDULE_STATUSES = [
   "scheduled",
   "deleted",
   "gone",
   "failed",
+  "closed",
 ] as const;
 export type SubjectErasureScheduleStatus = (typeof SUBJECT_ERASURE_SCHEDULE_STATUSES)[number];
+
+/** The acts a person performs on a schedule row (ADR-0638), each recorded before it is written. */
+export const SUBJECT_ERASURE_SCHEDULE_ACTS = ["retried", "closed", "act_not_applied"] as const;
+export type SubjectErasureScheduleAct = (typeof SUBJECT_ERASURE_SCHEDULE_ACTS)[number];
+
+/**
+ * What a schedule act records before it is written: the row, the record it names and the act —
+ * never the reason a close gives, because the audit trail outlives an erasure and a reason may name a
+ * person.
+ */
+export interface SubjectErasureScheduleEvent {
+  readonly tenantId: string;
+  readonly at: string;
+  readonly actorUserId: string;
+  readonly scheduleId: string;
+  readonly requestId: string;
+  readonly entity: string;
+  readonly recordId: string;
+  readonly action: "delete" | "review";
+  /** The status the row was in, and the one the act moves it to (for `act_not_applied`, did not). */
+  readonly fromStatus: SubjectErasureScheduleStatus;
+  readonly toStatus: SubjectErasureScheduleStatus;
+  readonly act: SubjectErasureScheduleAct;
+}
+
+/** Why a schedule row could not be moved: it is no longer in the state the act was decided from, or a sweep holds it. */
+export type SubjectErasureScheduleWriteOutcome =
+  | { readonly kind: "written"; readonly entry: SubjectErasureScheduleEntry }
+  | { readonly kind: "changed" }
+  | { readonly kind: "claimed" };
 
 export interface SubjectErasureScheduleSource {
   list(
@@ -303,14 +351,49 @@ export interface SubjectErasureScheduleSource {
     readonly records: readonly SubjectErasureScheduleEntry[];
     readonly unreadable: number;
   }>;
+  /** One row, or `null` when the tenant has no such row; throws when the row cannot be read. */
+  read(tenantId: string, id: string): Promise<SubjectErasureScheduleEntry | null>;
+  /** Puts a `failed` row back in the sweep's queue (ADR-0638). Only from `failed`. */
+  retry(tenantId: string, id: string): Promise<SubjectErasureScheduleWriteOutcome>;
+  /**
+   * Closes a row (ADR-0638) from one of `from`, which the caller decided from the row's action, and
+   * never while a sweep holds an unexpired claim on it.
+   */
+  close(
+    tenantId: string,
+    id: string,
+    from: readonly SubjectErasureScheduleStatus[],
+    by: string,
+    at: string,
+    reason: string,
+  ): Promise<SubjectErasureScheduleWriteOutcome>;
+  /** Records the act before it is written; a throw refuses it with a 503. */
+  record(event: SubjectErasureScheduleEvent): Promise<void>;
 }
 
-/** A company's own period for one obligation (ADR-0629). */
+/**
+ * A company's own setting for one obligation (ADR-0629, ADR-0638): a longer period for an obligation
+ * with one, or a review interval for an obligation with none. At most one of the two is set.
+ */
 export interface SubjectErasureRetentionPeriod {
   readonly obligation: ErasureRetentionObligation;
-  readonly years: number;
+  /** The company's longer period in years, or `null` (the statutory period, or no period at all). */
+  readonly years: number | null;
+  /** The company's review interval in months, or `null` (the kernel's default, or not reviewed). */
+  readonly reviewEveryMonths: number | null;
   readonly setBy: string;
   readonly setAt: string;
+}
+
+/** What re-dating the rows already scheduled under an obligation did (ADR-0638). */
+export interface SubjectErasureRedateResult {
+  /** Rows whose date moved later by the lengthening. */
+  readonly redated: number;
+  /**
+   * Rows that would have moved but a sweep held them at that moment, so they may be deleted on their
+   * old date; the response says so rather than claiming they moved.
+   */
+  readonly skippedClaimed: number;
 }
 
 /** What a change to a company's period records before it is written (ADR-0629). */
@@ -326,25 +409,59 @@ export interface SubjectErasureRetentionPeriodEvent {
   readonly years: number | null;
   /** `act_not_applied` when the write did not land after the record was made. */
   readonly act: "retention_period_set" | "act_not_applied";
+  /** Whether the change asked for the rows already scheduled under the obligation to be re-dated (ADR-0638). */
+  readonly redateScheduled: boolean;
+}
+
+/** What a change to a company's review interval records before it is written (ADR-0638). */
+export interface SubjectErasureReviewIntervalEvent {
+  readonly tenantId: string;
+  readonly at: string;
+  readonly actorUserId: string;
+  readonly obligation: ErasureRetentionObligation;
+  /** The kernel's interval, in months. */
+  readonly defaultMonths: number;
+  /** The company's interval before the change, or `null` when the default was in force. */
+  readonly previousMonths: number | null;
+  /** The company's interval after it, or `null` when the change returns to the default. */
+  readonly months: number | null;
+  readonly act: "review_interval_set" | "act_not_applied";
 }
 
 export interface SubjectErasureRetentionPeriodSource {
-  /** The company's own periods; an obligation it has not lengthened is absent. Throws when unreadable. */
+  /** The company's own settings; an obligation it has not set is absent. Throws when unreadable. */
   read(tenantId: string): Promise<readonly SubjectErasureRetentionPeriod[]>;
-  /** Sets (`years`) or removes (`null`) the company's period for an obligation. */
+  /**
+   * Sets (`years`) or clears (`null`) the company's period for an obligation. With `redate`, the rows
+   * already scheduled under it move later by the lengthening, in the same transaction (ADR-0638).
+   */
   set(
     tenantId: string,
     obligation: ErasureRetentionObligation,
     years: number | null,
     setBy: string,
     at: string,
+    redate: { readonly statutoryYears: number } | null,
+  ): Promise<SubjectErasureRedateResult>;
+  /** Sets (`months`) or clears (`null`) the company's review interval for an obligation (ADR-0638). */
+  setReviewInterval(
+    tenantId: string,
+    obligation: ErasureRetentionObligation,
+    months: number | null,
+    setBy: string,
+    at: string,
   ): Promise<void>;
   /** Records the change in the audit trail before it is written; a throw refuses it with a 503. */
   record(event: SubjectErasureRetentionPeriodEvent): Promise<void>;
+  /** Records a review-interval change before it is written (ADR-0638). */
+  recordReviewInterval(event: SubjectErasureReviewIntervalEvent): Promise<void>;
 }
 
 /** The periods an erasure plans with: the company's longer ones by obligation. */
 export type SubjectErasureCompanyPeriods = ReadonlyMap<string, number>;
+
+/** The review intervals an erasure plans with (ADR-0638): the company's own, in months, by obligation. */
+export type SubjectErasureCompanyReviewIntervals = ReadonlyMap<string, number>;
 
 export type SubjectErasurePlanOutcome =
   | {
@@ -458,6 +575,7 @@ export async function planSubjectErasure(
   identifiers: readonly DataSubjectIdentifier[],
   value: string,
   companyPeriods: SubjectErasureCompanyPeriods = new Map(),
+  companyReviewIntervals: SubjectErasureCompanyReviewIntervals = new Map(),
 ): Promise<SubjectErasurePlanOutcome> {
   const budget: ReadBudget = { remaining: ctx.options.ceiling, rowsRead: 0 };
   const { sections, unreached } = await collectSubjectSections(
@@ -520,6 +638,12 @@ export async function planSubjectErasure(
         erasure.action === "retain" && erasure.obligation !== undefined
           ? ERASURE_RETENTION_REVIEW_INTERVAL_YEARS[erasure.obligation]
           : null;
+      // The company's own review interval, when it set one (ADR-0638); only for an obligation the
+      // kernel reviews, so a row edited by hand onto an obligation with a period changes nothing.
+      const reviewMonths =
+        reviewEvery !== null && erasure.obligation !== undefined
+          ? (companyReviewIntervals.get(erasure.obligation) ?? null)
+          : null;
       entries.push({
         entity: section.entity,
         recordId: String(record.id),
@@ -537,7 +661,11 @@ export async function planSubjectErasure(
                 company !== null && company > (statutory ?? 0) ? "company" : "statutory",
             }
           : {}),
-        ...(reviewEvery !== null ? { reviewEveryYears: reviewEvery } : {}),
+        ...(reviewMonths !== null
+          ? { reviewEveryMonths: reviewMonths }
+          : reviewEvery !== null
+            ? { reviewEveryYears: reviewEvery }
+            : {}),
       });
     }
   }
@@ -648,7 +776,9 @@ export async function planSubjectErasure(
         linked: linked.length,
         linksRemoved: linked.filter((l) => l.afterErasure === "link_removed").length,
         deletionsScheduled: entries.filter((e) => e.retentionPeriodYears !== undefined).length,
-        reviewsScheduled: entries.filter((e) => e.reviewEveryYears !== undefined).length,
+        reviewsScheduled: entries.filter(
+          (e) => e.reviewEveryYears !== undefined || e.reviewEveryMonths !== undefined,
+        ).length,
       },
       planSha256,
     },
@@ -1026,11 +1156,16 @@ export function scheduledDeletionsOf(
         obligation,
         retainUntil: erasureRetentionEndsAfter(e.retentionPeriodYears, executedAt),
         depth,
+        periodYears: e.retentionPeriodYears,
       });
       continue;
     }
     const reviewAt =
-      e.reviewEveryYears !== undefined ? erasureReviewDueAfter(obligation, executedAt) : null;
+      e.reviewEveryMonths !== undefined
+        ? erasureReviewDueAfterMonths(e.reviewEveryMonths, executedAt)
+        : e.reviewEveryYears !== undefined
+          ? erasureReviewDueAfter(obligation, executedAt)
+          : null;
     if (reviewAt !== null) {
       out.push({
         action: "review",

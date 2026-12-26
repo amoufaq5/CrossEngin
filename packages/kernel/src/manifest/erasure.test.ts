@@ -12,6 +12,10 @@ import {
   erasureRetentionEndsAt,
   erasureRetentionPeriodRefusal,
   erasureReviewDueAfter,
+  erasureReviewDueAfterMonths,
+  erasureReviewIntervalRefusal,
+  ERASURE_REVIEW_INTERVAL_MAX_MONTHS,
+  ERASURE_REVIEW_INTERVAL_MIN_MONTHS,
   isErasureRetentionObligation,
   erasureReplacementFor,
   erasureReplacementValue,
@@ -349,5 +353,39 @@ describe("a company's retention periods and reviews (ADR-0629)", () => {
     expect(erasureRetentionPeriodRefusal("forever_records", 20)).toMatch(/not a retention obligation/);
     expect(isErasureRetentionObligation("audit_logs_3y")).toBe(true);
     expect(isErasureRetentionObligation("constructor")).toBe(false);
+  });
+});
+
+describe("a company's review interval (ADR-0638)", () => {
+  it("admits a whole number of months within the bounds, for an obligation with no period only", () => {
+    expect(erasureReviewIntervalRefusal("pharmacovigilance_records", 6)).toBeNull();
+    expect(
+      erasureReviewIntervalRefusal("pharmacovigilance_records", ERASURE_REVIEW_INTERVAL_MIN_MONTHS),
+    ).toBeNull();
+    expect(
+      erasureReviewIntervalRefusal("pharmacovigilance_records", ERASURE_REVIEW_INTERVAL_MAX_MONTHS),
+    ).toBeNull();
+    expect(erasureReviewIntervalRefusal("pharmacovigilance_records", 0)).toMatch(/at least/);
+    expect(
+      erasureReviewIntervalRefusal("pharmacovigilance_records", ERASURE_REVIEW_INTERVAL_MAX_MONTHS + 1),
+    ).toMatch(/at most/);
+    expect(erasureReviewIntervalRefusal("pharmacovigilance_records", 2.5)).toMatch(/whole number/);
+    expect(erasureReviewIntervalRefusal("pharmacovigilance_records", "6")).toMatch(/whole number/);
+    expect(erasureReviewIntervalRefusal("tax_records_7y", 6)).toMatch(/fixed period/);
+    expect(erasureReviewIntervalRefusal("constructor", 6)).toMatch(/not a retention obligation/);
+  });
+  it("counts calendar months in UTC and never lands earlier than the month asked", () => {
+    expect(erasureReviewDueAfterMonths(6, "2026-03-02T10:00:00.000Z")).toBe(
+      "2026-09-02T10:00:00.000Z",
+    );
+    expect(erasureReviewDueAfterMonths(12, "2026-03-02T10:00:00.000Z")).toBe(
+      erasureReviewDueAfter("pharmacovigilance_records", "2026-03-02T10:00:00.000Z"),
+    );
+    // 31 January plus one month rolls to 3 March: a few days late, never early.
+    expect(erasureReviewDueAfterMonths(1, "2026-01-31T00:00:00.000Z")).toBe(
+      "2026-03-03T00:00:00.000Z",
+    );
+    expect(() => erasureReviewDueAfterMonths(0, "2026-01-31T00:00:00.000Z")).toThrow();
+    expect(() => erasureReviewDueAfterMonths(1, "not a time")).toThrow();
   });
 });

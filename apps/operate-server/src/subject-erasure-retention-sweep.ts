@@ -1,4 +1,8 @@
-import { erasureReviewDueAfter, isErasureRetentionObligation } from "@crossengin/kernel/manifest";
+import {
+  erasureReviewDueAfter,
+  erasureReviewDueAfterMonths,
+  isErasureRetentionObligation,
+} from "@crossengin/kernel/manifest";
 import type { PgConnection } from "@crossengin/kernel-pg";
 import {
   runAsSubjectErasure,
@@ -94,6 +98,12 @@ export interface SubjectErasureRetentionSweepDeps {
   readonly claimant: string;
   /** Raises the review notices, or null when the deployment has no notification store. */
   readonly announceReviews: SubjectErasureReviewAnnouncer | null;
+  /**
+   * The company's own review intervals in months, by obligation (ADR-0638); null when the deployment
+   * keeps no periods, so every review uses the kernel's interval. A throw postpones that tenant's
+   * reviews to the next pass rather than dating them with an interval the company did not choose.
+   */
+  readonly reviewIntervalsFor: ((tenantId: string) => Promise<ReadonlyMap<string, number>>) | null;
   /** Rows per tenant per pass. */
   readonly limit?: number;
 }
@@ -179,14 +189,26 @@ export async function sweepSubjectErasureRetentions(
   return { items, unreadable, unavailable };
 }
 
-/** The next review time: one interval after the last, or after now when the last is long past. */
-function nextReviewAt(obligation: string, dueAt: string, now: Date): string | null {
+/**
+ * The next review time: one interval after the last, or after now when the last is long past. The
+ * interval is the company's own (`months`, ADR-0638) when it set one, else the kernel's; only for an
+ * obligation the kernel reviews at all.
+ */
+function nextReviewAt(
+  obligation: string,
+  dueAt: string,
+  now: Date,
+  months: number | undefined,
+): string | null {
   if (!isErasureRetentionObligation(obligation)) return null;
-  const after = erasureReviewDueAfter(obligation, dueAt);
+  if (erasureReviewDueAfter(obligation, dueAt) === null) return null;
+  const step = (from: string): string | null =>
+    months !== undefined
+      ? erasureReviewDueAfterMonths(months, from)
+      : erasureReviewDueAfter(obligation, from);
+  const after = step(dueAt);
   if (after === null) return null;
-  return Date.parse(after) > now.getTime()
-    ? after
-    : erasureReviewDueAfter(obligation, now.toISOString());
+  return Date.parse(after) > now.getTime() ? after : step(now.toISOString());
 }
 
 async function reviewDue(
@@ -215,10 +237,24 @@ async function reviewDue(
       detail: "review_not_announced: this deployment has no notification store",
     }));
   }
+  let intervals: ReadonlyMap<string, number> = new Map();
+  if (deps.reviewIntervalsFor !== null) {
+    try {
+      intervals = await deps.reviewIntervalsFor(tenantId);
+    } catch (err) {
+      const detail = `review_interval_unreadable: ${err instanceof Error ? err.message.slice(0, 160) : "the company's review intervals could not be read"}`;
+      const out: SubjectErasureRetentionSweepItem[] = [];
+      for (const row of rows) {
+        const marked = await deps.store.noteAttempt(tenantId, row.id, deps.claimant, detail);
+        out.push({ ...baseOf(row), outcome: marked ? "retried" : "lost_claim", detail });
+      }
+      return out;
+    }
+  }
   const now = deps.now();
   const planned: { row: SubjectErasureRetention; nextAt: string }[] = [];
   for (const row of rows) {
-    const nextAt = nextReviewAt(row.obligation, row.retainUntil, now);
+    const nextAt = nextReviewAt(row.obligation, row.retainUntil, now, intervals.get(row.obligation));
     if (nextAt === null) {
       const detail = `review_interval_unknown: ${row.obligation}`;
       const marked = await deps.store.markFailed(tenantId, row.id, deps.claimant, detail);

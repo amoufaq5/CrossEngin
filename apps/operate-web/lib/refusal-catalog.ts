@@ -1293,6 +1293,26 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "That period is not allowed: a company may lengthen a retention period, never shorten it below the statutory one, and an obligation with no fixed end has no period to set.",
     "Enter a whole number of years at least the statutory period and at most the limit shown.",
   ),
+  subject_erasure_schedule_row_not_found: notFound("scheduled deletion or review"),
+  subject_erasure_schedule_transition_refused: e(
+    "That step is not allowed for this row now: only a failed row can be retried, a deletion can be closed only once it has failed, and a review can be closed while it waits or after it failed.",
+    "Reload the schedule to see the row's current state.",
+  ),
+  subject_erasure_schedule_row_changed: conflict(
+    "Someone else, or the scheduled sweep, changed this row at the same moment; your step was not applied.",
+  ),
+  subject_erasure_schedule_row_busy: e(
+    "The scheduled sweep is working on this row right now, so nothing was changed.",
+    "Wait a few minutes, reload the schedule, and try again.",
+  ),
+  subject_erasure_redate_not_lengthening: e(
+    "Moving the deletions already scheduled is only possible when the period gets longer, and this change does not lengthen it. Nothing was changed.",
+    "Enter a longer period to move the scheduled deletions, or save without moving them.",
+  ),
+  subject_erasure_review_interval_refused: e(
+    "That review interval is not allowed: it must be a whole number of months within the limits shown, and only an obligation with no fixed end is reviewed.",
+    "Enter a whole number of months within the limits shown.",
+  ),
   subject_erasure_plan_changed: conflict(
     "The person's records changed after you planned, so nothing was erased.",
   ),

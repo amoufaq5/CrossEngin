@@ -25,9 +25,14 @@ import {
   anonymiseBody,
   auditPersonalFieldIndex,
   scheduledDeletionsOf,
+  type SubjectErasureRedateResult,
   type SubjectErasureRetentionPeriod,
   type SubjectErasureRetentionPeriodEvent,
+  type SubjectErasureReviewIntervalEvent,
   type SubjectErasureScheduleEntry,
+  type SubjectErasureScheduleEvent,
+  type SubjectErasureScheduleSource,
+  type SubjectErasureScheduleStatus,
   subjectErasureToken,
   type SubjectErasurePlan,
   type SubjectErasureProofInput,
@@ -857,6 +862,7 @@ describe("per-person erasure follow-ups (ADR-0621)", () => {
           obligation: "tax_records_7y",
           retainUntil: "2034-03-02T10:00:00.000Z",
           depth: expect.any(Number) as number,
+          periodYears: 7,
         },
       ],
     ]);
@@ -964,6 +970,7 @@ describe("scheduledDeletionsOf (ADR-0621)", () => {
         obligation: "tax_records_7y",
         retainUntil: "2034-03-02T10:00:00.000Z",
         depth: 3,
+        periodYears: 7,
       },
     ]);
   });
@@ -1000,6 +1007,7 @@ describe("scheduledDeletionsOf (ADR-0621)", () => {
         obligation: "tax_records_7y",
         retainUntil: "2037-03-02T10:00:00.000Z",
         depth: 0,
+        periodYears: 10,
       },
       {
         action: "review",
@@ -1024,20 +1032,48 @@ class MemoryPeriods {
     if (this.failRead) throw new Error("unreadable");
     return [...this.rows.entries()].filter(([k]) => k.startsWith(`${tenantId}/`)).map(([, v]) => v);
   }
+  readonly redates: { obligation: string; statutoryYears: number }[] = [];
+  readonly reviewEvents: SubjectErasureReviewIntervalEvent[] = [];
   async set(
     tenantId: string,
     obligation: SubjectErasureRetentionPeriod["obligation"],
     years: number | null,
     setBy: string,
     at: string,
+    redate: { readonly statutoryYears: number } | null,
+  ): Promise<SubjectErasureRedateResult> {
+    const key = `${tenantId}/${obligation}`;
+    const was = this.rows.get(key);
+    if (years === null) {
+      if (was !== undefined) this.rows.set(key, { ...was, years: null });
+    } else {
+      this.rows.set(key, { obligation, years, reviewEveryMonths: null, setBy, setAt: at });
+    }
+    if (redate !== null) this.redates.push({ obligation, statutoryYears: redate.statutoryYears });
+    return { redated: redate === null ? 0 : 2, skippedClaimed: redate === null ? 0 : 1 };
+  }
+  async setReviewInterval(
+    tenantId: string,
+    obligation: SubjectErasureRetentionPeriod["obligation"],
+    months: number | null,
+    setBy: string,
+    at: string,
   ): Promise<void> {
     const key = `${tenantId}/${obligation}`;
-    if (years === null) this.rows.delete(key);
-    else this.rows.set(key, { obligation, years, setBy, setAt: at });
+    const was = this.rows.get(key);
+    if (months === null) {
+      if (was !== undefined) this.rows.set(key, { ...was, reviewEveryMonths: null });
+    } else {
+      this.rows.set(key, { obligation, years: null, reviewEveryMonths: months, setBy, setAt: at });
+    }
   }
   async record(event: SubjectErasureRetentionPeriodEvent): Promise<void> {
     if (this.failRecord) throw new Error("no audit");
     this.events.push(event);
+  }
+  async recordReviewInterval(event: SubjectErasureReviewIntervalEvent): Promise<void> {
+    if (this.failRecord) throw new Error("no audit");
+    this.reviewEvents.push(event);
   }
 }
 
@@ -1089,7 +1125,7 @@ describe("the company's retention periods (ADR-0629)", () => {
     expect(periods.rows.get(`${TENANT}/tax_records_7y`)?.years).toBe(10);
     // null returns to the statutory period, and so does setting the statutory figure itself.
     expect(json(await set("tax_records_7y", { years: null })).status).toBe(200);
-    expect(periods.rows.size).toBe(0);
+    expect(periods.rows.get(`${TENANT}/tax_records_7y`)?.years).toBeNull();
     expect(periods.events.at(-1)).toMatchObject({ previousYears: 10, years: null });
   });
 
@@ -1131,6 +1167,7 @@ describe("the company's retention periods (ADR-0629)", () => {
     periods.rows.set(`${TENANT}/tax_records_7y`, {
       obligation: "tax_records_7y",
       years: 10,
+      reviewEveryMonths: null,
       setBy: BOB,
       setAt: "2026-01-01T00:00:00.000Z",
     });
@@ -1174,6 +1211,13 @@ describe("the company's retention periods (ADR-0629)", () => {
   });
 });
 
+const unusedScheduleActs: Omit<SubjectErasureScheduleSource, "list"> = {
+  read: async () => null,
+  retry: async () => ({ kind: "changed" }),
+  close: async () => ({ kind: "changed" }),
+  record: async () => undefined,
+};
+
 describe("the erasure schedule route (ADR-0629)", () => {
   const entry = (status: SubjectErasureScheduleEntry["status"]): SubjectErasureScheduleEntry => ({
     id: `00000000-0000-4000-8000-${status.padStart(12, "0").slice(-12).replace(/[^0-9a-f]/g, "0")}`,
@@ -1188,12 +1232,16 @@ describe("the erasure schedule route (ADR-0629)", () => {
     remindersSent: 0,
     lastError: null,
     completedAt: null,
+    closedBy: null,
+    closedAt: null,
+    closeReason: null,
   });
 
   it("lists the schedule, filtered by status, and counts unreadable rows", async () => {
     const seen: unknown[] = [];
     const h = harness(FOLLOW_UPS, true, new InMemoryEntityStore(), {
       schedule: {
+        ...unusedScheduleActs,
         list: async (tenantId, opts) => {
           seen.push({ tenantId, ...opts });
           return { records: [entry("scheduled")], unreadable: 2 };
@@ -1214,6 +1262,7 @@ describe("the erasure schedule route (ADR-0629)", () => {
   it("answers 503 rather than an empty list when the schedule cannot be read", async () => {
     const h = harness(FOLLOW_UPS, true, new InMemoryEntityStore(), {
       schedule: {
+        ...unusedScheduleActs,
         list: async () => {
           throw new Error("down");
         },
@@ -1222,5 +1271,369 @@ describe("the erasure schedule route (ADR-0629)", () => {
     const out = json(await h.call("erasureSchedule", person(BOB)));
     expect(out.status).toBe(503);
     expect(out.body["error"]).toBe("subject_erasure_schedule_unreadable");
+  });
+});
+
+// ── ADR-0638: retry and close a schedule row, the review interval, and re-dating ──────────────────
+
+class MemorySchedule implements SubjectErasureScheduleSource {
+  readonly rows = new Map<string, SubjectErasureScheduleEntry>();
+  readonly events: SubjectErasureScheduleEvent[] = [];
+  readonly order: string[] = [];
+  claimed = new Set<string>();
+  failRecord = false;
+  failRead = false;
+  /** Moves a row behind the route's back between its read and its write. */
+  sneak: ((row: SubjectErasureScheduleEntry) => SubjectErasureScheduleEntry) | null = null;
+
+  async list(): Promise<{ records: SubjectErasureScheduleEntry[]; unreadable: number }> {
+    return { records: [...this.rows.values()], unreadable: 0 };
+  }
+  async read(tenantId: string, id: string): Promise<SubjectErasureScheduleEntry | null> {
+    if (this.failRead) throw new Error("unreadable");
+    return tenantId === TENANT ? (this.rows.get(id) ?? null) : null;
+  }
+  private take(id: string): SubjectErasureScheduleEntry | undefined {
+    const row = this.rows.get(id);
+    if (row !== undefined && this.sneak !== null) {
+      const moved = this.sneak(row);
+      this.rows.set(id, moved);
+      return moved;
+    }
+    return row;
+  }
+  async retry(_tenantId: string, id: string) {
+    this.order.push("write");
+    const row = this.take(id);
+    if (row === undefined || row.status !== "failed") return { kind: "changed" as const };
+    const entry = { ...row, status: "scheduled" as const };
+    this.rows.set(id, entry);
+    return { kind: "written" as const, entry };
+  }
+  async close(
+    _tenantId: string,
+    id: string,
+    from: readonly SubjectErasureScheduleStatus[],
+    by: string,
+    at: string,
+    reason: string,
+  ) {
+    this.order.push("write");
+    const row = this.take(id);
+    if (row === undefined || !from.includes(row.status)) return { kind: "changed" as const };
+    if (this.claimed.has(id)) return { kind: "claimed" as const };
+    const entry = {
+      ...row,
+      status: "closed" as const,
+      closedBy: by,
+      closedAt: at,
+      closeReason: reason,
+    };
+    this.rows.set(id, entry);
+    return { kind: "written" as const, entry };
+  }
+  async record(event: SubjectErasureScheduleEvent): Promise<void> {
+    if (this.failRecord) throw new Error("no audit");
+    this.order.push(`record:${event.act}`);
+    this.events.push(event);
+  }
+}
+
+const ROW_FAILED = "00000000-0000-4000-8000-00000000f001";
+const ROW_WAITING = "00000000-0000-4000-8000-00000000f002";
+const ROW_REVIEW = "00000000-0000-4000-8000-00000000f003";
+
+function scheduleRow(
+  id: string,
+  action: "delete" | "review",
+  status: SubjectErasureScheduleStatus,
+): SubjectErasureScheduleEntry {
+  return {
+    id,
+    requestId: "sar_erase0000001",
+    entity: action === "review" ? "Case" : "Receipt",
+    recordId: id.slice(-4),
+    obligation: action === "review" ? "pharmacovigilance_records" : "tax_records_7y",
+    action,
+    retainUntil: "2026-01-01T00:00:00.000Z",
+    status,
+    attempts: status === "failed" ? 1 : 0,
+    remindersSent: 0,
+    lastError: status === "failed" ? "document_locked: posted" : null,
+    completedAt: null,
+    closedBy: null,
+    closedAt: null,
+    closeReason: null,
+  };
+}
+
+function scheduleHarness(): { h: Harness; schedule: MemorySchedule } {
+  const schedule = new MemorySchedule();
+  schedule.rows.set(ROW_FAILED, scheduleRow(ROW_FAILED, "delete", "failed"));
+  schedule.rows.set(ROW_WAITING, scheduleRow(ROW_WAITING, "delete", "scheduled"));
+  schedule.rows.set(ROW_REVIEW, scheduleRow(ROW_REVIEW, "review", "scheduled"));
+  return { h: harness(FOLLOW_UPS, true, new InMemoryEntityStore(), { schedule }), schedule };
+}
+
+describe("retrying and closing a schedule row (ADR-0638)", () => {
+  it("retries a failed row, recording the act before the write", async () => {
+    const { h, schedule } = scheduleHarness();
+    const out = json(
+      await h.call("erasureScheduleRetry", person(BOB), { params: { scheduleId: ROW_FAILED } }),
+    );
+    expect(out.status).toBe(200);
+    expect((out.body["entry"] as SubjectErasureScheduleEntry).status).toBe("scheduled");
+    expect(schedule.order).toEqual(["record:retried", "write"]);
+    expect(schedule.events[0]).toMatchObject({
+      scheduleId: ROW_FAILED,
+      fromStatus: "failed",
+      toStatus: "scheduled",
+      act: "retried",
+      actorUserId: BOB,
+      entity: "Receipt",
+    });
+  });
+
+  it("refuses to retry a row that has not failed, and an unknown or malformed id", async () => {
+    const { h, schedule } = scheduleHarness();
+    const waiting = json(
+      await h.call("erasureScheduleRetry", person(BOB), { params: { scheduleId: ROW_WAITING } }),
+    );
+    expect(waiting.status).toBe(409);
+    expect(waiting.body).toMatchObject({
+      error: "subject_erasure_schedule_transition_refused",
+      status: "scheduled",
+      action: "delete",
+    });
+    const unknown = json(
+      await h.call("erasureScheduleRetry", person(BOB), {
+        params: { scheduleId: "00000000-0000-4000-8000-00000000ffff" },
+      }),
+    );
+    expect(unknown.body["error"]).toBe("subject_erasure_schedule_row_not_found");
+    expect(
+      json(await h.call("erasureScheduleRetry", person(BOB), { params: { scheduleId: "x" } }))
+        .status,
+    ).toBe(400);
+    expect(
+      json(
+        await h.call("erasureScheduleRetry", person(BOB), {
+          params: { scheduleId: ROW_FAILED },
+          body: { force: true },
+        }),
+      ).status,
+    ).toBe(400);
+    expect(schedule.events).toEqual([]);
+  });
+
+  it("closes a failed deletion with a reason, and keeps the reason out of the record", async () => {
+    const { h, schedule } = scheduleHarness();
+    const out = json(
+      await h.call("erasureScheduleClose", person(BOB), {
+        params: { scheduleId: ROW_FAILED },
+        body: { reason: "  deleted by hand after the lock was released  " },
+      }),
+    );
+    expect(out.status).toBe(200);
+    expect(out.body["entry"]).toMatchObject({
+      status: "closed",
+      closedBy: BOB,
+      closeReason: "deleted by hand after the lock was released",
+    });
+    expect(schedule.order).toEqual(["record:closed", "write"]);
+    expect(JSON.stringify(schedule.events)).not.toContain("lock was released");
+  });
+
+  it("refuses to close a waiting deletion, but closes a waiting review", async () => {
+    const { h } = scheduleHarness();
+    const close = (scheduleId: string) =>
+      h.call("erasureScheduleClose", person(BOB), {
+        params: { scheduleId },
+        body: { reason: "the obligation ended" },
+      });
+    const waiting = json(await close(ROW_WAITING));
+    expect(waiting.status).toBe(409);
+    expect(waiting.body["error"]).toBe("subject_erasure_schedule_transition_refused");
+    const review = json(await close(ROW_REVIEW));
+    expect(review.status).toBe(200);
+    expect((review.body["entry"] as SubjectErasureScheduleEntry).status).toBe("closed");
+    const again = json(await close(ROW_REVIEW));
+    expect(again.body).toMatchObject({ status: "closed", action: "review" });
+  });
+
+  it("requires a reason of 1 to 500 characters", async () => {
+    const { h, schedule } = scheduleHarness();
+    for (const body of [{}, { reason: "   " }, { reason: "x".repeat(501) }, { reason: 7 }]) {
+      const out = json(
+        await h.call("erasureScheduleClose", person(BOB), {
+          params: { scheduleId: ROW_FAILED },
+          body,
+        }),
+      );
+      expect(out.status, JSON.stringify(body)).toBe(400);
+    }
+    expect(schedule.events).toEqual([]);
+  });
+
+  it("writes nothing it could not record, and says so when a row moved first or a sweep holds it", async () => {
+    const { h, schedule } = scheduleHarness();
+    schedule.failRecord = true;
+    const unrecorded = json(
+      await h.call("erasureScheduleRetry", person(BOB), { params: { scheduleId: ROW_FAILED } }),
+    );
+    expect(unrecorded.status).toBe(503);
+    expect(unrecorded.body["error"]).toBe("subject_access_unrecordable");
+    expect(schedule.rows.get(ROW_FAILED)?.status).toBe("failed");
+    expect(schedule.order).toEqual([]);
+
+    schedule.failRecord = false;
+    schedule.sneak = (row) => ({ ...row, status: "scheduled" });
+    const moved = json(
+      await h.call("erasureScheduleRetry", person(BOB), { params: { scheduleId: ROW_FAILED } }),
+    );
+    expect(moved.status).toBe(409);
+    expect(moved.body["error"]).toBe("subject_erasure_schedule_row_changed");
+    expect(schedule.events.map((e) => e.act)).toEqual(["retried", "act_not_applied"]);
+
+    schedule.sneak = null;
+    schedule.claimed.add(ROW_REVIEW);
+    const busy = json(
+      await h.call("erasureScheduleClose", person(BOB), {
+        params: { scheduleId: ROW_REVIEW },
+        body: { reason: "ended" },
+      }),
+    );
+    expect(busy.status).toBe(409);
+    expect(busy.body["error"]).toBe("subject_erasure_schedule_row_busy");
+    expect(schedule.events.at(-1)?.act).toBe("act_not_applied");
+  });
+
+  it("refuses a person without the role, a shared credential, an unreadable row and no erasure", async () => {
+    const { h, schedule } = scheduleHarness();
+    const call = (who: ResolvedPrincipal) =>
+      h.call("erasureScheduleRetry", who, { params: { scheduleId: ROW_FAILED } });
+    expect(json(await call(person(BOB, ["clerk"]))).body["error"]).toBe(
+      "subject_access_role_required",
+    );
+    expect(
+      json(await call({ ...person(BOB), principalKind: "service_account" })).body["error"],
+    ).toBe("subject_access_request_needs_person");
+    schedule.failRead = true;
+    expect(json(await call(person(BOB))).body["error"]).toBe(
+      "subject_erasure_schedule_unreadable",
+    );
+    const none = harness(FOLLOW_UPS, false);
+    expect(
+      json(
+        await none.call("erasureScheduleClose", person(BOB), {
+          params: { scheduleId: ROW_FAILED },
+          body: { reason: "x" },
+        }),
+      ).body["error"],
+    ).toBe("subject_erasure_not_served");
+  });
+});
+
+describe("the company's review interval (ADR-0638)", () => {
+  it("sets a review interval in months, records it first, and returns to the default", async () => {
+    const periods = new MemoryPeriods();
+    const h = harness(FOLLOW_UPS, true, new InMemoryEntityStore(), { retentionPeriods: periods });
+    const set = (obligation: string, body: Record<string, unknown>) =>
+      h.call("reviewIntervalSet", person(BOB), { params: { obligation }, body });
+    const six = json(await set("pharmacovigilance_records", { months: 6 }));
+    expect(six.status).toBe(200);
+    expect(
+      (six.body["data"] as Record<string, unknown>[]).find(
+        (d) => d["obligation"] === "pharmacovigilance_records",
+      ),
+    ).toMatchObject({ companyReviewEveryMonths: 6, effectiveReviewEveryMonths: 6, setBy: BOB });
+    expect(six.body).toMatchObject({ reviewIntervalMinMonths: 1, reviewIntervalMaxMonths: 36 });
+    expect(periods.reviewEvents).toEqual([
+      expect.objectContaining({
+        obligation: "pharmacovigilance_records",
+        defaultMonths: 12,
+        previousMonths: null,
+        months: 6,
+        act: "review_interval_set",
+      }),
+    ]);
+    // The default itself is stored as no company interval.
+    expect(json(await set("pharmacovigilance_records", { months: 12 })).status).toBe(200);
+    expect(periods.rows.get(`${TENANT}/pharmacovigilance_records`)?.reviewEveryMonths).toBeNull();
+    expect(periods.reviewEvents.at(-1)).toMatchObject({ previousMonths: 6, months: null });
+  });
+
+  it("refuses an interval out of bounds, a fraction, and one for an obligation with a period", async () => {
+    const periods = new MemoryPeriods();
+    const h = harness(FOLLOW_UPS, true, new InMemoryEntityStore(), { retentionPeriods: periods });
+    const set = async (obligation: string, body: Record<string, unknown>) =>
+      json(await h.call("reviewIntervalSet", person(BOB), { params: { obligation }, body }));
+    for (const months of [0, 37, 2.5, "6"]) {
+      const out = await set("pharmacovigilance_records", { months });
+      expect(out.status, String(months)).toBe(422);
+      expect(out.body["error"]).toBe("subject_erasure_review_interval_refused");
+    }
+    expect((await set("tax_records_7y", { months: 6 })).status).toBe(422);
+    expect((await set("tax_records_7y", { months: null })).status).toBe(422);
+    expect((await set("pharmacovigilance_records", {})).status).toBe(400);
+    expect(periods.reviewEvents).toEqual([]);
+  });
+
+  it("schedules the first review with the company's interval", () => {
+    const plan = {
+      entries: [
+        {
+          entity: "Case",
+          recordId: "c1",
+          relation: "subject",
+          outcome: "retained",
+          obligation: "pharmacovigilance_records",
+          reviewEveryMonths: 3,
+          reason: "x",
+        },
+      ],
+    } as unknown as SubjectErasurePlan;
+    expect(scheduledDeletionsOf(plan, "2026-03-02T10:00:00.000Z", new Map())).toEqual([
+      expect.objectContaining({ action: "review", retainUntil: "2026-06-02T10:00:00.000Z" }),
+    ]);
+  });
+});
+
+describe("re-dating the deletions already scheduled (ADR-0638)", () => {
+  it("re-dates only when asked, and only on a lengthening", async () => {
+    const periods = new MemoryPeriods();
+    const h = harness(FOLLOW_UPS, true, new InMemoryEntityStore(), { retentionPeriods: periods });
+    const set = async (body: Record<string, unknown>) =>
+      json(
+        await h.call("retentionPeriodSet", person(BOB), {
+          params: { obligation: "tax_records_7y" },
+          body,
+        }),
+      );
+    const plain = await set({ years: 9 });
+    expect(plain.status).toBe(200);
+    expect(plain.body["redate"]).toBeNull();
+    expect(periods.redates).toEqual([]);
+
+    const longer = await set({ years: 12, redateScheduled: true });
+    expect(longer.status).toBe(200);
+    expect(longer.body["redate"]).toEqual({ redated: 2, skippedClaimed: 1 });
+    expect(periods.redates).toEqual([{ obligation: "tax_records_7y", statutoryYears: 7 }]);
+    expect(periods.events.at(-1)).toMatchObject({ years: 12, redateScheduled: true });
+
+    const eventsBefore = periods.events.length;
+    for (const body of [
+      { years: 10, redateScheduled: true },
+      { years: 12, redateScheduled: true },
+      { years: null, redateScheduled: true },
+    ]) {
+      const out = await set(body);
+      expect(out.status, JSON.stringify(body)).toBe(422);
+      expect(out.body["error"]).toBe("subject_erasure_redate_not_lengthening");
+    }
+    expect((await set({ years: 13, redateScheduled: "yes" })).status).toBe(400);
+    // Refused before anything was recorded or written.
+    expect(periods.events.length).toBe(eventsBefore);
+    expect(periods.rows.get(`${TENANT}/tax_records_7y`)?.years).toBe(12);
   });
 });

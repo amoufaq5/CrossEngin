@@ -612,18 +612,6 @@ const JOB_CANCEL = "packages/workflow-runtime-pg/src/job-cancellation.ts";
  */
 export const RECORD_READ_DIVERGENCES: readonly RecordReadDivergence[] = Object.freeze([
   {
-    file: "apps/operate-server/src/subject-erasure-retention-periods.ts",
-    field: "years",
-    column: "period_years",
-    kind: "qualifier_differs",
-    note:
-      "`rowToPeriod` reads `meta.subject_erasure_retention_periods.period_years` into the runtime's " +
-      "`SubjectErasureRetentionPeriod.years`, the company's own period for one obligation; the same " +
-      "store's `set` binds that value back into `period_years` and the plan compares it in years with " +
-      "the statutory period, so the round trip closes on the value. The `period_` qualifier says what " +
-      "the column counts on a table that also stores who set it and when (ADR-0629).",
-  },
-  {
     file: "packages/operate-runtime-pg/src/document-integrity.ts",
     field: "id",
     column: "record_id",

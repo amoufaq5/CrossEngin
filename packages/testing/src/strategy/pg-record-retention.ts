@@ -446,6 +446,13 @@ export const TENANT_UNDELETABLE_TABLES: readonly {
       "the deletions and reviews a person's erasure promised for its kept records (ADR-0629); a " +
       "tenant deleting a row cancels the promised deletion and keeps the person's data indefinitely",
   },
+  {
+    table: "subject_erasure_retention_periods",
+    reason:
+      "a company's own retention periods and review intervals (ADR-0629, ADR-0638); a tenant " +
+      "deleting a row changes how long a person's data is kept, or how often it is looked at, " +
+      "without the audit row the route records first",
+  },
 ]);
 
 /** The tables the catalog fences with `tenantUndeletableRecord`, read as text. */
