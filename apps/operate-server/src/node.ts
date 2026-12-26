@@ -68,6 +68,7 @@ import {
   starterChartActorCapability,
   manifestDerivedOperationIds,
   MANIFEST_REPORT_OPERATION_IDS,
+  installGbModulusTable,
 } from "@crossengin/operate-runtime";
 import { type PgConnection } from "@crossengin/kernel-pg";
 import {
@@ -343,6 +344,11 @@ import {
 import { formatServingRoleSurvey, surveyServingRole } from "./serving-role-survey.js";
 import { userIdentityFromStore } from "./user-identity.js";
 import { payrollSignInsFromStore } from "./payroll-sign-ins.js";
+import {
+  formatGbBankHolidayCoverage,
+  formatGbModulusTable,
+  resolveGbModulusTable,
+} from "./gb-modulus-env.js";
 import {
   CREDENTIAL_HASH_ADMISSION_MAY_SERVE,
   credentialHashAdmissionRemedy,
@@ -2762,6 +2768,21 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           },
         })
       : undefined;
+  // The UK modulus table a Bacs file's accounts are checked against, and the bank holiday table's
+  // reach (ADR-0635). A supplied table that cannot be read whole refuses the boot: a payroll file
+  // checked against a partial table lets unchecked accounts through. Said either way.
+  {
+    const gbModulus = await resolveGbModulusTable(process.env);
+    const source = installGbModulusTable(
+      gbModulus.kind === "supplied"
+        ? { table: gbModulus.table, version: gbModulus.version, location: gbModulus.directory }
+        : null,
+    );
+    const modulusLine = formatGbModulusTable(source, gbModulus);
+    console[modulusLine.level](`[payroll] ${modulusLine.line}`);
+    const holidayLine = formatGbBankHolidayCoverage(new Date().toISOString().slice(0, 10));
+    console[holidayLine.level](`[payroll] ${holidayLine.line}`);
+  }
   /**
    * Where a payroll profile's `user_id` is checked against the employee's own sign-in (ADR-0617).
    * Uncached on purpose: a membership revoked a moment ago must be refused at once, and a profile

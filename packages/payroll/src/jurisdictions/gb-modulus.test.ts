@@ -1,11 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
   MODULUS_OUTCOME_ADMITS,
+  MODULUS_TABLE_VERSION_PATTERN,
   ModulusTableInvalid,
   buildModulusTable,
   checkUkAccount,
+  compareModulusTableVersions,
   gbModulusTable,
+  gbModulusTableSource,
+  gbShippedModulusTable,
+  installGbModulusTable,
   parseModulusWeightTable,
   parseSortCodeSubstitutions,
 } from "./gb-modulus.js";
@@ -118,5 +123,101 @@ describe("UK modulus checking (ADR-0626)", () => {
     expect(checkUkAccount("089999", "66374958", table)).toBe("valid");
     expect(checkUkAccount("089999", "66374959", table)).toBe("invalid");
     expect(checkUkAccount("107999", "88837493", table)).toBe("not_checkable");
+  });
+});
+
+const ROW = (start: string, end: string, alg = "MOD11"): string =>
+  `${start} ${end} ${alg} 0 0 0 0 0 0 8 7 6 5 4 3 2 1`;
+
+describe("the weight table's arrangement (ADR-0635)", () => {
+  it("accepts the shipped table's arrangement: ascending, pairs over identical ranges", () => {
+    const rows = parseModulusWeightTable(
+      [ROW("010004", "016715"), ROW("040010", "040014"), ROW("040010", "040014", "DBLAL")].join(
+        "\n",
+      ),
+    );
+    expect(rows).toHaveLength(3);
+  });
+
+  it("refuses rows out of ascending order, naming the line", () => {
+    expect(() =>
+      parseModulusWeightTable([ROW("040010", "040014"), ROW("010004", "016715")].join("\n")),
+    ).toThrow(/valacdos line 2 starts before the row above it/);
+  });
+
+  it("refuses a row overlapping the one before it over a different range", () => {
+    expect(() =>
+      parseModulusWeightTable([ROW("040010", "040014"), ROW("040012", "040020")].join("\n")),
+    ).toThrow(/valacdos line 2 overlaps the row above it/);
+    expect(() =>
+      parseModulusWeightTable([ROW("040010", "040014"), ROW("040010", "040013")].join("\n")),
+    ).toThrow(/overlaps/);
+  });
+
+  it("refuses a third row for one range", () => {
+    expect(() =>
+      parseModulusWeightTable(
+        [ROW("040010", "040014"), ROW("040010", "040014"), ROW("040010", "040014")].join("\n"),
+      ),
+    ).toThrow(/valacdos line 3 is a third row/);
+  });
+
+  it("refuses the whole shipped table with one line damaged, and with one line moved", () => {
+    const lines = GB_VALACDOS_TEXT.trim().split("\n");
+    const damaged = [...lines];
+    damaged[600] = damaged[600]!.replace("MOD", "MOX");
+    expect(() => parseModulusWeightTable(damaged.join("\n"))).toThrow(/valacdos line 601/);
+    const moved = [...lines];
+    const [line] = moved.splice(10, 1);
+    moved.push(line!);
+    expect(() => parseModulusWeightTable(moved.join("\n"))).toThrow(ModulusTableInvalid);
+  });
+});
+
+describe("the table every check uses (ADR-0635)", () => {
+  afterEach(() => {
+    installGbModulusTable(null);
+  });
+
+  it("is the shipped table until a deployment supplies one", () => {
+    expect(gbModulusTable()).toBe(gbShippedModulusTable());
+    expect(gbModulusTableSource()).toEqual({
+      origin: "shipped",
+      version: "9.20",
+      location: null,
+      rows: gbShippedModulusTable().rows.length,
+      substitutions: 21,
+    });
+  });
+
+  it("is the supplied table once installed, for checks that name no table", () => {
+    // A table whose only row makes 66374959 the valid number at 089999, so the swap is visible.
+    const table = buildModulusTable("089999 089999 MOD10 0 0 0 0 0 0 7 1 3 7 1 3 7 1\n", "");
+    expect(checkUkAccount("089999", "66374958")).toBe("valid");
+    const source = installGbModulusTable({ table, version: "9.30", location: "/etc/modulus" });
+    expect(source).toEqual({
+      origin: "supplied",
+      version: "9.30",
+      location: "/etc/modulus",
+      rows: 1,
+      substitutions: 0,
+    });
+    expect(gbModulusTable()).toBe(table);
+    // A sort code the supplied table does not cover cannot be checked, even if the shipped one could.
+    expect(checkUkAccount("107999", "88837493")).toBe("not_checkable");
+    installGbModulusTable(null);
+    expect(gbModulusTable()).toBe(gbShippedModulusTable());
+    expect(gbModulusTableSource().origin).toBe("shipped");
+  });
+
+  it("reads a version only as Vocalink writes it, and compares versions numerically", () => {
+    expect(MODULUS_TABLE_VERSION_PATTERN.test("9.20")).toBe(true);
+    expect(MODULUS_TABLE_VERSION_PATTERN.test("10.00")).toBe(true);
+    for (const bad of ["9.3", "9", "v9.20", "9.20.1", " 9.20", ""]) {
+      expect(MODULUS_TABLE_VERSION_PATTERN.test(bad)).toBe(false);
+    }
+    expect(compareModulusTableVersions("9.20", "9.30")).toBeLessThan(0);
+    expect(compareModulusTableVersions("10.00", "9.90")).toBeGreaterThan(0);
+    expect(compareModulusTableVersions("9.20", "9.20")).toBe(0);
   });
 });

@@ -200,6 +200,11 @@ export const FinanceSettingsSchema = z
     payrollEndOfServiceAccountCode: z.string().max(32).optional(),
     /** LedgerAccount.account_code debited with an end of service award when it is posted. */
     payrollEndOfServiceExpenseAccountCode: z.string().max(32).optional(),
+    /**
+     * LedgerAccount.account_code debited when a paid end of service award is reversed and the
+     * leaver has not repaid it: the amount the leaver now owes back (ADR-0635).
+     */
+    payrollEmployeeReceivableAccountCode: z.string().max(32).optional(),
   })
   .strict();
 

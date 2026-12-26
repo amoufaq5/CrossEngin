@@ -1631,6 +1631,48 @@ The secret and the keys:
 
 `einvoice submit-pending --tenant <id>` retries pending documents now, as the job would.
 
+## UK payroll: the Bacs reference tables (ADR-0635)
+
+A UK payroll run's Bacs file checks every sort code and account number against Vocalink's modulus
+table, and picks its processing day from the England and Wales bank holidays. Both tables ship with
+the build, and the API's boot lines say which are in use:
+
+```
+[payroll] UK modulus table: Vocalink 9.20 (published 2026-11-04), shipped with this build — …
+[payroll] England and Wales bank holidays known for 2025 to 2029 (GOV.UK, fetched 2026-12-26); …
+```
+
+**A newer modulus table, without a release.** Vocalink revises the table several times a year, and a
+stale one can refuse a valid account at a sort code whose rule changed. Download `valacdos.txt` and
+`scsubtab.txt` from Vocalink's modulus checking page, put them in a directory on the host under those
+names, and mount it read-only into the `api` service with an override file beside
+`docker-compose.yml` (the files are not secrets, so a mount is the right route):
+
+```yaml
+# docker-compose.override.yml
+services:
+  api:
+    volumes:
+      - ./modulus:/etc/crossengin/modulus:ro
+    environment:
+      GB_MODULUS_TABLE_DIR: /etc/crossengin/modulus
+      GB_MODULUS_TABLE_VERSION: "9.30"   # the version Vocalink published these files as
+```
+
+Both variables are needed (the files do not say their version), the directory must be an absolute
+path, and the boot line then reads `Vocalink 9.30 as declared, supplied from /etc/crossengin/modulus`
+with the SHA-256 of each file. The API **refuses to start** rather than use a partial table: a missing
+file, a file that is not plain ASCII text (for example one saved with a byte order mark), one
+unreadable line (the message names it), rows out of Vocalink's order, a weight table with fewer than
+half the shipped rows, or an empty substitution table. It warns, and starts, when the version you
+declared is not newer than the shipped one or the table has fewer rows than the shipped one. To go
+back to the shipped table, remove both variables.
+
+**The bank holiday table** runs to the end of 2029. From one year before its last day the boot line
+is a warning saying how many days are left; after it, a Bacs file for a later pay date is refused
+`payroll_bank_holidays_unknown` until a release adds the next year's dates. There is no runtime route
+for it, because one-off holidays are proclaimed and must be read from GOV.UK's list.
+
 ## Webhooks, Slack and Microsoft Teams (ADR-0567)
 
 Off by default. With `--integrations` on the api command and `WEBHOOK_SECRET` set, a tenant
@@ -2837,6 +2879,28 @@ copy; it then drops `started_at`'s default and `NOT NULL` and rebuilds `idx_job_
 Rows written before the upgrade keep their old `started_at`, which is their due time, not a handler
 start. A `migrate` run as a role that row security confines reports the step with its SQL instead of
 running it; run that SQL once as the owner.
+
+### Upgrading to receivable reversals of end-of-service awards (ADR-0635)
+
+Reversing a **paid** end-of-service settlement now needs one more fact: whether the leaver has paid
+the award back. Set `reversal_recovery` on the paid settlement before asking for the reversal:
+`receivable` (they have not; the reversal debits the employee receivable, and the payment entry
+stays posted because the money did leave the bank) or `repaid` (it is back in the account it was paid
+from; the reversal debits cash, as before). A request without it is refused
+`422 payroll_reversal_recovery_unset`. A reversal already requested before the upgrade is refused the
+same way when someone tries to carry it out: withdraw it, set the recovery, and ask again.
+
+The receivable is a new finance setting, `payrollEmployeeReceivableAccountCode`. A new workspace's
+starter chart (version `2026-12-6`) gives it account 1150 *Amounts owed by employees*; rerunning the
+starter chart on an existing workspace adds only that account and fills the setting if it is unset.
+Until it is set, a `receivable` reversal is refused `422 payroll_account_unset` naming the setting,
+and nothing is written. When the leaver later repays, record it as an ordinary journal entry
+(Dr cash, Cr 1150).
+
+An employee's own payslip is now also withheld when their sign-in's email has stopped being the
+employee's work or personal email (an identity provider renamed them through SCIM): the employee gets
+`403 payroll_user_link_stale` and payroll staff are unaffected. Update the employee's email, or the
+payroll profile's sign-in, to show it again.
 
 ### Before an upgrade that changes the schema
 

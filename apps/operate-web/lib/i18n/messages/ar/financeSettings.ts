@@ -40,4 +40,5 @@ export const financeSettings: TranslationOf<typeof en> = {
   "financeSettings.payrollOtherDeductionsCode": "الرواتب: رمز الاستقطاعات الأخرى",
   "financeSettings.payrollEndOfServiceCode": "الرواتب: رمز مخصص مكافأة نهاية الخدمة",
   "financeSettings.payrollEndOfServiceExpenseCode": "الرواتب: رمز مصروف مكافآت نهاية الخدمة",
+  "financeSettings.payrollEmployeeReceivableCode": "الرواتب: رمز المبالغ المستحقة على الموظفين (ذمم)",
 };

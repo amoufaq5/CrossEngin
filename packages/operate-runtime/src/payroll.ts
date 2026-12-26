@@ -23,6 +23,27 @@ import {
   type PreviousPayment,
 } from "@crossengin/payroll";
 
+/**
+ * The UK reference tables a deployment's boot reads and reports on (ADR-0635): re-exported so the
+ * server, which depends on this package and not on `@crossengin/payroll`, can supply a newer Vocalink
+ * modulus table and warn when the bank holiday table is running out.
+ */
+export {
+  GB_BANK_HOLIDAY_SOURCE,
+  GB_MODULUS_TABLE_SOURCE,
+  MODULUS_TABLE_VERSION_PATTERN,
+  ModulusTableInvalid,
+  buildModulusTable,
+  compareModulusTableVersions,
+  gbBankHolidayCoverage,
+  gbModulusTableSource,
+  gbShippedModulusTable,
+  installGbModulusTable,
+  type GbBankHolidayCoverage,
+  type ModulusTable,
+  type ModulusTableSource,
+} from "@crossengin/payroll";
+
 import { drainList } from "./list-drain.js";
 import { convertBalanced, LEDGER_MONEY_SCALE, quantumOfCurrency, rateWire } from "./money.js";
 import { PostingRefused, type PostingPeriodConfig } from "./posting-period.js";
@@ -200,6 +221,7 @@ export const PAYROLL_REQUIREMENTS = Object.freeze({
     "reversal_requested_by",
     "reversal_requested_at",
     "payment_reversal_entry_id",
+    "reversal_recovery",
   ],
   Employee: ["given_name", "family_name", "employee_number", "work_email", "personal_email"],
 } satisfies Record<string, readonly string[]>);
@@ -277,6 +299,11 @@ export const PAYROLL_ACCOUNT_SETTINGS = Object.freeze({
   cash: "cashAccountCode",
   /** Debited with an end of service award when its settlement is posted (ADR-0617). */
   endOfServiceExpense: "payrollEndOfServiceExpenseAccountCode",
+  /**
+   * Debited when a paid award is reversed and the leaver has not repaid it (ADR-0635): what the
+   * leaver owes back, instead of cash the company does not have.
+   */
+  employeeReceivable: "payrollEmployeeReceivableAccountCode",
 } as const);
 
 /** The finance setting naming the account each liability is credited to. Total over the liabilities. */
@@ -1079,8 +1106,51 @@ async function liveSettlementRefusal(input: WriteGuardInput): Promise<WriteGuard
   );
 }
 
+/**
+ * How a paid award that is being reversed was recovered (ADR-0635): `receivable`, the leaver has not
+ * paid it back and now owes it (Dr employee receivable); `repaid`, the money is already back in the
+ * account it was paid from (Dr cash). Declared on the paid settlement by whoever asks for the
+ * reversal, frozen once asked, and carried out by the second person who reverses it, so which
+ * account the reversal debits is a decision two people made rather than a default.
+ */
+export const END_OF_SERVICE_REVERSAL_RECOVERIES = ["receivable", "repaid"] as const;
+export type EndOfServiceReversalRecovery = (typeof END_OF_SERVICE_REVERSAL_RECOVERIES)[number];
+
+function reversalRecoveryOf(r: EntityRecord | null): EndOfServiceReversalRecovery | null {
+  const v = r?.["reversal_recovery"];
+  return (END_OF_SERVICE_REVERSAL_RECOVERIES as readonly unknown[]).includes(v)
+    ? (v as EndOfServiceReversalRecovery)
+    : null;
+}
+
+/** What a paid settlement's update may touch: the recovery and the server's own stamps. */
+const PAID_SETTLEMENT_EDITABLE = new Set(["reversal_recovery", "updated_at", "updated_by"]);
+
+function changedKeys(input: WriteGuardInput): string[] {
+  const before = input.before ?? {};
+  return Object.keys(input.after).filter(
+    (k) => JSON.stringify(input.after[k]) !== JSON.stringify(before[k]),
+  );
+}
+
+const RECOVERY_UNSET_DETAIL =
+  "say how the paid award is recovered before reversing it: set reversal_recovery to receivable (the leaver has not paid it back) or repaid (it is back in the account it was paid from) on the paid settlement, then ask for the reversal";
+
+function recoveryUnset(): WriteGuardBlock {
+  return refusal(422, "payroll_reversal_recovery_unset", RECOVERY_UNSET_DETAIL, {
+    field: "reversal_recovery",
+  });
+}
+
 async function endOfServiceGuard(input: WriteGuardInput): Promise<WriteGuardBlock | null> {
   const status = str(input.before, "status") ?? "draft";
+  if (
+    input.operation === "update" &&
+    status === "paid" &&
+    changedKeys(input).every((k) => PAID_SETTLEMENT_EDITABLE.has(k))
+  ) {
+    return null;
+  }
   if ((input.operation === "update" || input.operation === "delete") && status !== "draft") {
     return refusal(
       409,
@@ -1112,9 +1182,20 @@ async function endOfServiceGuard(input: WriteGuardInput): Promise<WriteGuardBloc
   }
   if (
     input.operation === "transition" &&
+    status === "paid" &&
+    str(input.after, "status") === "reversal_requested" &&
+    reversalRecoveryOf(input.after) === null
+  ) {
+    return recoveryUnset();
+  }
+  if (
+    input.operation === "transition" &&
     status === "reversal_requested" &&
     str(input.after, "status") === "reversed"
   ) {
+    // A request made before the recovery was declared (an upgraded deployment's) is withdrawn,
+    // declared and asked again rather than reversed to an account nobody chose.
+    if (reversalRecoveryOf(input.after) === null) return recoveryUnset();
     return reversalFourEyesRefusal(
       str(input.before, "reversal_requested_by"),
       str(input.after, "updated_by"),
@@ -2218,7 +2299,7 @@ async function calculateEndOfService(
  */
 export function endOfServiceEntryNumber(id: string, suffix: "" | "-PAID"): string {
   const plain = `EOS-${id}${suffix}`;
-  // Room for the reversal's `-REV` too.
+  // Room for the reversal's `-REV` too, and for the receivable entry's `-RCV` (ADR-0635).
   if (plain.length + 4 <= 50) return plain;
   return `EOS-${createHash("sha256").update(id).digest("hex").slice(0, 24)}${suffix}`;
 }
@@ -2362,11 +2443,84 @@ async function reverseEndOfService(input: WriteEffectInput, config: PayrollConfi
 }
 
 /**
- * Reversing a paid settlement (`reverse`, from `reversal_requested`, ADR-0626): the mirror of its
- * payment (Dr cash, Cr the provision: the award is recorded as returned to the account it was paid
- * from) and then the mirror of its award (Dr the provision, Cr end of service expense), both through
- * the same guarded posting a run's reversal takes. The provision nets to nothing and the profile may
- * be settled again.
+ * The award a leaver was paid, recorded as owed back (ADR-0635): the payment's own lines with each
+ * side swapped, the provision line kept and the cash line moved to the employee receivable — so the
+ * entry is Dr employee receivable, Cr the provision, at the payment's own currency and rate, through
+ * the same guarded posting a mirror takes (period lock, minor units). The payment entry is **not**
+ * marked reversed: the money did leave the bank, and that entry stays the true record of it. Which
+ * line is cash is read from the entry itself (the payment credits cash and debits the provision,
+ * `payEndOfService`), not from today's settings, so a changed cash setting cannot move the wrong line.
+ */
+async function postPaymentAsReceivable(
+  input: WriteEffectInput,
+  config: PayrollConfig,
+  payment: EntityRecord,
+  lines: readonly EntityRecord[],
+  receivable: string,
+  fallbackNumber: string,
+  memo: string,
+  actor: string | null,
+): Promise<string> {
+  const credited = (l: EntityRecord): boolean => Number(l["credit"] ?? 0) !== 0;
+  if (lines.length === 0 || !lines.some(credited)) {
+    throw new PostingRefused(
+      409,
+      "payroll_end_of_service_not_posted",
+      "this settlement's payment entry has no cash line to record as owed back",
+    );
+  }
+  const now = nowIso(config);
+  const stamp = actor === null ? {} : { created_by: actor, updated_by: actor };
+  const entry = await createPostedEntry(
+    input,
+    "JournalEntry",
+    {
+      entry_number: `${str(payment, "entry_number") ?? fallbackNumber}-RCV`,
+      entry_date: now.slice(0, 10),
+      source: "payroll",
+      state: "posted",
+      memo,
+      posted_at: now,
+      created_at: now,
+      updated_at: now,
+      ...stamp,
+    },
+    config.periods,
+  );
+  for (const l of lines) {
+    const cash = credited(l);
+    await input.store.create(input.tenantId, "JournalLine", {
+      journal_entry_id: String(entry["id"]),
+      ledger_account_id: cash ? receivable : l["ledger_account_id"],
+      description: cash
+        ? "End of service award owed back by the leaver"
+        : `Reversal — ${str(l, "description") ?? "payroll"}`.slice(0, 500),
+      debit: l["credit"],
+      credit: l["debit"],
+      currency: l["currency"],
+      fx_rate: l["fx_rate"],
+      functional_debit: l["functional_credit"],
+      functional_credit: l["functional_debit"],
+      created_at: now,
+      updated_at: now,
+      ...stamp,
+    });
+  }
+  return String(entry["id"]);
+}
+
+/**
+ * Reversing a paid settlement (`reverse`, from `reversal_requested`, ADR-0626). Its payment is undone
+ * as the settlement's `reversal_recovery` says (ADR-0635):
+ * - `repaid`: the mirror of the payment (Dr cash, Cr the provision), the money back in the account it
+ *   was paid from, and the payment entry marked reversed;
+ * - `receivable`: Dr the employee receivable, Cr the provision (`postPaymentAsReceivable`), the
+ *   leaver owing it back, and the payment entry left posted, since the cash really went out.
+ *
+ * Then the mirror of its award (Dr the provision, Cr end of service expense). Every entry goes
+ * through the same guarded posting a run's reversal takes. The provision and the expense net to
+ * nothing and the profile may be settled again; an unset receivable account is refused by name
+ * (`payroll_account_unset`) before anything is written, as every payroll posting's account is.
  */
 async function reversePaidEndOfService(
   input: WriteEffectInput,
@@ -2399,17 +2553,43 @@ async function reversePaidEndOfService(
     );
   }
   const actor = str(r, "updated_by");
-  const paymentMirror = await postMirror(
-    input,
-    config,
-    {
-      original: payment,
-      lines: await linesOf(paymentId),
-      fallbackNumber: endOfServiceEntryNumber(id, "-PAID"),
-    },
-    `Reversal of the payment of end of service settlement ${id}`,
-    actor,
-  );
+  const recovery = reversalRecoveryOf(r);
+  if (recovery === null) {
+    // The guard refuses this first; kept so the effect never picks an account on its own.
+    throw new PostingRefused(422, "payroll_reversal_recovery_unset", RECOVERY_UNSET_DETAIL, {
+      field: "reversal_recovery",
+    });
+  }
+  let paymentMirror: string;
+  if (recovery === "receivable") {
+    const codes =
+      config.resolveAccountCodes !== undefined
+        ? await config.resolveAccountCodes(input.tenantId)
+        : {};
+    const receivable = await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.employeeReceivable);
+    paymentMirror = await postPaymentAsReceivable(
+      input,
+      config,
+      payment,
+      await linesOf(paymentId),
+      receivable,
+      endOfServiceEntryNumber(id, "-PAID"),
+      `End of service settlement ${id} reversed: the award paid is owed back by the leaver`,
+      actor,
+    );
+  } else {
+    paymentMirror = await postMirror(
+      input,
+      config,
+      {
+        original: payment,
+        lines: await linesOf(paymentId),
+        fallbackNumber: endOfServiceEntryNumber(id, "-PAID"),
+      },
+      `Reversal of the payment of end of service settlement ${id}`,
+      actor,
+    );
+  }
   const awardMirror = await postMirror(
     input,
     config,

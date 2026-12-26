@@ -78,6 +78,10 @@ export const ACCOUNT_CODE_FIELDS: readonly AccountCodeField[] = Object.freeze([
     key: "payrollEndOfServiceExpenseAccountCode",
     label: tr("financeSettings.payrollEndOfServiceExpenseCode"),
   },
+  {
+    key: "payrollEmployeeReceivableAccountCode",
+    label: tr("financeSettings.payrollEmployeeReceivableCode"),
+  },
 ]);
 
 /** The finance keys the form edits other than the account codes. */

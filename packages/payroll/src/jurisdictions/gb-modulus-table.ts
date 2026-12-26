@@ -4,9 +4,9 @@
  * (`valacdos.txt`) and the sorting code substitution table (`scsubtab.txt`) of the specification
  * "Validating account numbers — UK modulus checking", version 9.20 of 4 November 2026. They are
  * reproduced byte for byte apart from line endings (CRLF in the download, LF here). Vocalink revises
- * them several times a year. `buildModulusTable` parses a newer download and `checkUkAccount` and
- * the Bacs builder accept the result, but nothing a deployment configures supplies one yet: the
- * payment-file route checks against these (ADR-0626, open question).
+ * them several times a year. A deployment may supply a newer download without a release: the
+ * server reads the two files from the directory `GB_MODULUS_TABLE_DIR` names at boot, refuses to
+ * start on one unreadable line, and installs the result in place of these (ADR-0635).
  */
 export const GB_MODULUS_TABLE_SOURCE = Object.freeze({
   specification: "Validating account numbers — UK modulus checking",

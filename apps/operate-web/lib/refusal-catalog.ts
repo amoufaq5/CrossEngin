@@ -2921,6 +2921,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   payroll_profile_invalid: e("The payroll profile is not valid.", FIX_INPUT),
   payroll_profile_missing: e("The payslip's payroll profile no longer exists.", REPAIR),
   payroll_read_ceiling: e("There are more records here than one calculation reads.", DEPLOYMENT),
+  payroll_reversal_recovery_unset: e(
+    "The settlement does not say whether the leaver has repaid the award, so it cannot be reversed.",
+    "Set the recovery on the paid settlement (owed back, or already repaid), then ask for the reversal again.",
+  ),
   payroll_rule_set_not_found: e(
     "No payroll rules cover this pay date.",
     "Choose a pay date the platform's payroll rules cover.",
@@ -2948,6 +2952,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   payroll_user_link_broken: e(
     "This email change would break the link between the employee's payroll profile and their sign-in.",
     "Change or clear the sign-in on the payroll profile first, then change the email.",
+  ),
+  payroll_user_link_stale: e(
+    "Your sign-in's email is no longer the employee's email, so this payslip is not shown as yours.",
+    "Ask payroll to update the employee's email or the sign-in on the payroll profile.",
   ),
   payroll_user_linked: e(
     "This sign-in is already linked to another payroll profile.",
