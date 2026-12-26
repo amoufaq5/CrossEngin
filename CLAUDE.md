@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**92 packages + 3 apps, 189 meta-schema tables, 35,595 tests**, all green, no
+**92 packages + 3 apps, 190 meta-schema tables, 35,952 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (94 of the 95
@@ -17845,6 +17845,73 @@ a device removed by id, and an erasure run end to end with an anchored proof and
 The merged CRM passed its full suite apart from the two SMTP timeouts. Not verified here: any real
 provider, bank, HMRC, Vocalink update, S3, or Docker.
 
+**Payroll filing, report analytics and delivery, erasure scheduling, disputes, scale and search: ten
+ERP slices and one CRM slice (ERP ADR-0634 – ADR-0643, CRM ADR-0031).** Built in parallel worktrees
+from `fc160d25` and merged by hand; each slice was verified live by its own agent, and no real
+authority, bank, card gateway or bucket was used.
+
+- **ADR-0634, UK payroll filing.** A payroll ID changed within one employment is reported once in the
+  FPS (`PayIdChgd`); a directorship that ends while the person stays employed is reassessed on the
+  annual basis under the alternative arrangement (CA44 para 7, 34; no HMRC worked example exists, so
+  CA44's rules were applied to its Mr Armstrong example); opening year-to-date figures can be given
+  per employment, keyed by hire date. FPS documents pass HMRC's 2027 schema and business rules.
+- **ADR-0635, Bacs and settlements.** `GB_MODULUS_TABLE_DIR` + `GB_MODULUS_TABLE_VERSION` supply a
+  newer Vocalink table at boot (refused whole on one bad line, or on a row order that would weaken
+  checking); 2029 bank holidays with a boot warning a year ahead; a paid settlement's reversal names
+  its recovery (`reversal_recovery`: `receivable` posts Dr 1150, `repaid` keeps the cash mirror); a
+  stale sign-in link withholds the payslip self-read (`403 payroll_user_link_stale`).
+- **ADR-0636, report analytics.** Pivot row, column and grand totals computed as their own
+  groupings (money per currency), two fields a side, funnel steps and total in one snapshot,
+  `?cohortsBefore` paging, and saved reports carry a kind (`table` default, so no migration).
+- **ADR-0637, report delivery.** The declared report page lists a person's own earlier deliveries
+  with a CSV download; an unknown path placeholder is refused by name; two webhooks naming one
+  address are refused `webhook_duplicate` (a behaviour change for a deployment declaring that); the
+  retention sweep also deletes expired delivery objects under the company's own prefix.
+- **ADR-0638, erasure scheduling.** A failed schedule row can be retried or closed with a reason; a
+  company sets its review interval (1–36 months); the periods table gets a restrictive DELETE fence;
+  a lengthened period can re-date scheduled rows later, never earlier. Two new table constraints are
+  standing manual SQL on a populated database (`deploy/README.md`).
+- **ADR-0639, disputes.** A Stripe dispute won after a loss records the payment again once; an Adyen
+  reversal closes the chargeback its Dispute Reference names; `paymentGatewayClearingAccountCode`
+  (starter account 1050, left unset) books dispute fees to a clearing account; a card payment
+  reusing a refunded reference is `409 payment_reference_refunded`; the re-sync judges other workers
+  by heartbeats in `meta.job_worker_heartbeats` (190th table).
+- **ADR-0640, scale.** The due-work probe answers for unannounced failed job runs, due saved report
+  schedules, due scheduled agents and due webhook deliveries, and declared report schedules use a
+  memo: at 1,000 idle tenants the shipped compose went from 5,091 to 94 transactions a minute
+  between revalidations. `meta.job_runs.origin_traceparent` makes a job run a child of the span that
+  queued it. The probe body reaches a database only when `app-role.sql` runs.
+- **ADR-0641, bank feeds and small items.** Pending revocations get in-process timers (the hourly job
+  stays the backstop); an old Yapily consent is re-read before the feed is ended; the device-moved
+  notice gets an email copy; `audit.high_severity_event` and `compliance.attestation_recorded` have
+  producers (13 of the 18 `WEBHOOK_EVENTS`).
+- **ADR-0642, record search.** `GET /v1/search` (`--record-search`, on in the compose) runs each
+  listable entity's own list handler as the caller with `?q=`, names every entity it did not search,
+  and has a console search box (Ctrl+K). A person can still find a record by text in a field they
+  cannot read, as the lists already allow; the value is never shown.
+- **ADR-0643, Gulf and Egypt payroll snapshots.** Saudi, UAE and Egyptian payslips store their filing
+  facts, and the Saudi WPS file and UAE SIF read the worker's identity from them (no figure changed).
+- **CRM ADR-0031**: the marketing queue asks its deciders once per step (20,000 waiting: 5.5–8.0 s →
+  73–209 ms), an all-away episode ends when a decider returns, and the browser harness covers the
+  marketing queue and the four-eyes refusal.
+
+Merging needed hand resolution in four places, and one is worth knowing: ADR-0635 and ADR-0639 each
+added a starter-chart account under version `2026-12-6`, so the combined chart is **`2026-12-7`** with
+44 accounts, 37 finance account settings and 36 filled by the chart. The integrations drain keeps both
+ADR-0637's event retention and ADR-0640's due-tenant probe.
+
+**Verified after the merge**: the full sweep green (build, typecheck and **35,952** tests across 94
+members). Live on PG 16 in compose order (`document-indexes` 74 of 74; 190 catalog tables plus
+`_meta_migrations`; `origin_traceparent` and `meta.job_worker_heartbeats` present), the API as
+`crossengin_app` with the shipped compose command plus `--subject-access-role erp_admin
+--subject-erasure --payment-gateway-sync`, 54 of 55 checks passed and the 55th is the correct named
+refusal (`payroll_employer_facts_unset` on the Bacs file): PAYE 390.20 approved by a second person and
+posted, 10 concurrent runs giving one 201 and nine 409, search finding the employee and refusing a
+one-letter term, the chart at `2026-12-7` with accounts 1050 and 1150, an unknown schedule row's retry
+404 `subject_erasure_schedule_row_not_found`, a review interval on a fixed-period obligation refused
+422, and an erasure run end to end storing a `data_subject_erasure` tombstone. The merged CRM passed
+its suites in the slice. Not verified here: any real provider, HMRC, Vocalink update, bucket, or Docker.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -17868,7 +17935,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 627 records; 548 Accepted, 79 Proposed (the
+title or status change cannot drift. 637 records; 558 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

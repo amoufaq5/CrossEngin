@@ -1,10 +1,10 @@
 # ADR index
 
-627 records. Generated from the ADR files themselves — regenerate rather than
+637 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 548  **Proposed:** 79
+- **Accepted:** 558  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -639,3 +639,13 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0631](0631-bank-feed-follow-ups.md) | A failed bank-feed revocation is retried, Plaid reads per account, interim balances keep the latest reading, and Yapily's reconfirm date is its own fact | — | Accepted | 2026-12-26 |
 | [0632](0632-the-drain-and-scheduler-skip-idle-tenants-and-queued-work-keeps-its-trace.md) | The drain and the scheduler skip idle tenants, workers start on a late definition, and queued work keeps its trace | — | Accepted | 2026-12-26 |
 | [0633](0633-console-device-list-and-small-items.md) | The console lists a person's phones, and four small items close | — | Accepted | 2026-12-26 |
+| [0634](0634-payroll-gb-payroll-id-change-directorship-end-rehire-openings.md) | UK payroll ID changes, a directorship that ends, early reassessment, and opening figures per employment | — | Accepted | 2026-12-26 |
+| [0635](0635-payroll-bacs-tables-and-receivable-reversal.md) | A deployment-supplied modulus table, 2029 bank holidays, reversing an unrepaid award to a receivable, and the sign-in side of a payroll link | — | Accepted | 2026-12-26 |
+| [0636](0636-pivot-margins-and-saved-pivot-funnel-cohort-reports.md) | Pivot margins, two fields a side, one snapshot for a funnel, an earlier cohort range, and saved reports of every kind | — | Accepted | 2026-12-26 |
+| [0637](0637-declared-report-delivery-follow-ups.md) | Declared report deliveries — earlier deliveries in the console, placeholders refused by name, one webhook per address, stored objects swept | — | Accepted | 2026-12-26 |
+| [0638](0638-erasure-schedule-retry-close-review-intervals-and-redating.md) | A schedule row can be retried or closed by a person, a company sets its review interval, and a lengthened period can move what is already scheduled | — | Accepted | 2026-12-26 |
+| [0639](0639-dispute-late-wins-adyen-reversal-links-gateway-clearing-and-worker-heartbeats.md) | Late dispute wins, Adyen reversals that name their chargeback, a gateway clearing account, refunded card references, and job worker heartbeats | — | Accepted | 2026-12-26 |
+| [0640](0640-idle-tenants-cost-the-other-passes-nothing.md) | The other per-tenant passes skip idle tenants, a job run keeps the trace that queued it, and the timer and activity workers stop with their last definition | — | Accepted | 2026-12-26 |
+| [0641](0641-bank-feed-and-console-follow-ups-and-two-webhook-producers.md) | Bank-feed revocations retry on time, stored Yapily expiries are asked about, a moved phone token is told by email, and two more webhook events have a producer | — | Accepted | 2026-12-26 |
+| [0642](0642-record-search.md) | A person can search across the records they may read | — | Accepted | 2026-12-26 |
+| [0643](0643-payroll-gulf-egypt-filing-facts-snapshot.md) | Saudi, Emirati and Egyptian payslips freeze their filing facts | — | Accepted | 2026-12-26 |
