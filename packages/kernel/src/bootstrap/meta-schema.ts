@@ -2555,6 +2555,14 @@ export const META_WEBHOOK_DELIVERIES: TableDefinition = {
     { name: "failure_reason", type: "TEXT" },
     { name: "next_retry_at", type: "TIMESTAMPTZ" },
     { name: "dropped_reason", type: "TEXT" },
+    {
+      // The W3C `traceparent` of the request that queued this row (ADR-0632), so the work carried out
+      // later can name its origin. Version 00 only, as this binary writes it; NULL when queued outside
+      // a trace.
+      name: "origin_traceparent",
+      type: "TEXT",
+      check: "origin_traceparent ~ '^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$'",
+    },
   ],
   primaryKey: ["id"],
   indexes: [
@@ -13900,6 +13908,14 @@ export const META_AGENT_PROPOSALS: TableDefinition = {
       check: "char_length(result_record_id) BETWEEN 1 AND 200",
     },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    {
+      // The W3C `traceparent` of the request that queued this row (ADR-0632), so the work carried out
+      // later can name its origin. Version 00 only, as this binary writes it; NULL when queued outside
+      // a trace.
+      name: "origin_traceparent",
+      type: "TEXT",
+      check: "origin_traceparent ~ '^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$'",
+    },
   ],
   primaryKey: ["id"],
   constraints: [

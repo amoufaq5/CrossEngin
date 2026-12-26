@@ -428,6 +428,11 @@ export interface TenantJobSource {
   declarationFor(tenantId: string, jobId: string): Promise<JobDeclaration | null>;
   /** Drops the cached answer for one company (or every company), e.g. after its pack changed. */
   invalidate(tenantId?: string): void;
+  /**
+   * Told on every `invalidate` (ADR-0632), so a consumer holding its own derivation of the answer —
+   * the scheduler's next-fire memo — drops it at the same moment. `undefined` means every company.
+   */
+  onInvalidated(listener: (tenantId: string | undefined) => void): void;
 }
 
 export interface TenantJobSourceInput {
@@ -465,6 +470,7 @@ export function buildTenantJobSource(input: TenantJobSourceInput): TenantJobSour
     string,
     { readonly expires: number; readonly answer: Promise<TenantJobs> }
   >();
+  const listeners: ((tenantId: string | undefined) => void)[] = [];
 
   const compute = async (tenantId: string): Promise<TenantJobs> => {
     let served: { readonly serving: TenantServing; readonly manifest: Manifest | null };
@@ -557,6 +563,16 @@ export function buildTenantJobSource(input: TenantJobSourceInput): TenantJobSour
     invalidate(tenantId) {
       if (tenantId === undefined) cache.clear();
       else cache.delete(tenantId);
+      for (const listener of listeners) {
+        try {
+          listener(tenantId);
+        } catch {
+          // A consumer's own memo failing to clear must not stop this cache's invalidation.
+        }
+      }
+    },
+    onInvalidated(listener) {
+      listeners.push(listener);
     },
   };
 }

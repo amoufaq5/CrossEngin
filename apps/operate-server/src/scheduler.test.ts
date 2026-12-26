@@ -4,7 +4,12 @@ import { SET_TENANT_CONTEXT_SQL } from "@crossengin/workflow-runtime-pg";
 import { describe, expect, it } from "vitest";
 
 import type { IntervalScheduler } from "./jwks.js";
-import { JobScheduler, PostgresTenantSource, StaticTenantSource } from "./scheduler.js";
+import {
+  JobScheduler,
+  nextScheduledFireMs,
+  PostgresTenantSource,
+  StaticTenantSource,
+} from "./scheduler.js";
 
 const T1 = "00000000-0000-4000-8000-000000000001";
 const T2 = "00000000-0000-4000-8000-000000000002";
@@ -305,5 +310,143 @@ describe("JobScheduler", () => {
       { tenantId: T1, count: 1 },
       { tenantId: T2, count: 0 },
     ]);
+  });
+});
+
+describe("JobScheduler next-fire memo (ADR-0632)", () => {
+  function clock(start: string): { now: () => Date; set: (iso: string) => void } {
+    let at = new Date(start);
+    return { now: () => at, set: (iso) => (at = new Date(iso)) };
+  }
+
+  it("visits a tenant again only once one of its jobs' next tick has come", async () => {
+    const calls: Call[] = [];
+    const c = clock("2026-05-17T14:23:00.000Z");
+    const asked: string[] = [];
+    const s = new JobScheduler({
+      conn: mockConn(calls),
+      jobs: async (tenantId) => {
+        asked.push(tenantId);
+        return [scheduledJob("hourly", "0 * * * *"), scheduledJob("nightly", "0 0 * * *")];
+      },
+      tenants: new StaticTenantSource([T1, T2]),
+      intervalMs: 60_000,
+      now: c.now,
+      revalidateMs: 600_000,
+      runOnStart: false,
+    });
+    await s.tick();
+    expect(inserts(calls)).toHaveLength(4);
+    expect(asked).toEqual([T1, T2]);
+
+    // A minute later nothing is due: neither tenant is visited, not even to ask its declarations.
+    c.set("2026-05-17T14:24:00.000Z");
+    await s.tick();
+    expect(inserts(calls)).toHaveLength(4);
+    expect(asked).toEqual([T1, T2]);
+
+    // At 15:00 the hourly job's next tick has come: both are visited.
+    c.set("2026-05-17T15:00:00.000Z");
+    await s.tick();
+    expect(asked).toEqual([T1, T2, T1, T2]);
+    expect(inserts(calls)).toHaveLength(8);
+  });
+
+  it("reads a tenant's declarations again after revalidateMs, and at once after invalidate()", async () => {
+    const calls: Call[] = [];
+    const c = clock("2026-05-17T14:23:00.000Z");
+    const asked: string[] = [];
+    const s = new JobScheduler({
+      conn: mockConn(calls),
+      jobs: async (tenantId) => {
+        asked.push(tenantId);
+        return [scheduledJob("nightly", "0 0 * * *")];
+      },
+      tenants: new StaticTenantSource([T1, T2]),
+      intervalMs: 60_000,
+      now: c.now,
+      revalidateMs: 600_000,
+      runOnStart: false,
+    });
+    await s.tick();
+    s.invalidate(T2);
+    c.set("2026-05-17T14:24:00.000Z");
+    await s.tick();
+    expect(asked).toEqual([T1, T2, T2]);
+    c.set("2026-05-17T14:33:00.000Z"); // ten minutes after the first read
+    await s.tick();
+    expect(asked).toEqual([T1, T2, T2, T1]);
+  });
+
+  it("keeps no memo for a tenant whose enqueue failed, or whose answer is unsettled", async () => {
+    const calls: Call[] = [];
+    const errors: unknown[] = [];
+    const c = clock("2026-05-17T14:23:00.000Z");
+    const asked: string[] = [];
+    const s = new JobScheduler({
+      conn: mockConn(calls, { throwOnce: true }),
+      jobs: async (tenantId) => {
+        asked.push(tenantId);
+        return tenantId === T2
+          ? { jobs: [], settled: false }
+          : { jobs: [scheduledJob("nightly", "0 0 * * *")], settled: true };
+      },
+      tenants: new StaticTenantSource([T1, T2]),
+      intervalMs: 60_000,
+      now: c.now,
+      revalidateMs: 600_000,
+      runOnStart: false,
+      onError: (e) => errors.push(e),
+    });
+    await s.tick(); // T1's insert throws once; T2's read is unsettled
+    expect(errors).toHaveLength(1);
+    c.set("2026-05-17T14:24:00.000Z");
+    await s.tick();
+    expect(asked).toEqual([T1, T2, T1, T2]);
+    c.set("2026-05-17T14:25:00.000Z");
+    await s.tick(); // T1 is settled now; T2 is still asked every tick
+    expect(asked).toEqual([T1, T2, T1, T2, T2]);
+  });
+
+  it("without revalidateMs visits every tenant on every tick, as before", async () => {
+    const calls: Call[] = [];
+    const s = new JobScheduler({
+      conn: mockConn(calls),
+      jobs: [scheduledJob("nightly", "0 0 * * *")],
+      tenants: new StaticTenantSource([T1]),
+      intervalMs: 60_000,
+      now: NOW,
+      runOnStart: false,
+    });
+    await s.tick();
+    await s.tick();
+    expect(inserts(calls)).toHaveLength(2);
+  });
+
+  it("refuses a revalidation under a second", () => {
+    expect(
+      () =>
+        new JobScheduler({
+          conn: mockConn([]),
+          jobs: [],
+          tenants: new StaticTenantSource([]),
+          intervalMs: 60_000,
+          revalidateMs: 10,
+        }),
+    ).toThrow(/at least 1000/);
+  });
+
+  it("nextScheduledFireMs: the earliest next tick, skipping deprecated and non-scheduled jobs", () => {
+    const now = new Date("2026-05-17T14:23:00.000Z");
+    const deprecated = { ...scheduledJob("old", "* * * * *"), deprecated: true } as JobDeclaration;
+    expect(
+      new Date(
+        nextScheduledFireMs(
+          [scheduledJob("n", "0 0 * * *"), scheduledJob("h", "0 * * * *"), deprecated],
+          now,
+        ),
+      ).toISOString(),
+    ).toBe("2026-05-17T15:00:00.000Z");
+    expect(nextScheduledFireMs([], now)).toBe(Number.POSITIVE_INFINITY);
   });
 });

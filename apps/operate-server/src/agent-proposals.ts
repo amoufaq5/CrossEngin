@@ -102,6 +102,12 @@ export interface AgentProposal {
   readonly resultError: string | null;
   readonly resultRecordId: string | null;
   readonly createdAt: string;
+  /**
+   * The W3C `traceparent` of the request (or background pass) that filed the proposal, or null when
+   * none was in flight or the row predates the column (ADR-0632). Approving links the approver's
+   * request span to it, so a trace view joins the decision to the filing it acted on.
+   */
+  readonly originTraceparent: string | null;
 }
 
 interface ProposalRow {
@@ -126,12 +132,13 @@ interface ProposalRow {
   readonly result_error: unknown;
   readonly result_record_id: unknown;
   readonly created_at: unknown;
+  readonly origin_traceparent?: unknown;
 }
 
 const PROPOSAL_COLUMNS =
   "id, tenant_id, agent_id, run_id, operation_id, entity, action, transition, params, body, rationale," +
   " request_sha256, status, expires_at, decided_by, decided_at, decision_note, result_status," +
-  " result_error, result_record_id, created_at";
+  " result_error, result_record_id, created_at, origin_traceparent";
 
 const nullableText = (v: unknown): string | null | undefined =>
   v === null ? null : typeof v === "string" ? v : undefined;
@@ -169,6 +176,9 @@ function rowToProposal(row: ProposalRow): AgentProposal {
   const note = nullableText(row.decision_note);
   const resultError = nullableText(row.result_error);
   const resultRecordId = nullableText(row.result_record_id);
+  // A row a test fake wrote without the column reads as no origin, as a pre-ADR-0632 row does.
+  const originTraceparent =
+    row.origin_traceparent === undefined ? null : nullableText(row.origin_traceparent);
   const expiresAt = isoInstant(row.expires_at);
   const createdAt = isoInstant(row.created_at);
   const decidedAt = row.decided_at === null ? null : isoInstant(row.decided_at);
@@ -199,6 +209,7 @@ function rowToProposal(row: ProposalRow): AgentProposal {
     resultStatus === undefined ||
     resultError === undefined ||
     resultRecordId === undefined ||
+    originTraceparent === undefined ||
     createdAt === null
   ) {
     throw new Error("meta.agent_proposals row does not have the declared shape");
@@ -225,6 +236,7 @@ function rowToProposal(row: ProposalRow): AgentProposal {
     resultError,
     resultRecordId,
     createdAt,
+    originTraceparent,
   };
 }
 
@@ -308,6 +320,11 @@ export class PostgresAgentProposalStore implements AgentProposalStorePort {
     private readonly options: {
       readonly schema?: string;
       readonly onUnreadable: UnreadableRowReporter;
+      /**
+       * The `traceparent` of the work in flight when a proposal is filed, stored with it so its
+       * approval can link back (ADR-0632). Absent, or answering null, stores none.
+       */
+      readonly currentTraceparent?: () => string | null;
     },
   ) {
     const schema = options.schema ?? "meta";
@@ -349,9 +366,9 @@ export class PostgresAgentProposalStore implements AgentProposalStorePort {
       );
       const inserted = await tx.query<ProposalRow>(
         `INSERT INTO ${this.table} (id, tenant_id, agent_id, run_id, operation_id, entity, action, transition,` +
-          " params, body, rationale, request_sha256, status, expires_at)" +
+          " params, body, rationale, request_sha256, status, expires_at, origin_traceparent)" +
           " VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12," +
-          " 'pending', now() + make_interval(hours => $13::int))" +
+          " 'pending', now() + make_interval(hours => $13::int), $14)" +
           ` RETURNING ${PROPOSAL_COLUMNS}`,
         [
           input.id,
@@ -367,6 +384,7 @@ export class PostgresAgentProposalStore implements AgentProposalStorePort {
           input.rationale,
           requestSha256,
           input.ttlHours,
+          this.options.currentTraceparent?.() ?? null,
         ],
       );
       const row = inserted.rows[0];
@@ -602,6 +620,11 @@ export interface AgentProposalWiring {
   readonly ttlHours?: number;
   readonly now?: () => Date;
   readonly newId?: () => string;
+  /**
+   * Called with the approved proposal's stored `traceparent` before its request is run (ADR-0632),
+   * so the approver's request span carries a link to the filing. Absent, nothing is linked.
+   */
+  readonly linkOrigin?: (traceparent: string) => void;
 }
 
 export const AGENT_PROPOSAL_REFUSAL_CODES = [
@@ -1101,6 +1124,7 @@ export function buildAgentProposalRoutes(
         "proposal_already_decided",
         "this proposal was decided by someone else first",
       );
+    if (claimed.originTraceparent !== null) wiring.linkOrigin?.(claimed.originTraceparent);
     // As the approving person, through the decorated handler, under this request's id so the write's
     // own audit row joins to the approval's.
     const dispatched = await d.facts.dispatcher.dispatch({

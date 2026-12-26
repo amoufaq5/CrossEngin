@@ -29,6 +29,16 @@ import type {
   WebhookEndpoint,
 } from "./integrations-store.js";
 
+/**
+ * How a webhook delivery carries trace context from the request that queued it to the drain pass that
+ * sends it (ADR-0632). `current` is the `traceparent` to store when queuing; `continue` runs the send
+ * inside the stored trace. The serving process backs both with its `RequestTracing`.
+ */
+export interface DeliveryOriginTrace {
+  current(): string | null;
+  continue<T>(traceparent: string | null, fn: () => Promise<T>): Promise<T>;
+}
+
 /** The header a delivery also carries, during a rotation's overlap, signed with the previous secret. */
 export const PREVIOUS_SIGNATURE_HEADER_NAME = "CrossEngin-Signature-Previous";
 
@@ -99,6 +109,8 @@ export class IntegrationService {
       readonly consoleUrl: string | null;
       readonly maxAttempts?: number;
       readonly now?: () => Date;
+      /** ADR-0632: stamps each queued delivery with its trace, and continues it when sending. */
+      readonly originTrace?: DeliveryOriginTrace;
     },
   ) {
     this.now = deps.now ?? ((): Date => new Date());
@@ -132,6 +144,7 @@ export class IntegrationService {
         sourceId: e.sourceId,
         isTest,
         maxAttempts: this.deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
+        originTraceparent: this.deps.originTrace?.current() ?? null,
       };
     });
   }
@@ -298,7 +311,14 @@ export class IntegrationService {
         }
       }
     }
-    const result = await this.deps.send({ url: checked.url, headers, body });
+    // Sent as part of the trace that queued it (ADR-0632): the receiver's `traceparent` names the
+    // request that caused the event, and the client span is that request's child, not a stray root.
+    const send = (): ReturnType<OutboundSender> =>
+      this.deps.send({ url: checked.url, headers, body });
+    const origin = this.deps.originTrace;
+    const result = await (origin !== undefined
+      ? origin.continue(d.originTraceparent, send)
+      : send());
     const made = d.attempt + 1;
     const retryOrFail = (
       reason: string,

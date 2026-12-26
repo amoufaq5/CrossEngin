@@ -163,8 +163,23 @@ describe("probeWorkProbeFunctions", () => {
       formatWorkProbeAvailability({ dueWork: "available", fingerprints: "available" }),
     ).toMatch(/only tenants with due work/);
     expect(formatWorkProbeAvailability({ dueWork: "absent", fingerprints: "stale" })).toMatch(
-      /visit every tenant on every poll.*re-reads every tenant's definitions/,
+      /visit every tenant on every pass.*re-reads every tenant's definitions/,
     );
+  });
+  it("names only the readers this process mounts (ADR-0632)", () => {
+    const both = { dueWork: "available", fingerprints: "available" } as const;
+    expect(
+      formatWorkProbeAvailability(both, { workers: false, drain: true, definitions: false }),
+    ).toBe(
+      "[workflow] the notification drain visits only tenants with due work (one statement per pass)",
+    );
+    const line = formatWorkProbeAvailability(both, {
+      workers: true,
+      drain: true,
+      definitions: true,
+    });
+    expect(line).toMatch(/the workers and the notification drain visit only/);
+    expect(line).toMatch(/definition changes are detected/);
   });
 });
 

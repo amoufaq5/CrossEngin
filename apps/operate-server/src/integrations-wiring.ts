@@ -23,6 +23,7 @@ import {
 import {
   DEFAULT_DELIVERY_RETENTION_DAYS,
   IntegrationService,
+  type DeliveryOriginTrace,
   type DrainReport,
   type SweepReport,
 } from "./integrations-service.js";
@@ -83,6 +84,11 @@ export function buildIntegrations(deps: {
   readonly send?: OutboundSender;
   /** Wraps the sender, e.g. to add a W3C `traceparent` (ADR-0603). */
   readonly wrapSend?: (send: OutboundSender) => OutboundSender;
+  /**
+   * The trace a delivery was queued under, stored on its row and continued when the drain sends it
+   * (ADR-0632). Absent, deliveries carry no origin and are sent in whatever trace the drain is in.
+   */
+  readonly originTrace?: DeliveryOriginTrace;
   readonly log?: (line: string) => void;
 }): IntegrationsWiring {
   if (deps.conn === undefined || deps.ambient === undefined) {
@@ -105,6 +111,7 @@ export function buildIntegrations(deps: {
     send: (deps.wrapSend ?? ((x: OutboundSender) => x))(deps.send ?? nodeOutboundSender(policy)),
     policy,
     consoleUrl: deps.consoleUrl,
+    ...(deps.originTrace !== undefined ? { originTrace: deps.originTrace } : {}),
   });
   const ambient = deps.ambient;
   return {

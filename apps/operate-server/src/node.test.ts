@@ -1190,7 +1190,11 @@ describe("the job producers enqueue only what this binary handles", () => {
     const scheduler = src.indexOf("jobScheduler = new JobScheduler({");
     expect(scheduler, "the scheduler").toBeGreaterThan(-1);
     const literal = src.slice(scheduler, src.indexOf("});", scheduler));
-    expect(literal, "the scheduler's job list").toContain("jobs: jobsRunningFor");
+    expect(literal, "the scheduler's job list").toContain("jobs: scheduledJobsFor");
+    // The scheduler's list is the same per-company answer, with whether it may be kept (ADR-0632).
+    const scheduled = src.indexOf("const scheduledJobsFor = async (tenantId: string)");
+    expect(scheduled, "the scheduler's per-company list").toBeGreaterThan(-1);
+    expect(src.slice(scheduled, scheduled + 400)).toContain("tenantJobs.jobsFor(tenantId)");
     expect(literal).not.toContain("jobs: manifestJobs");
   });
 

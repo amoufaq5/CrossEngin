@@ -303,6 +303,73 @@ describe("WorkflowWorkerSupervisor mounting", () => {
     expect(calls).toEqual([]); // not one claim was written
   });
 
+  it("mounts the timer and activity workers when a definition is loaded after boot (ADR-0632)", () => {
+    const { conn } = fakeConn(() => []);
+    const { engine } = fakeEngine();
+    const { events, log } = recordingEvents();
+    const supervisor = buildWorkflowWorkerSupervisor({
+      ...BASE,
+      definitionCount: 0,
+      conn,
+      engine,
+      events,
+      // Each loop parks after its first poll, so starting does not spin.
+      sleep: () => new Promise<void>(() => undefined),
+      jobEngine: {
+        executeJobRun: async (runId) => ({ runId, executed: true, disposition: "completed" }),
+      },
+    });
+    supervisor.start();
+    expect(supervisor.kinds).toEqual(["job"]);
+    // An empty map mounts nothing.
+    expect(supervisor.definitionsLoaded(0)).toEqual([]);
+    expect(supervisor.kinds).toEqual(["job"]);
+    expect(supervisor.definitionsLoaded(1)).toEqual(["timer", "activity"]);
+    expect(supervisor.kinds).toEqual(["timer", "activity", "job"]);
+    expect(supervisor.notStarted).toEqual([]);
+    expect(log.filter((l) => l.startsWith("started:"))).toEqual([
+      "started:job",
+      "started:timer",
+      "started:activity",
+    ]);
+    // Once mounted, a later pass mounts nothing more.
+    expect(supervisor.definitionsLoaded(2)).toEqual([]);
+    expect(supervisor.kinds).toEqual(["timer", "activity", "job"]);
+    supervisor.stop();
+  });
+
+  it("mounts but does not start them before start(), and starts nothing once stopping", () => {
+    const { conn } = fakeConn(() => []);
+    const { engine } = fakeEngine();
+    const { events, log } = recordingEvents();
+    const before = buildWorkflowWorkerSupervisor({
+      ...BASE,
+      definitionCount: 0,
+      activitiesDeferred: false,
+      conn,
+      engine,
+      events,
+    });
+    expect(before.definitionsLoaded(1)).toEqual([]);
+    // The activity worker's own refusal is a property of the engine and survives the late mount.
+    expect(before.kinds).toEqual(["timer"]);
+    expect(before.notStarted.map((r) => `${r.kind}:${r.refusal}`)).toEqual([
+      "job:no_job_handlers",
+      "activity:activities_run_inline",
+    ]);
+    expect(log.filter((l) => l.startsWith("started:"))).toEqual([]);
+
+    const stopped = buildWorkflowWorkerSupervisor({
+      ...BASE,
+      definitionCount: 0,
+      conn,
+      engine,
+    });
+    stopped.stop();
+    expect(stopped.definitionsLoaded(1)).toEqual([]);
+    expect(stopped.kinds).toEqual([]);
+  });
+
   it("WORKFLOW_WORKER_NEEDS_DEFINITIONS is total over the worker kinds", () => {
     expect(Object.keys(WORKFLOW_WORKER_NEEDS_DEFINITIONS).sort()).toEqual(
       [...WORKFLOW_WORKER_KINDS].sort(),
