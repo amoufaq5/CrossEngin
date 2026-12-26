@@ -41,7 +41,22 @@ import { listClaimTenants, type ClaimTenantSource } from "./per-tenant-claim.js"
  * a digest whose window has closed. It lives in the same function because the drain is the other loop
  * that visited every tenant on every pass, and one function means one grant and one boot check.
  */
-export const DUE_WORK_KINDS = ["job", "timer", "activity", "notification"] as const;
+/**
+ * `job_failure`, `report_schedule`, `agent_run` and `webhook_delivery` (ADR-0640) are the four other
+ * loops that visited every tenant on every pass — the automation-notice sweep's failed-run read, the
+ * saved-report schedule read, the agent scheduler's task read and the outbound-webhook drain's claim —
+ * in the same function for the same reason: one grant, one boot check, one generated file.
+ */
+export const DUE_WORK_KINDS = [
+  "job",
+  "timer",
+  "activity",
+  "notification",
+  "job_failure",
+  "report_schedule",
+  "agent_run",
+  "webhook_delivery",
+] as const;
 export type DueWorkKind = (typeof DUE_WORK_KINDS)[number];
 
 /** The probe function, schema-qualified, with its argument signature for `to_regprocedure`. */
@@ -109,6 +124,45 @@ const NOTIFICATION_UNSETTLED_PREDICATE = `d.status = 'sending'
 const NOTIFICATION_DIGEST_PREDICATE = `g.status IN ('open', 'queued_for_assembly')
          AND g.scheduled_dispatch_at <= p_now`;
 
+/**
+ * The four background passes of ADR-0640, each the predicate of the one statement the pass issues per
+ * tenant, so a tenant left off the list is one the pass would have found nothing for. They name tables
+ * the API's own stores own; `apps/operate-server/src/background-due-work.test.ts` pins each against
+ * the store's SQL.
+ *
+ * - **Job failure:** `PostgresFailedJobRunSource.unannounced` — a `failed` or `dead-lettered` run
+ *   completed within the sweep's look-back (`JOB_FAILURE_LOOKBACK_HOURS`) with no notice row under
+ *   its idempotency key. The key's prefix is the template id the sweep writes
+ *   (`JOB_FAILURE_NOTICE_KEY_PREFIX`), so a run already announced lists nobody.
+ * - **Report schedule:** `PostgresReportScheduleStore.due` — an enabled schedule whose next run has
+ *   come.
+ * - **Agent run:** the agent scheduler's own test — an active agent with a task and a cadence, and no
+ *   run started within its cadence (`lastStarted` is `max(started_at)`, and the scheduler skips an
+ *   agent while `now - lastStarted < every`, so "no run newer than `now - every`" is the same set).
+ * - **Webhook delivery:** `PostgresIntegrationStore.claimDue` — a pending or retrying delivery whose
+ *   retry time has come, or a lapsed claim. The claim compares against the database's `now()` and the
+ *   probe against the later of that and the caller's clock, so a skewed caller widens the list rather
+ *   than narrowing it; the per-endpoint ordering guard the claim adds is left out, which also only
+ *   widens it.
+ */
+export const JOB_FAILURE_LOOKBACK_HOURS = 24;
+export const JOB_FAILURE_NOTICE_KEY_PREFIX = "automation.job_failed:";
+const JOB_FAILURE_PREDICATE = `r.status IN ('failed', 'dead-lettered')
+         AND r.completed_at >= p_now - make_interval(hours => ${String(JOB_FAILURE_LOOKBACK_HOURS)})
+         AND NOT EXISTS (SELECT 1 FROM meta.notification_dispatches d
+                          WHERE d.tenant_id = r.tenant_id
+                            AND d.idempotency_key = '${JOB_FAILURE_NOTICE_KEY_PREFIX}' || r.run_id::text)`;
+const REPORT_SCHEDULE_PREDICATE = `s.enabled AND s.next_run_at <= p_now`;
+const AGENT_RUN_PREDICATE = `a.status = 'active'
+         AND a.instructions IS NOT NULL
+         AND a.run_every_minutes IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM meta.agent_runs r
+                          WHERE r.tenant_id = a.tenant_id AND r.agent_id = a.id
+                            AND r.started_at > p_now - make_interval(mins => a.run_every_minutes))`;
+const WEBHOOK_DELIVERY_PREDICATE = `(w.status IN ('pending', 'retrying')
+              AND (w.next_retry_at IS NULL OR w.next_retry_at <= GREATEST(p_now, now())))
+          OR (w.status = 'delivering' AND w.claimed_until < GREATEST(p_now, now()))`;
+
 /** The predicates, exported for the tests that pin them against the claim and store SQL. */
 export const DUE_WORK_PREDICATES: Readonly<
   Record<
@@ -129,6 +183,10 @@ export const DUE_WORK_PREDICATES: Readonly<
   notification_retry: NOTIFICATION_RETRY_PREDICATE,
   notification_unsettled: NOTIFICATION_UNSETTLED_PREDICATE,
   notification_digest: NOTIFICATION_DIGEST_PREDICATE,
+  job_failure: JOB_FAILURE_PREDICATE,
+  report_schedule: REPORT_SCHEDULE_PREDICATE,
+  agent_run: AGENT_RUN_PREDICATE,
+  webhook_delivery: WEBHOOK_DELIVERY_PREDICATE,
 };
 
 const DUE_WORK_BODY = `
@@ -178,6 +236,38 @@ BEGIN
            SELECT g.tenant_id FROM meta.notification_digests g
             WHERE ${NOTIFICATION_DIGEST_PREDICATE})
        ORDER BY t.id;
+  ELSIF p_kind = 'job_failure' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT r.tenant_id FROM meta.job_runs r
+            WHERE ${JOB_FAILURE_PREDICATE})
+       ORDER BY t.id;
+  ELSIF p_kind = 'report_schedule' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT s.tenant_id FROM meta.saved_report_schedules s
+            WHERE ${REPORT_SCHEDULE_PREDICATE})
+       ORDER BY t.id;
+  ELSIF p_kind = 'agent_run' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT a.tenant_id FROM meta.agents a
+            WHERE ${AGENT_RUN_PREDICATE})
+       ORDER BY t.id;
+  ELSIF p_kind = 'webhook_delivery' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT w.tenant_id FROM meta.webhook_deliveries w
+            WHERE ${WEBHOOK_DELIVERY_PREDICATE})
+       ORDER BY t.id;
   ELSE
     RAISE EXCEPTION 'unknown due-work kind %', p_kind USING ERRCODE = '22023';
   END IF;
@@ -206,7 +296,7 @@ const FINGERPRINT_BODY = `
  * is safe here (nothing is built from a function's output, unlike `ce_unaccent`'s indexes), and it is
  * what keeps a deployment's function in step with the binary on the next `up`.
  */
-export const WORK_PROBE_FUNCTIONS_SQL = `-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632). Generated
+export const WORK_PROBE_FUNCTIONS_SQL = `-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640). Generated
 -- from packages/workflow-runtime-pg/src/due-work-probe.ts, which a test compares this file against
 -- byte for byte: edit the TypeScript and copy its WORK_PROBE_FUNCTIONS_SQL here, never this file
 -- alone. Included from app-role.sql, which runs it as the catalog owner on every \`up\`.
@@ -308,6 +398,11 @@ export interface WorkProbeReaders {
   readonly drain: boolean;
   /** The workflow engine's definition reload (the fingerprint function's one reader). */
   readonly definitions: boolean;
+  /**
+   * The other background passes that read the due-work function (ADR-0640), named as the boot line
+   * should name them (e.g. "the agent scheduler"). Absent or empty, none is mounted.
+   */
+  readonly passes?: readonly string[];
 }
 
 const ALL_READERS: WorkProbeReaders = { workers: true, drain: false, definitions: true };
@@ -320,9 +415,15 @@ export function formatWorkProbeAvailability(
   const who = [
     ...(readers.workers ? ["the workers"] : []),
     ...(readers.drain ? ["the notification drain"] : []),
+    ...(readers.passes ?? []),
   ];
-  const subject = who.length === 0 ? null : who.join(" and ");
-  const verb = readers.workers ? "visit" : "visits";
+  const subject =
+    who.length === 0
+      ? null
+      : who.length === 1
+        ? who[0]!
+        : `${who.slice(0, -1).join(", ")} and ${who[who.length - 1]!}`;
+  const verb = who.length > 1 || readers.workers ? "visit" : "visits";
   const parts: string[] = [];
   if (subject !== null) {
     parts.push(

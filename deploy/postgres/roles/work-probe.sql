@@ -1,4 +1,4 @@
--- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632). Generated
+-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640). Generated
 -- from packages/workflow-runtime-pg/src/due-work-probe.ts, which a test compares this file against
 -- byte for byte: edit the TypeScript and copy its WORK_PROBE_FUNCTIONS_SQL here, never this file
 -- alone. Included from app-role.sql, which runs it as the catalog owner on every `up`.
@@ -78,6 +78,49 @@ BEGIN
            SELECT g.tenant_id FROM meta.notification_digests g
             WHERE g.status IN ('open', 'queued_for_assembly')
          AND g.scheduled_dispatch_at <= p_now)
+       ORDER BY t.id;
+  ELSIF p_kind = 'job_failure' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT r.tenant_id FROM meta.job_runs r
+            WHERE r.status IN ('failed', 'dead-lettered')
+         AND r.completed_at >= p_now - make_interval(hours => 24)
+         AND NOT EXISTS (SELECT 1 FROM meta.notification_dispatches d
+                          WHERE d.tenant_id = r.tenant_id
+                            AND d.idempotency_key = 'automation.job_failed:' || r.run_id::text))
+       ORDER BY t.id;
+  ELSIF p_kind = 'report_schedule' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT s.tenant_id FROM meta.saved_report_schedules s
+            WHERE s.enabled AND s.next_run_at <= p_now)
+       ORDER BY t.id;
+  ELSIF p_kind = 'agent_run' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT a.tenant_id FROM meta.agents a
+            WHERE a.status = 'active'
+         AND a.instructions IS NOT NULL
+         AND a.run_every_minutes IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM meta.agent_runs r
+                          WHERE r.tenant_id = a.tenant_id AND r.agent_id = a.id
+                            AND r.started_at > p_now - make_interval(mins => a.run_every_minutes)))
+       ORDER BY t.id;
+  ELSIF p_kind = 'webhook_delivery' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT w.tenant_id FROM meta.webhook_deliveries w
+            WHERE (w.status IN ('pending', 'retrying')
+              AND (w.next_retry_at IS NULL OR w.next_retry_at <= GREATEST(p_now, now())))
+          OR (w.status = 'delivering' AND w.claimed_until < GREATEST(p_now, now())))
        ORDER BY t.id;
   ELSE
     RAISE EXCEPTION 'unknown due-work kind %', p_kind USING ERRCODE = '22023';

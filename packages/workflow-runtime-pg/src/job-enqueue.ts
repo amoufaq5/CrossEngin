@@ -44,6 +44,18 @@ export function deterministicRunId(name: string, namespace: string = RUN_ID_NAME
   return bytesToUuid(bytes);
 }
 
+/**
+ * The shape `meta.job_runs.origin_traceparent`'s CHECK admits (ADR-0640). A value outside it is stored
+ * as NULL rather than handed to the CHECK, because a run whose origin cannot be named must still be
+ * enqueued: the trace is an observation and never a reason to refuse work.
+ */
+const TRACEPARENT_RE = /^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$/;
+
+/** The origin as the column stores it: the value when well formed, otherwise NULL. */
+export function storableTraceparent(value: string | null | undefined): string | null {
+  return typeof value === "string" && TRACEPARENT_RE.test(value) ? value : null;
+}
+
 /** One planned run resolved to its deterministic run id (what actually hits the table). */
 export interface EnqueuedJobRun {
   readonly jobId: string;
@@ -57,6 +69,11 @@ export interface EnqueueJobsForEventOptions {
   readonly jobs: readonly JobDeclaration[];
   /** Enqueue time; becomes `due_at`, so event runs are immediately claimable. */
   readonly now: string;
+  /**
+   * The `traceparent` of the request or pass enqueuing the run (ADR-0640), stored so its execution
+   * continues that trace. Absent or malformed, the run carries no origin.
+   */
+  readonly originTraceparent?: string | null;
   readonly schema?: string;
 }
 
@@ -87,7 +104,14 @@ export async function enqueueJobsForEvent(
     throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
 
   const planned = planJobRunsForEvent(options.event, options.jobs);
-  return insertPlannedRuns(conn, schema, options.event.tenantId, options.now, planned);
+  return insertPlannedRuns(
+    conn,
+    schema,
+    options.event.tenantId,
+    options.now,
+    planned,
+    storableTraceparent(options.originTraceparent),
+  );
 }
 
 /**
@@ -111,10 +135,11 @@ async function insertPlannedRuns(
   tenantId: string,
   now: string,
   planned: readonly PlannedJobRun[],
+  originTraceparent: string | null,
 ): Promise<readonly EnqueuedJobRun[]> {
   if (planned.length === 0) return [];
   return withTenantContext(conn, tenantId, async (tx) =>
-    insertPlannedRunsWithin(tx, schema, tenantId, now, planned),
+    insertPlannedRunsWithin(tx, schema, tenantId, now, planned, originTraceparent),
   );
 }
 
@@ -125,6 +150,7 @@ async function insertPlannedRunsWithin(
   tenantId: string,
   now: string,
   planned: readonly PlannedJobRun[],
+  originTraceparent: string | null,
 ): Promise<readonly EnqueuedJobRun[]> {
   const results: EnqueuedJobRun[] = [];
   for (const plan of planned) {
@@ -134,9 +160,9 @@ async function insertPlannedRunsWithin(
     const result = await conn.query<{ run_id: unknown }>(
       `INSERT INTO ${schema}.job_runs
          (tenant_id, job_id, job_kind, run_id, trigger, due_at, status,
-          input_redacted, input_data_class, output_data_class, attempts)
+          input_redacted, input_data_class, output_data_class, attempts, origin_traceparent)
        VALUES ($1::uuid, $2, $3, $4::uuid, $5::jsonb, $6::timestamptz, 'pending',
-               $7::jsonb, $8, $9, 1)
+               $7::jsonb, $8, $9, 1, $10)
        ON CONFLICT (tenant_id, run_id) DO NOTHING
        RETURNING run_id`,
       [
@@ -149,6 +175,7 @@ async function insertPlannedRunsWithin(
         JSON.stringify(plan.input),
         plan.inputDataClass,
         plan.outputDataClass,
+        originTraceparent,
       ],
     );
     results.push({ jobId: plan.jobId, runId, inserted: (result.rowCount ?? 0) > 0 });
@@ -160,6 +187,11 @@ export interface EnqueueUserInvokedJobOptions {
   readonly invocation: UserInvocation;
   readonly jobs: readonly JobDeclaration[];
   readonly now: string;
+  /**
+   * The `traceparent` of the request or pass enqueuing the run (ADR-0640), stored so its execution
+   * continues that trace. Absent or malformed, the run carries no origin.
+   */
+  readonly originTraceparent?: string | null;
   readonly schema?: string;
 }
 
@@ -177,7 +209,14 @@ export async function enqueueUserInvokedJob(
   if (!SCHEMA_RE.test(schema))
     throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const planned = planUserInvokedJobRuns(options.invocation, options.jobs);
-  return insertPlannedRuns(conn, schema, options.invocation.tenantId, options.now, planned);
+  return insertPlannedRuns(
+    conn,
+    schema,
+    options.invocation.tenantId,
+    options.now,
+    planned,
+    storableTraceparent(options.originTraceparent),
+  );
 }
 
 export interface EnqueueScheduledJobsOptions {
@@ -185,6 +224,11 @@ export interface EnqueueScheduledJobsOptions {
   readonly tenantId: string;
   /** The scheduler's current wall-clock; each due job resolves to its current cron tick. */
   readonly now: string;
+  /**
+   * The `traceparent` of the request or pass enqueuing the run (ADR-0640), stored so its execution
+   * continues that trace. Absent or malformed, the run carries no origin.
+   */
+  readonly originTraceparent?: string | null;
   readonly schema?: string;
 }
 
@@ -239,9 +283,9 @@ async function insertDueScheduledRuns(
     const result = await conn.query<{ run_id: unknown }>(
       `INSERT INTO ${schema}.job_runs
          (tenant_id, job_id, job_kind, run_id, trigger, due_at, status,
-          input_redacted, input_data_class, output_data_class, attempts)
+          input_redacted, input_data_class, output_data_class, attempts, origin_traceparent)
        VALUES ($1::uuid, $2, 'scheduled', $3::uuid, $4::jsonb, $5::timestamptz, 'pending',
-               '{}'::jsonb, $6, $7, 1)
+               '{}'::jsonb, $6, $7, 1, $8)
        ON CONFLICT (tenant_id, run_id) DO NOTHING
        RETURNING run_id`,
       [
@@ -252,6 +296,7 @@ async function insertDueScheduledRuns(
         dueAt,
         job.inputDataClass,
         job.outputDataClass,
+        storableTraceparent(options.originTraceparent),
       ],
     );
     results.push({ jobId, runId, inserted: (result.rowCount ?? 0) > 0 });
@@ -270,6 +315,11 @@ export interface EnqueueJobRunNowOptions {
    * from it, so a retried request enqueues the same run rather than a second one.
    */
   readonly requestKey: string;
+  /**
+   * The `traceparent` of the request or pass enqueuing the run (ADR-0640), stored so its execution
+   * continues that trace. Absent or malformed, the run carries no origin.
+   */
+  readonly originTraceparent?: string | null;
   readonly schema?: string;
 }
 
@@ -310,9 +360,9 @@ export async function enqueueJobRunNow(
     const result = await tx.query<{ run_id: unknown }>(
       `INSERT INTO ${schema}.job_runs
          (tenant_id, job_id, job_kind, run_id, trigger, due_at, status,
-          input_redacted, input_data_class, output_data_class, attempts)
+          input_redacted, input_data_class, output_data_class, attempts, origin_traceparent)
        VALUES ($1::uuid, $2, $3, $4::uuid, $5::jsonb, $6::timestamptz, 'pending',
-               '{}'::jsonb, $7, $8, 1)
+               '{}'::jsonb, $7, $8, 1, $9)
        ON CONFLICT (tenant_id, run_id) DO NOTHING
        RETURNING run_id`,
       [
@@ -324,6 +374,7 @@ export async function enqueueJobRunNow(
         run.dueAt,
         job.inputDataClass,
         job.outputDataClass,
+        storableTraceparent(options.originTraceparent),
       ],
     );
     return { jobId: run.jobId, runId: run.runId, inserted: (result.rowCount ?? 0) > 0 };

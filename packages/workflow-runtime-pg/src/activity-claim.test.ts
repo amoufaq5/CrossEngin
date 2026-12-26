@@ -234,3 +234,29 @@ describe("claimDueActivities — confined to one tenant (ADR-0611)", () => {
     expect(call).toBe(2);
   });
 });
+
+describe("the held-definition filter (ADR-0640)", () => {
+  it("claims only activities whose instance's definition the engine holds", async () => {
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    await claimDueActivities(mockConnection([], capture), {
+      workerId: "w",
+      now: "2026-05-17T12:00:00.000Z",
+      tenantId: "00000000-0000-4000-8000-000000000001",
+      heldDefinitionIds: ["wfd_a"],
+    });
+    const { sql, params } = capture[0]!;
+    const due = sql.slice(0, sql.indexOf("UPDATE"));
+    expect(due).toContain("hi.id = workflow_activities.instance_id");
+    expect(due).toContain("hd.definition_id = ANY($6::text[])");
+    expect(params?.[5]).toEqual(["wfd_a"]);
+  });
+
+  it("filters nothing when absent", async () => {
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    await claimDueActivities(mockConnection([], capture), {
+      workerId: "w",
+      now: "2026-05-17T12:00:00.000Z",
+    });
+    expect(capture[0]!.sql).not.toContain("workflow_definitions");
+  });
+});

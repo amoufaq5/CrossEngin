@@ -10,6 +10,7 @@ import {
   enqueueJobsForEvent,
   enqueueScheduledJobs,
   enqueueUserInvokedJob,
+  storableTraceparent,
 } from "./job-enqueue.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
@@ -454,5 +455,63 @@ describe("enqueueJobRunNow (ADR-0622)", () => {
         schema: "meta; drop",
       }),
     ).rejects.toThrow(/invalid schema identifier/);
+  });
+});
+
+describe("the origin traceparent each producer stores (ADR-0640)", () => {
+  const ORIGIN = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+  const lastParam = (calls: readonly Call[]): unknown => {
+    const p = inserts(calls)[0]?.params ?? [];
+    return p[p.length - 1];
+  };
+
+  it("binds it as the last value of every producer's insert, naming the column", async () => {
+    const event: Call[] = [];
+    await enqueueJobsForEvent(mockConn({ calls: event }), {
+      event: EVENT,
+      jobs: [job("a")],
+      now: NOW,
+      originTraceparent: ORIGIN,
+    });
+    const invoked: Call[] = [];
+    await enqueueUserInvokedJob(mockConn({ calls: invoked }), {
+      invocation: { tenantId: TENANT, action: "run-it", data: {} },
+      jobs: [job("u", { trigger: { kind: "userInvoked", action: "run-it" } })],
+      now: NOW,
+      originTraceparent: ORIGIN,
+    });
+    const scheduled: Call[] = [];
+    await enqueueScheduledJobs(mockConn({ calls: scheduled }), {
+      jobs: [job("s", { trigger: { kind: "scheduled", cron: "* * * * *" } })],
+      tenantId: TENANT,
+      now: NOW,
+      originTraceparent: ORIGIN,
+    });
+    const now: Call[] = [];
+    await enqueueJobRunNow(mockConn({ calls: now }), {
+      job: job("n", { trigger: { kind: "scheduled", cron: "*/15 * * * *" } }),
+      tenantId: TENANT,
+      now: NOW,
+      requestKey: "r",
+      originTraceparent: ORIGIN,
+    });
+    for (const calls of [event, invoked, scheduled, now]) {
+      expect(inserts(calls)[0]?.sql).toContain("origin_traceparent");
+      expect(lastParam(calls)).toBe(ORIGIN);
+    }
+  });
+
+  it("stores NULL for an absent or malformed value, never handing it to the CHECK", async () => {
+    for (const value of [undefined, null, "", "01-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", "x"]) {
+      const calls: Call[] = [];
+      await enqueueJobsForEvent(mockConn({ calls }), {
+        event: EVENT,
+        jobs: [job("a")],
+        now: NOW,
+        ...(value !== undefined ? { originTraceparent: value } : {}),
+      });
+      expect(lastParam(calls)).toBeNull();
+    }
+    expect(storableTraceparent(ORIGIN)).toBe(ORIGIN);
   });
 });

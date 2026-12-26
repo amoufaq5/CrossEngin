@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { cronNextAfter, cronPrevOnOrBefore } from "@crossengin/jobs";
+
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 
 import {
@@ -458,6 +460,17 @@ export interface ReportScheduleSchedulerOptions {
     sweep?(tenantId: string, now: string): Promise<number>;
   };
   readonly onDeclaredRun?: (run: DeclaredScheduleRunLike) => void;
+  /**
+   * The tenants with an enabled saved schedule whose next run has come (ADR-0640), from the due-work
+   * probe; `null` when the probe could not answer, which makes every tenant's schedules read. Absent,
+   * every tenant's schedules are read on every tick, as before.
+   */
+  readonly dueSavedTenants?: () => Promise<ReadonlySet<string> | null>;
+  /**
+   * How long a tenant's declared-schedule answer is trusted with nothing invalidating it (ADR-0640).
+   * Absent, the declared runner is asked about every tenant on every tick, as before.
+   */
+  readonly declaredRevalidateMs?: number;
   /** Required: a scheduler that fails in silence is a report nobody receives and nobody is told about. */
   readonly onError: (
     err: unknown,
@@ -474,10 +487,83 @@ export interface ReportScheduleSchedulerOptions {
  * A slot missed while no replica ran — a restart across the due time — runs once when the scheduler
  * next ticks, and the schedule moves to its next future slot: a report is not sent once per missed day.
  */
+/**
+ * How long after a declared slot's claim was found held elsewhere the declared runner asks again
+ * (`DECLARED_SLOT_ABANDONED_AFTER_MS` in `report-declared-store.ts`, restated rather than imported so
+ * this module does not depend on the store's SQL module; a test pins the two equal).
+ */
+export const DECLARED_REASK_AFTER_MS = 60 * 60 * 1000;
+/** `DECLARED_SCHEDULE_LOOKBACK_MS` (`report-declared-schedule.ts`), restated for the same reason. */
+export const DECLARED_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+
+/** What one tenant's declared schedules owe, as of the visit that computed it (ADR-0640). */
+interface DeclaredMemo {
+  /** The earliest instant something may be owed: a slot's tick, a re-ask, or the next tick (`now`). */
+  readonly nextAt: number;
+  /** When the schedules were read, for the revalidation window. */
+  readonly readAt: number;
+}
+
+/**
+ * When a tenant's declared schedules next owe a visit, given what the visit at `now` saw (ADR-0640).
+ * A slot this process has seen done (or held elsewhere and re-asked within the hour) waits for the next
+ * slot; a live slot with no run seen — released by a gateway that could not answer, or skipped for a
+ * reason this function cannot see — makes the answer `now`, i.e. the next tick, as before. Pure.
+ */
+export function nextDeclaredVisitMs(input: {
+  readonly tenantId: string;
+  readonly schedules: readonly { readonly reportId: string; readonly cron: string; readonly timezone: string }[];
+  readonly runs: readonly DeclaredScheduleRunLike[];
+  readonly now: Date;
+  /** Per `${tenantId}:${reportId}`: the slot seen done here, or held elsewhere and when. Updated in place. */
+  readonly seen: Map<string, { readonly slot: number; readonly elsewhereAt: number | null }>;
+}): number {
+  const nowMs = input.now.getTime();
+  let nextAt = Number.POSITIVE_INFINITY;
+  for (const entry of input.schedules) {
+    const key = `${input.tenantId}:${entry.reportId}`;
+    const next = cronNextAfter(entry.cron, input.now, entry.timezone);
+    const nextMs = next === null ? Number.POSITIVE_INFINITY : next.getTime();
+    const slot = cronPrevOnOrBefore(entry.cron, input.now, entry.timezone);
+    if (slot === null || nowMs - slot.getTime() > DECLARED_LOOKBACK_MS) {
+      nextAt = Math.min(nextAt, nextMs);
+      continue;
+    }
+    const slotMs = slot.getTime();
+    const run = input.runs.find((r) => r.reportId === entry.reportId && Date.parse(r.slot) === slotMs);
+    if (run !== undefined) input.seen.set(key, { slot: slotMs, elsewhereAt: run.claimedElsewhere ? nowMs : null });
+    const record = input.seen.get(key);
+    if (record === undefined || record.slot !== slotMs) {
+      nextAt = Math.min(nextAt, nowMs);
+    } else if (record.elsewhereAt === null) {
+      nextAt = Math.min(nextAt, nextMs);
+    } else {
+      nextAt = Math.min(nextAt, nextMs, record.elsewhereAt + DECLARED_REASK_AFTER_MS);
+    }
+  }
+  return nextAt;
+}
+
 export class ReportScheduleScheduler {
   private handle: ReturnType<typeof setInterval> | null = null;
   private inFlight = false;
   private readonly lastSweep = new Map<string, number>();
+  private readonly declaredMemo = new Map<string, DeclaredMemo>();
+  private readonly declaredSeen = new Map<
+    string,
+    { readonly slot: number; readonly elsewhereAt: number | null }
+  >();
+
+  /**
+   * Forgets what a tenant's (or every tenant's) declared schedules owe (ADR-0640), so the next tick
+   * asks again — wired to the same invalidation as the job scheduler's memo (a pack assignment, a design
+   * activated here or seen activated elsewhere), because a served manifest that changed may declare
+   * different report schedules.
+   */
+  invalidate(tenantId?: string): void {
+    if (tenantId === undefined) this.declaredMemo.clear();
+    else this.declaredMemo.delete(tenantId);
+  }
 
   constructor(private readonly opts: ReportScheduleSchedulerOptions) {}
 
@@ -507,9 +593,18 @@ export class ReportScheduleScheduler {
         this.opts.onError(err, { tenantId: null, reportId: null });
         return;
       }
+      let savedDue: ReadonlySet<string> | null = null;
+      if (this.opts.dueSavedTenants !== undefined) {
+        try {
+          savedDue = await this.opts.dueSavedTenants();
+        } catch (err) {
+          this.opts.onError(err, { tenantId: null, reportId: null });
+          savedDue = null;
+        }
+      }
       for (const tenantId of tenantIds) {
         try {
-          await this.tickTenant(tenantId);
+          await this.tickTenant(tenantId, savedDue === null || savedDue.has(tenantId));
         } catch (err) {
           this.opts.onError(err, { tenantId, reportId: null });
         }
@@ -519,7 +614,7 @@ export class ReportScheduleScheduler {
     }
   }
 
-  private async tickTenant(tenantId: string): Promise<void> {
+  private async tickTenant(tenantId: string, savedMayBeDue: boolean): Promise<void> {
     const deps = this.opts.deps;
     const now = (deps.now ?? ((): Date => new Date()))();
     const last = this.lastSweep.get(tenantId);
@@ -530,22 +625,74 @@ export class ReportScheduleScheduler {
         ((await this.opts.declared?.sweep?.(tenantId, now.toISOString())) ?? 0);
       if (removed > 0) this.opts.onSweep?.({ tenantId, removed });
     }
-    const due = await deps.schedules.due(tenantId, now.toISOString(), REPORT_SCHEDULE_BATCH);
-    for (const schedule of due) {
-      try {
-        await this.runDue(tenantId, schedule, now);
-      } catch (err) {
-        this.opts.onError(err, { tenantId, reportId: schedule.reportId });
+    // ADR-0640: a tenant the due-work probe does not list has no enabled schedule whose time has come,
+    // so the read that would answer "none" is not made.
+    if (savedMayBeDue) {
+      const due = await deps.schedules.due(tenantId, now.toISOString(), REPORT_SCHEDULE_BATCH);
+      for (const schedule of due) {
+        try {
+          await this.runDue(tenantId, schedule, now);
+        } catch (err) {
+          this.opts.onError(err, { tenantId, reportId: schedule.reportId });
+        }
       }
     }
     if (this.opts.declared !== undefined) {
       try {
-        for (const run of await this.opts.declared.runTenant(tenantId))
-          this.opts.onDeclaredRun?.(run);
+        await this.tickDeclared(tenantId, this.opts.declared, now);
       } catch (err) {
+        this.declaredMemo.delete(tenantId);
         this.opts.onError(err, { tenantId, reportId: null });
       }
     }
+  }
+
+  /**
+   * The declared schedules' visit (ADR-0640). Whether a declared report is owed is decided by the cron
+   * expressions in the company's served manifest, evaluated here; none of that is in a table, so no
+   * probe can answer it. A memo per tenant stands in, as the job scheduler's does (ADR-0632): after a
+   * visit, the earliest instant the tenant's declared schedules may owe something, trusted until then
+   * or for `declaredRevalidateMs`, whichever ends first, and forgotten by `invalidate` or on any error.
+   * Its decisions are the declared runner's own, read back from what it returned, and every case this
+   * cannot see answers "the next tick" — so it only ever removes visits that would have found nothing.
+   * A visit past the memo is never late by more than the runner tolerates: a slot is run up to a day
+   * after its tick.
+   */
+  private async tickDeclared(
+    tenantId: string,
+    declared: NonNullable<ReportScheduleSchedulerOptions["declared"]>,
+    now: Date,
+  ): Promise<void> {
+    const revalidateMs = this.opts.declaredRevalidateMs;
+    if (revalidateMs === undefined) {
+      for (const run of await declared.runTenant(tenantId)) this.opts.onDeclaredRun?.(run);
+      return;
+    }
+    const nowMs = now.getTime();
+    const memo = this.declaredMemo.get(tenantId);
+    if (memo !== undefined && nowMs < memo.nextAt && nowMs - memo.readAt < revalidateMs) return;
+    const resolved = await this.opts.deps.runnerFor(tenantId);
+    if (resolved.kind === "unavailable") {
+      // The tenant's gateway could not be built just now, or has no report builder. Either may change
+      // without anything invalidating the memo, so nothing is remembered and the next tick asks again,
+      // which is what every tick did before. The declared runner answers nothing for such a tenant.
+      this.declaredMemo.delete(tenantId);
+      return;
+    }
+    const schedules = resolved.runner.declaredSchedules().map((e) => ({
+      reportId: e.reportId,
+      cron: e.schedule.cron,
+      timezone: e.schedule.timezone,
+    }));
+    let runs: readonly DeclaredScheduleRunLike[] = [];
+    if (schedules.length > 0) {
+      runs = await declared.runTenant(tenantId);
+      for (const run of runs) this.opts.onDeclaredRun?.(run);
+    }
+    this.declaredMemo.set(tenantId, {
+      nextAt: nextDeclaredVisitMs({ tenantId, schedules, runs, now, seen: this.declaredSeen }),
+      readAt: nowMs,
+    });
   }
 
   private async runDue(tenantId: string, schedule: ReportSchedule, now: Date): Promise<void> {

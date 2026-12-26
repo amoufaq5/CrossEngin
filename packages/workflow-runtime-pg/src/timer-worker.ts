@@ -35,6 +35,11 @@ export interface BuildTimerClaimerOptions {
    * on to the next one, so the failure is otherwise invisible — the poll still returns the other
    * tenants' rows, and an empty share reads exactly like nothing due (ADR-0611).
    */
+  /**
+   * The engine's held definition ids, asked at every claim (ADR-0640): an item whose instance's
+   * definition the engine does not hold is not claimed. Absent, nothing is filtered.
+   */
+  readonly heldDefinitionIds?: () => readonly string[];
   readonly onTenantClaimFailed: (failure: TenantClaimFailure) => void;
 }
 
@@ -63,6 +68,9 @@ export function buildTimerClaimer(
         tenantIds,
         startAfter,
         onTenantClaimFailed: opts.onTenantClaimFailed,
+        ...(opts.heldDefinitionIds !== undefined
+          ? { heldDefinitionIds: opts.heldDefinitionIds() }
+          : {}),
       });
       // Rotated by id, not by position: a narrowed source answers a different list each poll, so an
       // index into the last one would name a different tenant in this one.

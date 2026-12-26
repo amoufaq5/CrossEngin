@@ -1,5 +1,5 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
-import { listTenantsWithDueWork } from "@crossengin/workflow-runtime-pg";
+import { listTenantsWithDueWork, type DueWorkKind } from "@crossengin/workflow-runtime-pg";
 
 import type { TenantSource } from "./scheduler.js";
 
@@ -33,23 +33,51 @@ export interface DueNotificationTenantSourceOptions {
 export function dueNotificationTenantSource(
   options: DueNotificationTenantSourceOptions,
 ): TenantSource {
+  return dueTenantSource({ ...options, kind: "notification" });
+}
+
+/**
+ * The same narrowing for any due-work kind (ADR-0640): the automation-notice sweep's failed-run read
+ * (`job_failure`), the agent scheduler (`agent_run`) and the outbound-webhook drain
+ * (`webhook_delivery`). Same two rules: the answer only removes tenants from `base`, and a failed
+ * probe is a slow pass over every tenant `base` lists.
+ */
+export function dueTenantSource(
+  options: DueNotificationTenantSourceOptions & { readonly kind: DueWorkKind },
+): { activeTenantIds(): Promise<readonly string[]> } {
   const now = options.now ?? ((): Date => new Date());
   return {
     async activeTenantIds(): Promise<readonly string[]> {
       const at = now().toISOString();
       const [active, due] = await Promise.all([
         options.base.activeTenantIds(),
-        listTenantsWithDueWork(options.conn, "notification", at).then(
-          (ids) => ({ ok: true as const, ids }),
-          (error: unknown) => ({ ok: false as const, error }),
-        ),
+        dueTenantSet(options.conn, options.kind, at),
       ]);
       if (!due.ok) {
         options.onProbeFailed(due.error);
         return active;
       }
-      const wanted = new Set(due.ids);
-      return active.filter((id) => wanted.has(id));
+      return active.filter((id) => due.ids.has(id));
     },
   };
+}
+
+/**
+ * The probe's answer as a set, or the error it raised. For a pass that decides per tenant whether one
+ * of several reads is due (the report scheduler), where a list to iterate is the wrong shape; a caller
+ * reads `ok: false` as "every tenant may be due".
+ */
+export async function dueTenantSet(
+  conn: PgConnection,
+  kind: DueWorkKind,
+  at: string,
+): Promise<
+  | { readonly ok: true; readonly ids: ReadonlySet<string> }
+  | { readonly ok: false; readonly error: unknown }
+> {
+  try {
+    return { ok: true, ids: new Set(await listTenantsWithDueWork(conn, kind, at)) };
+  } catch (error) {
+    return { ok: false, error };
+  }
 }
