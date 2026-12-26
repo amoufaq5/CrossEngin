@@ -1010,7 +1010,10 @@ import {
   DeclaredReportScheduleRunner,
   type DeclaredStoragePort,
 } from "./report-declared-schedule.js";
-import { PostgresDeclaredReportStore } from "./report-declared-store.js";
+import {
+  DECLARED_SLOT_MIN_KEEP_DAYS,
+  PostgresDeclaredReportStore,
+} from "./report-declared-store.js";
 import { chatNoticeContent } from "./team-chat-model.js";
 import { finalizeOuterResponse, pathOfUrl, payloadTooLargeResponse } from "./outer-response.js";
 import { ServingMetrics, type RequestObserver } from "./metrics.js";
@@ -3198,6 +3201,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       : null;
   // ── Bank feeds ── end
   // ── Outbound integrations (ADR-0567) ── begin
+  // A scheduled report's webhook body is a copy of its rows; it is kept no longer than a stored
+  // delivery (`--report-run-retention-days`), and never less than a slot row, so a retaken slot still
+  // finds the event it queued (ADR-0637).
+  const reportEventRetentionDays: Readonly<Record<string, number>> = options.reportSchedules
+    ? {
+        [DECLARED_REPORT_WEBHOOK_EVENT]: Math.max(
+          options.reportRunRetentionDays,
+          DECLARED_SLOT_MIN_KEEP_DAYS,
+        ),
+      }
+    : {};
   // Record events are queued in the entity write's own transaction (ambient); the three user events
   // in the membership write's, through the hook the platform user stores below are given.
   const integrations = options.integrations
@@ -3208,6 +3222,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         env: process.env,
         drainMs: options.integrationsDrainMs,
         retentionDays: options.integrationsRetentionDays, // ADR-0574
+        eventRetentionDays: reportEventRetentionDays, // ADR-0637
         allowLoopback: options.integrationsAllowLoopback,
         consoleUrl: options.consoleUrl,
         wrapSend: (send) => traceOutboundSender(serveTracing.tracing, send), // ADR-0603
@@ -3227,6 +3242,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         options.integrationsAllowLoopback,
         options.consoleUrl,
         options.integrationsRetentionDays,
+        reportEventRetentionDays,
       ),
     );
   }
@@ -8940,6 +8956,16 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         replicaId: `${hostname()}:${process.pid.toString()}`,
         storage: declaredReportStorage,
         webhooks: declaredWebhooks,
+        // An expired storage delivery's object goes with its row (ADR-0637).
+        onObjectSweep: (e) =>
+          (e.failed + e.notReachable > 0 ? console.warn : console.log)(
+            `[report-schedules] tenant ${e.tenantId}: ${e.removed.toString()} expired report object(s) deleted from storage` +
+              (e.failed > 0 ? `, ${e.failed.toString()} delete(s) failed and are tried again next sweep` : "") +
+              (e.outsidePrefix > 0 ? `, ${e.outsidePrefix.toString()} key(s) outside the company's prefix left alone` : "") +
+              (e.notReachable > 0
+                ? `, ${e.notReachable.toString()} left in storage because this deployment has no object storage now (the bucket's lifecycle rule governs them)`
+                : ""),
+          ),
       }),
       onDeclaredRun: (r) =>
         console.log(

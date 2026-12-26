@@ -4,6 +4,7 @@
 // grants exactly as a saved report is, and read-only — a company changes it by changing its design.
 // Opened from a scheduled notice (`?delivery=<id>`, ADR-0628) it shows what the slot sent the reader,
 // which the server opens only for them and only while they may still read every column it shows.
+// The reader's own earlier deliveries are listed below it, each to open or download (ADR-0637).
 
 import Link from "next/link";
 import { use, useEffect, useState, type ReactElement } from "react";
@@ -14,9 +15,11 @@ import { ReportResultView } from "@/components/ReportResultView";
 import { Topbar } from "@/components/Topbar";
 import { backArrow, currentLocale, tr, uiIntlTag } from "@/lib/i18n";
 import {
+  declaredDeliveryCsvHref,
   declaredExportHref,
   declaredReportName,
   isDeclaredOmittedPart,
+  listDeclaredDeliveries,
   openDeclaredDelivery,
   runDeclaredReport,
   type DeclaredDeliveryView,
@@ -36,6 +39,34 @@ export default function DeclaredReportPage({
   const [delivery, setDelivery] = useState<DeclaredDeliveryView | null>(null);
   const [live, setLive] = useState(false);
   const [fromDelivery, setFromDelivery] = useState(false);
+  // Moved on each pick from the list, so the same page reads the delivery the address now names.
+  const [picked, setPicked] = useState(0);
+  // Null until loaded, and left null when the server does not list them (no report schedules here).
+  const [earlier, setEarlier] = useState<readonly DeclaredDeliveryView[] | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    listDeclaredDeliveries(id)
+      .then((list) => {
+        if (alive) setEarlier(list);
+      })
+      .catch(() => {
+        // The list is a convenience beside the report; a deployment that serves no schedule answers
+        // 404 for it, and the report itself still runs.
+        if (alive) setEarlier(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+
+  const pick = (deliveryId: string): void => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("delivery", deliveryId);
+    window.history.replaceState(null, "", url.toString());
+    setLive(false);
+    setPicked((n) => n + 1);
+  };
 
   // A delivery is a record of one run, so only a live run pages to earlier cohorts (ADR-0636).
   function showCohorts(before: string | null): void {
@@ -80,7 +111,7 @@ export default function DeclaredReportPage({
     return () => {
       alive = false;
     };
-  }, [id, live]);
+  }, [id, live, picked]);
 
   const when = (iso: string): string =>
     new Date(iso).toLocaleString(uiIntlTag(), { dateStyle: "medium", timeStyle: "short" });
@@ -172,6 +203,56 @@ export default function DeclaredReportPage({
           />
         )}
         {result !== null && <ReportResultView schema={schema} result={result} />}
+        {earlier !== null && (
+          <section className="space-y-2 border-t border-line pt-4">
+            <h2 className="text-sm font-semibold text-ink">
+              {tr("reportBuilder.earlierDeliveries")}
+            </h2>
+            {earlier.length === 0 ? (
+              <p className="text-sm text-ink-muted">{tr("reportBuilder.earlierDeliveriesEmpty")}</p>
+            ) : (
+              <>
+                <p className="text-xs text-ink-muted">
+                  {tr("reportBuilder.earlierDeliveriesHint")}
+                </p>
+                <ul className="space-y-1">
+                  {earlier.map((d) => (
+                    <li key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                      <span className="text-ink">{when(d.slot)}</span>
+                      <span className="text-ink-muted">
+                        {tr(`reportBuilder.earlierDeliveryStatus.${d.status}`)}
+                      </span>
+                      <span className="text-xs text-ink-muted">
+                        {tr("reportBuilder.earlierDeliveryKeptUntil", { until: when(d.expiresAt) })}
+                      </span>
+                      {delivery?.id === d.id ? (
+                        <span className="text-xs font-semibold text-ink">
+                          {tr("reportBuilder.earlierDeliveryShowing")}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => pick(d.id)}
+                          className="text-sm text-brand-700 hover:underline"
+                        >
+                          {tr("reportBuilder.earlierDeliveryOpen")}
+                        </button>
+                      )}
+                      {d.status === "delivered" && (
+                        <a
+                          href={declaredDeliveryCsvHref(d.id, currentLocale())}
+                          className="text-sm text-brand-700 hover:underline"
+                        >
+                          {tr("reportBuilder.earlierDeliveryDownload")}
+                        </a>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </section>
+        )}
       </div>
     </>
   );

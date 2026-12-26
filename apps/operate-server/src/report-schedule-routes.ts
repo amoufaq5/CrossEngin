@@ -22,7 +22,11 @@ import {
   type ReportPeoplePort,
   type ReportScheduleRunnerDeps,
 } from "./report-schedule-runner.js";
-import type { DeclaredDeliverySummary, DeclaredReportStorePort } from "./report-declared-store.js";
+import type {
+  DeclaredDelivery,
+  DeclaredDeliverySummary,
+  DeclaredReportStorePort,
+} from "./report-declared-store.js";
 import type {
   ReportDeliverySummary,
   ReportSchedule,
@@ -51,6 +55,7 @@ export const REPORT_SCHEDULE_OPERATIONS = {
   exportDelivery: "reportBuilder.exportDelivery",
   listDeclaredDeliveries: "reportBuilder.listDeclaredDeliveries",
   openDeclaredDelivery: "reportBuilder.openDeclaredDelivery",
+  exportDeclaredDelivery: "reportBuilder.exportDeclaredDelivery",
 } as const;
 
 export const REPORT_SCHEDULE_REFUSAL_CODES = [
@@ -194,6 +199,7 @@ export const REPORT_SCHEDULE_ROUTE_REFUSALS: Readonly<
   exportDelivery: [UNAVAILABLE, DELIVERY_NOT_FOUND, NARROWED],
   listDeclaredDeliveries: [UNAVAILABLE, NOT_FOUND],
   openDeclaredDelivery: [UNAVAILABLE, DELIVERY_NOT_FOUND, NARROWED],
+  exportDeclaredDelivery: [UNAVAILABLE, DELIVERY_NOT_FOUND, NARROWED],
 };
 
 export interface ReportScheduleRoutesWiring {
@@ -633,47 +639,106 @@ export function buildReportScheduleRoutes(
   });
 
   /**
-   * The caller's own delivery of a declared report: the run's answer as it was at the slot, opened only
-   * by its recipient and only while the report still runs for them and every column it shows is one
-   * they may read now. A narrower access refuses it rather than showing it, as a saved report's does.
+   * The caller's own delivery of a declared report, opened only by its recipient and only while the
+   * report still runs for them and every column it shows is one they may read now. A narrower access
+   * refuses it rather than showing it, as a saved report's does. Shared by opening it and by its CSV
+   * (ADR-0637), so the download can never be laxer than the page.
    */
-  const openDeclaredDelivery: Handler = guarded(async (input) => {
-    const c = callerOf(input.principal);
-    const notFound = (): HandlerOutput =>
-      refuse(404, "report_delivery_not_found", "no delivery with this id was left for you");
+  const declaredOpenable = async (c: Caller, deliveryId: string): Promise<DeclaredDelivery> => {
+    const notFound = (): never => {
+      throw new Answered(
+        refuse(404, "report_delivery_not_found", "no delivery with this id was left for you"),
+      );
+    };
     if (declaredStore === undefined)
-      return refuse(503, "report_builder_unavailable", "this gateway is not ready to answer");
+      throw new Answered(
+        refuse(503, "report_builder_unavailable", "this gateway is not ready to answer"),
+      );
     if (c.userId === null) return notFound();
-    const d = await declaredStore.delivery(c.tenantId, input.params["deliveryId"] ?? "");
+    const d = await declaredStore.delivery(c.tenantId, deliveryId);
     if (d === null || d.channel !== "person" || d.recipientId !== c.userId) return notFound();
     const shown = runner.declaredShownNow(c.principal, d.reportId);
     if (shown.kind === "unavailable")
-      return refuse(503, "report_builder_unavailable", "this gateway is not ready to answer");
+      throw new Answered(
+        refuse(503, "report_builder_unavailable", "this gateway is not ready to answer"),
+      );
     if (shown.kind === "refused") {
       if (shown.code === "report_not_found") return notFound();
-      return refuse(
-        403,
-        "report_delivery_access_narrowed",
-        `the report no longer runs for you (${shown.code}); run it yourself to see what you may read now`,
+      throw new Answered(
+        refuse(
+          403,
+          "report_delivery_access_narrowed",
+          `the report no longer runs for you (${shown.code}); run it yourself to see what you may read now`,
+        ),
       );
     }
     const lost = d.columnsShown.filter((k) => !shown.keys.has(k));
     if (lost.length > 0) {
-      return refuse(
-        403,
-        "report_delivery_access_narrowed",
-        `this delivery shows ${lost.length.toString()} column(s) you may no longer read; run the report yourself to see what you may read now`,
+      throw new Answered(
+        refuse(
+          403,
+          "report_delivery_access_narrowed",
+          `this delivery shows ${lost.length.toString()} column(s) you may no longer read; run the report yourself to see what you may read now`,
+        ),
       );
     }
-    let result: unknown = null;
-    if (d.status === "delivered" && d.resultJson !== null) {
-      try {
-        result = JSON.parse(d.resultJson) as unknown;
-      } catch {
-        result = null;
-      }
+    return d;
+  };
+
+  /** The stored answer of a delivered declared delivery, or null when the slot kept none. */
+  const storedResult = (d: DeclaredDelivery): unknown => {
+    if (d.status !== "delivered" || d.resultJson === null) return null;
+    try {
+      return JSON.parse(d.resultJson) as unknown;
+    } catch {
+      return null;
     }
-    return json(200, { delivery: declaredDeliveryView(d), result });
+  };
+
+  /** The run's answer as it was at the slot. */
+  const openDeclaredDelivery: Handler = guarded(async (input) => {
+    const c = callerOf(input.principal);
+    const d = await declaredOpenable(c, input.params["deliveryId"] ?? "");
+    return json(200, { delivery: declaredDeliveryView(d), result: storedResult(d) });
+  });
+
+  /**
+   * The CSV of what the slot sent (ADR-0637): the stored body written by the export route's own writer,
+   * headed in `?locale` — never the report run again as the reader is now.
+   */
+  const exportDeclaredDelivery: Handler = guarded(async (input) => {
+    const c = callerOf(input.principal);
+    const d = await declaredOpenable(c, input.params["deliveryId"] ?? "");
+    const raw = input.request.query["locale"];
+    const requested = Array.isArray(raw) ? raw[0] : raw;
+    const result = storedResult(d);
+    const csv =
+      result === null
+        ? null
+        : runner.declaredDeliveryCsv(result, typeof requested === "string" ? requested : null);
+    if (csv === null) {
+      return refuse(
+        404,
+        "report_delivery_not_found",
+        "this delivery kept no result; run the report yourself",
+      );
+    }
+    const fileName = `${
+      d.reportId
+        .replace(/[^A-Za-z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 50) || "report"
+    }-${d.slot.slice(0, 10)}.csv`;
+    return {
+      kind: "bytes",
+      status: 200,
+      headers: {
+        "content-type": "text/csv; charset=utf-8",
+        "content-disposition": `attachment; filename="${fileName}"`,
+        "cache-control": "no-store",
+      },
+      bodyBytes: new TextEncoder().encode(`\uFEFF${csv}`),
+    };
   });
 
   const O = REPORT_SCHEDULE_OPERATIONS;
@@ -702,6 +767,16 @@ export function buildReportScheduleRoutes(
             ]),
             handler: openDeclaredDelivery,
             refusals: R.openDeclaredDelivery,
+          },
+          {
+            route: route(O.exportDeclaredDelivery, "GET", [
+              ...base,
+              "declared-deliveries",
+              { param: "deliveryId" },
+              "csv",
+            ]),
+            handler: exportDeclaredDelivery,
+            refusals: R.exportDeclaredDelivery,
           },
         ];
   return [

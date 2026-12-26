@@ -29,6 +29,7 @@ import {
   IntegrationService,
   type DeliveryOriginTrace,
   type DrainReport,
+  type EventRetentionDays,
   type SweepReport,
 } from "./integrations-service.js";
 import { PostgresIntegrationStore } from "./integrations-store.js";
@@ -90,6 +91,8 @@ export function buildIntegrations(deps: {
   readonly drainMs: number;
   /** Days a finished delivery stays in the log (ADR-0574); the default when omitted. */
   readonly retentionDays?: number;
+  /** Events kept for fewer days than `retentionDays` (ADR-0637). */
+  readonly eventRetentionDays?: EventRetentionDays;
   readonly allowLoopback: boolean;
   readonly consoleUrl: string | null;
   readonly send?: OutboundSender;
@@ -148,6 +151,7 @@ export function buildIntegrations(deps: {
       deps.drainMs,
       log,
       deps.retentionDays ?? DEFAULT_DELIVERY_RETENTION_DAYS,
+      deps.eventRetentionDays ?? {},
     ),
   };
 }
@@ -171,16 +175,20 @@ export class IntegrationsDrainScheduler {
     private readonly intervalMs: number,
     private readonly log: (line: string) => void,
     readonly retentionDays: number = DEFAULT_DELIVERY_RETENTION_DAYS,
+    readonly eventRetentionDays: EventRetentionDays = {},
   ) {}
 
   async sweepOnce(): Promise<readonly SweepReport[]> {
     if (this.sweeping) return [];
     this.sweeping = true;
     try {
-      const reports = await this.service.sweepAll(this.retentionDays, (tenantId, err) =>
-        this.log(
-          `[integrations] delivery-log sweep failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
-        ),
+      const reports = await this.service.sweepAll(
+        this.retentionDays,
+        (tenantId, err) =>
+          this.log(
+            `[integrations] delivery-log sweep failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        this.eventRetentionDays,
       );
       for (const r of reports) {
         console.info(
@@ -297,10 +305,15 @@ export function formatIntegrations(
   allowLoopback: boolean,
   consoleUrl: string | null,
   retentionDays: number = DEFAULT_DELIVERY_RETENTION_DAYS,
+  eventRetentionDays: EventRetentionDays = {},
 ): string {
+  const shorter = Object.entries(eventRetentionDays).filter(([, d]) => d < retentionDays);
   return (
     `[integrations] outbound webhooks, Slack and Microsoft Teams on: record events and the platform events of the mounted surfaces (user, tenant status, designs, Stripe billing, audit integrity, access-review evidence) are queued in the act's own transaction, drained every ${String(drainMs)} ms, in order per endpoint;` +
-    ` finished deliveries kept ${String(retentionDays)} days;` +
+    ` finished deliveries kept ${String(retentionDays)} days` +
+    (shorter.length === 0
+      ? ";"
+      : ` (${shorter.map(([e, d]) => `${e} ${String(d)} days`).join(", ")});`) +
     ` routes /v1/admin/integrations for ${roles.join(", ")}; secrets sealed by ${INTEGRATIONS_SECRET_VAR}.` +
     (consoleUrl === null
       ? " No --console-url, so Slack and Teams messages carry no link back to the record."

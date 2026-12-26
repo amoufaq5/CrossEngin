@@ -99,6 +99,8 @@ function fakeConn() {
         rowCount: 0,
       };
     }
+    if (sql.startsWith("SELECT DISTINCT d.destination FROM meta.declared_report_deliveries"))
+      return { rows: [], rowCount: 0 };
     if (sql.startsWith("DELETE FROM meta.declared_report_")) return { rows: [], rowCount: 2 };
     throw new Error(`unexpected statement: ${sql}`);
   };
@@ -211,12 +213,59 @@ describe("the declared report store (ADR-0628)", () => {
     const { conn, statements } = fakeConn();
     const store = new PostgresDeclaredReportStore(conn, { onUnreadable });
     await store.claimSlot(TENANT, claim("a"));
-    await store.sweep(TENANT, NOW);
+    await store.expiredObjectKeys(TENANT, NOW, 10);
+    await store.sweep(TENANT, NOW, null);
+    await store.sweep(TENANT, NOW, ["k"]);
     expect(
       statements
         .filter((s) => !s.startsWith("SELECT set_config"))
         .every((s) => s.includes("tenant_id")),
     ).toBe(true);
+  });
+
+  it("memory: offers an expired object's key only when no live delivery names it (ADR-0637)", async () => {
+    const store = new InMemoryDeclaredReportStore();
+    const stored = async (slot: string, key: string, expiresAt: string) => {
+      const c = await store.claimSlot(TENANT, {
+        reportId: "r1",
+        slot,
+        claimedBy: "a",
+        now: NOW,
+        expiresAt,
+      });
+      if (c.kind !== "claimed") throw new Error("not claimed");
+      await store.finishSlot(TENANT, c.slotId, {
+        claimedBy: "a",
+        delivered: 1,
+        skipped: 0,
+        now: NOW,
+      });
+      await store.recordDelivery(TENANT, {
+        ...write(c.slotId, `r2:0:csv:${key}`),
+        channel: "r2",
+        destination: key,
+        resultJson: null,
+        expiresAt,
+      });
+    };
+    await stored("2026-12-01T00:00:00.000Z", "p/shared.csv", "2027-01-01T00:00:00.000Z");
+    await stored("2026-12-08T00:00:00.000Z", "p/shared.csv", "2027-01-08T00:00:00.000Z");
+    await stored("2026-12-02T00:00:00.000Z", "p/own.csv", "2027-01-01T00:00:00.000Z");
+    const t = "2027-01-03T00:00:00.000Z";
+    // `shared` is still named by the second slot's live row; `own` is not.
+    expect(await store.expiredObjectKeys(TENANT, t, 10)).toEqual(["p/own.csv"]);
+    expect(await store.expiredObjectKeys(OTHER, t, 10)).toEqual([]);
+    // Nothing released: every expired storage row is kept, and so is its slot.
+    await store.sweep(TENANT, t, []);
+    expect(store.deliveries).toHaveLength(3);
+    expect(store.slots).toHaveLength(3);
+    await store.sweep(TENANT, t, ["p/own.csv"]);
+    expect(store.deliveries.map((d) => d.destination)).toEqual(["p/shared.csv", "p/shared.csv"]);
+    expect(store.slots).toHaveLength(2);
+    // Released as a whole (no storage): everything expired goes.
+    await store.sweep(TENANT, "2027-01-09T00:00:00.000Z", null);
+    expect(store.deliveries).toEqual([]);
+    expect(store.slots).toEqual([]);
   });
 
   it("derives a stable, well-formed id per tenant, slot and destination", () => {

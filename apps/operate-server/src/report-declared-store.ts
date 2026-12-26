@@ -137,8 +137,23 @@ export interface DeclaredReportStorePort {
     recipientId: string,
     limit: number,
   ): Promise<readonly DeclaredDeliverySummary[]>;
-  /** Removes slots (and what they left) past `expires_at` that are not running. */
-  sweep(tenantId: string, now: string): Promise<number>;
+  /**
+   * The object keys expired storage deliveries point at, at most `limit`, and only keys no unexpired
+   * delivery also points at (a template with no `{slot}` writes one key every slot, so an old row's key
+   * may be the newest object's). The runner removes these from storage before the rows go (ADR-0637).
+   */
+  expiredObjectKeys(tenantId: string, now: string, limit: number): Promise<readonly string[]>;
+  /**
+   * Removes deliveries past `expires_at`, and slots past theirs that are not running and hold no
+   * delivery any more. A delivered storage row is removed only when its key is in `releasedObjectKeys`
+   * (its object was removed, or cannot be), so an object whose removal failed keeps the row that names
+   * it and is tried again by the next sweep; `null` releases every one (the deployment has no storage).
+   */
+  sweep(
+    tenantId: string,
+    now: string,
+    releasedObjectKeys: readonly string[] | null,
+  ): Promise<number>;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -414,14 +429,38 @@ export class PostgresDeclaredReportStore implements DeclaredReportStorePort {
     });
   }
 
-  async sweep(tenantId: string, now: string): Promise<number> {
+  async expiredObjectKeys(
+    tenantId: string,
+    now: string,
+    limit: number,
+  ): Promise<readonly string[]> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const res = await tx.query<{ destination: unknown }>(
+        `SELECT DISTINCT d.destination FROM ${this.deliveries} d WHERE d.tenant_id = $1::uuid AND d.channel = 'r2' AND d.status = 'delivered' AND d.destination IS NOT NULL AND d.expires_at < $2::timestamptz AND NOT EXISTS (SELECT 1 FROM ${this.deliveries} k WHERE k.tenant_id = $1::uuid AND k.channel = 'r2' AND k.status = 'delivered' AND k.destination = d.destination AND k.expires_at >= $2::timestamptz) ORDER BY d.destination LIMIT $3`,
+        [tenantId, now, limit],
+      );
+      // A key, not a record: the predicate already excludes NULL, and a value that is not a string
+      // names no object, so it is skipped rather than taking the rest of the page with it.
+      return res.rows.flatMap((r) =>
+        typeof r.destination === "string" && r.destination.length > 0 ? [r.destination] : [],
+      );
+    });
+  }
+
+  async sweep(
+    tenantId: string,
+    now: string,
+    releasedObjectKeys: readonly string[] | null,
+  ): Promise<number> {
+    const released = releasedObjectKeys === null ? null : [...releasedObjectKeys];
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const gone = await tx.query(
-        `DELETE FROM ${this.deliveries} WHERE tenant_id = $1::uuid AND expires_at < $2::timestamptz`,
-        [tenantId, now],
+        `DELETE FROM ${this.deliveries} WHERE tenant_id = $1::uuid AND expires_at < $2::timestamptz AND NOT (channel = 'r2' AND status = 'delivered' AND destination IS NOT NULL AND $3::text[] IS NOT NULL AND NOT (destination = ANY ($3::text[])))`,
+        [tenantId, now, released],
       );
+      // A slot goes only once nothing it left is kept, so the cascade never takes a kept storage row.
       const slots = await tx.query(
-        `DELETE FROM ${this.slots} WHERE tenant_id = $1::uuid AND expires_at < $2::timestamptz AND status <> 'running'`,
+        `DELETE FROM ${this.slots} s WHERE s.tenant_id = $1::uuid AND s.expires_at < $2::timestamptz AND s.status <> 'running' AND NOT EXISTS (SELECT 1 FROM ${this.deliveries} d WHERE d.tenant_id = $1::uuid AND d.slot_id = s.id)`,
         [tenantId, now],
       );
       return (gone.rowCount ?? 0) + (slots.rowCount ?? 0);
@@ -578,23 +617,57 @@ export class InMemoryDeclaredReportStore implements DeclaredReportStorePort {
     );
   }
 
-  sweep(tenantId: string, now: string): Promise<number> {
+  expiredObjectKeys(tenantId: string, now: string, limit: number): Promise<readonly string[]> {
     const t = Date.parse(now);
+    const stored = this.deliveries.filter(
+      (d) =>
+        d.tenantId === tenantId &&
+        d.channel === "r2" &&
+        d.status === "delivered" &&
+        d.destination !== null,
+    );
+    const live = new Set(
+      stored.filter((d) => Date.parse(d.expiresAt) >= t).map((d) => d.destination!),
+    );
+    const keys = new Set(
+      stored
+        .filter((d) => Date.parse(d.expiresAt) < t && !live.has(d.destination!))
+        .map((d) => d.destination!),
+    );
+    return Promise.resolve([...keys].sort().slice(0, limit));
+  }
+
+  sweep(
+    tenantId: string,
+    now: string,
+    releasedObjectKeys: readonly string[] | null,
+  ): Promise<number> {
+    const t = Date.parse(now);
+    const released = releasedObjectKeys === null ? null : new Set(releasedObjectKeys);
     let removed = 0;
     for (let i = this.deliveries.length - 1; i >= 0; i -= 1) {
       const d = this.deliveries[i]!;
-      if (d.tenantId === tenantId && Date.parse(d.expiresAt) < t) {
+      const keptObject =
+        d.channel === "r2" &&
+        d.status === "delivered" &&
+        d.destination !== null &&
+        released !== null &&
+        !released.has(d.destination);
+      if (d.tenantId === tenantId && Date.parse(d.expiresAt) < t && !keptObject) {
         this.deliveries.splice(i, 1);
         removed += 1;
       }
     }
     for (let i = this.slots.length - 1; i >= 0; i -= 1) {
       const s = this.slots[i]!;
-      if (s.tenantId === tenantId && Date.parse(s.expiresAt) < t && s.status !== "running") {
+      if (
+        s.tenantId === tenantId &&
+        Date.parse(s.expiresAt) < t &&
+        s.status !== "running" &&
+        !this.deliveries.some((d) => d.slotId === s.id)
+      ) {
         this.slots.splice(i, 1);
         removed += 1;
-        for (let j = this.deliveries.length - 1; j >= 0; j -= 1)
-          if (this.deliveries[j]!.slotId === s.id) this.deliveries.splice(j, 1);
       }
     }
     return Promise.resolve(removed);

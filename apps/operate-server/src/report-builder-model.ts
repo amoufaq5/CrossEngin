@@ -1453,8 +1453,8 @@ export interface CsvHeadings {
  * filter or sum one currency without parsing a cell.
  */
 export function reportCsv(
-  plan: ReportPlan,
-  finished: FinishedReport,
+  plan: Pick<ReportPlan, "mode" | "columns" | "groups" | "aggregates">,
+  finished: Pick<FinishedReport, "detailRows" | "groupedRows">,
   totals: Readonly<Record<string, AggregateValue>>,
   h: CsvHeadings,
 ): string {

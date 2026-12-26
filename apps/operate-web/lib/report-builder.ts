@@ -520,6 +520,22 @@ export function openDeclaredDelivery(deliveryId: string): Promise<OpenedDeclared
   return call<OpenedDeclaredDelivery>(`/declared-deliveries/${encodeURIComponent(deliveryId)}`);
 }
 
+/**
+ * The reader's own earlier deliveries of a declared report, newest first (ADR-0637). The server lists
+ * only the caller's own; a report not shown to them answers 404.
+ */
+export async function listDeclaredDeliveries(id: string): Promise<readonly DeclaredDeliveryView[]> {
+  const body = await call<{ deliveries: DeclaredDeliveryView[] }>(
+    `/declared/${encodeURIComponent(id)}/deliveries`,
+  );
+  return body.deliveries;
+}
+
+/** Where the browser downloads what one delivery sent, as CSV headed in `locale` (ADR-0637). */
+export function declaredDeliveryCsvHref(deliveryId: string, locale: string): string {
+  return `${BASE}/declared-deliveries/${encodeURIComponent(deliveryId)}/csv?locale=${encodeURIComponent(locale)}`;
+}
+
 /** Where the browser downloads a declared report's CSV. */
 export function declaredExportHref(id: string, locale: string): string {
   return `${BASE}/declared/${encodeURIComponent(id)}/export?locale=${encodeURIComponent(locale)}`;

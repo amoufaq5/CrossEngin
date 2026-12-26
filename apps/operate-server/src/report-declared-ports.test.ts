@@ -109,12 +109,17 @@ describe("a declared report's webhook and storage ports (ADR-0628)", () => {
           puts.push(`${key} ${type}`);
           return Promise.resolve();
         },
+        deleteObject: (key) => {
+          puts.push(`delete ${key}`);
+          return Promise.resolve();
+        },
       },
       "pre/",
     );
     expect(s.bucket).toBe("exports");
     expect(s.keyPrefix).toBe("pre/");
     await s.put("pre/k.csv", "a", "text/csv");
-    expect(puts).toEqual(["pre/k.csv text/csv"]);
+    await s.remove("pre/k.csv");
+    expect(puts).toEqual(["pre/k.csv text/csv", "delete pre/k.csv"]);
   });
 });

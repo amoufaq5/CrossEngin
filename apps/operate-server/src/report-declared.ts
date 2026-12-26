@@ -203,6 +203,7 @@ export const DECLARED_CHANNEL_NOT_SERVED_REASONS = [
   "format_not_served",
   "r2_needs_person_recipient",
   "path_template_invalid",
+  "webhook_duplicate",
 ] as const;
 export type DeclaredChannelNotServedReason = (typeof DECLARED_CHANNEL_NOT_SERVED_REASONS)[number];
 
@@ -249,13 +250,68 @@ export const DECLARED_SCHEDULE_NOT_RUN_REASONS = [
 /** The placeholders an `r2` delivery's `pathTemplate` may name. */
 export const DECLARED_PATH_PLACEHOLDERS = ["reportId", "date", "slot"] as const;
 const PLACEHOLDER = /\{([^{}]*)\}/g;
+const ANGLE_TOKEN = /<([^<>]*)>/g;
 
-/** Whether a `pathTemplate` names only known placeholders and leaves no stray brace. */
+/**
+ * What an angle-bracket name means here, for the names the reporting contract's own example writes
+ * (`reports/<tenant>/<yyyy-mm>/<report>.pdf`, ADR-0637). The contract gives those names no meaning of
+ * its own, so this engine does not invent one: it refuses them by name and says what to write instead.
+ * A name with no equivalent here is told the three placeholders there are.
+ */
+const ANGLE_ADVICE: Readonly<Record<string, string>> = {
+  tenant: "leave it out: every key already starts with the company's own prefix",
+  report: "write {reportId}",
+  reportid: "write {reportId}",
+  date: "write {date}",
+  "yyyy-mm-dd": "write {date}",
+  slot: "write {slot}",
+};
+
+function placeholderList(): string {
+  return DECLARED_PATH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
+}
+
+/**
+ * Every part of a `pathTemplate` this engine would not honour, each named with what to write instead;
+ * empty when the template names only known placeholders. Without this, an unknown name would be written
+ * into the key literally — so every slot wrote the same object, overwriting the one before (ADR-0637).
+ */
+export function declaredPathTemplateProblems(template: string): readonly string[] {
+  const problems: string[] = [];
+  for (const m of template.matchAll(PLACEHOLDER)) {
+    const name = m[1] ?? "";
+    if (!(DECLARED_PATH_PLACEHOLDERS as readonly string[]).includes(name))
+      problems.push(`{${name}} is not a placeholder here (they are ${placeholderList()})`);
+  }
+  for (const m of template.matchAll(ANGLE_TOKEN)) {
+    const name = (m[1] ?? "").trim();
+    const advice =
+      ANGLE_ADVICE[name.toLowerCase()] ?? `a placeholder is written ${placeholderList()}`;
+    problems.push(`<${name}> is not a placeholder here; ${advice}`);
+  }
+  if (/[{}]/.test(template.replace(PLACEHOLDER, "")))
+    problems.push("it holds a brace that opens or closes no placeholder");
+  if (/[<>]/.test(template.replace(ANGLE_TOKEN, "")))
+    problems.push("it holds an angle bracket that opens or closes no name");
+  return problems;
+}
+
+/** Whether a `pathTemplate` names only known placeholders and leaves no stray brace or angle bracket. */
 export function declaredPathTemplateValid(template: string): boolean {
-  const names = [...template.matchAll(PLACEHOLDER)].map((m) => m[1] ?? "");
-  if (names.some((n) => !(DECLARED_PATH_PLACEHOLDERS as readonly string[]).includes(n)))
-    return false;
-  return !/[{}]/.test(template.replace(PLACEHOLDER, ""));
+  return declaredPathTemplateProblems(template).length === 0;
+}
+
+/**
+ * A webhook URL as the outbound webhook layer stores an endpoint's, so two spellings of one address
+ * (`HTTPS://Hooks.example.com:443/r` and `https://hooks.example.com/r`) compare equal. Null for a URL
+ * that does not parse, which the contract already refuses.
+ */
+export function declaredWebhookUrlKey(url: string): string | null {
+  try {
+    return new URL(url).toString();
+  } catch {
+    return null;
+  }
 }
 export type DeclaredScheduleNotRunReason = (typeof DECLARED_SCHEDULE_NOT_RUN_REASONS)[number];
 
@@ -879,9 +935,10 @@ export function declaredScheduleOf(
   const storage: DeclaredStorageDelivery[] = [];
   const webhooks: DeclaredWebhookDelivery[] = [];
   const channelsNotServed: DeclaredChannelNotServed[] = [];
+  const webhookUrls = new Map<string, number>();
   const isMachine = (f: string): f is DeclaredMachineFormat =>
     (DECLARED_MACHINE_FORMATS as readonly string[]).includes(f);
-  for (const d of schedule.deliverTo) {
+  for (const [position, d] of schedule.deliverTo.entries()) {
     if (d.kind === "email") {
       for (const r of d.recipients) {
         const email = r.trim().toLowerCase();
@@ -897,17 +954,34 @@ export function declaredScheduleOf(
           detail: `${id}'s storage delivery asks for ${unserved.join(", ")}; a scheduled report is written as csv or json`,
         });
       }
-      if (!declaredPathTemplateValid(d.pathTemplate)) {
+      const problems = declaredPathTemplateProblems(d.pathTemplate);
+      if (problems.length > 0) {
         channelsNotServed.push({
           kind: "r2",
           reason: "path_template_invalid",
-          detail: `${id}'s storage path names a placeholder other than ${DECLARED_PATH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ")}`,
+          detail: `${id}'s storage path ${JSON.stringify(d.pathTemplate)} is not served: ${problems.join("; ")}`,
         });
       } else if (formats.length > 0) {
         storage.push({ bucket: d.bucket, pathTemplate: d.pathTemplate, formats });
       }
     } else if (isMachine(d.format)) {
-      webhooks.push({ url: d.url, format: d.format });
+      // The contract refuses one URL named twice in a schedule ("duplicate delivery channel"), as the
+      // string is spelled. The same rule is applied here to the address the endpoint layer resolves,
+      // whatever the format: two spellings of one URL reach one endpoint, and one event per report and
+      // slot is what a receiver can tell apart (ADR-0637). The first is served, the second named.
+      // The detail names positions, never the URL, which may carry a token in its query.
+      const key = declaredWebhookUrlKey(d.url);
+      const first = key === null ? undefined : webhookUrls.get(key);
+      if (first !== undefined) {
+        channelsNotServed.push({
+          kind: "webhook",
+          reason: "webhook_duplicate",
+          detail: `${id}'s delivery ${(position + 1).toString()} names the same webhook address as delivery ${(first + 1).toString()}; only the first is sent`,
+        });
+      } else {
+        if (key !== null) webhookUrls.set(key, position);
+        webhooks.push({ url: d.url, format: d.format });
+      }
     } else {
       channelsNotServed.push({
         kind: "webhook",
