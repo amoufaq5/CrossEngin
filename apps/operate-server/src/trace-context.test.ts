@@ -9,6 +9,7 @@ import { buildOperateHttpServer } from "./server.js";
 
 import type { SpanRecord } from "./otlp-exporter.js";
 import {
+  MAX_SPAN_LINKS,
   RequestTracing,
   formatTraceparent,
   installTraceFetchPropagation,
@@ -494,5 +495,66 @@ describe("ADR-0623: background passes open their own trace", () => {
     const tracing = new RequestTracing({ sink: null });
     const bound = tracing.backgroundPass<number>("timer_poll");
     expect(await bound(async () => 7)).toBe(7);
+  });
+});
+
+describe("ADR-0632: queued work carries its origin", () => {
+  const ORIGIN_TRACE = "0af7651916cd43dd8448eb211c80319c";
+  const ORIGIN_SPAN = "b7ad6b7169203331";
+  const ORIGIN = `00-${ORIGIN_TRACE}-${ORIGIN_SPAN}-01`;
+
+  it("names the current span as a traceparent, and nothing outside a trace", async () => {
+    const tracing = new RequestTracing({ sink: null });
+    expect(tracing.currentTraceparent()).toBeNull();
+    const span = tracing.beginRequest(undefined);
+    const inside = await span.within(async () => tracing.currentTraceparent());
+    expect(inside).toBe(span.responseHeader);
+  });
+
+  it("links the current span to the origin, once, and never to its own trace or past the cap", async () => {
+    const s = sink();
+    const tracing = new RequestTracing({ sink: s });
+    const span = tracing.beginRequest(undefined);
+    await span.within(async () => {
+      expect(tracing.addLink(ORIGIN)).toBe(true);
+      expect(tracing.addLink(ORIGIN)).toBe(false);
+      expect(tracing.addLink("garbage")).toBe(false);
+      expect(tracing.addLink(null)).toBe(false);
+      expect(tracing.addLink(span.responseHeader)).toBe(false);
+      for (let i = 0; i < 40; i += 1) tracing.addLink(`00-${newTraceId()}-${newSpanId()}-00`);
+    });
+    span.end("POST", 200);
+    const links = s.spans[0]?.links ?? [];
+    expect(links[0]).toEqual({ traceId: ORIGIN_TRACE, spanId: ORIGIN_SPAN });
+    expect(links).toHaveLength(MAX_SPAN_LINKS);
+    expect(tracing.addLink(ORIGIN)).toBe(false);
+  });
+
+  it("keeps the restart link beside a link added later", async () => {
+    const s = sink();
+    const tracing = new RequestTracing({ sink: s });
+    const span = tracing.beginRequest(`00-${TRACE}-${PARENT}-01`);
+    await span.within(async () => tracing.addLink(ORIGIN));
+    span.end("POST", 200);
+    expect(s.spans[0]?.links).toEqual([
+      { traceId: TRACE, spanId: PARENT },
+      { traceId: ORIGIN_TRACE, spanId: ORIGIN_SPAN },
+    ]);
+  });
+
+  it("continues the origin trace, so an outbound call is its child, and runs as-is on a bad value", async () => {
+    const tracing = new RequestTracing({ sink: null });
+    const inOrigin = await tracing.continueTrace(ORIGIN, async () => tracing.currentTraceparent());
+    expect(inOrigin).toBe(ORIGIN);
+    const span = tracing.beginRequest(undefined);
+    const kept = await span.within(() =>
+      tracing.continueTrace("not-a-traceparent", async () => tracing.currentTraceparent()),
+    );
+    expect(kept).toBe(span.responseHeader);
+    await expect(
+      tracing.continueTrace(ORIGIN, async () => {
+        throw new Error("send failed");
+      }),
+    ).rejects.toThrow("send failed");
   });
 });

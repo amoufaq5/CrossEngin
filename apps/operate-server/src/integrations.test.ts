@@ -28,6 +28,7 @@ import {
 import { buildIntegrationRoutes, INTEGRATION_ROUTE_REFUSALS } from "./integrations-routes.js";
 import {
   IntegrationService,
+  type DeliveryOriginTrace,
   PREVIOUS_SIGNATURE_HEADER_NAME,
   SWEEP_BATCH,
   SWEEP_MAX_BATCHES_PER_TENANT,
@@ -335,6 +336,7 @@ function delivery(over: Partial<WebhookDelivery> = {}): WebhookDelivery {
     failureReason: null,
     nextRetryAt: null,
     droppedReason: null,
+    originTraceparent: null,
     ...over,
   };
 }
@@ -599,6 +601,75 @@ describe("fan-out", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]?.payload).toMatchObject({ event: "invoice.sent", id: rows[0]?.deliveryId });
     expect(rows[1]?.payload).toHaveProperty("blocks");
+  });
+});
+
+describe("ADR-0632: a delivery continues the trace that queued it", () => {
+  const ORIGIN = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+  function traced(log: string[]): DeliveryOriginTrace {
+    return {
+      current: () => ORIGIN,
+      continue: async (tp, fn) => {
+        log.push(`continue ${tp ?? "none"}`);
+        return fn();
+      },
+    };
+  }
+
+  it("stamps each queued row with the current trace", () => {
+    const s = new IntegrationService({
+      store: {} as never,
+      secret: SECRET,
+      send: async () => ({ kind: "answered", status: 200, bodySha256: "" }),
+      policy: STRICT,
+      consoleUrl: null,
+      originTrace: traced([]),
+    });
+    const rows = s.rowsFor(
+      {
+        event: "invoice.sent",
+        occurredAt: "2026-12-21T00:00:00.000Z",
+        tenantId: T,
+        sourceEntity: "Invoice",
+        sourceId: "inv_1",
+        summary: {
+          title: "Invoice",
+          recordLabel: "INV-1",
+          what: "sent",
+          path: null,
+          ar: { title: "فاتورة", what: "أرسلت" },
+        },
+        data: {},
+      },
+      [endpoint()],
+    );
+    expect(rows[0]?.originTraceparent).toBe(ORIGIN);
+  });
+
+  it("sends inside the stored trace, and as-is with none configured", async () => {
+    const log: string[] = [];
+    const seen: OutboundRequest[] = [];
+    const s = new IntegrationService({
+      store: {} as never,
+      secret: SECRET,
+      send: async (req) => {
+        log.push("send");
+        seen.push(req);
+        return { kind: "answered", status: 204, bodySha256: "b".repeat(64) };
+      },
+      policy: STRICT,
+      consoleUrl: null,
+      now: () => new Date("2026-12-21T10:00:00.000Z"),
+      originTrace: traced(log),
+    });
+    const out = await s.attempt(delivery({ originTraceparent: ORIGIN }), endpoint());
+    expect(out.status).toBe("delivered");
+    expect(log).toEqual([`continue ${ORIGIN}`, "send"]);
+    const plain = await service({ kind: "answered", status: 204, bodySha256: "" }).attempt(
+      delivery({ originTraceparent: ORIGIN }),
+      endpoint(),
+    );
+    expect(plain.status).toBe("delivered");
   });
 });
 

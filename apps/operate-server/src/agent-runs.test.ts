@@ -110,6 +110,7 @@ class MemoryProposals implements AgentProposalStorePort {
       resultError: null,
       resultRecordId: null,
       createdAt: NOW.toISOString(),
+      originTraceparent: null,
     };
     this.rows.push(proposal);
     return { kind: "filed", proposal };

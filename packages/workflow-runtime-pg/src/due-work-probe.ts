@@ -35,7 +35,13 @@ import { listClaimTenants, type ClaimTenantSource } from "./per-tenant-claim.js"
  * tenant for that poll and says so — an unanswered probe is never read as *no work*.
  */
 
-export const DUE_WORK_KINDS = ["job", "timer", "activity"] as const;
+/**
+ * `notification` (ADR-0632) is the notification drain's work rather than a workflow worker's: a queued
+ * or claimed dispatch, a retry whose time has come, a `sending` dispatch with nothing left pending, and
+ * a digest whose window has closed. It lives in the same function because the drain is the other loop
+ * that visited every tenant on every pass, and one function means one grant and one boot check.
+ */
+export const DUE_WORK_KINDS = ["job", "timer", "activity", "notification"] as const;
 export type DueWorkKind = (typeof DUE_WORK_KINDS)[number];
 
 /** The probe function, schema-qualified, with its argument signature for `to_regprocedure`. */
@@ -66,12 +72,63 @@ const ACTIVITY_DUE_PREDICATE = `a.status = 'scheduled'
          AND a.scheduled_at <= p_now
          AND (a.claimed_by IS NULL OR a.claim_expires_at IS NULL OR a.claim_expires_at < p_now)`;
 
-/** The predicates, exported for the test that pins them against the claim SQL. */
-export const DUE_WORK_PREDICATES: Readonly<Record<DueWorkKind | "job_reap", string>> = {
+/**
+ * The notification drain's four reads (ADR-0632), each a superset of one statement `drainTenant` or
+ * `assembleForTenants` issues per tenant. They name tables the API's own stores own
+ * (`apps/operate-server/src/delivery-store.ts`, `digest-store.ts`); that package's
+ * `notification-due-work.test.ts` pins each against the store's SQL, because this package cannot import
+ * those stores.
+ *
+ * - **Dispatch:** `claimQueued` takes a `queued` row, or a `rendering` one whose claim lapsed (or that
+ *   carries no claim time, which it stamps). Any `rendering` row is listed — wider than the lease test,
+ *   and a `rendering` row exists only while a drain holds it or until its lease lapses, so the cost is a
+ *   visit that finds nothing for at most one lease.
+ * - **Retry:** `dueRetries`' own predicate: a recipient's latest attempt, retryable, due, under a
+ *   `sending` parent. The "latest" clause is not optional here: an older attempt keeps its
+ *   `next_retry_at` after a newer one is recorded, so without it every tenant that ever retried a
+ *   delivery would be listed on every pass for ever.
+ * - **Unsettled:** `unsettledSending`'s predicate: a `sending` dispatch none of whose recipients still
+ *   has a pending attempt.
+ * - **Digest:** `dueForAssembly`'s predicate.
+ */
+const NOTIFICATION_DISPATCH_PREDICATE = `d.status IN ('queued', 'rendering')`;
+const NOTIFICATION_RETRY_PREDICATE = `v.next_retry_at IS NOT NULL AND v.next_retry_at <= p_now
+         AND v.outcome IN ('deferred', 'bounced_soft', 'failed', 'rate_limited')
+         AND d.status = 'sending'
+         AND NOT EXISTS (SELECT 1 FROM meta.notification_deliveries w
+                          WHERE w.tenant_id = v.tenant_id AND w.dispatch_id = v.dispatch_id
+                            AND w.recipient_address_sha256 = v.recipient_address_sha256
+                            AND w.attempt_number > v.attempt_number)`;
+const NOTIFICATION_UNSETTLED_PREDICATE = `d.status = 'sending'
+         AND NOT EXISTS (SELECT 1 FROM meta.notification_deliveries v
+                          WHERE v.tenant_id = d.tenant_id AND v.dispatch_id = d.id AND v.next_retry_at IS NOT NULL
+                            AND NOT EXISTS (SELECT 1 FROM meta.notification_deliveries w
+                                             WHERE w.tenant_id = v.tenant_id AND w.dispatch_id = v.dispatch_id
+                                               AND w.recipient_address_sha256 = v.recipient_address_sha256
+                                               AND w.attempt_number > v.attempt_number))`;
+const NOTIFICATION_DIGEST_PREDICATE = `g.status IN ('open', 'queued_for_assembly')
+         AND g.scheduled_dispatch_at <= p_now`;
+
+/** The predicates, exported for the tests that pin them against the claim and store SQL. */
+export const DUE_WORK_PREDICATES: Readonly<
+  Record<
+    | Exclude<DueWorkKind, "notification">
+    | "job_reap"
+    | "notification_dispatch"
+    | "notification_retry"
+    | "notification_unsettled"
+    | "notification_digest",
+    string
+  >
+> = {
   job: JOB_DUE_PREDICATE,
   job_reap: JOB_REAP_PREDICATE,
   timer: TIMER_DUE_PREDICATE,
   activity: ACTIVITY_DUE_PREDICATE,
+  notification_dispatch: NOTIFICATION_DISPATCH_PREDICATE,
+  notification_retry: NOTIFICATION_RETRY_PREDICATE,
+  notification_unsettled: NOTIFICATION_UNSETTLED_PREDICATE,
+  notification_digest: NOTIFICATION_DIGEST_PREDICATE,
 };
 
 const DUE_WORK_BODY = `
@@ -103,6 +160,24 @@ BEGIN
            SELECT a.tenant_id FROM meta.workflow_activities a
             WHERE ${ACTIVITY_DUE_PREDICATE})
        ORDER BY t.id;
+  ELSIF p_kind = 'notification' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT d.tenant_id FROM meta.notification_dispatches d
+            WHERE ${NOTIFICATION_DISPATCH_PREDICATE}
+           UNION
+           SELECT v.tenant_id FROM meta.notification_deliveries v
+             JOIN meta.notification_dispatches d ON d.id = v.dispatch_id AND d.tenant_id = v.tenant_id
+            WHERE ${NOTIFICATION_RETRY_PREDICATE}
+           UNION
+           SELECT d.tenant_id FROM meta.notification_dispatches d
+            WHERE ${NOTIFICATION_UNSETTLED_PREDICATE}
+           UNION
+           SELECT g.tenant_id FROM meta.notification_digests g
+            WHERE ${NOTIFICATION_DIGEST_PREDICATE})
+       ORDER BY t.id;
   ELSE
     RAISE EXCEPTION 'unknown due-work kind %', p_kind USING ERRCODE = '22023';
   END IF;
@@ -131,7 +206,7 @@ const FINGERPRINT_BODY = `
  * is safe here (nothing is built from a function's output, unlike `ce_unaccent`'s indexes), and it is
  * what keeps a deployment's function in step with the binary on the next `up`.
  */
-export const WORK_PROBE_FUNCTIONS_SQL = `-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623). Generated
+export const WORK_PROBE_FUNCTIONS_SQL = `-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632). Generated
 -- from packages/workflow-runtime-pg/src/due-work-probe.ts, which a test compares this file against
 -- byte for byte: edit the TypeScript and copy its WORK_PROBE_FUNCTIONS_SQL here, never this file
 -- alone. Included from app-role.sql, which runs it as the catalog owner on every \`up\`.
@@ -225,17 +300,45 @@ const STATE_SENTENCE: Readonly<Record<WorkProbeState, string>> = {
   unreadable: "could not be read",
 };
 
+/** Which of the probe's readers this process runs (ADR-0632), so the boot line names only those. */
+export interface WorkProbeReaders {
+  /** The timer, activity and job workers. */
+  readonly workers: boolean;
+  /** The notification drain. */
+  readonly drain: boolean;
+  /** The workflow engine's definition reload (the fingerprint function's one reader). */
+  readonly definitions: boolean;
+}
+
+const ALL_READERS: WorkProbeReaders = { workers: true, drain: false, definitions: true };
+
 /** The boot line for the due-work probe. */
-export function formatWorkProbeAvailability(availability: WorkProbeAvailability): string {
-  const due =
-    availability.dueWork === "available"
-      ? "the workers visit only tenants with due work (one statement per poll)"
-      : `due-work probe ${STATE_SENTENCE[availability.dueWork]}: the workers visit every tenant on every poll`;
-  const defs =
-    availability.fingerprints === "available"
-      ? "definition changes are detected in one statement"
-      : `definition fingerprints ${STATE_SENTENCE[availability.fingerprints]}: a reload re-reads every tenant's definitions`;
-  return `[workflow] ${due}; ${defs}`;
+export function formatWorkProbeAvailability(
+  availability: WorkProbeAvailability,
+  readers: WorkProbeReaders = ALL_READERS,
+): string {
+  const who = [
+    ...(readers.workers ? ["the workers"] : []),
+    ...(readers.drain ? ["the notification drain"] : []),
+  ];
+  const subject = who.length === 0 ? null : who.join(" and ");
+  const verb = readers.workers ? "visit" : "visits";
+  const parts: string[] = [];
+  if (subject !== null) {
+    parts.push(
+      availability.dueWork === "available"
+        ? `${subject} ${verb} only tenants with due work (one statement per pass)`
+        : `due-work probe ${STATE_SENTENCE[availability.dueWork]}: ${subject} ${verb} every tenant on every pass`,
+    );
+  }
+  if (readers.definitions) {
+    parts.push(
+      availability.fingerprints === "available"
+        ? "definition changes are detected in one statement"
+        : `definition fingerprints ${STATE_SENTENCE[availability.fingerprints]}: a reload re-reads every tenant's definitions`,
+    );
+  }
+  return `[workflow] ${parts.length === 0 ? "no reader of the probe functions is mounted" : parts.join("; ")}`;
 }
 
 /** Reads the tenants with `kind` work due at `now`, in `ORDER BY id`. Throws on any failure. */

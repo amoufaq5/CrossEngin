@@ -22,6 +22,13 @@ import {
   logServerError,
 } from "./server.js";
 import { finalizeOuterResponse, pathOfUrl, payloadTooLargeResponse } from "./outer-response.js";
+import {
+  RequestTracing,
+  TRACEPARENT_HEADER,
+  TRACERESPONSE_HEADER,
+  type IncomingTraceparentPolicy,
+  type RequestSpan,
+} from "./trace-context.js";
 
 /**
  * Maps a Fetch API `Request` (Cloudflare Workers / edge runtimes / `undici`)
@@ -103,11 +110,17 @@ export type FetchHandler = (request: Request) => Promise<Response>;
  * Wraps an `OperateHttpServer` as a Fetch-style handler — the edge counterpart
  * of the Node `createNodeRequestListener`, over the same `dispatch` core. This
  * is the function a Cloudflare Worker's `fetch` export calls.
+ *
+ * With `tracing`, each request runs inside its trace exactly as the Node listener's does (ADR-0632):
+ * an incoming `traceparent` is taken under the tracing's policy (a link by default, the parent under
+ * `honour`), the dispatch runs with that context current, and every exit — the 413 and the read
+ * failure included — answers `traceresponse`.
  */
 export function createFetchHandler(
   server: OperateHttpServer,
   maxRequestBodyBytes?: number | null,
   routeBodyLimits: readonly RouteBodyLimit[] = [],
+  tracing: RequestTracing | null = null,
 ): FetchHandler {
   // Resolved once, so a misconfigured cap fails here rather than on the first large request. Each
   // override is range-checked the same way, for the same reason.
@@ -117,16 +130,27 @@ export function createFetchHandler(
     bytes: resolveMaxRequestBodyBytes(o.bytes),
   }));
   return async (request: Request): Promise<Response> => {
+    const span =
+      tracing?.beginRequest(request.headers.get(TRACEPARENT_HEADER) ?? undefined) ?? null;
+    if (span === null) return handle(request, null);
+    return span.within(() => handle(request, span));
+  };
+  async function handle(request: Request, span: RequestSpan | null): Promise<Response> {
     // Every exit goes through one finalizer (ADR-0473): the 413 and the read-failure 500 below are
     // answered before the gateway, so they never passed its security-header stage.
-    const finalize = (response: RawHttpResponse): Response =>
-      rawToFetchResponse(
-        finalizeOuterResponse(response, {
-          method: request.method,
-          path: pathOfUrl(request.url),
-          onUnreportedServerError: logServerError,
-        }),
-      );
+    const finalize = (response: RawHttpResponse): Response => {
+      const outer = finalizeOuterResponse(response, {
+        method: request.method,
+        path: pathOfUrl(request.url),
+        onUnreportedServerError: logServerError,
+      });
+      if (span === null) return rawToFetchResponse(outer);
+      span.end(request.method, outer.status);
+      return rawToFetchResponse({
+        ...outer,
+        headers: { ...outer.headers, [TRACERESPONSE_HEADER]: span.responseHeader },
+      });
+    };
     let raw: RawHttpRequest;
     let body: Uint8Array | null;
     try {
@@ -152,7 +176,7 @@ export function createFetchHandler(
       return finalize(internalErrorResponse(requestId));
     }
     return finalize(await server.dispatch(raw, body));
-  };
+  }
 }
 
 export interface BuildEdgeFetchHandlerOptions {
@@ -181,6 +205,11 @@ export interface BuildEdgeFetchHandlerOptions {
    * deployment is *usually* behind TLS, which is a guess the gateway then records as fact.
    */
   readonly edgeTrust: EdgeTrust;
+  /**
+   * What an incoming `traceparent` is taken as, as `--incoming-traceparent` is for the Node listener
+   * (ADR-0623, ADR-0632). Default `restart`: a fresh trace with the caller's kept as a link.
+   */
+  readonly incomingTraceparent?: IncomingTraceparentPolicy;
 }
 
 export interface EdgeFetchHandler {
@@ -199,15 +228,19 @@ export interface EdgeFetchHandler {
  *   sum to anything. The platform's own request analytics are the honest source there.
  * - **Tracing:** an isolate cannot hold the exporter's batching timer across requests either, and an
  *   export per request would put a collector round trip on the request path, which this binary's
- *   exporter exists to avoid. The gateway still records an incoming `traceparent` on the request.
+ *   exporter exists to avoid. What the Node listener does on the wire it does here too (ADR-0632):
+ *   an incoming `traceparent` is honoured or kept as a link under the same policy, and every response
+ *   answers `traceresponse`, so a caller can find the request in its own trace. It does not patch the
+ *   isolate's global `fetch` or `console` as `serve()` does — a library entry must not change the
+ *   host's globals — so outbound calls carry no `traceparent` from this adapter.
  *
  * The Node listener (`serve()`) is the deployment that ships; the edge adapter is a library entry.
  */
 export const EDGE_OBSERVABILITY = {
   metrics: "not_collected",
-  tracing: "not_exported",
+  tracing: "propagated_not_exported",
   reason:
-    "an edge isolate has no long-running process to scrape or to batch spans in; use the platform's request analytics",
+    "an edge isolate has no long-running process to scrape or to batch spans in; traceparent is honoured and traceresponse answered, spans are not exported; use the platform's request analytics",
 } as const;
 
 /**
@@ -235,6 +268,7 @@ export function buildEdgeFetchHandler(options: BuildEdgeFetchHandlerOptions): Ed
       httpServer,
       options.maxRequestBodyBytes ?? null,
       options.maxRequestBodyRoutes ?? [],
+      new RequestTracing({ sink: null, incoming: options.incomingTraceparent ?? "restart" }),
     ),
     gateway,
     observability: EDGE_OBSERVABILITY,

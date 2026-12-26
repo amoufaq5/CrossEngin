@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { AgentDirectory, mintAgentToken, type AgentRecord } from "./agent-identity.js";
 import {
   MAX_PENDING_PER_AGENT,
+  PostgresAgentProposalStore,
   proposalRequestDigest,
   WITHHELD_VALUE,
   type AgentProposal,
@@ -27,6 +28,8 @@ const NOW = new Date("2026-12-13T10:00:00.000Z");
 /** An in-memory `meta.agent_proposals` that keeps the store's rules: one pending copy, a cap, the row as the lock. */
 class MemoryProposals implements AgentProposalStorePort {
   readonly rows = new Map<string, AgentProposal>();
+  /** What the Postgres store's `currentTraceparent` would answer when a proposal is filed. */
+  origin: string | null = null;
   async file(input: AgentProposalFile): Promise<AgentProposalFiled> {
     const sha = proposalRequestDigest(input.operationId, input.params, input.body);
     const pending = [...this.rows.values()].filter(
@@ -58,6 +61,7 @@ class MemoryProposals implements AgentProposalStorePort {
       resultError: null,
       resultRecordId: null,
       createdAt: NOW.toISOString(),
+      originTraceparent: this.origin,
     };
     this.rows.set(proposal.id, proposal);
     return { kind: "filed", proposal };
@@ -143,7 +147,10 @@ interface Harness {
   readonly directory: AgentDirectory;
 }
 
-async function harness(agentRoles: readonly string[] = ["erp_admin"]): Promise<Harness> {
+async function harness(
+  agentRoles: readonly string[] = ["erp_admin"],
+  links?: string[],
+): Promise<Harness> {
   const manifest = await loadBuiltinPack("erp-core");
   const minted = mintAgentToken(TENANT, AGENT);
   const agent = { record: agentRecord("active", agentRoles) };
@@ -182,6 +189,7 @@ async function harness(agentRoles: readonly string[] = ["erp_admin"]): Promise<H
       },
       newId: () => `00000000-0000-4000-8000-${(++n).toString().padStart(12, "0")}`,
       now: () => NOW,
+      ...(links !== undefined ? { linkOrigin: (tp: string) => void links.push(tp) } : {}),
     },
     now: () => NOW,
   });
@@ -413,5 +421,131 @@ describe("the approval inbox", () => {
     const row = (inbox.json["data"] as Array<Record<string, unknown>>)[0];
     expect(row?.["body"]).toMatchObject({ work_email: "a@example.com" });
     expect(WITHHELD_VALUE).toBe("[withheld]");
+  });
+});
+
+describe("ADR-0632: an approval links back to the filing's trace", () => {
+  const ORIGIN = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+
+  it("hands the stored traceparent to linkOrigin when the approval claims the proposal", async () => {
+    const links: string[] = [];
+    const h = await harness(["erp_admin"], links);
+    h.proposals.origin = ORIGIN;
+    const refused = await send(h.server, "POST", "/v1/leads", h.token, LEAD);
+    const filed = await send(h.server, "POST", "/v1/agent/proposals", h.token, {
+      operationId: refused.json["operationId"] as string,
+      body: LEAD,
+      rationale: "a web form submission",
+    });
+    const id = (filed.json["proposal"] as AgentProposal).id;
+    expect(links).toEqual([]);
+    const approved = await send(h.server, "POST", `/v1/approvals/${id}/approve`, "key-admin", {});
+    expect(approved.status).toBe(200);
+    expect(links).toEqual([ORIGIN]);
+  });
+
+  it("links nothing for a proposal filed with no trace, or one rejected", async () => {
+    const links: string[] = [];
+    const h = await harness(["erp_admin"], links);
+    const refused = await send(h.server, "POST", "/v1/leads", h.token, LEAD);
+    const operationId = refused.json["operationId"] as string;
+    const filed = await send(h.server, "POST", "/v1/agent/proposals", h.token, {
+      operationId,
+      body: LEAD,
+      rationale: "first",
+    });
+    await send(
+      h.server,
+      "POST",
+      `/v1/approvals/${(filed.json["proposal"] as AgentProposal).id}/approve`,
+      "key-admin",
+      {},
+    );
+    h.proposals.origin = ORIGIN;
+    const other = await send(h.server, "POST", "/v1/agent/proposals", h.token, {
+      operationId,
+      body: { ...LEAD, email: "other@example.com" },
+      rationale: "second",
+    });
+    const rejected = await send(
+      h.server,
+      "POST",
+      `/v1/approvals/${(other.json["proposal"] as AgentProposal).id}/reject`,
+      "key-admin",
+      {},
+    );
+    expect(rejected.status).toBe(200);
+    expect(links).toEqual([]);
+  });
+});
+
+describe("ADR-0632: the Postgres store stores the filing's trace", () => {
+  it("binds currentTraceparent into the insert and reads it back", async () => {
+    const ORIGIN = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    const calls: { sql: string; params: readonly unknown[] }[] = [];
+    const conn = {
+      async query(sql: string, params: readonly unknown[] = []) {
+        calls.push({ sql, params });
+        if (/^INSERT/.test(sql.trim())) {
+          return {
+            rows: [
+              {
+                id: params[0],
+                tenant_id: params[1],
+                agent_id: params[2],
+                run_id: params[3],
+                operation_id: params[4],
+                entity: params[5],
+                action: params[6],
+                transition: params[7],
+                params: JSON.parse(params[8] as string),
+                body: null,
+                rationale: params[10],
+                request_sha256: params[11],
+                status: "pending",
+                expires_at: NOW,
+                decided_by: null,
+                decided_at: null,
+                decision_note: null,
+                result_status: null,
+                result_error: null,
+                result_record_id: null,
+                created_at: NOW,
+                origin_traceparent: params[13],
+              },
+            ],
+            rowCount: 1,
+          };
+        }
+        if (/count\(\*\)/.test(sql)) return { rows: [{ pending: 0 }], rowCount: 1 };
+        return { rows: [], rowCount: 0 };
+      },
+      async transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
+        return fn(conn);
+      },
+      async end() {},
+    };
+    const store = new PostgresAgentProposalStore(conn as never, {
+      onUnreadable: () => undefined,
+      currentTraceparent: () => ORIGIN,
+    });
+    const filed = await store.file({
+      id: "00000000-0000-4000-8000-000000000099",
+      tenantId: TENANT,
+      agentId: AGENT,
+      runId: null,
+      operationId: "lead.create",
+      entity: "Lead",
+      action: "create",
+      transition: null,
+      params: {},
+      body: null,
+      rationale: "x",
+      ttlHours: 24,
+    });
+    const insert = calls.find((c) => /^INSERT/.test(c.sql.trim()));
+    expect(insert?.sql).toContain("origin_traceparent");
+    expect(insert?.params[13]).toBe(ORIGIN);
+    expect(filed.kind === "filed" ? filed.proposal.originTraceparent : null).toBe(ORIGIN);
   });
 });

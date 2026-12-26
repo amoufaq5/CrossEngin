@@ -1,4 +1,4 @@
-import type { JobDeclaration } from "@crossengin/jobs";
+import { cronNextAfter, type JobDeclaration } from "@crossengin/jobs";
 import type { PgConnection } from "@crossengin/kernel-pg";
 import { enqueueScheduledJobs, type EnqueuedJobRun } from "@crossengin/workflow-runtime-pg";
 
@@ -100,7 +100,7 @@ export interface JobSchedulerOptions {
    */
   readonly jobs:
     | readonly JobDeclaration[]
-    | ((tenantId: string) => Promise<readonly JobDeclaration[]>);
+    | ((tenantId: string) => Promise<readonly JobDeclaration[] | ScheduledJobsAnswer>);
   readonly tenants: TenantSource;
   readonly intervalMs: number;
   readonly schema?: string;
@@ -110,6 +110,59 @@ export interface JobSchedulerOptions {
   readonly runOnStart?: boolean;
   readonly onError?: (err: unknown) => void;
   readonly onTick?: (result: SchedulerTickResult) => void;
+  /**
+   * Skip a tenant until its next cron tick (ADR-0632). When set, a tenant whose last visit enqueued (or
+   * found already enqueued) the latest tick of every scheduled job it runs is not visited again until
+   * the earliest next tick of those jobs comes round, or until `revalidateMs` has passed since its
+   * declarations were last read, or until `invalidate` is called for it. Absent, every tenant is visited
+   * on every tick, as before.
+   */
+  readonly revalidateMs?: number;
+}
+
+/**
+ * A company's declarations with whether they are **settled** (ADR-0632): `false` when the answer is a
+ * stand-in for a read that failed and may succeed next time (an unservable company whose serving could
+ * not be read). An unsettled answer is used for this tick and never memoised, so the next tick asks
+ * again — as every tick did before the memo.
+ */
+export interface ScheduledJobsAnswer {
+  readonly jobs: readonly JobDeclaration[];
+  readonly settled: boolean;
+}
+
+/**
+ * How long the serving process trusts a tenant's next-fire memo before reading its declarations again
+ * (ADR-0632), when nothing told it they changed. An in-process activation or pack change, and the
+ * cross-replica manifest poller, invalidate the memo at once; this bounds the case neither reaches —
+ * another replica changing what a company is served with no poller mounted.
+ */
+export const SCHEDULE_REVALIDATE_MS = 10 * 60 * 1000;
+
+/** A tenant's next-fire memo: when its next tick is due, and when its declarations were read. */
+interface NextFireMemo {
+  readonly nextDueMs: number;
+  readonly readAtMs: number;
+}
+
+function isAnswer(
+  value: readonly JobDeclaration[] | ScheduledJobsAnswer,
+): value is ScheduledJobsAnswer {
+  return !Array.isArray(value);
+}
+
+/**
+ * The earliest instant after `now` at which one of `jobs`' scheduled triggers fires next, or
+ * `Infinity` when none does. Deprecated declarations are skipped, as `scheduledJobsDue` skips them.
+ */
+export function nextScheduledFireMs(jobs: readonly JobDeclaration[], now: Date): number {
+  let next = Number.POSITIVE_INFINITY;
+  for (const job of jobs) {
+    if (job.deprecated === true || job.trigger.kind !== "scheduled") continue;
+    const at = cronNextAfter(job.trigger.cron, now, job.trigger.timezone);
+    if (at !== null && at.getTime() < next) next = at.getTime();
+  }
+  return next;
 }
 
 /**
@@ -123,8 +176,26 @@ export interface JobSchedulerOptions {
  */
 export class JobScheduler {
   private handle: IntervalHandle | null = null;
+  /**
+   * Per tenant, when its next scheduled tick is due (ADR-0632). Why a memo and not an owner probe like
+   * the workers': whether a tick is due is decided by the cron expressions a company's **served
+   * manifest** declares, evaluated by this binary, and none of that is in a table a database function
+   * could read. What is in the table — `meta.job_runs` — says which ticks were enqueued, not which ones
+   * a company owes.
+   */
+  private readonly memo = new Map<string, NextFireMemo>();
 
-  constructor(private readonly opts: JobSchedulerOptions) {}
+  constructor(private readonly opts: JobSchedulerOptions) {
+    const r = opts.revalidateMs;
+    if (r !== undefined && (!Number.isInteger(r) || r < 1_000))
+      throw new Error(`revalidateMs must be a whole number of at least 1000: ${String(r)}`);
+  }
+
+  /** Forgets one tenant's next-fire memo (or every tenant's), so its next tick visits it. */
+  invalidate(tenantId?: string): void {
+    if (tenantId === undefined) this.memo.clear();
+    else this.memo.delete(tenantId);
+  }
 
   start(): void {
     if (this.handle !== null) return;
@@ -144,7 +215,9 @@ export class JobScheduler {
   }
 
   private async tickOnce(): Promise<void> {
-    const now = (this.opts.now ?? (() => new Date()))().toISOString();
+    const nowDate = (this.opts.now ?? (() => new Date()))();
+    const now = nowDate.toISOString();
+    const nowMs = nowDate.getTime();
     const schemaOpt = this.opts.schema !== undefined ? { schema: this.opts.schema } : {};
     let tenantIds: readonly string[];
     try {
@@ -153,22 +226,43 @@ export class JobScheduler {
       this.opts.onError?.(err);
       return;
     }
+    const revalidateMs = this.opts.revalidateMs;
+    if (revalidateMs !== undefined) {
+      // A tenant no longer listed (suspended, deleted) keeps no memo: if it returns it is read afresh.
+      const listed = new Set(tenantIds);
+      for (const id of [...this.memo.keys()]) if (!listed.has(id)) this.memo.delete(id);
+    }
     for (const tenantId of tenantIds) {
+      if (revalidateMs !== undefined) {
+        const m = this.memo.get(tenantId);
+        if (m !== undefined && nowMs < m.nextDueMs && nowMs - m.readAtMs < revalidateMs) continue;
+      }
       try {
-        const jobs =
+        const answer =
           typeof this.opts.jobs === "function" ? await this.opts.jobs(tenantId) : this.opts.jobs;
+        const jobs = isAnswer(answer) ? answer.jobs : answer;
+        const settled = isAnswer(answer) ? answer.settled : true;
         if (jobs.length === 0) {
           this.opts.onTick?.({ tenantId, enqueued: [] });
-          continue;
+        } else {
+          const enqueued = await enqueueScheduledJobs(this.opts.conn, {
+            jobs,
+            tenantId,
+            now,
+            ...schemaOpt,
+          });
+          this.opts.onTick?.({ tenantId, enqueued });
         }
-        const enqueued = await enqueueScheduledJobs(this.opts.conn, {
-          jobs,
-          tenantId,
-          now,
-          ...schemaOpt,
-        });
-        this.opts.onTick?.({ tenantId, enqueued });
+        // Only after the enqueue succeeded: every tick due by `now` is now a row, so nothing is owed
+        // until the earliest next tick.
+        if (revalidateMs !== undefined && settled)
+          this.memo.set(tenantId, {
+            nextDueMs: nextScheduledFireMs(jobs, nowDate),
+            readAtMs: nowMs,
+          });
+        else this.memo.delete(tenantId);
       } catch (err) {
+        this.memo.delete(tenantId);
         this.opts.onError?.(err);
       }
     }

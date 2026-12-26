@@ -112,7 +112,16 @@ export interface TraceContext {
   readonly parentSpanId: string | null;
   readonly sampled: boolean;
   operation: string | null;
+  /**
+   * Traces this span is related to and not part of, recorded as OTLP span links when it ends: the
+   * caller's trace under the `restart` policy, and the trace that queued work this request is now
+   * carrying out (ADR-0632 — an agent proposal approved later). Bounded by `MAX_SPAN_LINKS`.
+   */
+  readonly links: { readonly traceId: string; readonly spanId: string }[];
 }
+
+/** How many links one span carries at most; a span is not a place to accumulate an unbounded list. */
+export const MAX_SPAN_LINKS = 16;
 
 /**
  * What an incoming `traceparent` is taken as (ADR-0623).
@@ -253,6 +262,7 @@ export class RequestTracing {
       parentSpanId: parent?.parentSpanId ?? null,
       sampled: parent !== null ? parent.sampled : this.exporting,
       operation: null,
+      links: link !== null ? [{ traceId: link.traceId, spanId: link.parentSpanId }] : [],
     };
     const startNs = this.nowNs();
     let ended = false;
@@ -277,9 +287,7 @@ export class RequestTracing {
             ["http.response.status_code", status],
           ],
           error: status >= 500,
-          ...(link !== null
-            ? { links: [{ traceId: link.traceId, spanId: link.parentSpanId }] }
-            : {}),
+          ...(context.links.length > 0 ? { links: [...context.links] } : {}),
         });
       },
     };
@@ -306,6 +314,7 @@ export class RequestTracing {
       parentSpanId: null,
       sampled: this.exporting,
       operation: null,
+      links: [],
     };
     const startNs = this.nowNs();
     const finish = (error: boolean): void => {
@@ -320,6 +329,7 @@ export class RequestTracing {
         endNs: this.nowNs(),
         attributes: [],
         error,
+        ...(context.links.length > 0 ? { links: [...context.links] } : {}),
       });
     };
     let result: T;
@@ -345,6 +355,55 @@ export class RequestTracing {
     recordWhen?: (result: T) => boolean,
   ): (run: () => Promise<T>) => Promise<T> {
     return (run) => this.runBackgroundPass(pass, run, recordWhen);
+  }
+
+  /**
+   * The current span as a `traceparent`, for work queued now and carried out later (ADR-0632): stored
+   * beside the queued row, it is what the later work names as its origin. `null` outside any trace.
+   */
+  currentTraceparent(): string | null {
+    const ctx = this.slot.getStore();
+    return ctx === undefined ? null : formatTraceparent(ctx.traceId, ctx.spanId, ctx.sampled);
+  }
+
+  /**
+   * Records `traceparent` as a link on the current span (ADR-0632): the work this request is doing was
+   * queued under that trace. A link and not a parent, because the current span already has its own
+   * cause — a person's approval request — and moving it into the queuing trace would detach it from
+   * that. Answers whether a link was added; an absent or unparseable value, a context-free call, a link
+   * to the current trace itself and a span already at `MAX_SPAN_LINKS` add none. Never throws.
+   */
+  addLink(traceparent: string | null | undefined): boolean {
+    const ctx = this.slot.getStore();
+    const parsed = parseTraceparent(traceparent);
+    if (ctx === undefined || parsed === null) return false;
+    if (parsed.traceId === ctx.traceId) return false;
+    if (ctx.links.length >= MAX_SPAN_LINKS) return false;
+    if (ctx.links.some((l) => l.traceId === parsed.traceId && l.spanId === parsed.parentSpanId))
+      return false;
+    ctx.links.push({ traceId: parsed.traceId, spanId: parsed.parentSpanId });
+    return true;
+  }
+
+  /**
+   * Runs `fn` as a continuation of the trace `traceparent` names (ADR-0632): a webhook delivery sent
+   * later by the drain runs as part of the request that queued it, so its outbound client span is a
+   * child of that request's span and the receiver's `traceparent` carries the originating trace id.
+   * The stored span is used as the parent and its sampled flag is kept. An absent or unparseable value
+   * runs `fn` in whatever context is current. Never changes what `fn` returns or throws.
+   */
+  continueTrace<T>(traceparent: string | null | undefined, fn: () => Promise<T>): Promise<T> {
+    const parsed = parseTraceparent(traceparent);
+    if (parsed === null) return fn();
+    const context: TraceContext = {
+      traceId: parsed.traceId,
+      spanId: parsed.parentSpanId,
+      parentSpanId: null,
+      sampled: parsed.sampled,
+      operation: null,
+      links: [],
+    };
+    return this.slot.run(context, fn);
   }
 
   /** The gateway's execution sink: names the current request's operation. Never throws. */

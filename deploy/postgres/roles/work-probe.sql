@@ -1,4 +1,4 @@
--- The two SECURITY DEFINER functions the API's background workers read (ADR-0623). Generated
+-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632). Generated
 -- from packages/workflow-runtime-pg/src/due-work-probe.ts, which a test compares this file against
 -- byte for byte: edit the TypeScript and copy its WORK_PROBE_FUNCTIONS_SQL here, never this file
 -- alone. Included from app-role.sql, which runs it as the catalog owner on every `up`.
@@ -47,6 +47,37 @@ BEGIN
             WHERE a.status = 'scheduled'
          AND a.scheduled_at <= p_now
          AND (a.claimed_by IS NULL OR a.claim_expires_at IS NULL OR a.claim_expires_at < p_now))
+       ORDER BY t.id;
+  ELSIF p_kind = 'notification' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT d.tenant_id FROM meta.notification_dispatches d
+            WHERE d.status IN ('queued', 'rendering')
+           UNION
+           SELECT v.tenant_id FROM meta.notification_deliveries v
+             JOIN meta.notification_dispatches d ON d.id = v.dispatch_id AND d.tenant_id = v.tenant_id
+            WHERE v.next_retry_at IS NOT NULL AND v.next_retry_at <= p_now
+         AND v.outcome IN ('deferred', 'bounced_soft', 'failed', 'rate_limited')
+         AND d.status = 'sending'
+         AND NOT EXISTS (SELECT 1 FROM meta.notification_deliveries w
+                          WHERE w.tenant_id = v.tenant_id AND w.dispatch_id = v.dispatch_id
+                            AND w.recipient_address_sha256 = v.recipient_address_sha256
+                            AND w.attempt_number > v.attempt_number)
+           UNION
+           SELECT d.tenant_id FROM meta.notification_dispatches d
+            WHERE d.status = 'sending'
+         AND NOT EXISTS (SELECT 1 FROM meta.notification_deliveries v
+                          WHERE v.tenant_id = d.tenant_id AND v.dispatch_id = d.id AND v.next_retry_at IS NOT NULL
+                            AND NOT EXISTS (SELECT 1 FROM meta.notification_deliveries w
+                                             WHERE w.tenant_id = v.tenant_id AND w.dispatch_id = v.dispatch_id
+                                               AND w.recipient_address_sha256 = v.recipient_address_sha256
+                                               AND w.attempt_number > v.attempt_number))
+           UNION
+           SELECT g.tenant_id FROM meta.notification_digests g
+            WHERE g.status IN ('open', 'queued_for_assembly')
+         AND g.scheduled_dispatch_at <= p_now)
        ORDER BY t.id;
   ELSE
     RAISE EXCEPTION 'unknown due-work kind %', p_kind USING ERRCODE = '22023';

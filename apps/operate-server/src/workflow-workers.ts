@@ -419,13 +419,17 @@ function defaultSleep(ms: number): Promise<void> {
  * budget and does not simply await.
  */
 export class WorkflowWorkerSupervisor {
-  private readonly supervised: readonly Supervised[];
+  /** Mutable since ADR-0632: the timer and activity workers can be mounted after construction. */
+  private readonly supervised: Supervised[];
   private readonly events: WorkflowWorkerEvents;
   private readonly config: WorkflowWorkerConfig;
-  private readonly refusals: readonly {
+  private readonly refusals: {
     kind: WorkflowWorkerKind;
     refusal: WorkflowWorkerRefusal;
   }[];
+  /** Builds the timer and activity entries; kept so they can be built later (ADR-0632). */
+  private readonly mountDefinitionWorkers: () => Supervised[];
+  private definitionWorkersMounted = false;
   private readonly drainSleep: (ms: number) => Promise<void>;
   private readonly workerId: string;
   /** One per kind, so a failing timer claim does not consume the activity claim's window. */
@@ -455,6 +459,7 @@ export class WorkflowWorkerSupervisor {
 
     const supervised: Supervised[] = [];
     const refusals: { kind: WorkflowWorkerKind; refusal: WorkflowWorkerRefusal }[] = [];
+    this.refusals = refusals;
 
     // Nothing that *reads the definition map* runs without one. The engine answers "fired nothing"
     // for an instance whose definition it does not hold, and that leaves the item claimable — so a
@@ -486,8 +491,11 @@ export class WorkflowWorkerSupervisor {
       new NoticeThrottle(config.noticeIntervalMs, () => now().getTime());
 
     // Both of these resolve their instance through the engine's definition map, so with an
-    // empty map each would claim an item, advance nothing and release it on every poll.
-    if (definitionsLoaded) {
+    // empty map each would claim an item, advance nothing and release it on every poll. They are
+    // therefore built only when a definition is loaded: at construction, or later through
+    // `definitionsLoaded()` when the reloader finds the first one (ADR-0632).
+    this.mountDefinitionWorkers = (): Supervised[] => {
+      const built: Supervised[] = [];
       // ---- timer ----
       const timerLedger = new TimerFireLedger();
       const timerNoProgress = notice();
@@ -536,11 +544,11 @@ export class WorkflowWorkerSupervisor {
         released: 0,
         claimFailures: 0,
       };
-      supervised.push(timerEntry);
+      built.push(timerEntry);
 
       // ---- activity ----
       if (!input.activitiesDeferred) {
-        refusals.push({ kind: "activity", refusal: "activities_run_inline" });
+        this.refusals.push({ kind: "activity", refusal: "activities_run_inline" });
       } else {
         const activityNoProgress = notice();
         const activityBacklog = notice();
@@ -589,8 +597,13 @@ export class WorkflowWorkerSupervisor {
           released: 0,
           claimFailures: 0,
         };
-        supervised.push(activityEntry);
+        built.push(activityEntry);
       }
+      return built;
+    };
+    if (definitionsLoaded) {
+      this.definitionWorkersMounted = true;
+      supervised.push(...this.mountDefinitionWorkers());
     }
 
     // ---- job ----
@@ -649,7 +662,43 @@ export class WorkflowWorkerSupervisor {
     }
 
     this.supervised = supervised;
-    this.refusals = refusals;
+  }
+
+  /**
+   * Mounts the timer and activity workers when the engine's definition map, empty at boot, has gained
+   * a definition (ADR-0632) — the reloader calls this after a pass that added one. Before this, a
+   * deployment that published its first definition after boot had the definition in the engine's map
+   * within one reload interval and nothing to drive its timers or activities until a restart.
+   *
+   * Answers the kinds it started. A no-op once the workers are mounted, before `start()` (they are
+   * then started by it), and after `stop()` (a stopping supervisor starts nothing). The activity
+   * worker's own refusal (`activities_run_inline`) still applies: it is a property of the engine, not
+   * of the map.
+   */
+  definitionsLoaded(definitionCount: number): readonly WorkflowWorkerKind[] {
+    if (definitionCount <= 0 || this.definitionWorkersMounted || this.stopping !== null) return [];
+    this.definitionWorkersMounted = true;
+    for (let i = this.refusals.length - 1; i >= 0; i -= 1) {
+      if (this.refusals[i]?.refusal === "no_definitions") this.refusals.splice(i, 1);
+    }
+    const mounted = this.mountDefinitionWorkers();
+    // Ahead of the job worker, as at construction: `kinds` reads timer, activity, job.
+    this.supervised.unshift(...mounted);
+    if (this.started) {
+      for (const entry of mounted) {
+        entry.worker.start();
+        this.events.onStarted?.(entry.kind, {
+          workerId: this.workerId,
+          batchLimit: this.config.batchLimit,
+          leaseMs: this.config.leaseMs,
+        });
+      }
+      for (const { kind, refusal } of this.refusals) {
+        if (kind === "activity" && refusal === "activities_run_inline")
+          this.events.onNotStarted?.(kind, refusal);
+      }
+    }
+    return this.started ? mounted.map((e) => e.kind) : [];
   }
 
   /** The workers this process will run. */

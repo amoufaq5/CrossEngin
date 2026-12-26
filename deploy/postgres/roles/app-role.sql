@@ -101,7 +101,8 @@ SELECT format('DO $r$ BEGIN RAISE EXCEPTION %L; END $r$', refusal)
  WHERE refusal IS NOT NULL
 \gexec
 
--- The background workers' two probe functions (ADR-0623): which tenants have queued work due, and a
+-- The background workers' two probe functions (ADR-0623; the notification drain reads the first too,
+-- ADR-0632): which tenants have queued work due, and a
 -- digest per tenant of its workflow definitions. SECURITY DEFINER and owned by this runner, which owns
 -- the tables, so they answer across tenants for a role the tenant-isolation policies confine; each
 -- returns a tenant id (and a digest) and nothing of the rows. Created before the opt-out below because

@@ -85,6 +85,7 @@ export interface WebhookDeliveryRow {
   readonly failure_reason: unknown;
   readonly next_retry_at: unknown;
   readonly dropped_reason: unknown;
+  readonly origin_traceparent?: unknown;
 }
 
 export interface WebhookDelivery {
@@ -109,6 +110,8 @@ export interface WebhookDelivery {
   readonly failureReason: string | null;
   readonly nextRetryAt: string | null;
   readonly droppedReason: string | null;
+  /** The `traceparent` of the request that queued it (ADR-0632); `null` when it was queued outside one. */
+  readonly originTraceparent: string | null;
 }
 
 export interface WebhookEndpointInsert {
@@ -142,6 +145,8 @@ export interface WebhookDeliveryInsert {
   readonly sourceId: string | null;
   readonly isTest: boolean;
   readonly maxAttempts: number;
+  /** ADR-0632: the trace the delivery is queued under; absent or `null` stores none. */
+  readonly originTraceparent?: string | null;
 }
 
 /** What a delivery attempt ended as, recorded against the claim that made it. */
@@ -179,7 +184,7 @@ const ENDPOINT_COLUMNS =
 const DELIVERY_COLUMNS =
   "delivery_id, tenant_id, endpoint_id, event, payload, payload_sha256, source_entity, source_id, is_test," +
   " signature, signed_at, status, attempt, max_attempts, response_status, created_at, delivered_at, failed_at," +
-  " failure_reason, next_retry_at, dropped_reason";
+  " failure_reason, next_retry_at, dropped_reason, origin_traceparent";
 
 function text(v: unknown, what: string): string {
   if (typeof v !== "string" || v === "") throw new IntegrationRowUnreadable(`${what} is not text`);
@@ -267,6 +272,7 @@ export function rowToDelivery(row: WebhookDeliveryRow): WebhookDelivery {
     failureReason: textOrNull(row.failure_reason),
     nextRetryAt: isoInstant(row.next_retry_at),
     droppedReason: textOrNull(row.dropped_reason),
+    originTraceparent: textOrNull(row.origin_traceparent),
   };
 }
 
@@ -468,9 +474,9 @@ export class PostgresIntegrationStore {
         const r = await c.query(
           `INSERT INTO ${this.deliveries}
              (tenant_id, delivery_id, endpoint_id, event, payload, payload_sha256, source_entity, source_id,
-              is_test, status, attempt, max_attempts, created_at)
+              is_test, status, attempt, max_attempts, created_at, origin_traceparent)
            VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, 'pending', 0, $10,
-                   date_trunc('milliseconds', clock_timestamp()))
+                   date_trunc('milliseconds', clock_timestamp()), $11)
            ON CONFLICT (delivery_id) DO NOTHING`,
           [
             d.tenantId,
@@ -483,6 +489,7 @@ export class PostgresIntegrationStore {
             d.sourceId,
             d.isTest,
             d.maxAttempts,
+            d.originTraceparent ?? null,
           ],
         );
         inserted += r.rowCount ?? 0;

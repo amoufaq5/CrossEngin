@@ -270,3 +270,55 @@ describe("asModuleWorker", () => {
     expect(res.status).toBe(200);
   });
 });
+
+describe("ADR-0632: the edge adapter answers traceparent as the Node listener does", () => {
+  const CALLER_TRACE = "4bf92f3577b34da6a3ce929d0e0e4736";
+  const CALLER = `00-${CALLER_TRACE}-00f067aa0ba902b7-01`;
+  const RESPONSE = /^00-([0-9a-f]{32})-[0-9a-f]{16}-0[01]$/;
+
+  it("restarts the trace by default and answers traceresponse naming the new one", async () => {
+    const res = await handler()(
+      new Request("https://api.example.com/v1/products", {
+        headers: { "x-api-key": "key-manager", traceparent: CALLER },
+      }),
+    );
+    expect(res.status).toBe(200);
+    const answered = res.headers.get("traceresponse") ?? "";
+    expect(answered).toMatch(RESPONSE);
+    expect(RESPONSE.exec(answered)?.[1]).not.toBe(CALLER_TRACE);
+  });
+
+  it("continues the caller's trace under honour", async () => {
+    const h = buildEdgeFetchHandler({
+      edgeTrust: "untrusted",
+      manifest,
+      apiKeys: [parseApiKeySpec(`k:store_manager:${TENANT}`)],
+      incomingTraceparent: "honour",
+    });
+    const res = await h.fetch(
+      new Request("https://api.example.com/v1/products", {
+        headers: { "x-api-key": "k", traceparent: CALLER },
+      }),
+    );
+    expect(RESPONSE.exec(res.headers.get("traceresponse") ?? "")?.[1]).toBe(CALLER_TRACE);
+    expect(h.observability.tracing).toBe("propagated_not_exported");
+  });
+
+  it("answers traceresponse on a refusal made before the gateway", async () => {
+    const h = buildEdgeFetchHandler({
+      edgeTrust: "untrusted",
+      manifest,
+      apiKeys: [parseApiKeySpec(`k:store_manager:${TENANT}`)],
+      maxRequestBodyBytes: 1024,
+    });
+    const res = await h.fetch(
+      new Request("https://api.example.com/v1/products", {
+        method: "POST",
+        headers: { "x-api-key": "k", "content-type": "application/json" },
+        body: new Uint8Array(4096).fill(0x61),
+      }),
+    );
+    expect(res.status).toBe(413);
+    expect(res.headers.get("traceresponse")).toMatch(RESPONSE);
+  });
+});
