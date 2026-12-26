@@ -85,6 +85,7 @@ function filingEntry(
     netMinor: r.netMinor,
     lines: r.lines,
     yearToDate: r.yearToDate.figures,
+    filingFacts: r.filingFacts ?? null,
   };
 }
 

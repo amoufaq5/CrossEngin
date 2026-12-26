@@ -113,7 +113,9 @@ export const PAYROLL_PROFILE_ENTITY: Entity = {
     { name: "jurisdiction_facts", type: { kind: "json" }, required: true, classification: "pii" },
     // The employee's account (IBAN, agent routing code): what the salary transfer file carries.
     { name: "bank_facts", type: { kind: "json" }, classification: "pii" },
-    // Pay and tax already taken this tax year with a previous employer: a starter's year-to-date.
+    // The year-to-date figures this employment starts the tax year from. A UK starter's P45 pay and
+    // tax from a previous employer go under previous_employment_taxable_pay / _tax_paid: they count
+    // for PAYE and are not this employment's figures to date on the FPS (ADR-0625).
     { name: "opening_year_to_date", type: { kind: "json" }, classification: SALARY },
     // The employee's own sign-in, which may open their payslips and is told when they are paid.
     // Checked on every write (ADR-0617): an active member of the company whose sign-in email is the
@@ -309,6 +311,9 @@ export const PAYSLIP_ENTITY: Entity = {
     { name: "year_to_date", type: { kind: "json" }, classification: SALARY },
     { name: "warnings", type: { kind: "json" }, classification: SALARY },
     { name: "paid_at", type: { kind: "datetime" } },
+    // What a statutory filing reports the payment under, frozen at calculation (ADR-0625): the UK
+    // tax code, NI letter and RTI facts, starter and director details, NI figures per letter.
+    { name: "filing_facts", type: { kind: "json" }, classification: "pii" },
   ],
   indexes: [{ fields: ["run_id"] }, { fields: ["profile_id", "period_end"] }],
 };
@@ -345,6 +350,10 @@ export const PAYSLIP_LINE_ENTITY: Entity = {
     },
     { name: "liability", type: { kind: "enum", values: [...PAYSLIP_LIABILITIES] } },
     { name: "basis", type: { kind: "long_text" }, classification: SALARY },
+    // An entered line's income-tax and social-insurance treatment as calculated (ADR-0625), which a
+    // filing reads to tell untaxed payments and deductions from net pay; empty on a statutory line.
+    { name: "taxable", type: { kind: "boolean" } },
+    { name: "insurable", type: { kind: "boolean" } },
   ],
   indexes: [{ fields: ["payslip_id"] }],
 };
@@ -533,6 +542,7 @@ export const PAYSLIP_PERMISSIONS: EntityPermissions = {
     employer_cost: PAY_FIELD_READ_ONLY,
     year_to_date: PAY_FIELD_READ_ONLY,
     warnings: PAY_FIELD_READ_ONLY,
+    filing_facts: PAY_FIELD_READ_ONLY,
   },
 };
 
@@ -950,6 +960,7 @@ export const PAYROLL_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "field.net": "الصافي",
   "field.employer_cost": "تكلفة صاحب العمل",
   "field.year_to_date": "المجاميع منذ بداية السنة",
+  "field.filing_facts": "بيانات الإقرار وقت الاحتساب",
   "field.warnings": "التنبيهات",
   "field.payslip_id": "قسيمة الراتب",
   "field.line_number": "رقم البند",

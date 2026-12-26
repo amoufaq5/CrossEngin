@@ -17,6 +17,7 @@ import {
   type PayrollJurisdiction,
   type PayrollLiability,
   type YearToDate,
+  type EarlierEmployment,
 } from "@crossengin/payroll";
 
 import { drainList } from "./list-drain.js";
@@ -155,6 +156,7 @@ export const PAYROLL_REQUIREMENTS = Object.freeze({
     "year_to_date",
     "warnings",
     "paid_at",
+    "filing_facts",
   ],
   PayslipLine: [
     "payslip_id",
@@ -168,6 +170,8 @@ export const PAYROLL_REQUIREMENTS = Object.freeze({
     "basic",
     "liability",
     "basis",
+    "taxable",
+    "insurable",
   ],
   GratuitySettlement: [
     "profile_id",
@@ -1074,14 +1078,26 @@ async function lineInputsFor(
  * same tax year carried, else the opening figures on the profile for that tax year, else none. A
  * payslip of an earlier period of the tax year that is calculated and not yet posted is a refusal:
  * this period's cumulative tax would be computed without it.
+ *
+ * For a module whose figures run per employment (GB, ADR-0625), a payslip for a period that ended
+ * before the profile's current hire date belongs to an earlier employment — the employee left and
+ * was re-hired in the same tax year. Its figures are not carried into this one: they are handed to
+ * the module as the earlier employment, and the profile's opening figures (which were the first
+ * employment's) are not read.
  */
+interface StartingYearToDate {
+  readonly yearToDate: YearToDate;
+  readonly earlierEmployment: EarlierEmployment | null;
+}
+
 async function yearToDateFor(
   input: WriteEffectInput,
   profile: EntityRecord,
   runId: string,
   taxYear: string,
   start: string,
-): Promise<YearToDate | PayslipRefusal> {
+  perEmployment: boolean,
+): Promise<StartingYearToDate | PayslipRefusal> {
   const profileId = String(profile["id"]);
   const earlier = (
     await drainAll(
@@ -1110,9 +1126,12 @@ async function yearToDateFor(
   const posted = earlier
     .filter((p) => str(p, "status") === "posted" || str(p, "status") === "paid")
     .sort((a, b) => (day(b, "period_end") ?? "").localeCompare(day(a, "period_end") ?? ""));
-  const latest = posted[0];
-  if (latest !== undefined) {
-    const parsed = YearToDateSchema.safeParse(latest["year_to_date"]);
+  const hire = day(profile, "hire_date");
+  const split = perEmployment && hire !== null;
+  const ofEarlierEmployment = (p: EntityRecord): boolean =>
+    split && (day(p, "period_end") ?? "9999") < hire;
+  const readYtd = (p: EntityRecord): YearToDate | PayslipRefusal => {
+    const parsed = YearToDateSchema.safeParse(p["year_to_date"]);
     if (!parsed.success || parsed.data.taxYear !== taxYear) {
       return refused(
         "facts_invalid",
@@ -1120,10 +1139,29 @@ async function yearToDateFor(
       );
     }
     return parsed.data;
+  };
+  const previousEmployment = posted.find(ofEarlierEmployment);
+  let earlierEmployment: EarlierEmployment | null = null;
+  if (previousEmployment !== undefined) {
+    const ytd = readYtd(previousEmployment);
+    if (isRefusal(ytd)) return ytd;
+    earlierEmployment = {
+      yearToDate: ytd,
+      filingFacts: asObject(previousEmployment["filing_facts"]),
+    };
   }
-  const opening = YearToDateSchema.safeParse(profile["opening_year_to_date"]);
-  if (opening.success && opening.data.taxYear === taxYear) return opening.data;
-  return { taxYear, figures: {} };
+  const latest = posted.find((p) => !ofEarlierEmployment(p));
+  if (latest !== undefined) {
+    const ytd = readYtd(latest);
+    if (isRefusal(ytd)) return ytd;
+    return { yearToDate: ytd, earlierEmployment };
+  }
+  if (earlierEmployment === null) {
+    const opening = YearToDateSchema.safeParse(profile["opening_year_to_date"]);
+    if (opening.success && opening.data.taxYear === taxYear)
+      return { yearToDate: opening.data, earlierEmployment };
+  }
+  return { yearToDate: { taxYear, figures: {} }, earlierEmployment };
 }
 
 function ruleSetVerified(module: JurisdictionModule, ruleSetId: string | null): boolean | null {
@@ -1250,12 +1288,26 @@ async function calculateRun(input: WriteEffectInput, config: PayrollConfig): Pro
       const lines = await lineInputsFor(input, profileId, start, end, currency, components);
       const ytd = isRefusal(lines)
         ? lines
-        : await yearToDateFor(input, profile, runId, taxYear, start);
+        : await yearToDateFor(
+            input,
+            profile,
+            runId,
+            taxYear,
+            start,
+            module.yearToDatePerEmployment === true,
+          );
       if (isRefusal(lines)) outcome = lines;
       else if (isRefusal(ytd)) outcome = ytd;
       else {
         try {
-          outcome = module.calculate({ employee: facts, period, currency, lines, yearToDate: ytd });
+          outcome = module.calculate({
+            employee: facts,
+            period,
+            currency,
+            lines,
+            yearToDate: ytd.yearToDate,
+            ...(ytd.earlierEmployment !== null ? { earlierEmployment: ytd.earlierEmployment } : {}),
+          });
         } catch (e) {
           if (!(e instanceof PayrollRefusal)) throw e;
           outcome = refused(e.code, e.message.slice(0, 2_000));
@@ -1302,6 +1354,8 @@ async function calculateRun(input: WriteEffectInput, config: PayrollConfig): Pro
       employer_cost: renderMinor(result.employerCostMinor, currency),
       year_to_date: result.yearToDate,
       warnings: [...result.warnings],
+      // What a statutory filing reads, as it was at this calculation (ADR-0625).
+      ...(result.filingFacts !== undefined ? { filing_facts: result.filingFacts } : {}),
     });
     const enteredBasic = new Map<string, boolean>();
     for (const l of result.lines)
@@ -1320,6 +1374,9 @@ async function calculateRun(input: WriteEffectInput, config: PayrollConfig): Pro
         statutory: l.statutory,
         basic: basicOf(l, facts as PayrollEmployeeFacts, components),
         ...(l.liability !== null ? { liability: l.liability } : {}),
+        ...(l.treatment !== undefined && l.treatment !== null
+          ? { taxable: l.treatment.taxable, insurable: l.treatment.insurable }
+          : {}),
         basis: l.basis,
         created_at: now,
         updated_at: now,

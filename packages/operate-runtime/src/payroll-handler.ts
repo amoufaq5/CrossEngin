@@ -33,7 +33,9 @@ import type { EntityRecord, EntityStore } from "./store.js";
  * pay and account, so it is served only to a caller who may read **all** of those fields — never a
  * file with some silently dropped (ADR-0488's rule). A filing's identity facts (National Insurance
  * number, birth date, address) come from the payroll profile, which the same rule already requires
- * be read in full; the employee's name is taken as the transfer file takes it.
+ * be read in full; the employee's name is taken as the transfer file takes it. The facts a filing
+ * reports the payment under (tax code, NI letter, RTI facts) are the ones the payslip froze at
+ * calculation (ADR-0625), and each entered line's stored tax and NI treatment goes with it.
  *
  * `GET /v1/payroll/payslips/{id}/document` is one payslip as its printable view shows it: the
  * payslip, its lines, whose it is and the rule set behind it. Payroll staff read any payslip they
@@ -283,12 +285,21 @@ export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Ha
             amountMinor: minor(l["amount"]),
             statutory: l["statutory"] === true,
             liability: lineLiability(l["liability"]),
+            treatment: lineTreatment(l),
           })),
           yearToDate: Object.fromEntries(
             Object.entries(figures).filter(
               (e): e is [string, number] => typeof e[1] === "number" && Number.isSafeInteger(e[1]),
             ),
           ),
+          // The facts as they were at calculation; a payslip from before they were kept has none,
+          // and the filing refuses it by name rather than reading the employee's current facts.
+          filingFacts:
+            typeof slip["filing_facts"] === "object" &&
+            slip["filing_facts"] !== null &&
+            !Array.isArray(slip["filing_facts"])
+              ? (slip["filing_facts"] as Record<string, unknown>)
+              : null,
         });
       }
       entries.push({
@@ -364,6 +375,13 @@ function lineKind(v: unknown): PayLineKind {
 function lineLiability(v: unknown): PayrollLiability | null {
   return typeof v === "string" && (PAYROLL_LIABILITIES as readonly string[]).includes(v)
     ? (v as PayrollLiability)
+    : null;
+}
+
+/** An entered line's stored tax and NI treatment; `null` for a statutory line or one stored before it was kept. */
+function lineTreatment(l: EntityRecord): { taxable: boolean; insurable: boolean } | null {
+  return typeof l["taxable"] === "boolean" && typeof l["insurable"] === "boolean"
+    ? { taxable: l["taxable"], insurable: l["insurable"] }
     : null;
 }
 
