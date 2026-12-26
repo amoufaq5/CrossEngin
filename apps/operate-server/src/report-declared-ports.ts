@@ -2,6 +2,7 @@ import { declaredReportSlotText, declaredReportSlotWhen } from "./automation-not
 import type { OutboundEvent } from "./integrations-model.js";
 import type { IntegrationService } from "./integrations-service.js";
 import type { WebhookEndpoint } from "./integrations-store.js";
+import { declaredWebhookUrlKey } from "./report-declared.js";
 import {
   DECLARED_REPORT_WEBHOOK_EVENT,
   type DeclaredStoragePort,
@@ -20,6 +21,8 @@ import {
 export interface ObjectPutter {
   readonly bucket: string;
   putObject(key: string, body: string, contentType: string): Promise<void>;
+  /** A 404 is "already gone" and resolves; the sweep relies on that (ADR-0637). */
+  deleteObject(key: string): Promise<void>;
 }
 
 export function declaredStoragePort(objects: ObjectPutter, keyPrefix: string): DeclaredStoragePort {
@@ -27,16 +30,8 @@ export function declaredStoragePort(objects: ObjectPutter, keyPrefix: string): D
     bucket: objects.bucket,
     keyPrefix,
     put: (key, body, contentType) => objects.putObject(key, body, contentType),
+    remove: (key) => objects.deleteObject(key),
   };
-}
-
-/** The URL as an endpoint stores it, so a declaration and a registration compare equal. */
-function normalisedUrl(url: string): string | null {
-  try {
-    return new URL(url).toString();
-  } catch {
-    return null;
-  }
 }
 
 export function declaredWebhookPort(
@@ -49,7 +44,9 @@ export function declaredWebhookPort(
 ): DeclaredWebhookPort {
   return {
     endpointFor: async (tenantId, url): Promise<DeclaredWebhookEndpoint> => {
-      const want = normalisedUrl(url);
+      // The URL as an endpoint stores it, so a declaration and a registration compare equal; the same
+      // reading the schedule's duplicate check uses (ADR-0637).
+      const want = declaredWebhookUrlKey(url);
       if (want === null) return { kind: "not_registered" };
       const matching = (await store.endpointsOf(tenantId)).filter(
         (e) => e.kind === "webhook" && e.url === want,

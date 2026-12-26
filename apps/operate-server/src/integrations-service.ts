@@ -66,6 +66,12 @@ export const MAX_DELIVERY_RETENTION_DAYS = 3650;
 export const SWEEP_BATCH = 1000;
 export const SWEEP_MAX_BATCHES_PER_TENANT = 50;
 
+/**
+ * Events whose finished deliveries are kept for fewer days than the log's own retention (ADR-0637).
+ * A longer figure than the log's is ignored: an event never outlives the rest of the log.
+ */
+export type EventRetentionDays = Readonly<Record<string, number>>;
+
 export interface SweepReport {
   readonly tenantId: string;
   readonly deleted: number;
@@ -464,10 +470,30 @@ export class IntegrationService {
    * Deletes a tenant's finished deliveries older than the retention, in batches, at most
    * {@link SWEEP_MAX_BATCHES_PER_TENANT} per pass so one tenant's backlog cannot hold the others.
    */
-  async sweepTenant(tenantId: string, retentionDays: number): Promise<SweepReport> {
-    const cutoff = new Date(this.now().getTime() - retentionDays * 86_400_000).toISOString();
+  async sweepTenant(
+    tenantId: string,
+    retentionDays: number,
+    eventRetentionDays: EventRetentionDays = {},
+  ): Promise<SweepReport> {
+    const cutoffOf = (days: number): string =>
+      new Date(this.now().getTime() - days * 86_400_000).toISOString();
     let deleted = 0;
-    for (let i = 0; i < SWEEP_MAX_BATCHES_PER_TENANT; i += 1) {
+    let batches = 0;
+    // An event kept for less than the log's retention is swept first, on the same batch ceiling.
+    for (const [event, days] of Object.entries(eventRetentionDays)) {
+      if (!(days < retentionDays)) continue;
+      const cutoff = cutoffOf(days);
+      for (;;) {
+        if (batches >= SWEEP_MAX_BATCHES_PER_TENANT) return { tenantId, deleted, more: true };
+        batches += 1;
+        const n = await this.deps.store.sweepFinished(tenantId, cutoff, SWEEP_BATCH, event);
+        deleted += n;
+        if (n < SWEEP_BATCH) break;
+      }
+    }
+    const cutoff = cutoffOf(retentionDays);
+    while (batches < SWEEP_MAX_BATCHES_PER_TENANT) {
+      batches += 1;
       const n = await this.deps.store.sweepFinished(tenantId, cutoff, SWEEP_BATCH);
       deleted += n;
       if (n < SWEEP_BATCH) return { tenantId, deleted, more: false };
@@ -478,11 +504,12 @@ export class IntegrationService {
   async sweepAll(
     retentionDays: number,
     onError: (tenantId: string, err: unknown) => void,
+    eventRetentionDays: EventRetentionDays = {},
   ): Promise<readonly SweepReport[]> {
     const reports: SweepReport[] = [];
     for (const tenantId of await this.deps.store.tenantIds()) {
       try {
-        const r = await this.sweepTenant(tenantId, retentionDays);
+        const r = await this.sweepTenant(tenantId, retentionDays, eventRetentionDays);
         if (r.deleted > 0) reports.push(r);
       } catch (err) {
         onError(tenantId, err);

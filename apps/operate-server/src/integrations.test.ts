@@ -1115,4 +1115,30 @@ describe("the delivery-log retention (ADR-0574)", () => {
       more: true,
     });
   });
+
+  it("sweeps an event kept for fewer days first, by its own cutoff, and ignores a longer one (ADR-0637)", async () => {
+    const calls: { cutoff: string; event: string | undefined }[] = [];
+    const svc = new IntegrationService({
+      store: {
+        sweepFinished: async (_t: string, cutoff: string, _batch: number, event?: string) => {
+          calls.push({ cutoff, event });
+          return 3;
+        },
+      } as never,
+      secret: SECRET,
+      send: async () => ({ kind: "answered", status: 200, bodySha256: "" }),
+      policy: STRICT,
+      consoleUrl: null,
+      now: () => new Date("2026-12-31T00:00:00.000Z"),
+    });
+    expect(await svc.sweepTenant(T, 30, { "report.delivered": 7, "record.created": 90 })).toEqual({
+      tenantId: T,
+      deleted: 6,
+      more: false,
+    });
+    expect(calls).toEqual([
+      { cutoff: "2026-12-24T00:00:00.000Z", event: "report.delivered" },
+      { cutoff: "2026-12-01T00:00:00.000Z", event: undefined },
+    ]);
+  });
 });

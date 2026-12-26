@@ -85,6 +85,7 @@ function fakeRunner(opts: {
     rolesOf: (p) => new Set(p.grantedScopes),
     declaredSchedules: () => [],
     runDeclaredForDelivery: async () => ({ kind: "unavailable", detail: "not exercised here" }),
+    declaredDeliveryCsv: () => null,
   };
 }
 

@@ -610,9 +610,16 @@ export class PostgresIntegrationStore {
    * Deletes up to `batch` finished deliveries — `delivered`, `failed` or `dropped` — that finished
    * before `cutoff` (ADR-0574's retention). One batch per call and one transaction per batch, under the
    * tenant's context, so a sweep of a large log never holds a long lock. An owed delivery is never
-   * deleted, whatever its age.
+   * deleted, whatever its age. With `event`, only that event's deliveries are swept: an event whose
+   * body is a copy of data kept for a shorter time elsewhere is kept no longer here (ADR-0637).
    */
-  async sweepFinished(tenantId: string, cutoff: string, batch: number): Promise<number> {
+  async sweepFinished(
+    tenantId: string,
+    cutoff: string,
+    batch: number,
+    event?: string,
+  ): Promise<number> {
+    const only = event ?? null;
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const r = await tx.query(
         `DELETE FROM ${this.deliveries}
@@ -621,9 +628,10 @@ export class PostgresIntegrationStore {
              WHERE d.tenant_id = $1::uuid
                AND d.status IN ('delivered', 'failed', 'dropped')
                AND COALESCE(d.delivered_at, d.failed_at, d.created_at) < $2::timestamptz
+               AND ($4::text IS NULL OR d.event = $4::text)
              ORDER BY d.created_at, d.delivery_id
              LIMIT $3)`,
-        [tenantId, cutoff, batch],
+        [tenantId, cutoff, batch, only],
       );
       return r.rowCount ?? 0;
     });

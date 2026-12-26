@@ -10,6 +10,7 @@ import {
   DECLARED_SCHEDULE_MAX_RECIPIENTS,
   declaredReportAdmits,
   declaredReports,
+  declaredPathTemplateProblems,
   declaredScheduleOf,
   type DeclaredReport,
 } from "./report-declared.js";
@@ -487,6 +488,70 @@ describe("a declared report's schedule (ADR-0620)", () => {
       "r2_needs_person_recipient",
     ]);
     expect(orphan.schedule?.webhooks).toHaveLength(1);
+  });
+
+  it("names each placeholder it would not honour, including the contract's own <name> style (ADR-0637)", () => {
+    expect(declaredPathTemplateProblems("bank/{reportId}/{date}/{slot}")).toEqual([]);
+    expect(declaredPathTemplateProblems("reports/<tenant>/<yyyy-mm>/<report>.pdf")).toEqual([
+      "<tenant> is not a placeholder here; leave it out: every key already starts with the company's own prefix",
+      "<yyyy-mm> is not a placeholder here; a placeholder is written {reportId}, {date}, {slot}",
+      "<report> is not a placeholder here; write {reportId}",
+    ]);
+    expect(declaredPathTemplateProblems("{tenant}/{date}")).toEqual([
+      "{tenant} is not a placeholder here (they are {reportId}, {date}, {slot})",
+    ]);
+    expect(declaredPathTemplateProblems("a/{date")).toEqual([
+      "it holds a brace that opens or closes no placeholder",
+    ]);
+    expect(declaredPathTemplateProblems("a>b")).toEqual([
+      "it holds an angle bracket that opens or closes no name",
+    ]);
+    const s = declaredScheduleOf("weekly", {
+      ...base,
+      deliverTo: [
+        { kind: "email", recipients: ["a@acme.example"] },
+        {
+          kind: "r2",
+          bucket: "b",
+          pathTemplate: "reports/<tenant>/<yyyy-mm>/<report>.pdf",
+          formats: ["csv"],
+        },
+      ],
+    } as never).schedule;
+    expect(s?.storage).toEqual([]);
+    expect(s?.channelsNotServed).toEqual([
+      {
+        kind: "r2",
+        reason: "path_template_invalid",
+        detail:
+          "weekly's storage path \"reports/<tenant>/<yyyy-mm>/<report>.pdf\" is not served: <tenant> is not a placeholder here; leave it out: every key already starts with the company's own prefix; <yyyy-mm> is not a placeholder here; a placeholder is written {reportId}, {date}, {slot}; <report> is not a placeholder here; write {reportId}",
+      },
+    ]);
+  });
+
+  it("sends one webhook address once per schedule, however it is spelled (ADR-0637)", () => {
+    const s = declaredScheduleOf("weekly", {
+      ...base,
+      deliverTo: [
+        { kind: "webhook", url: "https://hooks.example.com/r?token=s3cret", format: "json" },
+        { kind: "webhook", url: "HTTPS://Hooks.Example.com:443/r?token=s3cret", format: "csv" },
+        { kind: "webhook", url: "https://hooks.example.com/other", format: "json" },
+      ],
+    } as never).schedule;
+    expect(s?.webhooks).toEqual([
+      { url: "https://hooks.example.com/r?token=s3cret", format: "json" },
+      { url: "https://hooks.example.com/other", format: "json" },
+    ]);
+    expect(s?.channelsNotServed).toEqual([
+      {
+        kind: "webhook",
+        reason: "webhook_duplicate",
+        detail:
+          "weekly's delivery 2 names the same webhook address as delivery 1; only the first is sent",
+      },
+    ]);
+    // The detail is logged at boot; a URL may carry a token, so it is never in it.
+    expect(JSON.stringify(s?.channelsNotServed)).not.toContain("s3cret");
   });
 
   it("refuses by name what it cannot run safely", () => {

@@ -180,4 +180,18 @@ export const reportBuilder = {
   "reportBuilder.runNow": "Run it now instead",
   "reportBuilder.deliveredNothingSent":
     "This report ran on its schedule ({when}) and sent you nothing for that time. Run it now to see what you may read.",
+  "reportBuilder.earlierDeliveries": "Your earlier deliveries",
+  "reportBuilder.earlierDeliveriesEmpty":
+    "This report has not sent you anything on its schedule yet.",
+  "reportBuilder.earlierDeliveriesHint":
+    "Each is what you could see when it ran. Only you can open it, and each is kept until the date shown.",
+  "reportBuilder.earlierDeliveryKeptUntil": "kept until {until}",
+  "reportBuilder.earlierDeliveryOpen": "Open",
+  "reportBuilder.earlierDeliveryDownload": "Download CSV",
+  "reportBuilder.earlierDeliveryShowing": "Showing",
+  "reportBuilder.earlierDeliveryStatus.delivered": "Ready",
+  "reportBuilder.earlierDeliveryStatus.too_large": "Too large to keep",
+  "reportBuilder.earlierDeliveryStatus.suppressed": "Nothing matched",
+  "reportBuilder.earlierDeliveryStatus.skipped": "Not sent",
+  "reportBuilder.earlierDeliveryStatus.refused": "Refused",
 } as const;

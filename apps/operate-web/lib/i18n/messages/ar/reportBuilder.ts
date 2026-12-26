@@ -173,4 +173,17 @@ export const reportBuilder: TranslationOf<typeof en> = {
   "reportBuilder.runNow": "شغّله الآن بدلًا من ذلك",
   "reportBuilder.deliveredNothingSent":
     "شُغّل هذا التقرير وفق جدوله ({when}) ولم يُرسل إليك شيئًا عن ذلك الوقت. شغّله الآن لترى ما يحق لك قراءته.",
+  "reportBuilder.earlierDeliveries": "ما أُرسل إليك سابقًا",
+  "reportBuilder.earlierDeliveriesEmpty": "لم يُرسل إليك هذا التقرير شيئًا وفق جدوله بعد.",
+  "reportBuilder.earlierDeliveriesHint":
+    "كل واحدة هي ما استطعت رؤيته عند تشغيلها. لا يفتحها أحد غيرك، وتُحفظ كل واحدة حتى التاريخ المبيّن.",
+  "reportBuilder.earlierDeliveryKeptUntil": "تُحفظ حتى {until}",
+  "reportBuilder.earlierDeliveryOpen": "فتح",
+  "reportBuilder.earlierDeliveryDownload": "تنزيل CSV",
+  "reportBuilder.earlierDeliveryShowing": "معروضة",
+  "reportBuilder.earlierDeliveryStatus.delivered": "جاهزة",
+  "reportBuilder.earlierDeliveryStatus.too_large": "أكبر من أن تُحفظ",
+  "reportBuilder.earlierDeliveryStatus.suppressed": "لم يطابق شيء",
+  "reportBuilder.earlierDeliveryStatus.skipped": "لم تُرسَل",
+  "reportBuilder.earlierDeliveryStatus.refused": "مرفوضة",
 };

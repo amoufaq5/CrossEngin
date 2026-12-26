@@ -16,6 +16,7 @@ import { InMemorySavedReportStore } from "./report-builder-store.js";
 import {
   declaredObjectKey,
   DeclaredReportScheduleRunner,
+  type DeclaredObjectSweep,
   type DeclaredPeoplePort,
   type DeclaredStoragePort,
   type DeclaredWebhookEndpoint,
@@ -49,17 +50,29 @@ interface HarnessOptions {
 
 function storageFake(bucket = "exports"): DeclaredStoragePort & {
   readonly objects: Map<string, { readonly body: string; readonly type: string }>;
+  readonly removed: string[];
+  failRemove: boolean;
 } {
   const objects = new Map<string, { readonly body: string; readonly type: string }>();
-  return {
+  const removed: string[] = [];
+  const fake = {
     bucket,
     keyPrefix: "crossengin/",
     objects,
-    put: (key, body, type) => {
+    removed,
+    failRemove: false,
+    put: (key: string, body: string, type: string) => {
       objects.set(key, { body, type });
       return Promise.resolve();
     },
+    remove: (key: string) => {
+      if (fake.failRemove) return Promise.reject(new Error("storage is down"));
+      removed.push(key);
+      objects.delete(key);
+      return Promise.resolve();
+    },
   };
+  return fake;
 }
 
 function webhookFake(
@@ -236,6 +249,7 @@ async function harness(opts: HarnessOptions = {}) {
       return Promise.resolve(fresh);
     },
   };
+  const objectSweeps: DeclaredObjectSweep[] = [];
   const make = (
     replicaId: string,
     overrides: { record?: (d: DispatchInput) => Promise<boolean> } = {},
@@ -250,9 +264,13 @@ async function harness(opts: HarnessOptions = {}) {
       replicaId,
       storage: opts.storage === undefined ? null : opts.storage,
       webhooks: opts.webhooks === undefined ? null : opts.webhooks,
+      onObjectSweep: (e) => objectSweeps.push(e),
       now: () => now.value,
     });
   return {
+    objectSweeps,
+    entities: store,
+    bankAccountId: bank.id,
     scheduler: make("replica-a"),
     make,
     notices,
@@ -591,6 +609,123 @@ describe("a declared schedule's storage and webhook deliveries (ADR-0628)", () =
   });
 });
 
+describe("a declared schedule's stored objects expire with their deliveries (ADR-0637)", () => {
+  const STORAGE = {
+    kind: "r2",
+    bucket: "exports",
+    pathTemplate: "bank/{date}",
+    formats: ["csv", "json"],
+  };
+  const EMAIL = { kind: "email", recipients: ["acct@corp.example"] };
+  // Past the 30-day retention the harness runs with.
+  const EXPIRED = new Date(TICK.getTime() + 31 * 86_400_000).toISOString();
+
+  it("deletes each expired object from storage, then the rows that named it", async () => {
+    const storage = storageFake();
+    const h = await harness({ lineDeliveries: [EMAIL, STORAGE], onlyLines: true, storage });
+    await h.scheduler.runTenant(TENANT);
+    expect(storage.objects.size).toBe(2);
+    // Inside the retention nothing is touched.
+    await h.scheduler.sweep(TENANT, TICK.toISOString());
+    expect(storage.removed).toEqual([]);
+    expect(h.objectSweeps).toEqual([]);
+    await h.scheduler.sweep(TENANT, EXPIRED);
+    expect(storage.removed.sort()).toEqual([
+      `crossengin/t_${TENANT}/reports/bank/2026-12-21/${ACCOUNTANT}.csv`,
+      `crossengin/t_${TENANT}/reports/bank/2026-12-21/${ACCOUNTANT}.json`,
+    ]);
+    expect(storage.objects.size).toBe(0);
+    expect(h.declared.deliveries).toEqual([]);
+    expect(h.declared.slots).toEqual([]);
+    expect(h.objectSweeps).toEqual([
+      { tenantId: TENANT, removed: 2, failed: 0, outsidePrefix: 0, notReachable: 0 },
+    ]);
+  });
+
+  it("keeps the row of an object it could not delete, and deletes it on a later sweep", async () => {
+    const storage = storageFake();
+    const h = await harness({ lineDeliveries: [EMAIL, STORAGE], onlyLines: true, storage });
+    await h.scheduler.runTenant(TENANT);
+    storage.failRemove = true;
+    await h.scheduler.sweep(TENANT, EXPIRED);
+    // The person's delivery goes; the two storage rows, and the slot holding them, stay.
+    expect(h.declared.deliveries.map((d) => d.channel)).toEqual(["r2", "r2"]);
+    expect(h.declared.slots).toHaveLength(1);
+    expect(h.objectSweeps.at(-1)).toMatchObject({ removed: 0, failed: 2 });
+    storage.failRemove = false;
+    await h.scheduler.sweep(TENANT, EXPIRED);
+    expect(storage.objects.size).toBe(0);
+    expect(h.declared.deliveries).toEqual([]);
+    expect(h.declared.slots).toEqual([]);
+  });
+
+  it("never deletes a key outside the company's own prefix, whatever a row says", async () => {
+    const storage = storageFake();
+    const h = await harness({ lineDeliveries: [EMAIL, STORAGE], onlyLines: true, storage });
+    await h.scheduler.runTenant(TENANT);
+    const foreign = "crossengin/t_00000000-0000-4000-8000-0000000000a2/reports/bank/x.csv";
+    storage.objects.set(foreign, { body: "theirs", type: "text/csv" });
+    for (const d of h.declared.deliveries) if (d.channel === "r2") d.destination = foreign;
+    await h.scheduler.sweep(TENANT, EXPIRED);
+    expect(storage.removed).toEqual([]);
+    expect(storage.objects.has(foreign)).toBe(true);
+    expect(h.objectSweeps).toEqual([
+      { tenantId: TENANT, removed: 0, failed: 0, outsidePrefix: 1, notReachable: 0 },
+    ]);
+    expect(h.declared.deliveries).toEqual([]);
+  });
+
+  it("leaves an object a newer delivery wrote to the same key", async () => {
+    const storage = storageFake();
+    const h = await harness({
+      lineDeliveries: [EMAIL, { ...STORAGE, pathTemplate: "bank/latest", formats: ["csv"] }],
+      onlyLines: true,
+      storage,
+    });
+    await h.scheduler.runTenant(TENANT);
+    // The next week's slot writes the same key, since the template names no date.
+    h.now.value = new Date(TICK.getTime() + 7 * 86_400_000);
+    await h.scheduler.runTenant(TENANT);
+    const key = `crossengin/t_${TENANT}/reports/bank/latest/${ACCOUNTANT}.csv`;
+    expect(h.declared.deliveries.filter((d) => d.channel === "r2")).toHaveLength(2);
+    // The first slot's rows expire; the second slot's row still points at the object.
+    await h.scheduler.sweep(TENANT, new Date(TICK.getTime() + 32 * 86_400_000).toISOString());
+    expect(storage.removed).toEqual([]);
+    expect(storage.objects.has(key)).toBe(true);
+    // Once the second slot's row expires too, the object goes.
+    await h.scheduler.sweep(TENANT, new Date(TICK.getTime() + 39 * 86_400_000).toISOString());
+    expect(storage.removed).toEqual([key]);
+    expect(h.declared.deliveries).toEqual([]);
+  });
+
+  it("says so, and drops the rows, when this deployment has no object storage now", async () => {
+    const storage = storageFake();
+    const h = await harness({ lineDeliveries: [EMAIL, STORAGE], onlyLines: true, storage });
+    await h.scheduler.runTenant(TENANT);
+    // The same store, swept by a process configured without object storage.
+    const sweeps: DeclaredObjectSweep[] = [];
+    const unused = (): Promise<never> => Promise.reject(new Error("a sweep runs nothing"));
+    const bare = new DeclaredReportScheduleRunner({
+      runnerFor: unused,
+      people: { standing: unused, activeMembers: unused, userIdByEmail: unused },
+      notices: { record: unused },
+      store: h.declared,
+      retentionDays: 30,
+      defaultLocale: "en",
+      replicaId: "replica-c",
+      storage: null,
+      webhooks: null,
+      onObjectSweep: (e) => sweeps.push(e),
+    });
+    await bare.sweep(TENANT, EXPIRED);
+    expect(sweeps).toEqual([
+      { tenantId: TENANT, removed: 0, failed: 0, outsidePrefix: 0, notReachable: 2 },
+    ]);
+    expect(storage.objects.size).toBe(2);
+    expect(h.declared.deliveries).toEqual([]);
+  });
+});
+
 async function get(server: OperateHttpServer, url: string, key: string) {
   const raw: RawHttpRequest = {
     method: "GET",
@@ -602,6 +737,61 @@ async function get(server: OperateHttpServer, url: string, key: string) {
   const text = res.body === null ? "" : new TextDecoder().decode(res.body);
   return { status: res.status, json: JSON.parse(text) as Record<string, unknown> };
 }
+
+async function getText(server: OperateHttpServer, url: string, key: string) {
+  const raw: RawHttpRequest = {
+    method: "GET",
+    url,
+    headers: { "x-api-key": key, host: "api.example.com" },
+    remoteAddress: "203.0.113.1",
+  };
+  const res = await server.dispatch(raw, null);
+  return {
+    status: res.status,
+    type: res.headers["content-type"] ?? "",
+    // Keep the byte-order mark, which the default decoder strips, so the test can see it is sent.
+    text: res.body === null ? "" : new TextDecoder("utf-8", { ignoreBOM: true }).decode(res.body),
+  };
+}
+
+describe("a declared report's delivery downloads as the CSV it sent (ADR-0637)", () => {
+  it("writes the stored rows, for the recipient only, and refuses a slot that kept nothing", async () => {
+    const h = await harness({
+      lineDeliveries: [{ kind: "email", recipients: ["acct@corp.example"] }],
+      onlyLines: true,
+    });
+    await h.scheduler.runTenant(TENANT);
+    const person = h.declared.deliveries.find((d) => d.channel === "person")!;
+    const url = `/v1/report-builder/declared-deliveries/${person.id}/csv?locale=en`;
+    const mine = await getText(h.httpServer, url, "key-acct");
+    expect(mine.status).toBe(200);
+    expect(mine.type).toContain("text/csv");
+    expect(mine.text.startsWith("\uFEFF")).toBe(true);
+    expect(mine.text).toContain("L-1");
+    // The recipient may read the counterparty, so their own copy carries it, as the page does.
+    expect(mine.text).toContain("Jane Customer");
+    // A later record is not in it: it is what the slot sent, not the report run again.
+    await h.entities.create(TENANT, "BankStatementLine", {
+      bank_account_id: h.bankAccountId,
+      external_id: "L-9",
+      booking_date: "2026-12-22",
+      amount: "1.000",
+      currency: "USD",
+      counterparty: "Late Comer",
+    });
+    expect((await getText(h.httpServer, url, "key-acct")).text).not.toContain("L-9");
+    expect((await getText(h.httpServer, url, "key-owner")).status).toBe(404);
+    // The same delivery as a slot that kept nothing records it.
+    h.declared.deliveries.splice(h.declared.deliveries.indexOf(person), 1, {
+      ...person,
+      status: "too_large",
+      resultJson: null,
+    });
+    const nothing = await getText(h.httpServer, url, "key-acct");
+    expect(nothing.status).toBe(404);
+    expect(nothing.text).toContain("report_delivery_not_found");
+  });
+});
 
 describe("a declared report's delivery opens for its recipient (ADR-0628)", () => {
   it("lists and opens the recipient's own delivery, and nobody else's", async () => {

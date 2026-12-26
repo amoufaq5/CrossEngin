@@ -74,6 +74,24 @@ export interface DeclaredStoragePort {
   /** `OBJECT_STORAGE_KEY_PREFIX`; a tenant's objects sit under `<prefix>t_<tenant>/`. */
   readonly keyPrefix: string;
   put(key: string, body: string, contentType: string): Promise<void>;
+  /** Deletes one object; an object already gone is not an error. */
+  remove(key: string): Promise<void>;
+}
+
+/** Expired stored objects one sweep removes from storage; the rest wait for the next sweep. */
+export const DECLARED_OBJECT_SWEEP_BATCH = 500;
+
+/** What one tenant's sweep did to the objects its expired storage deliveries pointed at (ADR-0637). */
+export interface DeclaredObjectSweep {
+  readonly tenantId: string;
+  /** Objects deleted from the deployment's storage. */
+  readonly removed: number;
+  /** Deletes that failed; their rows are kept and the next sweep tries again. */
+  readonly failed: number;
+  /** Keys outside the company's own prefix, which no sweep deletes; their rows are dropped. */
+  readonly outsidePrefix: number;
+  /** Objects left in storage because this deployment has no object storage now; their rows are dropped. */
+  readonly notReachable: number;
 }
 
 export type DeclaredWebhookEndpoint =
@@ -119,6 +137,8 @@ export interface DeclaredScheduleDeps {
   readonly storage: DeclaredStoragePort | null;
   /** Null when `--integrations` is off: a `webhook` delivery is refused by name. */
   readonly webhooks: DeclaredWebhookPort | null;
+  /** Told what a sweep did to stored objects, when it touched any. */
+  readonly onObjectSweep?: (sweep: DeclaredObjectSweep) => void;
   readonly now?: () => Date;
 }
 
@@ -219,9 +239,44 @@ export class DeclaredReportScheduleRunner {
 
   constructor(private readonly deps: DeclaredScheduleDeps) {}
 
-  /** Removes the tenant's slots and deliveries past the retention period. */
-  sweep(tenantId: string, now: string): Promise<number> {
-    return this.deps.store.sweep(tenantId, now);
+  /**
+   * Removes the tenant's slots and deliveries past the retention period, and with them the objects an
+   * expired storage delivery wrote (ADR-0637): `--report-run-retention-days` says how long a delivery
+   * is kept, and a copy in storage is a delivery. Only a key under the company's own
+   * `<prefix>t_<tenant>/reports/` is ever deleted, whatever a row says; a delete that fails keeps its
+   * row, so the next sweep tries again rather than forgetting the object.
+   */
+  async sweep(tenantId: string, now: string): Promise<number> {
+    const store = this.deps.store;
+    const storage = this.deps.storage;
+    const keys = await store.expiredObjectKeys(tenantId, now, DECLARED_OBJECT_SWEEP_BATCH);
+    let removed = 0;
+    let failed = 0;
+    let outsidePrefix = 0;
+    let released: string[] | null = null;
+    if (storage !== null) {
+      released = [];
+      const own = `${storage.keyPrefix}t_${tenantId}/reports/`;
+      for (const key of keys) {
+        if (!key.startsWith(own) || key.split("/").some((seg) => seg === ".." || seg === ".")) {
+          outsidePrefix += 1;
+          released.push(key);
+          continue;
+        }
+        try {
+          await storage.remove(key);
+          removed += 1;
+          released.push(key);
+        } catch {
+          failed += 1;
+        }
+      }
+    }
+    const rows = await store.sweep(tenantId, now, released);
+    const notReachable = storage === null ? keys.length : 0;
+    if (removed + failed + outsidePrefix + notReachable > 0)
+      this.deps.onObjectSweep?.({ tenantId, removed, failed, outsidePrefix, notReachable });
+    return rows;
   }
 
   async runTenant(tenantId: string): Promise<readonly DeclaredScheduleRun[]> {

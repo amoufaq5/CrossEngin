@@ -46,12 +46,14 @@ import {
   type AggregateValue,
   type ComputedReport,
   type CsvHeadings,
+  type FinishedReport,
   type HopAnswer,
   type HopLabels,
   type ReportDefinition,
   type ReportPlan,
   type ReportWithheld,
 } from "./report-builder-model.js";
+import { parseStoredReportBody } from "./report-stored-body.js";
 import {
   SAVED_REPORT_CATALOG_LIMIT,
   type SavedReport,
@@ -454,6 +456,11 @@ export interface ReportBuilderRunner {
   ): Promise<DeclaredDeliveryRun>;
   /** The keys a declared report shows this principal now, or why it does not run for them now. */
   declaredShownNow(principal: ResolvedPrincipal, reportId: string): ReportShownNow;
+  /**
+   * The CSV of a declared report's stored delivery (ADR-0637), in `locale`: the body the slot kept,
+   * written by the export route's own writer. Null when the stored JSON is not a body this binary wrote.
+   */
+  declaredDeliveryCsv(stored: unknown, locale: string | null): string | null;
 }
 
 /** A declared report with a schedule this engine runs. */
@@ -1593,8 +1600,11 @@ export function buildReportBuilder(
 
   /** The CSV of one run, headed in `requestedLocale` (the manifest's default when it names none it carries). */
   const csvOf = (
-    p: ReportPlan,
-    result: Awaited<ReturnType<typeof runKeeping>>,
+    p: Pick<ReportPlan, "entity" | "mode" | "columns" | "groups" | "aggregates">,
+    result: {
+      readonly finished: Pick<FinishedReport, "detailRows" | "groupedRows">;
+      readonly computed: { readonly totals: Readonly<Record<string, AggregateValue>> };
+    },
     requestedLocale: string | null,
   ): string => {
     const locale = pickManifestLocale(manifest, requestedLocale);
@@ -1844,6 +1854,14 @@ export function buildReportBuilder(
       if (c === null) return { kind: "unavailable" };
       if (!canView(c, saved)) return { kind: "refused", code: "report_not_found" };
       return shownOf(c, saved.definition);
+    },
+    declaredDeliveryCsv: (stored, locale) => {
+      // The CSV of what the slot sent (ADR-0637), written from the stored body by the export route's
+      // own writer and headed in the reader's language now; null for a body this binary did not write.
+      const b = parseStoredReportBody(stored);
+      return b === null
+        ? null
+        : `${csvOf(b.plan, { finished: b.finished, computed: { totals: b.totals } }, locale)}\r\n`;
     },
     declaredShownNow: (principal, reportId) => {
       const c = backgroundCaller(principal, "req_report_shown");
