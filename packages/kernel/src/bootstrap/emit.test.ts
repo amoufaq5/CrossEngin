@@ -1024,7 +1024,7 @@ describe("the catalog's own emission is unchanged", () => {
    */
   const statements = emitBootstrapSql(META_SCHEMA_NAME, META_TABLES);
 
-  it("writes AS RESTRICTIVE for exactly the twenty-seven DELETE fences, and AS PERMISSIVE never", () => {
+  it("writes AS RESTRICTIVE for exactly the twenty-eight DELETE fences, and AS PERMISSIVE never", () => {
     // Until ADR-0400 this asserted the catalog wrote neither keyword, and it was a true statement
     // about a mechanism with no producer: `RlsPolicy.permissive` was declared, emitted, introspected
     // and diffed, and no table set it. The fence is the first producer, so the assertion becomes a
@@ -1035,7 +1035,8 @@ describe("the catalog's own emission is unchanged", () => {
     // a tenant must still not destroy (`tenantUndeletableRecord`, M-01 slice). The floor below is a
     // Twenty-five since ADR-0538 retained `meta.einvoice_documents`, twenty-six since ADR-0577 retained
     // `meta.received_einvoices`, twenty-seven since ADR-0595 fenced `meta.subject_access_requests`
-    // against a tenant delete. The floor below is a
+    // against a tenant delete, twenty-eight since ADR-0629 fenced `meta.subject_erasure_retentions`
+    // (a tenant deleting a schedule row would cancel a deletion an erasure promised). The floor below is a
     // non-vacuity guard and not the claim: what makes this a partition is the `toEqual` against the
     // derived set, so the number only has to move when the set does.
     const restrictive = statements
@@ -1047,7 +1048,7 @@ describe("the catalog's own emission is unchanged", () => {
         .map((t) => `${t}_no_tenant_delete`)
         .sort(),
     );
-    expect(restrictive).toHaveLength(27);
+    expect(restrictive).toHaveLength(28);
     // `AS PERMISSIVE` is the `CREATE POLICY` default, so writing it is never necessary and a policy
     // that does has had `permissive: true` declared by hand — which the catalog has no reason to do
     // and which would make the omitted-means-permissive canonicalisation untestable.
@@ -1148,7 +1149,7 @@ describe("the catalog's own emission is unchanged", () => {
         expect(policy.permissive, `${table.name}.${policy.name}`).toBeUndefined();
       }
     }
-    expect(fences).toBe(27);
+    expect(fences).toBe(28);
   });
 });
 

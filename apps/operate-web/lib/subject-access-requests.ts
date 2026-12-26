@@ -75,7 +75,7 @@ export interface FulfilledRequest {
 
 const BASE = "/api/v1/meta/subject-access/requests";
 
-async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+async function call<T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
     headers:
@@ -141,6 +141,10 @@ export interface ErasurePlanEntry {
   readonly obligation?: string;
   /** For a retained record: the years its obligation runs (ADR-0621); absent when it has no end. */
   readonly retentionPeriodYears?: number;
+  /** Whose period that is: the statutory one, or the company's own longer one (ADR-0629). */
+  readonly retentionPeriodSource?: "statutory" | "company";
+  /** For an obligation with no end: how often the record is put up for review (ADR-0629). */
+  readonly reviewEveryYears?: number;
   readonly reason: string;
 }
 
@@ -173,6 +177,7 @@ export interface ErasurePlan {
     readonly linked: number;
     readonly linksRemoved: number;
     readonly deletionsScheduled: number;
+    readonly reviewsScheduled?: number;
   };
   readonly planSha256: string;
 }
@@ -211,4 +216,67 @@ export function eraseSubject(
     planSha256,
     ...(alsoIdentifiedBy.length > 0 ? { alsoIdentifiedBy } : {}),
   });
+}
+
+// ── The erasure schedule and the company's retention periods (ADR-0629) ─────────────────────────────
+
+const META = "/api/v1/meta/subject-access";
+
+export type ErasureScheduleStatus = "scheduled" | "deleted" | "gone" | "failed";
+
+export interface ErasureScheduleEntry {
+  readonly id: string;
+  readonly requestId: string;
+  readonly entity: string;
+  readonly recordId: string;
+  readonly obligation: string;
+  readonly action: "delete" | "review";
+  readonly retainUntil: string;
+  readonly status: ErasureScheduleStatus;
+  readonly attempts: number;
+  readonly remindersSent: number;
+  readonly lastError: string | null;
+  readonly completedAt: string | null;
+}
+
+export interface ErasureSchedule {
+  readonly data: readonly ErasureScheduleEntry[];
+  /** Rows the server could not read; shown, never hidden. */
+  readonly unreadable: number;
+  readonly limit: number;
+}
+
+export function listErasureSchedule(
+  statuses: readonly ErasureScheduleStatus[],
+): Promise<ErasureSchedule> {
+  const q = statuses.length === 0 ? "" : `?status=${encodeURIComponent(statuses.join(","))}`;
+  return call("GET", `${META}/erasure-schedule${q}`);
+}
+
+export interface RetentionPeriodView {
+  readonly obligation: string;
+  readonly statutoryYears: number | null;
+  readonly reviewEveryYears: number | null;
+  readonly companyYears: number | null;
+  readonly effectiveYears: number | null;
+  readonly setBy: string | null;
+  readonly setAt: string | null;
+}
+
+export interface RetentionPeriods {
+  readonly data: readonly RetentionPeriodView[];
+  readonly maxYears: number;
+  readonly marginYears: number;
+}
+
+export function getRetentionPeriods(): Promise<RetentionPeriods> {
+  return call("GET", `${META}/retention-periods`);
+}
+
+/** Lengthens the company's period for an obligation, or (`null`) returns it to the statutory one. */
+export function setRetentionPeriod(
+  obligation: string,
+  years: number | null,
+): Promise<RetentionPeriods> {
+  return call("PUT", `${META}/retention-periods/${encodeURIComponent(obligation)}`, { years });
 }

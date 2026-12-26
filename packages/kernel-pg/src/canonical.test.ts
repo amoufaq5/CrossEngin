@@ -486,7 +486,9 @@ describe("policy role canonicalization", () => {
     // **110 since ADR-0538**: `einvoice_documents_no_tenant_delete`, the statutory retention fence.
     // **111 since ADR-0577**: `received_einvoices_no_tenant_delete`, the same fence on a received one.
     // **112 since ADR-0595**: `subject_access_requests_no_tenant_delete`, a tenant-undeletable fence.
-    expect(narrowed).toBe(112);
+    // **113 since ADR-0629**: `subject_erasure_retentions_no_tenant_delete`, the same fence on the
+    // deletions an erasure promised.
+    expect(narrowed).toBe(113);
   });
 });
 
@@ -712,7 +714,7 @@ describe("declaredPolicyPermissive", () => {
     expect(declaredPolicyPermissive({ name: "p", using: "true", permissive: false })).toBe(false);
   });
 
-  it("answers restrictive for exactly the twenty-seven DELETE fences, permissive for the rest", () => {
+  it("answers restrictive for exactly the twenty-eight DELETE fences, permissive for the rest", () => {
     // Until ADR-0400 this read "leaves every policy in the real catalog permissive", and it was a
     // true statement about a mechanism with no producer: `permissive` was declared, emitted,
     // introspected, canonicalised here and diffed, and no table set it — so the only thing the
@@ -722,7 +724,8 @@ describe("declaredPolicyPermissive", () => {
     // count would hide which table gained it. Eighteen since ADR-0401, twenty-four since the M-01
     // slice added six declared-undeletable tables, twenty-five since ADR-0538 retained
     // `meta.einvoice_documents`, twenty-six since ADR-0577 retained `meta.received_einvoices`,
-    // twenty-seven since ADR-0595 fenced `meta.subject_access_requests` against a tenant delete.
+    // twenty-seven since ADR-0595 fenced `meta.subject_access_requests` against a tenant delete,
+    // twenty-eight since ADR-0629 fenced `meta.subject_erasure_retentions` the same way.
     const restrictive: string[] = [];
     for (const t of META_TABLES) {
       for (const policy of t.rls?.policies ?? []) {
@@ -735,6 +738,6 @@ describe("declaredPolicyPermissive", () => {
         .map((t) => `${t}.${t}_no_tenant_delete`)
         .sort(),
     );
-    expect(restrictive).toHaveLength(27);
+    expect(restrictive).toHaveLength(28);
   });
 });

@@ -6,6 +6,7 @@ import {
   buildActivityDueDispatch,
   buildPayslipReadyDispatch,
   buildDeviceTokenMovedDispatch,
+  buildErasureReviewDispatches,
   buildBillingBandDispatch,
   buildEinvoiceRejectionDispatch,
   buildJobFailureDispatch,
@@ -240,6 +241,11 @@ function samples(): Record<string, DispatchInput> {
       },
       NOW,
     ),
+    [AUTOMATION_NOTICE_TEMPLATES.erasureReview]: buildErasureReviewDispatches(
+      TENANT,
+      [{ scheduleId: "11111111-1111-4111-8111-111111111111", dueAt: "2026-12-20T00:00:00.000Z" }],
+      NOW,
+    )[0] as DispatchInput,
     [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: buildApplicationReceivedDispatches(
       TENANT,
       { applicationId: "app_1", openingId: "open_1", openingTitle: "Warehouse supervisor" },

@@ -23,7 +23,17 @@ import {
   type SubjectAccessRequest,
   type SubjectAccessStatus,
 } from "@crossengin/data-lineage";
-import { dataSubjectIdentifiers, type DataSubjectIdentifier } from "@crossengin/kernel/manifest";
+import {
+  dataSubjectIdentifiers,
+  ERASURE_RETENTION_MARGIN_YEARS,
+  ERASURE_RETENTION_MAX_YEARS,
+  ERASURE_RETENTION_PERIOD_YEARS,
+  ERASURE_RETENTION_REVIEW_INTERVAL_YEARS,
+  erasureRetentionPeriodRefusal,
+  isErasureRetentionObligation,
+  type DataSubjectIdentifier,
+} from "@crossengin/kernel/manifest";
+import type { ErasureRetentionObligation } from "@crossengin/types/meta-schema";
 
 import type { OpenApiRouteDescription, OpenApiRouteRefusal } from "./openapi.js";
 import { canonicalJson } from "./license.js";
@@ -39,8 +49,12 @@ import {
   erasureAuditKeep,
   planSubjectErasure,
   scheduledDeletionsOf,
+  SUBJECT_ERASURE_SCHEDULE_STATUSES,
   SubjectErasureWriteRefused,
+  type SubjectErasureCompanyPeriods,
   type SubjectErasureEntityOps,
+  type SubjectErasureRetentionPeriod,
+  type SubjectErasureScheduleStatus,
   type SubjectErasurePlan,
   type SubjectErasureProofInput,
   type SubjectErasureWiring,
@@ -63,6 +77,9 @@ import {
  *   POST /v1/meta/subject-access/requests/{id}/extend  extend   the deadline once, with a reason
  *   POST /v1/meta/subject-access/requests/{id}/erasure-plan   what an erasure would do (ADR-0615)
  *   POST /v1/meta/subject-access/requests/{id}/erase          erase, by the verifier → `complete`
+ *   GET  /v1/meta/subject-access/erasure-schedule             the deletions and reviews erasures scheduled (ADR-0629)
+ *   GET  /v1/meta/subject-access/retention-periods            each obligation's period, and the company's own
+ *   PUT  /v1/meta/subject-access/retention-periods/{obligation}  lengthen one, or return it to the statutory period
  *
  * An erasure request (`right: "erasure"`, Article 17) runs the same life — submitted, verified by
  * another person, one month with one extension — and is answered by an erasure and a signed proof
@@ -105,6 +122,9 @@ export const SUBJECT_ACCESS_REQUEST_OPERATION_IDS = {
   extend: "meta.subjectAccess.requests.extend",
   erasurePlan: "meta.subjectAccess.requests.erasurePlan",
   erase: "meta.subjectAccess.requests.erase",
+  erasureSchedule: "meta.subjectAccess.erasureSchedule.list",
+  retentionPeriods: "meta.subjectAccess.retentionPeriods.list",
+  retentionPeriodSet: "meta.subjectAccess.retentionPeriods.set",
 } as const;
 export type SubjectAccessRequestRoute = keyof typeof SUBJECT_ACCESS_REQUEST_OPERATION_IDS;
 
@@ -1321,10 +1341,43 @@ function erasureCounts(plan: SubjectErasurePlan): Record<string, number> {
   return { ...plan.counts };
 }
 
+/**
+ * The company's longer retention periods, for a plan (ADR-0629). Read once per request, **before** any
+ * transaction, so the plan the erase re-checks inside its unit of work is computed from the same map
+ * and reads nothing on a second pooled connection while the unit holds one (ADR-0422's deadlock). A
+ * read that fails refuses the plan rather than planning with the statutory periods: the plan a person
+ * reviews must say how long the company keeps what it keeps.
+ */
+async function companyPeriodsFor(
+  ctx: SubjectAccessRequestContext,
+  tenantId: string,
+): Promise<
+  | { readonly ok: true; readonly periods: SubjectErasureCompanyPeriods }
+  | { readonly ok: false; readonly output: HandlerOutput }
+> {
+  const source = ctx.requests.erasure?.retentionPeriods;
+  if (source === undefined) return { ok: true, periods: new Map() };
+  try {
+    const rows = await source.read(tenantId);
+    return { ok: true, periods: new Map(rows.map((r) => [r.obligation, r.years] as const)) };
+  } catch {
+    return {
+      ok: false,
+      output: refuse(
+        503,
+        "subject_erasure_retention_periods_unreadable",
+        "the company's retention periods could not be read, so the plan could not say how long the records it keeps are kept; nothing was planned or erased",
+      ),
+    };
+  }
+}
+
 function buildErasurePlanHandler(ctx: SubjectAccessRequestContext): Handler {
   return async ({ principal, params, parsedBody }) => {
     const a = await admitErasure(ctx, principal, params["id"], parsedBody, []);
     if (!a.ok) return a.output;
+    const periods = await companyPeriodsFor(ctx, a.tenantId);
+    if (!periods.ok) return periods.output;
     const planned = await planSubjectErasure(
       ctx,
       a.principal,
@@ -1332,6 +1385,7 @@ function buildErasurePlanHandler(ctx: SubjectAccessRequestContext): Handler {
       a.request.id,
       a.identifiers,
       a.value,
+      periods.periods,
     );
     if (planned.kind === "refused") return planned.output;
     // The plan names records by id and fields by name, never a value; recorded because it tells the
@@ -1356,6 +1410,7 @@ function buildErasurePlanHandler(ctx: SubjectAccessRequestContext): Handler {
       now(ctx).toISOString(),
       planned.order,
     ).map((d) => ({
+      action: d.action,
       entity: d.entity,
       recordId: d.recordId,
       obligation: d.obligation,
@@ -1421,6 +1476,8 @@ function buildEraseHandler(ctx: SubjectAccessRequestContext): Handler {
         "planSha256 must be the 64-hex digest of the plan you reviewed (from erasure-plan)",
       );
     }
+    const periods = await companyPeriodsFor(ctx, a.tenantId);
+    if (!periods.ok) return periods.output;
     const planned = await planSubjectErasure(
       ctx,
       a.principal,
@@ -1428,6 +1485,7 @@ function buildEraseHandler(ctx: SubjectAccessRequestContext): Handler {
       a.request.id,
       a.identifiers,
       a.value,
+      periods.periods,
     );
     if (planned.kind === "refused") return planned.output;
     if (planned.plan.planSha256 !== expected) return planChanged(planned.plan.planSha256);
@@ -1436,8 +1494,12 @@ function buildEraseHandler(ctx: SubjectAccessRequestContext): Handler {
     // The retained records whose obligation ends: scheduled from this erasure's own instant, so the
     // proof, the act's record and the stored schedule all name the same date (ADR-0621).
     const scheduled = scheduledDeletionsOf(plan, executedAt, planned.order);
+    // The proof names a deletion date only: a review date is not a promise to the person, because a
+    // review may keep the record (its obligation has no end the platform can compute).
     const retainUntilByKey = new Map(
-      scheduled.map((d) => [`${d.entity}:${d.recordId}`, d.retainUntil] as const),
+      scheduled
+        .filter((d) => d.action === "delete")
+        .map((d) => [`${d.entity}:${d.recordId}`, d.retainUntil] as const),
     );
     const proof: SubjectErasureProofInput = {
       tenantId: a.tenantId,
@@ -1510,6 +1572,7 @@ function buildEraseHandler(ctx: SubjectAccessRequestContext): Handler {
             a.request.id,
             a.identifiers,
             a.value,
+            periods.periods,
           );
           if (again.kind === "refused" || again.plan.planSha256 !== plan.planSha256) {
             throw new ErasurePlanChanged(
@@ -1550,6 +1613,7 @@ function buildEraseHandler(ctx: SubjectAccessRequestContext): Handler {
         chainSequenceNumber: finished.chainSequenceNumber,
         plan,
         scheduledDeletions: scheduled.map((d) => ({
+          action: d.action,
           entity: d.entity,
           recordId: d.recordId,
           obligation: d.obligation,
@@ -1560,12 +1624,243 @@ function buildEraseHandler(ctx: SubjectAccessRequestContext): Handler {
   };
 }
 
+// ── The schedule and the company's periods (ADR-0629) ───────────────────────────────────────────
+
+const DEFAULT_SCHEDULE_LIMIT = 100;
+const MAX_SCHEDULE_LIMIT = 500;
+
+/**
+ * `GET /v1/meta/subject-access/erasure-schedule`: the deletions and reviews this company's erasures
+ * scheduled, soonest first. Ids, entity names, obligations and dates, never a value. Gated as the
+ * erasure routes are — a subject-access role and a person — because the list names which records a
+ * person's erasure kept.
+ */
+function buildErasureScheduleHandler(ctx: SubjectAccessRequestContext): Handler {
+  return async ({ principal, request }) => {
+    const admitted = admit(ctx, principal);
+    if (!admitted.ok) return admitted.output;
+    const source = ctx.requests.erasure?.schedule;
+    if (source === undefined) return erasureNotServed();
+    const statusRaw = firstQuery(request.query["status"]);
+    let statuses: readonly SubjectErasureScheduleStatus[] | null = null;
+    if (statusRaw !== undefined && statusRaw !== "") {
+      const asked = statusRaw.split(",").map((x) => x.trim());
+      const unknown = asked.filter(
+        (x) => !(SUBJECT_ERASURE_SCHEDULE_STATUSES as readonly string[]).includes(x),
+      );
+      if (unknown.length > 0) {
+        return invalid(
+          `status must be one or more of ${SUBJECT_ERASURE_SCHEDULE_STATUSES.join(", ")}, comma-separated`,
+        );
+      }
+      statuses = [...new Set(asked)] as SubjectErasureScheduleStatus[];
+    }
+    const limitRaw = firstQuery(request.query["limit"]);
+    let limit = DEFAULT_SCHEDULE_LIMIT;
+    if (limitRaw !== undefined && limitRaw !== "") {
+      const n = Number(limitRaw);
+      if (!Number.isInteger(n) || n < 1) return invalid("limit must be a positive integer");
+      limit = Math.min(n, MAX_SCHEDULE_LIMIT);
+    }
+    let page: Awaited<ReturnType<NonNullable<typeof source>["list"]>>;
+    try {
+      page = await source.list(admitted.tenantId, { statuses, limit });
+    } catch {
+      return refuse(503, "subject_erasure_schedule_unreadable", "the schedule could not be read");
+    }
+    return {
+      kind: "json",
+      status: 200,
+      headers: { "cache-control": "no-store" },
+      // Rows the reader refused are counted rather than dropped: a short list reads as a complete one.
+      body: { data: page.records, unreadable: page.unreadable, limit },
+    };
+  };
+}
+
+interface RetentionPeriodView {
+  readonly obligation: ErasureRetentionObligation;
+  /** The period the obligation's own name states, or `null` when it has none. */
+  readonly statutoryYears: number | null;
+  /** For an obligation with no period: how often its records are put up for review. */
+  readonly reviewEveryYears: number | null;
+  /** The company's own longer period, or `null` when the statutory one is in force. */
+  readonly companyYears: number | null;
+  /** The period an erasure schedules with now, or `null` when the obligation has none. */
+  readonly effectiveYears: number | null;
+  readonly setBy: string | null;
+  readonly setAt: string | null;
+}
+
+function periodsView(rows: readonly SubjectErasureRetentionPeriod[]): RetentionPeriodView[] {
+  const byObligation = new Map(rows.map((r) => [r.obligation, r] as const));
+  return (Object.keys(ERASURE_RETENTION_PERIOD_YEARS) as ErasureRetentionObligation[])
+    .sort()
+    .map((obligation) => {
+      const statutory = ERASURE_RETENTION_PERIOD_YEARS[obligation];
+      const own = statutory === null ? undefined : byObligation.get(obligation);
+      const company = own !== undefined && own.years > (statutory ?? 0) ? own.years : null;
+      return {
+        obligation,
+        statutoryYears: statutory,
+        reviewEveryYears: ERASURE_RETENTION_REVIEW_INTERVAL_YEARS[obligation],
+        companyYears: company,
+        effectiveYears: statutory === null ? null : Math.max(statutory, company ?? statutory),
+        setBy: company !== null ? (own?.setBy ?? null) : null,
+        setAt: company !== null ? (own?.setAt ?? null) : null,
+      };
+    });
+}
+
+function periodsBody(rows: readonly SubjectErasureRetentionPeriod[]): Record<string, unknown> {
+  return {
+    data: periodsView(rows),
+    maxYears: ERASURE_RETENTION_MAX_YEARS,
+    marginYears: ERASURE_RETENTION_MARGIN_YEARS,
+  };
+}
+
+function periodsUnreadable(): HandlerOutput {
+  return refuse(
+    503,
+    "subject_erasure_retention_periods_unreadable",
+    "the company's retention periods could not be read",
+  );
+}
+
+/** `GET /v1/meta/subject-access/retention-periods`: each obligation, its statutory period and the company's own. */
+function buildRetentionPeriodsHandler(ctx: SubjectAccessRequestContext): Handler {
+  return async ({ principal }) => {
+    const admitted = admit(ctx, principal);
+    if (!admitted.ok) return admitted.output;
+    const source = ctx.requests.erasure?.retentionPeriods;
+    if (source === undefined) return erasureNotServed();
+    let rows: readonly SubjectErasureRetentionPeriod[];
+    try {
+      rows = await source.read(admitted.tenantId);
+    } catch {
+      return periodsUnreadable();
+    }
+    return {
+      kind: "json",
+      status: 200,
+      headers: { "cache-control": "no-store" },
+      body: periodsBody(rows),
+    };
+  };
+}
+
+/**
+ * `PUT /v1/meta/subject-access/retention-periods/{obligation}` with `{years}`: lengthens the company's
+ * period for one obligation, or (`years: null`) returns it to the statutory one. A shorter period than
+ * the statutory one is refused, never clamped. Recorded in the audit trail before it is written, and a
+ * change that cannot be recorded is not made.
+ */
+function buildRetentionPeriodSetHandler(ctx: SubjectAccessRequestContext): Handler {
+  return async ({ principal, params, parsedBody }) => {
+    const admitted = admit(ctx, principal);
+    if (!admitted.ok) return admitted.output;
+    const source = ctx.requests.erasure?.retentionPeriods;
+    if (source === undefined) return erasureNotServed();
+    if (parsedBody === null)
+      return invalid(
+        "a JSON body {years} is required; years: null returns to the statutory period",
+      );
+    const extra = unknownKeys(parsedBody, ["years"]);
+    if (extra !== null) return invalid(extra);
+    if (!("years" in parsedBody))
+      return invalid("years is required; years: null returns to the statutory period");
+    const obligation = params["obligation"] ?? "";
+    const years = parsedBody["years"];
+    if (years !== null) {
+      const refused = erasureRetentionPeriodRefusal(obligation, years);
+      if (refused !== null) {
+        return refuse(422, "subject_erasure_retention_period_refused", refused, { obligation });
+      }
+    } else if (!isErasureRetentionObligation(obligation)) {
+      return refuse(
+        422,
+        "subject_erasure_retention_period_refused",
+        erasureRetentionPeriodRefusal(obligation, null) ?? "not a retention obligation",
+        { obligation },
+      );
+    }
+    const ob = obligation as ErasureRetentionObligation;
+    const statutory = ERASURE_RETENTION_PERIOD_YEARS[ob];
+    if (statutory === null) {
+      return refuse(
+        422,
+        "subject_erasure_retention_period_refused",
+        erasureRetentionPeriodRefusal(ob, 1) ?? "this obligation has no fixed period",
+        { obligation },
+      );
+    }
+    let before: readonly SubjectErasureRetentionPeriod[];
+    try {
+      before = await source.read(admitted.tenantId);
+    } catch {
+      return periodsUnreadable();
+    }
+    const previous = before.find((r) => r.obligation === ob)?.years ?? null;
+    // Setting the statutory period itself is stored as no company period: there is nothing to lengthen.
+    const next = years === null || years === statutory ? null : (years as number);
+    const at = now(ctx).toISOString();
+    const event = {
+      tenantId: admitted.tenantId,
+      at,
+      actorUserId: admitted.actorUserId,
+      obligation: ob,
+      statutoryYears: statutory,
+      previousYears: previous,
+      years: next,
+      act: "retention_period_set" as const,
+    };
+    try {
+      await source.record(event);
+    } catch {
+      return refuse(
+        503,
+        "subject_access_unrecordable",
+        "the change could not be recorded, so it was not applied",
+      );
+    }
+    try {
+      await source.set(admitted.tenantId, ob, next, admitted.actorUserId, at);
+    } catch (err) {
+      try {
+        await source.record({ ...event, act: "act_not_applied" });
+      } catch {
+        // The error below is the caller's answer either way.
+      }
+      throw err;
+    }
+    let after: readonly SubjectErasureRetentionPeriod[];
+    try {
+      after = await source.read(admitted.tenantId);
+    } catch {
+      return periodsUnreadable();
+    }
+    return {
+      kind: "json",
+      status: 200,
+      headers: { "cache-control": "no-store" },
+      body: periodsBody(after),
+    };
+  };
+}
+
 function lit(value: string): PathSegment {
   return { kind: "literal", value };
 }
 
 const BASE = [lit("v1"), lit("meta"), lit("subject-access"), lit("requests")];
 const ID: PathSegment = { kind: "parameter", name: "id", pattern: REQUEST_ID_PATTERN };
+const SUBJECT_ACCESS_BASE = [lit("v1"), lit("meta"), lit("subject-access")];
+const OBLIGATION: PathSegment = {
+  kind: "parameter",
+  name: "obligation",
+  pattern: "[a-z][a-z0-9_]{0,63}",
+};
 
 export interface SubjectAccessRequestRouteDefinition {
   readonly operationId: string;
@@ -1574,7 +1869,7 @@ export interface SubjectAccessRequestRouteDefinition {
   readonly handler: Handler;
 }
 
-/** The nine routes, in registration order. `compileOperateServer` registers them beside the export. */
+/** The twelve routes, in registration order. `compileOperateServer` registers them beside the export. */
 export function buildSubjectAccessRequestRoutes(
   ctx: SubjectAccessRequestContext,
 ): readonly SubjectAccessRequestRouteDefinition[] {
@@ -1628,6 +1923,24 @@ export function buildSubjectAccessRequestRoutes(
       method: "POST",
       pathSegments: [...BASE, ID, lit("erase")],
       handler: buildEraseHandler(ctx),
+    },
+    {
+      operationId: ids.erasureSchedule,
+      method: "GET",
+      pathSegments: [...SUBJECT_ACCESS_BASE, lit("erasure-schedule")],
+      handler: buildErasureScheduleHandler(ctx),
+    },
+    {
+      operationId: ids.retentionPeriods,
+      method: "GET",
+      pathSegments: [...SUBJECT_ACCESS_BASE, lit("retention-periods")],
+      handler: buildRetentionPeriodsHandler(ctx),
+    },
+    {
+      operationId: ids.retentionPeriodSet,
+      method: "PUT",
+      pathSegments: [...SUBJECT_ACCESS_BASE, lit("retention-periods"), OBLIGATION],
+      handler: buildRetentionPeriodSetHandler(ctx),
     },
   ];
 }
@@ -1753,6 +2066,12 @@ const ERASURE_REFUSALS: readonly OpenApiRouteRefusal[] = [
   },
 ];
 
+const PERIODS_UNREADABLE: OpenApiRouteRefusal = {
+  status: "503",
+  code: "subject_erasure_retention_periods_unreadable",
+  sentence:
+    "The company's retention periods could not be read, so nothing that depends on them was planned, erased or changed.",
+};
 const COMMON: readonly OpenApiRouteRefusal[] = [ROLE_REQUIRED, NEEDS_PERSON];
 const LOADED: readonly OpenApiRouteRefusal[] = [...COMMON, REQUEST_INVALID, NOT_FOUND, UNREADABLE];
 
@@ -1815,6 +2134,7 @@ export const SUBJECT_ACCESS_REQUEST_REFUSALS: Readonly<
     IDENTIFIER_MISMATCH,
     IDENTIFIER_UNVERIFIABLE_409,
     ERASURE_NOT_SERVED,
+    PERIODS_UNREADABLE,
     ...ERASURE_REFUSALS,
     UNRECORDABLE,
   ],
@@ -1827,6 +2147,7 @@ export const SUBJECT_ACCESS_REQUEST_REFUSALS: Readonly<
     IDENTIFIER_MISMATCH,
     IDENTIFIER_UNVERIFIABLE_409,
     ERASURE_NOT_SERVED,
+    PERIODS_UNREADABLE,
     ...ERASURE_REFUSALS,
     {
       status: "409",
@@ -1845,6 +2166,32 @@ export const SUBJECT_ACCESS_REQUEST_REFUSALS: Readonly<
         recordId: { type: "string" },
         refusal: { type: "object" },
       },
+    },
+    UNRECORDABLE,
+  ],
+  erasureSchedule: [
+    ...COMMON,
+    REQUEST_INVALID,
+    ERASURE_NOT_SERVED,
+    {
+      status: "503",
+      code: "subject_erasure_schedule_unreadable",
+      sentence:
+        "The schedule of deletions and reviews could not be read; this is not an empty schedule.",
+    },
+  ],
+  retentionPeriods: [...COMMON, ERASURE_NOT_SERVED, PERIODS_UNREADABLE],
+  retentionPeriodSet: [
+    ...COMMON,
+    REQUEST_INVALID,
+    ERASURE_NOT_SERVED,
+    PERIODS_UNREADABLE,
+    {
+      status: "422",
+      code: "subject_erasure_retention_period_refused",
+      sentence:
+        "A company may lengthen an obligation's retention period, never shorten it below the statutory one; `detail` says why this one was refused. Nothing changed.",
+      properties: { obligation: { type: "string" } },
     },
     UNRECORDABLE,
   ],
@@ -1957,6 +2304,24 @@ const REQUEST_BODY_DESCRIPTIONS: Partial<
       },
     },
   },
+  retentionPeriodSet: {
+    required: true,
+    mediaType: "application/json",
+    schema: {
+      type: "object",
+      required: ["years"],
+      additionalProperties: false,
+      properties: {
+        years: {
+          type: ["integer", "null"],
+          minimum: 1,
+          maximum: ERASURE_RETENTION_MAX_YEARS,
+          description:
+            "The company's period in years, at least the obligation's statutory one; null returns to the statutory period.",
+        },
+      },
+    },
+  },
   extend: {
     required: true,
     mediaType: "application/json",
@@ -1984,6 +2349,16 @@ function describe(
     ...(requestBody !== undefined ? { requestBody } : {}),
   };
 }
+
+const PERIODS_SCHEMA = {
+  type: "object",
+  required: ["data", "maxYears", "marginYears"],
+  properties: {
+    data: { type: "array", items: { type: "object" } },
+    maxYears: { type: "integer" },
+    marginYears: { type: "integer" },
+  },
+} as const;
 
 const ONE = {
   type: "object",
@@ -2065,5 +2440,31 @@ export const SUBJECT_ACCESS_REQUEST_DESCRIPTIONS: Readonly<
       required: ["request", "erasure"],
       properties: { request: VIEW_SCHEMA, erasure: { type: "object" } },
     },
+  ),
+  erasureSchedule: describe(
+    "erasureSchedule",
+    "200",
+    "The deletions and reviews this company's erasures scheduled, soonest first; `unreadable` counts rows that could not be read.",
+    {
+      type: "object",
+      required: ["data", "unreadable", "limit"],
+      properties: {
+        data: { type: "array", items: { type: "object" } },
+        unreadable: { type: "integer" },
+        limit: { type: "integer" },
+      },
+    },
+  ),
+  retentionPeriods: describe(
+    "retentionPeriods",
+    "200",
+    "Each retention obligation with its statutory period, the company's own longer period if it set one, and the period an erasure schedules with.",
+    PERIODS_SCHEMA,
+  ),
+  retentionPeriodSet: describe(
+    "retentionPeriodSet",
+    "200",
+    "The obligations after the change.",
+    PERIODS_SCHEMA,
   ),
 });

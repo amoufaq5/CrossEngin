@@ -10,13 +10,19 @@ import {
   eraseSubject,
   extendSubjectAccessRequest,
   fulfilSubjectAccessRequest,
+  getRetentionPeriods,
+  listErasureSchedule,
   listSubjectAccessRequests,
+  setRetentionPeriod,
   planSubjectErasure,
   rejectSubjectAccessRequest,
   submitSubjectAccessRequest,
   verifySubjectAccessRequest,
   type ErasureDone,
   type ErasurePlan,
+  type ErasureSchedule,
+  type ErasureScheduleStatus,
+  type RetentionPeriods,
   type SubjectAccessRequestList,
   type SubjectAccessRequestView,
   type SubjectAccessRight,
@@ -27,7 +33,9 @@ import {
 // request is fulfilled with the export, rejected with a reason, or extended once. An erasure (ADR-0615)
 // is planned and executed by the verifier: the plan names every record and what happens to it, and
 // the erase runs exactly that plan. The deadline, its standing, the plan and every refusal are the
-// server's answers; this page shows them.
+// server's answers; this page shows them. Since ADR-0629 it also lists what erasures scheduled (the
+// records kept under an obligation, and when each is deleted or reviewed) and lets the company
+// lengthen a retention period.
 
 const STATUS_KEYS: Readonly<Record<string, MessageKey>> = {
   submitted: "subjectAccess.status.submitted",
@@ -97,6 +105,264 @@ function rightLabel(right: SubjectAccessRequestView["right"]): string {
   return tr("subjectAccess.rightAccess");
 }
 
+/** A deployment that does not run erasures answers this; the two erasure panels then show nothing. */
+function erasureNotServed(e: unknown): boolean {
+  return e instanceof ApiError && e.code === "subject_erasure_not_served";
+}
+
+const SCHEDULE_STATUS_KEYS: Readonly<Record<ErasureScheduleStatus, MessageKey>> = {
+  scheduled: "subjectAccess.schedule.status.scheduled",
+  deleted: "subjectAccess.schedule.status.deleted",
+  gone: "subjectAccess.schedule.status.gone",
+  failed: "subjectAccess.schedule.status.failed",
+};
+
+/** What erasures scheduled: each kept record, when it is deleted or reviewed, and how that went. */
+function ErasureSchedulePanel() {
+  const [open, setOpen] = useState(true);
+  const [schedule, setSchedule] = useState<ErasureSchedule | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [hidden, setHidden] = useState(false);
+
+  useEffect(() => {
+    listErasureSchedule(open ? ["scheduled", "failed"] : [])
+      .then((s) => {
+        setSchedule(s);
+        setError(null);
+      })
+      .catch((e: unknown) => {
+        if (erasureNotServed(e)) setHidden(true);
+        else setError(sentence(e));
+      });
+  }, [open]);
+
+  if (hidden) return null;
+  return (
+    <div className="space-y-2 rounded-xl border border-line bg-white p-4">
+      <div className="text-sm font-semibold text-ink">{tr("subjectAccess.schedule.title")}</div>
+      <p className="text-xs text-ink-muted">{tr("subjectAccess.schedule.help")}</p>
+      <label className="text-sm">
+        <span className="me-2 font-medium text-ink">{tr("subjectAccess.schedule.show")}</span>
+        <select
+          className="rounded-lg border border-line px-3 py-1.5 text-sm"
+          value={open ? "open" : "all"}
+          onChange={(ev) => setOpen(ev.target.value === "open")}
+        >
+          <option value="open">{tr("subjectAccess.schedule.filterOpen")}</option>
+          <option value="all">{tr("subjectAccess.schedule.filterAll")}</option>
+        </select>
+      </label>
+      {error !== null && <p className="text-sm text-red-700">{error}</p>}
+      {schedule !== null && schedule.unreadable > 0 && (
+        <p className="text-sm text-red-700">
+          {tr("subjectAccess.schedule.unreadable", { count: String(schedule.unreadable) })}
+        </p>
+      )}
+      {schedule !== null && schedule.data.length === 0 && (
+        <p className="text-sm text-ink-muted">{tr("subjectAccess.schedule.none")}</p>
+      )}
+      {schedule !== null && schedule.data.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-start text-xs">
+            <thead>
+              <tr className="text-ink-muted">
+                <th className="p-1 text-start">{tr("subjectAccess.schedule.record")}</th>
+                <th className="p-1 text-start">{tr("subjectAccess.schedule.action")}</th>
+                <th className="p-1 text-start">{tr("subjectAccess.schedule.due")}</th>
+                <th className="p-1 text-start">{tr("subjectAccess.schedule.status")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {schedule.data.map((row) => (
+                <tr key={row.id} className="border-t border-line align-top">
+                  <td className="p-1">
+                    <span className="block" dir="ltr">
+                      {row.entity} <code className="font-mono">{row.recordId}</code>
+                    </span>
+                    <span className="block text-ink-muted">
+                      {tr("subjectAccess.schedule.request", { id: row.requestId })}
+                    </span>
+                    <span className="block text-ink-muted">
+                      {tr("subjectAccess.schedule.obligation", { obligation: row.obligation })}
+                    </span>
+                  </td>
+                  <td className="p-1">
+                    {tr(
+                      row.action === "review"
+                        ? "subjectAccess.schedule.action.review"
+                        : "subjectAccess.schedule.action.delete",
+                    )}
+                  </td>
+                  <td className="p-1">{when(row.retainUntil)}</td>
+                  <td className="p-1">
+                    <span
+                      className={row.status === "failed" ? "block text-red-700" : "block text-ink"}
+                    >
+                      {tr(SCHEDULE_STATUS_KEYS[row.status])}
+                    </span>
+                    {row.attempts > 0 && (
+                      <span className="block text-ink-muted">
+                        {tr("subjectAccess.schedule.attempts", { count: String(row.attempts) })}
+                      </span>
+                    )}
+                    {row.remindersSent > 0 && (
+                      <span className="block text-ink-muted">
+                        {tr("subjectAccess.schedule.reminders", {
+                          count: String(row.remindersSent),
+                        })}
+                      </span>
+                    )}
+                    {row.lastError !== null && (
+                      <span className="block text-ink-muted" dir="ltr">
+                        {tr("subjectAccess.schedule.lastError", { error: row.lastError })}
+                      </span>
+                    )}
+                    {row.completedAt !== null && (
+                      <span className="block text-ink-muted">
+                        {tr("subjectAccess.schedule.completed", { at: when(row.completedAt) })}
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {schedule !== null && schedule.data.length >= schedule.limit && (
+        <p className="text-xs text-ink-muted">
+          {tr("subjectAccess.schedule.truncated", { limit: String(schedule.limit) })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Each obligation's period, and the company's own longer one where it set one (ADR-0629). */
+function RetentionPeriodsPanel() {
+  const [periods, setPeriods] = useState<RetentionPeriods | null>(null);
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [hidden, setHidden] = useState(false);
+
+  useEffect(() => {
+    getRetentionPeriods()
+      .then(setPeriods)
+      .catch((e: unknown) => {
+        if (erasureNotServed(e)) setHidden(true);
+        else setError(sentence(e));
+      });
+  }, []);
+
+  const apply = (obligation: string, years: number | null): void => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    setRetentionPeriod(obligation, years)
+      .then((p) => {
+        setPeriods(p);
+        setDrafts((d) => ({ ...d, [obligation]: "" }));
+        setMessage(tr("subjectAccess.periods.savedNotice", { obligation }));
+      })
+      .catch((e: unknown) => setError(sentence(e)))
+      .finally(() => setBusy(false));
+  };
+
+  if (hidden) return null;
+  return (
+    <div className="space-y-2 rounded-xl border border-line bg-white p-4">
+      <div className="text-sm font-semibold text-ink">{tr("subjectAccess.periods.title")}</div>
+      {periods !== null && (
+        <p className="text-xs text-ink-muted">
+          {tr("subjectAccess.periods.help", { margin: String(periods.marginYears) })}{" "}
+          {tr("subjectAccess.periods.max", { max: String(periods.maxYears) })}
+        </p>
+      )}
+      {error !== null && <p className="text-sm text-red-700">{error}</p>}
+      {message !== null && <p className="text-sm text-green-800">{message}</p>}
+      {periods !== null && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-start text-xs">
+            <thead>
+              <tr className="text-ink-muted">
+                <th className="p-1 text-start">{tr("subjectAccess.periods.obligation")}</th>
+                <th className="p-1 text-start">{tr("subjectAccess.periods.statutory")}</th>
+                <th className="p-1 text-start">{tr("subjectAccess.periods.company")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {periods.data.map((p) => (
+                <tr key={p.obligation} className="border-t border-line align-top">
+                  <td className="p-1" dir="ltr">
+                    <code className="font-mono">{p.obligation}</code>
+                  </td>
+                  <td className="p-1">
+                    {p.statutoryYears !== null
+                      ? tr("subjectAccess.periods.years", { years: String(p.statutoryYears) })
+                      : tr("subjectAccess.periods.noPeriod", {
+                          years: String(p.reviewEveryYears ?? 1),
+                        })}
+                  </td>
+                  <td className="p-1">
+                    {p.statutoryYears === null ? null : (
+                      <div className="space-y-1">
+                        <span className="block">
+                          {p.companyYears !== null
+                            ? tr("subjectAccess.periods.years", { years: String(p.companyYears) })
+                            : tr("subjectAccess.periods.noCompany")}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="text-xs">
+                            <span className="me-1 text-ink-muted">
+                              {tr("subjectAccess.periods.input")}
+                            </span>
+                            <input
+                              type="number"
+                              dir="ltr"
+                              min={p.statutoryYears}
+                              max={periods.maxYears}
+                              step={1}
+                              className="w-20 rounded-lg border border-line px-2 py-1 text-xs"
+                              value={drafts[p.obligation] ?? ""}
+                              onChange={(ev) =>
+                                setDrafts((d) => ({ ...d, [p.obligation]: ev.target.value }))
+                              }
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            disabled={busy || (drafts[p.obligation] ?? "").trim() === ""}
+                            className="rounded-lg bg-brand px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
+                            onClick={() => apply(p.obligation, Number(drafts[p.obligation]))}
+                          >
+                            {tr("subjectAccess.periods.save")}
+                          </button>
+                          {p.companyYears !== null && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className="rounded-lg border border-line px-3 py-1 text-xs disabled:opacity-50"
+                              onClick={() => apply(p.obligation, null)}
+                            >
+                              {tr("subjectAccess.periods.reset")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The plan as a table: every record the erasure acts on, and the records it leaves alone. */
 function PlanView({ plan }: { plan: ErasurePlan }) {
   return (
@@ -109,6 +375,13 @@ function PlanView({ plan }: { plan: ErasurePlan }) {
           referencing: String(plan.counts.referencing),
         })}
       </p>
+      {(plan.counts.reviewsScheduled ?? 0) > 0 && (
+        <p className="text-sm text-ink">
+          {tr("subjectAccess.erasure.reviewsScheduled", {
+            count: String(plan.counts.reviewsScheduled ?? 0),
+          })}
+        </p>
+      )}
       {(plan.counts.linksRemoved > 0 || plan.counts.deletionsScheduled > 0) && (
         <p className="text-sm text-ink">
           {tr("subjectAccess.erasure.followUps", {
@@ -151,6 +424,19 @@ function PlanView({ plan }: { plan: ErasurePlan }) {
                       {tr("subjectAccess.erasure.scheduled", {
                         years: String(e.retentionPeriodYears + 1),
                       })}
+                    </span>
+                  )}
+                  {e.retentionPeriodSource === "company" &&
+                    e.retentionPeriodYears !== undefined && (
+                      <span className="block">
+                        {tr("subjectAccess.erasure.companyPeriod", {
+                          years: String(e.retentionPeriodYears),
+                        })}
+                      </span>
+                    )}
+                  {e.reviewEveryYears !== undefined && (
+                    <span className="block">
+                      {tr("subjectAccess.erasure.review", { years: String(e.reviewEveryYears) })}
                     </span>
                   )}
                   <span className="block text-ink-muted">{e.reason}</span>
@@ -785,6 +1071,8 @@ export default function SubjectAccessPage() {
             {list.data.map((r) => (
               <RequestCard key={r.id} r={r} identifiers={list.identifiers} onChanged={changed} />
             ))}
+            <ErasureSchedulePanel />
+            <RetentionPeriodsPanel />
           </>
         )}
       </div>

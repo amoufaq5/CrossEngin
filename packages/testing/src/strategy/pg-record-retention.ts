@@ -440,6 +440,12 @@ export const TENANT_UNDELETABLE_TABLES: readonly {
       "a data subject's access or portability request and its Article 12(3) deadline (ADR-0595); a " +
       "tenant deleting a pending one removes the request the deadline sweep would report as breached",
   },
+  {
+    table: "subject_erasure_retentions",
+    reason:
+      "the deletions and reviews a person's erasure promised for its kept records (ADR-0629); a " +
+      "tenant deleting a row cancels the promised deletion and keeps the person's data indefinitely",
+  },
 ]);
 
 /** The tables the catalog fences with `tenantUndeletableRecord`, read as text. */

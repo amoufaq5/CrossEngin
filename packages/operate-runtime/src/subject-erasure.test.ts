@@ -25,6 +25,9 @@ import {
   anonymiseBody,
   auditPersonalFieldIndex,
   scheduledDeletionsOf,
+  type SubjectErasureRetentionPeriod,
+  type SubjectErasureRetentionPeriodEvent,
+  type SubjectErasureScheduleEntry,
   subjectErasureToken,
   type SubjectErasurePlan,
   type SubjectErasureProofInput,
@@ -226,7 +229,12 @@ interface Harness {
   call(
     route: keyof typeof SUBJECT_ACCESS_REQUEST_OPERATION_IDS,
     who: ResolvedPrincipal,
-    opts?: { id?: string; body?: Record<string, unknown> },
+    opts?: {
+      id?: string;
+      body?: Record<string, unknown>;
+      params?: Record<string, string>;
+      query?: Record<string, string>;
+    },
   ): Promise<HandlerOutput>;
 }
 
@@ -234,6 +242,7 @@ function harness(
   manifest: Manifest = MANIFEST,
   erasure = true,
   entities: InMemoryEntityStore = new InMemoryEntityStore(),
+  extras: Pick<SubjectErasureWiring, "schedule" | "retentionPeriods"> = {},
 ): Harness {
   const scheduled: (readonly SubjectErasureScheduledDeletion[])[] = [];
   const requests = new MemoryRequestStore();
@@ -258,6 +267,7 @@ function harness(
       });
       return { request, chainSequenceNumber: 7 };
     },
+    ...extras,
   };
   const compiled = compileOperateServer(manifest, {
     store: entities,
@@ -309,6 +319,7 @@ function harness(
         receivedAt: "2026-03-02T10:00:00.000Z",
         method: "POST",
         path: "/v1/meta/subject-access/requests",
+        ...(opts.query !== undefined ? { query: opts.query } : {}),
         headers: {},
         host: "api.example.com",
         scheme: "https",
@@ -320,7 +331,7 @@ function harness(
         request,
         route: {} as never,
         principal: who,
-        params: opts.id !== undefined ? { id: opts.id } : {},
+        params: { ...(opts.id !== undefined ? { id: opts.id } : {}), ...opts.params },
         parsedBody: opts.body ?? null,
       });
     },
@@ -840,6 +851,7 @@ describe("per-person erasure follow-ups (ADR-0621)", () => {
     expect(h.scheduled).toEqual([
       [
         {
+          action: "delete",
           entity: "Receipt",
           recordId: ids.receipt,
           obligation: "tax_records_7y",
@@ -946,6 +958,7 @@ describe("scheduledDeletionsOf (ADR-0621)", () => {
       scheduledDeletionsOf(plan, "2026-03-02T10:00:00.000Z", new Map([["Receipt:r1", 3]])),
     ).toEqual([
       {
+        action: "delete",
         entity: "Receipt",
         recordId: "r1",
         obligation: "tax_records_7y",
@@ -953,5 +966,261 @@ describe("scheduledDeletionsOf (ADR-0621)", () => {
         depth: 3,
       },
     ]);
+  });
+
+  it("schedules a review for a record with no period, and deletes at the company's longer period (ADR-0629)", () => {
+    const plan = {
+      entries: [
+        {
+          entity: "Receipt",
+          recordId: "r1",
+          relation: "subject",
+          outcome: "retained",
+          obligation: "tax_records_7y",
+          retentionPeriodYears: 10,
+          retentionPeriodSource: "company",
+          reason: "x",
+        },
+        {
+          entity: "Case",
+          recordId: "c1",
+          relation: "subject",
+          outcome: "retained",
+          obligation: "pharmacovigilance_records",
+          reviewEveryYears: 1,
+          reason: "x",
+        },
+      ],
+    } as unknown as SubjectErasurePlan;
+    expect(scheduledDeletionsOf(plan, "2026-03-02T10:00:00.000Z", new Map())).toEqual([
+      {
+        action: "delete",
+        entity: "Receipt",
+        recordId: "r1",
+        obligation: "tax_records_7y",
+        retainUntil: "2037-03-02T10:00:00.000Z",
+        depth: 0,
+      },
+      {
+        action: "review",
+        entity: "Case",
+        recordId: "c1",
+        obligation: "pharmacovigilance_records",
+        retainUntil: "2027-03-02T10:00:00.000Z",
+        depth: 0,
+      },
+    ]);
+  });
+});
+
+// ── ADR-0629: the schedule route, the company's periods, and reviews ──────────────────────────────
+
+class MemoryPeriods {
+  readonly rows = new Map<string, SubjectErasureRetentionPeriod>();
+  readonly events: SubjectErasureRetentionPeriodEvent[] = [];
+  failRecord = false;
+  failRead = false;
+  async read(tenantId: string): Promise<readonly SubjectErasureRetentionPeriod[]> {
+    if (this.failRead) throw new Error("unreadable");
+    return [...this.rows.entries()].filter(([k]) => k.startsWith(`${tenantId}/`)).map(([, v]) => v);
+  }
+  async set(
+    tenantId: string,
+    obligation: SubjectErasureRetentionPeriod["obligation"],
+    years: number | null,
+    setBy: string,
+    at: string,
+  ): Promise<void> {
+    const key = `${tenantId}/${obligation}`;
+    if (years === null) this.rows.delete(key);
+    else this.rows.set(key, { obligation, years, setBy, setAt: at });
+  }
+  async record(event: SubjectErasureRetentionPeriodEvent): Promise<void> {
+    if (this.failRecord) throw new Error("no audit");
+    this.events.push(event);
+  }
+}
+
+describe("the company's retention periods (ADR-0629)", () => {
+  it("lists every obligation with its statutory period, and none of the company's at first", async () => {
+    const periods = new MemoryPeriods();
+    const h = harness(FOLLOW_UPS, true, new InMemoryEntityStore(), { retentionPeriods: periods });
+    const out = json(await h.call("retentionPeriods", person(BOB)));
+    expect(out.status).toBe(200);
+    const data = out.body["data"] as Record<string, unknown>[];
+    const tax = data.find((d) => d["obligation"] === "tax_records_7y");
+    expect(tax).toMatchObject({ statutoryYears: 7, companyYears: null, effectiveYears: 7 });
+    const pv = data.find((d) => d["obligation"] === "pharmacovigilance_records");
+    expect(pv).toMatchObject({ statutoryYears: null, reviewEveryYears: 1, effectiveYears: null });
+    expect(out.body["marginYears"]).toBe(1);
+  });
+
+  it("lengthens a period, records it first, and refuses a shorter one, a non-obligation and no period", async () => {
+    const periods = new MemoryPeriods();
+    const h = harness(FOLLOW_UPS, true, new InMemoryEntityStore(), { retentionPeriods: periods });
+    const set = (obligation: string, body: Record<string, unknown>) =>
+      h.call("retentionPeriodSet", person(BOB), { params: { obligation }, body });
+    const longer = json(await set("tax_records_7y", { years: 10 }));
+    expect(longer.status).toBe(200);
+    expect(
+      (longer.body["data"] as Record<string, unknown>[]).find(
+        (d) => d["obligation"] === "tax_records_7y",
+      ),
+    ).toMatchObject({ companyYears: 10, effectiveYears: 10, setBy: BOB });
+    expect(periods.events).toEqual([
+      expect.objectContaining({
+        obligation: "tax_records_7y",
+        statutoryYears: 7,
+        previousYears: null,
+        years: 10,
+        act: "retention_period_set",
+        actorUserId: BOB,
+      }),
+    ]);
+    expect(json(await set("tax_records_7y", { years: 6 })).body["error"]).toBe(
+      "subject_erasure_retention_period_refused",
+    );
+    expect(json(await set("tax_records_7y", { years: 7.5 })).status).toBe(422);
+    expect(json(await set("forever", { years: 9 })).status).toBe(422);
+    expect(json(await set("pharmacovigilance_records", { years: 9 })).status).toBe(422);
+    expect(json(await set("tax_records_7y", {})).status).toBe(400);
+    expect(json(await set("tax_records_7y", { years: 10, why: "x" })).status).toBe(400);
+    // Nothing the refusals touched changed.
+    expect(periods.rows.get(`${TENANT}/tax_records_7y`)?.years).toBe(10);
+    // null returns to the statutory period, and so does setting the statutory figure itself.
+    expect(json(await set("tax_records_7y", { years: null })).status).toBe(200);
+    expect(periods.rows.size).toBe(0);
+    expect(periods.events.at(-1)).toMatchObject({ previousYears: 10, years: null });
+  });
+
+  it("does not change a period it could not record", async () => {
+    const periods = new MemoryPeriods();
+    periods.failRecord = true;
+    const h = harness(FOLLOW_UPS, true, new InMemoryEntityStore(), { retentionPeriods: periods });
+    const out = json(
+      await h.call("retentionPeriodSet", person(BOB), {
+        params: { obligation: "tax_records_7y" },
+        body: { years: 10 },
+      }),
+    );
+    expect(out.status).toBe(503);
+    expect(out.body["error"]).toBe("subject_access_unrecordable");
+    expect(periods.rows.size).toBe(0);
+  });
+
+  it("refuses a shared credential, a person without the role, and a deployment without erasure", async () => {
+    const periods = new MemoryPeriods();
+    const h = harness(FOLLOW_UPS, true, new InMemoryEntityStore(), { retentionPeriods: periods });
+    expect(json(await h.call("retentionPeriods", person(BOB, ["clerk"]))).status).toBe(403);
+    expect(
+      json(await h.call("retentionPeriods", { ...person(BOB), principalKind: "service_account" }))
+        .body["error"],
+    ).toBe("subject_access_request_needs_person");
+    const none = harness(FOLLOW_UPS, false);
+    expect(json(await none.call("retentionPeriods", person(BOB))).body["error"]).toBe(
+      "subject_erasure_not_served",
+    );
+    expect(json(await none.call("erasureSchedule", person(BOB))).body["error"]).toBe(
+      "subject_erasure_not_served",
+    );
+  });
+
+  it("plans and schedules with the company's longer period, and refuses a plan when the periods are unreadable", async () => {
+    const store = new LinkingStore();
+    const periods = new MemoryPeriods();
+    periods.rows.set(`${TENANT}/tax_records_7y`, {
+      obligation: "tax_records_7y",
+      years: 10,
+      setBy: BOB,
+      setAt: "2026-01-01T00:00:00.000Z",
+    });
+    const h = harness(FOLLOW_UPS, true, store, { retentionPeriods: periods });
+    const ids = await seedFollowUps(h, store);
+    const id = await verifiedErasure(h);
+    const planned = json(
+      await h.call("erasurePlan", person(BOB), {
+        id,
+        body: { value: VALUE, alsoIdentifiedBy: RECEIPT_TOO },
+      }),
+    );
+    expect(planned.status).toBe(200);
+    const plan = planned.body["plan"] as SubjectErasurePlan;
+    expect(plan.entries.find((e) => e.entity === "Receipt")).toMatchObject({
+      retentionPeriodYears: 10,
+      retentionPeriodSource: "company",
+    });
+    const out = json(
+      await h.call("erase", person(BOB), {
+        id,
+        body: { value: VALUE, alsoIdentifiedBy: RECEIPT_TOO, planSha256: plan.planSha256 },
+      }),
+    );
+    expect(out.status).toBe(200);
+    expect(h.scheduled[0]).toEqual([
+      expect.objectContaining({
+        action: "delete",
+        recordId: ids.receipt,
+        retainUntil: "2037-03-02T10:00:00.000Z",
+      }),
+    ]);
+
+    periods.failRead = true;
+    const id2 = await verifiedErasure(h);
+    const refused = json(
+      await h.call("erasurePlan", person(BOB), { id: id2, body: { value: VALUE } }),
+    );
+    expect(refused.status).toBe(503);
+    expect(refused.body["error"]).toBe("subject_erasure_retention_periods_unreadable");
+  });
+});
+
+describe("the erasure schedule route (ADR-0629)", () => {
+  const entry = (status: SubjectErasureScheduleEntry["status"]): SubjectErasureScheduleEntry => ({
+    id: `00000000-0000-4000-8000-${status.padStart(12, "0").slice(-12).replace(/[^0-9a-f]/g, "0")}`,
+    requestId: "sar_erase0000001",
+    entity: "Receipt",
+    recordId: "r1",
+    obligation: "tax_records_7y",
+    action: "delete",
+    retainUntil: "2034-03-02T10:00:00.000Z",
+    status,
+    attempts: 0,
+    remindersSent: 0,
+    lastError: null,
+    completedAt: null,
+  });
+
+  it("lists the schedule, filtered by status, and counts unreadable rows", async () => {
+    const seen: unknown[] = [];
+    const h = harness(FOLLOW_UPS, true, new InMemoryEntityStore(), {
+      schedule: {
+        list: async (tenantId, opts) => {
+          seen.push({ tenantId, ...opts });
+          return { records: [entry("scheduled")], unreadable: 2 };
+        },
+      },
+    });
+    const out = json(
+      await h.call("erasureSchedule", person(BOB), { query: { status: "scheduled,failed", limit: "9999" } }),
+    );
+    expect(out.status).toBe(200);
+    expect(out.body).toMatchObject({ unreadable: 2, limit: 500 });
+    expect(seen).toEqual([{ tenantId: TENANT, statuses: ["scheduled", "failed"], limit: 500 }]);
+    expect(
+      json(await h.call("erasureSchedule", person(BOB), { query: { status: "lost" } })).status,
+    ).toBe(400);
+  });
+
+  it("answers 503 rather than an empty list when the schedule cannot be read", async () => {
+    const h = harness(FOLLOW_UPS, true, new InMemoryEntityStore(), {
+      schedule: {
+        list: async () => {
+          throw new Error("down");
+        },
+      },
+    });
+    const out = json(await h.call("erasureSchedule", person(BOB)));
+    expect(out.status).toBe(503);
+    expect(out.body["error"]).toBe("subject_erasure_schedule_unreadable");
   });
 });

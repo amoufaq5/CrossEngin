@@ -89,7 +89,8 @@ export type NoticeProducer =
   | "subject_access_deadline"
   | "subject_access_extension"
   | "payroll_paid"
-  | "device_token_moved";
+  | "device_token_moved"
+  | "subject_erasure_review";
 
 /*
  * The design-review ids are spelled out because `DESIGN_NOTIFICATION_TEMPLATES` is typed `string`,
@@ -120,6 +121,7 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   AUTOMATION_NOTICE_TEMPLATES.bankFeed,
   AUTOMATION_NOTICE_TEMPLATES.payslipReady,
   AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved,
+  AUTOMATION_NOTICE_TEMPLATES.erasureReview,
   RECRUITING_NOTICE_TEMPLATES.applicationReceived,
   APPLICANT_NOTICE_TEMPLATES.acknowledgement,
   APPLICANT_NOTICE_TEMPLATES.interview,
@@ -472,6 +474,24 @@ const PV_DEADLINE_KIND: BuiltinNoticeKind = {
           detail: `موعد تقديم بلاغ سلامة مخطط له هو ${dueOn}. يجب أن يراجع شخص ثانٍ الحالة قبل تقديمها.`,
           href: en.href,
         };
+  },
+};
+
+const ERASURE_REVIEW_KIND: BuiltinNoticeKind = {
+  producer: "subject_erasure_review",
+  reader: MEMBER,
+  // A yearly review with no deadline of hours: email, and neither a text nor a push.
+  copies: { email: true, sms: false, push_mobile: false },
+  read: (correlationId, language, ctx) => {
+    const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.erasureReview, correlationId, ctx);
+    if (en === null || language === "en") return en;
+    const [count = ""] = parts(correlationId);
+    return {
+      title: `سجلات محتفظ بها حان موعد مراجعتها (${count})`,
+      detail:
+        "حان موعد مراجعة سجلات احتُفظ بها بعد محو بيانات شخص بموجب التزام لا نهاية محددة له (سجلات اليقظة الدوائية). تحقّق مما إذا كان الالتزام ما زال قائمًا، كأن يكون الدواء ما زال مرخّصًا أو تكون حالة ما زالت مفتوحة. إن كان قائمًا فلا يلزم شيء والمراجعة التالية بعد سنة، وإلا فاحذف السجل. يعرضها جدول المحو في صفحة طلبات الاطلاع.",
+      href: en.href,
+    };
   },
 };
 
@@ -1075,6 +1095,7 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [AUTOMATION_NOTICE_TEMPLATES.bankFeed]: BANK_FEED_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.payslipReady]: PAYSLIP_READY_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved]: DEVICE_TOKEN_MOVED_KIND,
+  [AUTOMATION_NOTICE_TEMPLATES.erasureReview]: ERASURE_REVIEW_KIND,
   [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: APPLICATION_RECEIVED_KIND,
   [APPLICANT_NOTICE_TEMPLATES.acknowledgement]: ACKNOWLEDGEMENT_KIND,
   [APPLICANT_NOTICE_TEMPLATES.interview]: INTERVIEW_KIND,

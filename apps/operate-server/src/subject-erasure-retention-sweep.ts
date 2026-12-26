@@ -1,3 +1,5 @@
+import { erasureReviewDueAfter, isErasureRetentionObligation } from "@crossengin/kernel/manifest";
+import type { PgConnection } from "@crossengin/kernel-pg";
 import {
   runAsSubjectErasure,
   TenantNotWritable,
@@ -32,15 +34,46 @@ import type {
  *   attempt counted, tried next pass;
  * - any other refusal (403 grant, 409 lock or `restrict`, 422, an entity this deployment no longer
  *   serves) → `failed`, which a person has to look at, because the next pass would meet it again.
+ *
+ * Two replicas (ADR-0629). Each pass **claims** the due rows it acts on, in one transaction that skips
+ * rows another replica holds, so two replicas sweeping at once delete disjoint records, and each mark
+ * requires the claim it was made under. A row this pass claimed and will not act on (the tenant's
+ * gateway could not be built, or nothing may write to the tenant now) is released, not left held.
+ *
+ * Reviews (ADR-0629). A record kept under an obligation with no fixed end (pharmacovigilance records)
+ * is never deleted by this sweep: when its review date comes, the pharmacovigilance officers and the
+ * company's administrators get one notice, and the row's next review date is written in the notice's
+ * own transaction, so a reminder is raised and its date moved, or neither.
  */
 
 export interface SubjectErasureRetentionSweepStore {
-  due(tenantId: string, now: string, limit: number): Promise<SubjectErasureRetentionPage>;
-  markDeleted(tenantId: string, id: string, at: string): Promise<boolean>;
-  markGone(tenantId: string, id: string, at: string): Promise<boolean>;
-  markFailed(tenantId: string, id: string, error: string): Promise<boolean>;
-  noteAttempt(tenantId: string, id: string, error: string): Promise<void>;
+  claimDue(
+    tenantId: string,
+    now: string,
+    limit: number,
+    claimant: string,
+  ): Promise<SubjectErasureRetentionPage>;
+  release(tenantId: string, ids: readonly string[], claimant: string): Promise<void>;
+  markDeleted(tenantId: string, id: string, claimant: string, at: string): Promise<boolean>;
+  markGone(tenantId: string, id: string, claimant: string, at: string): Promise<boolean>;
+  markFailed(tenantId: string, id: string, claimant: string, error: string): Promise<boolean>;
+  noteAttempt(tenantId: string, id: string, claimant: string, error: string): Promise<boolean>;
+  reviewWithin(
+    tenantId: string,
+    claimant: string,
+    reviews: readonly { readonly id: string; readonly nextAt: string }[],
+    announce: (tx: PgConnection) => Promise<void>,
+  ): Promise<readonly string[]>;
 }
+
+/**
+ * Prepares the review notices for one tenant (reading what it must, on the pool) and answers the
+ * writer that records them inside the transaction that moves their review dates.
+ */
+export type SubjectErasureReviewAnnouncer = (
+  tenantId: string,
+  reviews: readonly { readonly scheduleId: string; readonly dueAt: string }[],
+) => Promise<(tx: PgConnection) => Promise<void>>;
 
 export type SubjectErasureRetentionAccess = (
   tenantId: string,
@@ -57,6 +90,10 @@ export interface SubjectErasureRetentionSweepDeps {
   readonly actorRoles: readonly string[];
   readonly standing: TenantStandingReader;
   readonly now: () => Date;
+  /** Who claims the rows: this process (`hostname:pid`), so a row's holder is named in it. */
+  readonly claimant: string;
+  /** Raises the review notices, or null when the deployment has no notification store. */
+  readonly announceReviews: SubjectErasureReviewAnnouncer | null;
   /** Rows per tenant per pass. */
   readonly limit?: number;
 }
@@ -66,7 +103,14 @@ export const SUBJECT_ERASURE_RETENTION_SWEEP_LIMIT = 100;
 export const DEFAULT_SUBJECT_ERASURE_RETENTION_SWEEP_MS = 60 * 60 * 1000;
 export const MIN_SUBJECT_ERASURE_RETENTION_SWEEP_MS = 1000;
 
-export type SubjectErasureRetentionOutcome = "deleted" | "gone" | "failed" | "retried";
+export type SubjectErasureRetentionOutcome =
+  | "deleted"
+  | "gone"
+  | "failed"
+  | "retried"
+  | "reviewed"
+  /** The row was claimed by this pass and then held by another when its mark was written. */
+  | "lost_claim";
 
 export interface SubjectErasureRetentionSweepItem {
   readonly tenantId: string;
@@ -75,7 +119,7 @@ export interface SubjectErasureRetentionSweepItem {
   readonly entity: string;
   readonly recordId: string;
   readonly outcome: SubjectErasureRetentionOutcome;
-  /** The refusal code or error, for every outcome but `deleted`. */
+  /** The refusal code or error, for every outcome but `deleted`; for `reviewed`, the next review time. */
   readonly detail: string | null;
 }
 
@@ -95,23 +139,123 @@ export async function sweepSubjectErasureRetentions(
   const unavailable: { tenantId: string; reason: string }[] = [];
   const limit = deps.limit ?? SUBJECT_ERASURE_RETENTION_SWEEP_LIMIT;
   for (const tenantId of await deps.tenantIds()) {
-    const page = await deps.store.due(tenantId, deps.now().toISOString(), limit);
+    const page = await deps.store.claimDue(
+      tenantId,
+      deps.now().toISOString(),
+      limit,
+      deps.claimant,
+    );
     for (const u of page.unreadable) unreadable.push({ tenantId, identity: u.identity });
     if (page.records.length === 0) continue;
+    const reviews = page.records.filter((r) => r.action === "review");
+    const deletions = page.records.filter((r) => r.action === "delete");
+    if (reviews.length > 0) items.push(...(await reviewDue(deps, tenantId, reviews)));
+    if (deletions.length === 0) continue;
     const resolved = await deps.accessFor(tenantId);
     if (resolved.kind === "unavailable") {
       unavailable.push({ tenantId, reason: resolved.reason });
+      await deps.store.release(
+        tenantId,
+        deletions.map((r) => r.id),
+        deps.claimant,
+      );
       continue;
     }
-    for (const row of page.records) {
+    for (let i = 0; i < deletions.length; i += 1) {
+      const row = deletions[i] as SubjectErasureRetention;
       const item = await deleteOne(deps, resolved.access, row);
       items.push(item);
-      // A tenant nothing may write now meets the same answer for every row; the rest wait.
-      if (item.outcome === "retried" && item.detail?.startsWith("tenant_not_writable") === true)
+      // A tenant nothing may write now meets the same answer for every row; the rest wait, unclaimed.
+      if (item.outcome === "retried" && item.detail?.startsWith("tenant_not_writable") === true) {
+        await deps.store.release(
+          tenantId,
+          deletions.slice(i + 1).map((r) => r.id),
+          deps.claimant,
+        );
         break;
+      }
     }
   }
   return { items, unreadable, unavailable };
+}
+
+/** The next review time: one interval after the last, or after now when the last is long past. */
+function nextReviewAt(obligation: string, dueAt: string, now: Date): string | null {
+  if (!isErasureRetentionObligation(obligation)) return null;
+  const after = erasureReviewDueAfter(obligation, dueAt);
+  if (after === null) return null;
+  return Date.parse(after) > now.getTime()
+    ? after
+    : erasureReviewDueAfter(obligation, now.toISOString());
+}
+
+async function reviewDue(
+  deps: SubjectErasureRetentionSweepDeps,
+  tenantId: string,
+  rows: readonly SubjectErasureRetention[],
+): Promise<SubjectErasureRetentionSweepItem[]> {
+  const items: SubjectErasureRetentionSweepItem[] = [];
+  const baseOf = (row: SubjectErasureRetention) => ({
+    tenantId,
+    scheduleId: row.id,
+    requestId: row.requestId,
+    entity: row.entity,
+    recordId: row.recordId,
+  });
+  const announce = deps.announceReviews;
+  if (announce === null) {
+    await deps.store.release(
+      tenantId,
+      rows.map((r) => r.id),
+      deps.claimant,
+    );
+    return rows.map((row) => ({
+      ...baseOf(row),
+      outcome: "retried" as const,
+      detail: "review_not_announced: this deployment has no notification store",
+    }));
+  }
+  const now = deps.now();
+  const planned: { row: SubjectErasureRetention; nextAt: string }[] = [];
+  for (const row of rows) {
+    const nextAt = nextReviewAt(row.obligation, row.retainUntil, now);
+    if (nextAt === null) {
+      const detail = `review_interval_unknown: ${row.obligation}`;
+      const marked = await deps.store.markFailed(tenantId, row.id, deps.claimant, detail);
+      items.push({ ...baseOf(row), outcome: marked ? "failed" : "lost_claim", detail });
+    } else {
+      planned.push({ row, nextAt });
+    }
+  }
+  if (planned.length === 0) return items;
+  try {
+    const write = await announce(
+      tenantId,
+      planned.map((p) => ({ scheduleId: p.row.id, dueAt: p.row.retainUntil })),
+    );
+    const moved = new Set(
+      await deps.store.reviewWithin(
+        tenantId,
+        deps.claimant,
+        planned.map((p) => ({ id: p.row.id, nextAt: p.nextAt })),
+        write,
+      ),
+    );
+    for (const p of planned) {
+      items.push(
+        moved.has(p.row.id)
+          ? { ...baseOf(p.row), outcome: "reviewed", detail: p.nextAt }
+          : { ...baseOf(p.row), outcome: "lost_claim", detail: null },
+      );
+    }
+  } catch (err) {
+    const detail = err instanceof Error ? err.message.slice(0, 200) : "the review notice threw";
+    for (const p of planned) {
+      await deps.store.noteAttempt(tenantId, p.row.id, deps.claimant, detail);
+      items.push({ ...baseOf(p.row), outcome: "retried", detail });
+    }
+  }
+  return items;
 }
 
 async function deleteOne(
@@ -142,22 +286,23 @@ async function deleteOne(
       () => tenant.delete(row.entity, row.recordId),
     );
     const at = deps.now().toISOString();
+    const c = deps.claimant;
     if (result.kind === "written") {
-      await deps.store.markDeleted(row.tenantId, row.id, at);
-      return { ...base, outcome: "deleted", detail: null };
+      const marked = await deps.store.markDeleted(row.tenantId, row.id, c, at);
+      return { ...base, outcome: marked ? "deleted" : "lost_claim", detail: null };
     }
     if (result.status === 404 && result.error === "not_found") {
-      await deps.store.markGone(row.tenantId, row.id, at);
-      return { ...base, outcome: "gone", detail: "not_found" };
+      const marked = await deps.store.markGone(row.tenantId, row.id, c, at);
+      return { ...base, outcome: marked ? "gone" : "lost_claim", detail: "not_found" };
     }
     const detail =
       result.detail === null ? result.error : `${result.error}: ${result.detail.slice(0, 200)}`;
     if (result.status >= 500) {
-      await deps.store.noteAttempt(row.tenantId, row.id, detail);
-      return { ...base, outcome: "retried", detail };
+      const marked = await deps.store.noteAttempt(row.tenantId, row.id, c, detail);
+      return { ...base, outcome: marked ? "retried" : "lost_claim", detail };
     }
-    await deps.store.markFailed(row.tenantId, row.id, detail);
-    return { ...base, outcome: "failed", detail };
+    const marked = await deps.store.markFailed(row.tenantId, row.id, c, detail);
+    return { ...base, outcome: marked ? "failed" : "lost_claim", detail };
   } catch (err) {
     const detail =
       err instanceof TenantNotWritable
@@ -165,8 +310,8 @@ async function deleteOne(
         : err instanceof Error
           ? err.message.slice(0, 200)
           : "the delete threw";
-    await deps.store.noteAttempt(row.tenantId, row.id, detail);
-    return { ...base, outcome: "retried", detail };
+    const marked = await deps.store.noteAttempt(row.tenantId, row.id, deps.claimant, detail);
+    return { ...base, outcome: marked ? "retried" : "lost_claim", detail };
   }
 }
 
@@ -182,13 +327,16 @@ export function formatSubjectErasureRetentionItem(item: SubjectErasureRetentionS
       return `[subject-erasure] tenant ${item.tenantId}: retention ended and the delete of ${what} was refused (${item.detail ?? "unstated"}); it stays until a person deals with it`;
     case "retried":
       return `[subject-erasure] tenant ${item.tenantId}: retention ended and the delete of ${what} did not run (${item.detail ?? "unstated"}); tried again next pass`;
+    case "reviewed":
+      return `[subject-erasure] tenant ${item.tenantId}: ${what} is due for review; the pharmacovigilance officers and administrators were told, next review ${item.detail ?? "unstated"}`;
+    case "lost_claim":
+      return `[subject-erasure] tenant ${item.tenantId}: ${what} was claimed by another sweep before this one could record its outcome (${item.detail ?? "no detail"}); that sweep's record stands`;
   }
 }
 
 /**
- * Runs the sweep on an interval, one pass at a time: a pass still running when the next is due is not
- * joined by a second, which would read the same due rows and delete the same records twice (the store
- * marks a row only from `scheduled`, so the second mark would fail, but the second delete would run).
+ * Runs the sweep on an interval, one pass at a time in this process. Across processes the claim is
+ * what keeps two passes off one row (ADR-0629).
  */
 export class SubjectErasureRetentionScheduler {
   private handle: ReturnType<typeof setInterval> | null = null;

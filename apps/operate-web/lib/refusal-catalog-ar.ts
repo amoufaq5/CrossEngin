@@ -1121,6 +1121,12 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     "سجلات أخرى تشير إلى سجلات سيحذفها هذا المحو، ولا يجوز أن تبقى مشيرة إلى لا شيء.",
     "عالج السجلات المذكورة أدناه أولًا، أو اجعل نوع السجل يُجهَّل بدل أن يُحذف، ثم ضع الخطة من جديد.",
   ),
+  subject_erasure_schedule_unreadable: unavailable("جدول المحو"),
+  subject_erasure_retention_periods_unreadable: unavailable("مدد الاحتفاظ الخاصة بالشركة"),
+  subject_erasure_retention_period_refused: e(
+    "هذه المدة غير مسموحة: للشركة أن تطيل مدة الاحتفاظ ولا يجوز أن تقصّرها عن المدة النظامية، والالتزام الذي لا نهاية محددة له لا مدة له تُعيَّن.",
+    "أدخل عددًا صحيحًا من السنوات لا يقل عن المدة النظامية ولا يتجاوز الحد المعروض.",
+  ),
   subject_erasure_plan_changed: conflict("تغيرت سجلات الشخص بعد وضع الخطة، فلم يُمحَ شيء."),
   subject_erasure_write_refused: e(
     "رُفض أحد تغييرات المحو، فأُلغي المحو كله ولم يُمحَ شيء.",
