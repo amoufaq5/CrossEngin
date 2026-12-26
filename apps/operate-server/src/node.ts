@@ -946,6 +946,7 @@ import { buildNotificationRoutes } from "./notification-routes.js";
 import {
   AutomationNoticeScheduler,
   automationNoticeContent,
+  buildDeviceTokenMovedDispatch,
   notifiedRolesWithoutInbox,
   PV_NOTICE_ROLE,
   LOT_BALANCE_DRIFT_NOTICE_ROLES,
@@ -2740,9 +2741,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
    * Uncached on purpose: a membership revoked a moment ago must be refused at once, and a profile
    * write is a person's act, not a request-path read.
    */
+  // It reads on the profile write's own connection (ADR-0633): the guard runs inside that write's
+  // transaction, and a read on the pool there takes a second pooled connection (ADR-0422's shape).
   const payrollSignIns =
     conn !== undefined
-      ? payrollSignInsFromStore(new PostgresUserStore(conn, schemaOpt))
+      ? payrollSignInsFromStore(
+          new PostgresUserStore(ambient !== undefined ? ambient.joining(conn) : conn, schemaOpt),
+        )
       : undefined;
   // Grouped so the evaluator, the keys it answers and the directory feeding it cannot be supplied
   // apart — see `BuildOperateHttpServerOptions.abac`.
@@ -5845,6 +5850,24 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             allowedRoles: selfGrant,
             provider: nativePush,
             userStatus: async (userId) => (await deviceUsers.getById(userId))?.status ?? null,
+            // A token moving from another person tells them, in the move's own transaction (ADR-0633).
+            onTakenOver: async (tx, move): Promise<void> => {
+              const notices = automationNoticeStore();
+              if (notices === null) throw new Error("a device-moved notice needs the notification store");
+              await notices.recordWithin(
+                tx,
+                buildDeviceTokenMovedDispatch(
+                  move.tenantId,
+                  {
+                    deviceId: move.deviceId,
+                    provider: move.provider,
+                    tokenEnding: move.token.slice(-6),
+                    previousUserId: move.previousUserId,
+                  },
+                  new Date().toISOString(),
+                ),
+              );
+            },
             audit: async (event): Promise<void> => {
               await requireEmitter("--preference-routes").emit(
                 auditEntry({
@@ -9666,6 +9689,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ...(reportScheduleScheduler !== null ? (["scheduled_report"] as const) : []),
         // A payslip ready (ADR-0606), whenever its effect is recorded.
         ...(payslipNoticesMounted ? (["payroll_paid"] as const) : []),
+        // A phone's push token moved to another person (ADR-0633), whenever the device routes are.
+        ...(options.preferenceRoutes &&
+        conn !== undefined &&
+        (options.preferenceAnyPerson || options.preferenceRoles.length > 0)
+          ? (["device_token_moved"] as const)
+          : []),
       ]),
       drainMounted: options.notificationDrainMs !== null && conn !== undefined,
       storeKind: options.store,

@@ -18,6 +18,8 @@ const USER = "44444444-4444-4444-4444-444444444444";
 const NOW = new Date("2026-12-25T12:00:00.000Z");
 const EXPO = "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]";
 const APNS = "a".repeat(64);
+const DEVICE_ID = "00000000-0000-4000-8000-00000000000a";
+const OTHER = "55555555-5555-5555-5555-555555555555";
 
 function principal(over: Partial<ResolvedPrincipal> = {}): ResolvedPrincipal {
   return {
@@ -39,7 +41,9 @@ interface Fake {
   readonly order: string[];
 }
 
-function fakeStore(over: { readonly throws?: boolean } = {}): Fake {
+function fakeStore(
+  over: { readonly throws?: boolean; readonly heldBy?: string } = {},
+): Fake {
   const fake: Fake = {
     registered: [],
     removed: [],
@@ -60,15 +64,29 @@ function fakeStore(over: { readonly throws?: boolean } = {}): Fake {
             updatedAt: NOW.toISOString(),
           }));
       },
-      register: async (_t, _u, input) => {
+      register: async (_t, _u, input, onTakenOver) => {
         if (over.throws === true) throw new Error("db down");
         fake.order.push("write");
         fake.registered.push(input);
-        return { outcome: "registered", evicted: 0 };
+        if (over.heldBy !== undefined) {
+          await onTakenOver?.({} as never, {
+            tenantId: TENANT,
+            deviceId: DEVICE_ID,
+            provider: input.provider,
+            token: input.token,
+            previousUserId: over.heldBy,
+          });
+          return { outcome: "refreshed", evicted: 0, movedFromAnotherPerson: true };
+        }
+        return { outcome: "registered", evicted: 0, movedFromAnotherPerson: false };
       },
       remove: async (_t, _u, _p, token) => {
         fake.removed.push(token);
         return token === EXPO;
+      },
+      removeById: async (_t, _u, id) => {
+        fake.removed.push(id);
+        return id === DEVICE_ID ? "expo" : null;
       },
     },
   };
@@ -93,6 +111,7 @@ function ctxFor(
         events.push(e);
       },
       testSend: async () => ({ devices: 1, delivered: 1, gone: 0, failed: 0 }),
+      onTakenOver: null,
       clock: () => NOW,
       ...over,
     },
@@ -262,6 +281,58 @@ describe("the phone device routes (ADR-0624)", () => {
     )(input({ parsedBody: { provider: "expo", token: "ExponentPushToken[yyyyyyyyyyyy]" } }));
     expect(body(absent)).toEqual({ outcome: "absent" });
     expect(events.map((e) => e.operation)).toEqual([DEVICE_REMOVED_OPERATION]);
+  });
+
+  it("removes a device by the id its listing shows, and refuses an id beside a token (ADR-0633)", async () => {
+    const fake = fakeStore();
+    const { ctx, events } = ctxFor(fake);
+    const h = handler(ctx, "account.devices.remove");
+    expect(body(await h(input({ parsedBody: { id: DEVICE_ID.toUpperCase() } })))).toEqual({
+      outcome: "removed",
+    });
+    expect(fake.removed).toEqual([DEVICE_ID]);
+    expect(events).toMatchObject([{ operation: DEVICE_REMOVED_OPERATION, provider: "expo" }]);
+    expect(
+      body(await h(input({ parsedBody: { id: "00000000-0000-4000-8000-0000000000ff" } }))),
+    ).toEqual({ outcome: "absent" });
+    const both = await h(input({ parsedBody: { id: DEVICE_ID, provider: "expo", token: EXPO } }));
+    expect(status(both)).toBe(400);
+    expect(status(await h(input({ parsedBody: { id: "not-a-uuid" } })))).toBe(400);
+    expect(events).toHaveLength(1);
+  });
+
+  it("tells the previous holder through the takeover hook, and answers the caller refreshed (ADR-0633)", async () => {
+    const fake = fakeStore({ heldBy: OTHER });
+    const told: unknown[] = [];
+    const { ctx } = ctxFor(fake, {
+      onTakenOver: async (_tx, move) => {
+        told.push(move);
+      },
+    });
+    const out = await handler(
+      ctx,
+      "account.devices.register",
+    )(input({ parsedBody: { provider: "expo", token: EXPO } }));
+    expect(status(out)).toBe(200);
+    expect(body(out)).toEqual({ outcome: "refreshed", evicted: 0 });
+    expect(JSON.stringify(body(out))).not.toContain(OTHER);
+    expect(told).toEqual([
+      { tenantId: TENANT, deviceId: DEVICE_ID, provider: "expo", token: EXPO, previousUserId: OTHER },
+    ]);
+  });
+
+  it("answers 503 when the previous holder cannot be told, because the move rolls back with it", async () => {
+    const fake = fakeStore({ heldBy: OTHER });
+    const { ctx } = ctxFor(fake, {
+      onTakenOver: async () => {
+        throw new Error("notice store down");
+      },
+    });
+    const out = await handler(
+      ctx,
+      "account.devices.register",
+    )(input({ parsedBody: { provider: "expo", token: EXPO } }));
+    expect(status(out)).toBe(503);
   });
 
   it("sends a test notification at most once per half minute", async () => {

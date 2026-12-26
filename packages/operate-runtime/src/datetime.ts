@@ -209,12 +209,23 @@ export function toDateWire(value: unknown): TemporalConversion {
 }
 
 /**
+ * The fraction digits a `time` value's wire form holds: six, the precision of Postgres's `TIME`.
+ * Before ADR-0633 the wire form kept every digit it was given, so a seven-digit fraction was a
+ * different value on each store — the column store's `TIME` rounded it, the document store kept the
+ * string, and the database path of a report read it as no time at all. Now a client literal past six
+ * digits is refused (`validateBody`, code `precision`), and a value that reaches the store boundary
+ * any other way — computed, or stored before this — is **truncated** to six, never rounded, which is
+ * `parseInstant`'s rule for a `datetime`'s milliseconds.
+ */
+export const TIME_WIRE_FRACTION_DIGITS = 6;
+
+/**
  * The canonical wire form of a `time` value: `HH:mm:ss`, plus a fractional part with trailing
  * zeros stripped when one is present — **Postgres's own `TIME` output spelling**, which is what a
  * `TIME` column hands back as text.
  *
  * Not padded to a fixed fraction width, which would be the tidier-looking choice and is wrong
- * twice: it would truncate the microseconds a `TIME` holds, and it would make the canonical form
+ * twice: it would invent precision the value never had, and it would make the canonical form
  * disagree with the one the typed store already produces, so this module would be the only reason
  * the two stores agree. Byte order is still chronological, by the two facts that the `HH:mm:ss`
  * head is fixed-width and zero-padded, and that two fraction strings with no trailing zeros
@@ -234,8 +245,22 @@ export function toTimeWire(value: unknown): TemporalConversion {
   const second = Number(m[3] ?? "0");
   if (hour > 23 || minute > 59 || second > 59) return { ok: false, reason: "not_a_time_of_day" };
   const head = `${hour.toString().padStart(2, "0")}:${m[2]}:${second.toString().padStart(2, "0")}`;
-  const fraction = (m[4] ?? "").replace(/0+$/, "");
+  const fraction = (m[4] ?? "").slice(0, TIME_WIRE_FRACTION_DIGITS).replace(/0+$/, "");
   return { ok: true, wire: fraction === "" ? head : `${head}.${fraction}` };
+}
+
+/**
+ * Whether a `time` literal carries more precision than the wire form holds — a non-zero digit past
+ * the sixth. `validateBody` refuses such a client literal as `precision` (ADR-0633), the time-of-day
+ * sibling of {@link datetimeSubmillisecondExceeded}. Answers false for a value that is not a time of
+ * day at all (that is a type error, reported separately), and for trailing zeros, which are not
+ * extra precision.
+ */
+export function timeSubmicrosecondExceeded(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const m = TIME_PARTS_RE.exec(value.trim());
+  if (m === null || !toTimeWire(value).ok) return false;
+  return /[1-9]/.test((m[4] ?? "").slice(TIME_WIRE_FRACTION_DIGITS));
 }
 
 /**

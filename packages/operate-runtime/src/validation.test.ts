@@ -396,6 +396,15 @@ describe("validateBody — date and time", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]?.message).toContain("HH:MM");
   });
+
+  it("refuses a time past microseconds as a precision error, not a type one (ADR-0633)", () => {
+    const errors = validateBody(plan, { at: "10:00:00.1234567" }, "update");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ field: "at", code: "precision" });
+    expect(errors[0]?.message).toContain("6 fractional second digits");
+    expect(validateBody(plan, { at: "10:00:00.123456" }, "update")).toEqual([]);
+    expect(validateBody(plan, { at: "10:00:00.1234560" }, "update")).toEqual([]);
+  });
 });
 
 describe("validateBody — a client numeral is a 422 and never a 500", () => {

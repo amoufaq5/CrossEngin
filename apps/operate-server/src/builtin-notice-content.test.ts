@@ -5,6 +5,7 @@ import {
   AUTOMATION_NOTICE_TEMPLATES,
   buildActivityDueDispatch,
   buildPayslipReadyDispatch,
+  buildDeviceTokenMovedDispatch,
   buildBillingBandDispatch,
   buildEinvoiceRejectionDispatch,
   buildJobFailureDispatch,
@@ -229,6 +230,16 @@ function samples(): Record<string, DispatchInput> {
       { payslipId: "slip_1", payDate: "2026-12-28", userId: USER },
       NOW,
     ),
+    [AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved]: buildDeviceTokenMovedDispatch(
+      TENANT,
+      {
+        deviceId: "00000000-0000-4000-8000-00000000d00a",
+        provider: "fcm",
+        tokenEnding: "ab:c-_",
+        previousUserId: USER,
+      },
+      NOW,
+    ),
     [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: buildApplicationReceivedDispatches(
       TENANT,
       { applicationId: "app_1", openingId: "open_1", openingTitle: "Warehouse supervisor" },
@@ -359,7 +370,27 @@ describe("the built-in notice kinds", () => {
     const members = BUILTIN_NOTICE_TEMPLATE_IDS.filter(
       (id) => BUILTIN_NOTICE_KINDS[id].reader.kind === "member",
     );
-    expect(members.every((id) => BUILTIN_NOTICE_KINDS[id].copies.email)).toBe(true);
+    // The one exception: a device-moved notice is written in the registration's own transaction,
+    // where no copy is planned (ADR-0633), so it declares none rather than one never written.
+    expect(
+      members.filter((id) => !BUILTIN_NOTICE_KINDS[id].copies.email),
+    ).toEqual([AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved]);
+  });
+
+  it("tells the previous holder of a phone in both languages, with the token ending and no other person (ADR-0633)", () => {
+    const d = samples()[AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved] as DispatchInput;
+    expect(d.category).toBe("security_alert");
+    expect(d.audienceJson).toEqual({ kind: "specific_user", userId: USER });
+    const kind = BUILTIN_NOTICE_KINDS[AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved];
+    const en = kind.read(d.correlationId, "en", ctx);
+    const ar = kind.read(d.correlationId, "ar", ctx);
+    expect(en?.detail).toContain("ab:c-_");
+    expect(en?.detail).toContain("Firebase (FCM)");
+    expect(en?.href).toBe("/account");
+    expect(ar?.detail).toContain("ab:c-_");
+    expect(ar?.title).toMatch(/[\u0600-\u06FF]/);
+    expect(kind.read("fcm:zz", "en", ctx)).toBeNull();
+    expect(kind.read("sms:6162", "en", ctx)).toBeNull();
   });
 
   it("writes an applicant's kinds straight to them and copies none: an applicant has no inbox", () => {

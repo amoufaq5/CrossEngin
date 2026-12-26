@@ -78,8 +78,8 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
     };
     const timeOfDay = (v: unknown): string | null => {
       const t = text(v);
-      return t !== null && /^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?$/.test(t)
-        ? t
+      return t !== null && /^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]+)?$/.test(t)
+        ? t.replace(/(\.[0-9]{6})[0-9]+$/, "$1")
         : null;
     };
     const CAL = { day: 10, month: 7, year: 4 } as const;

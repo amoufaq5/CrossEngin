@@ -15,7 +15,12 @@ import type { PrimitiveFieldType } from "@crossengin/types/meta-schema";
 import { z } from "zod";
 
 import { authPrincipal } from "./handlers.js";
-import { parseListQuery, type ListConfig } from "./list-query.js";
+import {
+  MAX_ID_IN_VALUES,
+  parseListQuery,
+  type ListConfig,
+  type UnservedListReason,
+} from "./list-query.js";
 import type { RouteSpec } from "./operations.js";
 import { FILTER_OPS, type FilterOp, type ListSort } from "./store.js";
 
@@ -47,6 +52,7 @@ export const RECORD_QUERY_REFUSALS = [
   "field_unknown",
   "filter_not_served",
   "filter_operator_not_served",
+  "filter_too_many_values",
   "operator_not_for_field",
   "value_invalid",
   "value_not_in_question",
@@ -56,6 +62,27 @@ export const RECORD_QUERY_REFUSALS = [
   "parse_disagreement",
 ] as const;
 export type RecordQueryRefusal = (typeof RECORD_QUERY_REFUSALS)[number];
+
+/**
+ * Which refusal each of the list parser's unserved reasons becomes when the parser — the arbiter the
+ * translation is re-read through — refuses a query this module's own checks passed. A **total** map
+ * over `UnservedListReason`, so a fifth reason is a compile error here rather than a refusal falling
+ * into whichever branch a ternary ended on.
+ *
+ * `too_many_values` (an `?id[in]=` naming more than `MAX_ID_IN_VALUES` ids) answered the generic
+ * `filter_not_served` before ADR-0633, which told a caller the field cannot be filtered when it can,
+ * with fewer values. It has its own refusal now. It is reachable only through this arbiter, and only
+ * if a translation is ever offered the record's own `id` — today it is not (the catalog offers
+ * manifest fields, and `id` is refused earlier as `filter_not_served`) — so the entry is the answer
+ * waiting for that day rather than a live branch.
+ */
+export const RECORD_QUERY_UNSERVED_REFUSAL: Readonly<Record<UnservedListReason, RecordQueryRefusal>> =
+  {
+    not_filterable: "filter_not_served",
+    not_searchable: "search_not_served",
+    operator_not_served: "filter_operator_not_served",
+    too_many_values: "filter_too_many_values",
+  };
 
 /** At most this many keys in one translation: a question that needs more is not one list query. */
 export const RECORD_QUERY_MAX_PARAMS = 12;
@@ -684,12 +711,10 @@ export function validateRecordQueryAnswer(input: {
   if (reparsed.unserved.length > 0) {
     const first = reparsed.unserved[0]!;
     return refused(
-      first.reason === "not_searchable"
-        ? "search_not_served"
-        : first.reason === "operator_not_served"
-          ? "filter_operator_not_served"
-          : "filter_not_served",
-      `the list parser does not serve '${first.field ?? "q"}' on ${offer.entity}`,
+      RECORD_QUERY_UNSERVED_REFUSAL[first.reason],
+      first.reason === "too_many_values"
+        ? `'${first.field ?? "id"}[in]' names more than ${MAX_ID_IN_VALUES.toString()} values on ${offer.entity}`
+        : `the list parser does not serve '${first.field ?? "q"}' on ${offer.entity}`,
     );
   }
   if (reparsed.query.filters.length !== filters.length) {

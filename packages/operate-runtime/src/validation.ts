@@ -5,6 +5,8 @@ import {
   datetimeSubmillisecondExceeded,
   toDateWire,
   toDatetimeWire,
+  TIME_WIRE_FRACTION_DIGITS,
+  timeSubmicrosecondExceeded,
   toTimeWire,
 } from "./datetime.js";
 import {
@@ -237,14 +239,29 @@ const checkDate: FieldCheck = (rule, value) =>
         message: `${rule.name} must be a calendar date of the form YYYY-MM-DD (e.g. 2026-01-31)`,
       };
 
-const checkTime: FieldCheck = (rule, value) =>
-  toTimeWire(value).ok
-    ? null
-    : {
-        field: rule.name,
-        code: "type",
-        message: `${rule.name} must be a time of day of the form HH:MM[:SS[.fraction]]`,
-      };
+/**
+ * A time of day, and — like {@link checkDatetime} — one thing the converter accepts is refused: a
+ * fraction with a non-zero digit past the sixth. The wire form holds microseconds (ADR-0633), so a
+ * longer client literal cannot round-trip and is a 422 a client can correct, where the store
+ * boundary truncates a value it was handed some other way.
+ */
+const checkTime: FieldCheck = (rule, value) => {
+  if (!toTimeWire(value).ok) {
+    return {
+      field: rule.name,
+      code: "type",
+      message: `${rule.name} must be a time of day of the form HH:MM[:SS[.fraction]]`,
+    };
+  }
+  if (timeSubmicrosecondExceeded(value)) {
+    return {
+      field: rule.name,
+      code: "precision",
+      message: `${rule.name} must have at most ${String(TIME_WIRE_FRACTION_DIGITS)} fractional second digits (microseconds)`,
+    };
+  }
+  return null;
+};
 
 /**
  * A kind with no client-side rule yet. Named rather than reached through a `default`, so the map

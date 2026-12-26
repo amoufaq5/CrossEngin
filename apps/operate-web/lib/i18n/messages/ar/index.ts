@@ -37,6 +37,7 @@ import { login } from "./login";
 import { notifications } from "./notifications";
 import { notificationSettings } from "./notificationSettings";
 import { webPush } from "./webPush";
+import { phoneDevices } from "./phoneDevices";
 import { oidcNotice } from "./oidcNotice";
 import { ownIndustryPack } from "./ownIndustryPack";
 import { platform } from "./platform";
@@ -151,6 +152,7 @@ export const AR: Readonly<Record<keyof typeof EN, Message>> = {
   ...notifications,
   ...notificationSettings,
   ...webPush,
+  ...phoneDevices,
   ...oidcNotice,
   ...ownIndustryPack,
   ...platform,

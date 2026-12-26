@@ -16,6 +16,8 @@ const TENANT = "11111111-1111-1111-1111-111111111111";
 const USER = "44444444-4444-4444-4444-444444444444";
 const TOKEN_A = "ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]";
 const TOKEN_B = "ExponentPushToken[bbbbbbbbbbbbbbbbbbbbbb]";
+const OTHER = "55555555-5555-5555-5555-555555555555";
+const DEVICE = "00000000-0000-4000-8000-00000000d00a";
 
 function request(over: Partial<SendRequest> = {}): SendRequest {
   return {
@@ -200,23 +202,96 @@ describe("PostgresDeviceTokenStore (ADR-0624)", () => {
     return { conn: conn as unknown as PgConnection, captured, tenant: () => tenant };
   }
 
-  it("registers under the row's tenant, moves a held token to the caller, and evicts past the limit", async () => {
-    const f = fake([[{ inserted: false }], []]);
+  it("registers a new token under the row's tenant and evicts past the limit", async () => {
+    const f = fake([[{ id: DEVICE }], []]);
     const store = new PostgresDeviceTokenStore(f.conn, {
       onUnreadable: () => undefined,
       maxPerPerson: 2,
     });
-    const r = await store.register(TENANT, USER, { provider: "expo", token: TOKEN_A, label: null });
-    expect(r).toEqual({ outcome: "refreshed", evicted: 0 });
+    const moves: unknown[] = [];
+    const r = await store.register(
+      TENANT,
+      USER,
+      { provider: "expo", token: TOKEN_A, label: null },
+      async (_tx, move) => {
+        moves.push(move);
+      },
+    );
+    expect(r).toEqual({ outcome: "registered", evicted: 0, movedFromAnotherPerson: false });
+    expect(moves).toEqual([]);
     expect(f.tenant()).toBe(TENANT);
     const statements = f.captured.filter((c) => !c.sql.includes("set_config"));
     expect(statements[0]?.sql).toMatch(
-      /ON CONFLICT \(tenant_id, provider, token\) DO UPDATE SET user_id = EXCLUDED.user_id/,
+      /ON CONFLICT \(tenant_id, provider, token\) DO NOTHING RETURNING id/,
     );
     expect(statements[1]?.sql).toMatch(
       /DELETE FROM "meta"\."notification_device_tokens".*LIMIT \$3/,
     );
     expect(statements[1]?.params).toEqual([TENANT, USER, 2]);
+  });
+
+  it("refreshes the caller's own token without calling the takeover hook", async () => {
+    const f = fake([[], [{ id: DEVICE, user_id: USER.toUpperCase() }], [], []]);
+    const store = new PostgresDeviceTokenStore(f.conn, { onUnreadable: () => undefined });
+    const moves: unknown[] = [];
+    const r = await store.register(
+      TENANT,
+      USER,
+      { provider: "expo", token: TOKEN_A, label: "Phone" },
+      async (_tx, move) => {
+        moves.push(move);
+      },
+    );
+    expect(r).toEqual({ outcome: "refreshed", evicted: 0, movedFromAnotherPerson: false });
+    expect(moves).toEqual([]);
+  });
+
+  it("moves a token another person holds, reads who held it under a row lock, and calls the hook in the same transaction (ADR-0633)", async () => {
+    const f = fake([[], [{ id: DEVICE, user_id: OTHER }], [], []]);
+    const store = new PostgresDeviceTokenStore(f.conn, { onUnreadable: () => undefined });
+    const moves: unknown[] = [];
+    let hookTx: unknown = null;
+    const r = await store.register(
+      TENANT,
+      USER,
+      { provider: "expo", token: TOKEN_A, label: null },
+      async (tx, move) => {
+        hookTx = tx;
+        moves.push(move);
+      },
+    );
+    expect(r).toEqual({ outcome: "refreshed", evicted: 0, movedFromAnotherPerson: true });
+    expect(moves).toEqual([
+      { tenantId: TENANT, deviceId: DEVICE, provider: "expo", token: TOKEN_A, previousUserId: OTHER },
+    ]);
+    expect(hookTx).toBe(f.conn);
+    const statements = f.captured.filter((c) => !c.sql.includes("set_config"));
+    expect(statements[1]?.sql).toMatch(/SELECT id, user_id FROM .* FOR UPDATE/);
+    expect(statements[2]?.sql).toMatch(/^UPDATE .* SET user_id = \$2::uuid/);
+    expect(statements[2]?.params).toEqual([TENANT, USER, null, DEVICE]);
+  });
+
+  it("propagates a takeover hook's failure, so the move does not commit without its notice", async () => {
+    const f = fake([[], [{ id: DEVICE, user_id: OTHER }], [], []]);
+    const store = new PostgresDeviceTokenStore(f.conn, { onUnreadable: () => undefined });
+    await expect(
+      store.register(TENANT, USER, { provider: "expo", token: TOKEN_A, label: null }, async () => {
+        throw new Error("notice store down");
+      }),
+    ).rejects.toThrow("notice store down");
+  });
+
+  it("inserts again when the conflicting row vanished, and refuses to claim a row that is not there", async () => {
+    const again = fake([[], [], [{ id: DEVICE }], []]);
+    const store = new PostgresDeviceTokenStore(again.conn, { onUnreadable: () => undefined });
+    expect(
+      await store.register(TENANT, USER, { provider: "expo", token: TOKEN_A, label: null }),
+    ).toEqual({ outcome: "registered", evicted: 0, movedFromAnotherPerson: false });
+    const never = fake([[], [], [], []]);
+    const store2 = new PostgresDeviceTokenStore(never.conn, { onUnreadable: () => undefined });
+    await expect(
+      store2.register(TENANT, USER, { provider: "expo", token: TOKEN_A, label: null }),
+    ).rejects.toThrow(/could not be settled/);
   });
 
   it("reads one provider's tokens, reporting a row it cannot represent rather than throwing", async () => {
@@ -252,5 +327,17 @@ describe("PostgresDeviceTokenStore (ADR-0624)", () => {
     const statements = f.captured.filter((c) => !c.sql.includes("set_config"));
     expect(statements[0]?.params).toEqual([TENANT, "id1", TOKEN_A]);
     expect(statements[1]?.params).toEqual([TENANT, USER, "expo", TOKEN_A]);
+  });
+
+  it("removes the caller's own row by id and answers its provider, or null for none (ADR-0633)", async () => {
+    const f = fake([[{ provider: "expo" }], []]);
+    const store = new PostgresDeviceTokenStore(f.conn, { onUnreadable: () => undefined });
+    expect(await store.removeById(TENANT, USER, DEVICE)).toBe("expo");
+    expect(await store.removeById(TENANT, USER, DEVICE)).toBeNull();
+    const statements = f.captured.filter((c) => !c.sql.includes("set_config"));
+    expect(statements[0]?.sql).toMatch(
+      /DELETE FROM .* WHERE tenant_id = \$1::uuid AND user_id = \$2::uuid AND id = \$3::uuid RETURNING provider/,
+    );
+    expect(statements[0]?.params).toEqual([TENANT, USER, DEVICE]);
   });
 });

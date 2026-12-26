@@ -117,8 +117,9 @@ function moneyFieldSentence(money: "transaction" | "functional"): string {
  *   `column-plan.ts` overrides it to `TEXT` holding the target's record id, measured as
  *   `rec_mvvfkrrn0001`. A `format: "uuid"` here would be wrong on every reference field in the
  *   workspace.
- * - **`time` is not fixed width.** `toTimeWire("10:00:00.123456")` passes the fraction through
- *   unbounded, so a `pattern` anchored at three digits would refuse what the server emits.
+ * - **`time` is not fixed width.** `toTimeWire("10:00:00.123456")` keeps up to six fraction digits
+ *   with trailing zeros stripped (ADR-0633), so a `pattern` anchored at three digits would refuse
+ *   what the server emits.
  */
 export const FIELD_RESPONSE_SCHEMAS: {
   readonly [K in PrimitiveFieldType["kind"]]: (
@@ -144,8 +145,8 @@ export const FIELD_RESPONSE_SCHEMAS: {
   date: () => ({ type: "string", format: "date", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }),
   time: () => ({
     type: "string",
-    // `HH:MM:SS` plus an OPTIONAL and unbounded fraction — measured, not assumed.
-    pattern: "^\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?$",
+    // `HH:MM:SS` plus an OPTIONAL fraction of one to six digits (ADR-0633).
+    pattern: "^\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?$",
   }),
   datetime: () => ({
     type: "string",
@@ -241,6 +242,9 @@ export const FIELD_REQUEST_SCHEMAS: {
     type: "string",
     // Request also accepts `HH:MM`, which the response renders `HH:MM:SS`.
     pattern: "^\\d{1,2}:\\d{2}(:\\d{2}(\\.\\d+)?)?$",
+    description:
+      "A time of day. The fraction holds microseconds: digits past the sixth must be zeros, and a " +
+      "non-zero one is refused 422 (precision) rather than rounded.",
   }),
   // Narrower than the response, for the reason the response gives: a write names a completed upload.
   file: () => ({
