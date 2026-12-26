@@ -1322,11 +1322,11 @@ describe("declared pivot, funnel and cohort reports, run as the viewer (ADR-0627
     const manifest = ManifestSchema.parse({ ...core, reports });
     const h = await harness({ manifest, ...opts });
     const accounts = await seedInvoices(h.seed);
-    const run = async (server: OperateHttpServer, id: string, key = "key-acct") => {
+    const run = async (server: OperateHttpServer, id: string, key = "key-acct", query = "") => {
       const res = await server.dispatch(
         {
           method: "GET",
-          url: `/v1/report-builder/declared/${id}/run`,
+          url: `/v1/report-builder/declared/${id}/run${query}`,
           headers: { "x-api-key": key, host: "api.example.com" },
           remoteAddress: "203.0.113.1",
         },
@@ -1357,19 +1357,60 @@ describe("declared pivot, funnel and cohort reports, run as the viewer (ADR-0627
     expect(viaDatabase.json["aggregation"]).toMatchObject({ path: "database" });
     expect(viaMemory.json["aggregation"]).toMatchObject({ path: "memory" });
     const pivot = viaDatabase.json["pivot"] as Record<string, unknown>;
-    expect(pivot).toEqual(viaMemory.json["pivot"]);
+    const memoryPivot = viaMemory.json["pivot"] as Record<string, unknown>;
+    // The same table on both paths; only where it was computed differs (ADR-0636).
+    expect({ ...pivot, path: null, snapshot: null }).toEqual({
+      ...memoryPivot,
+      path: null,
+      snapshot: null,
+    });
+    expect([pivot["path"], memoryPivot["path"], memoryPivot["snapshot"]]).toEqual([
+      "database",
+      "memory",
+      false,
+    ]);
     expect(pivot).toMatchObject({
       computed: true,
-      rowKey: "state",
-      columnKey: "currency",
+      rowKeys: ["state"],
+      columnKeys: ["currency"],
       columns: [
-        { key: "EUR", label: null },
-        { key: "KWD", label: null },
-        { key: "USD", label: null },
+        {
+          keys: ["EUR"],
+          labels: [null],
+          total: {
+            count: { count: 1 },
+            "sum:total": { byCurrency: [{ currency: "EUR", value: "10.250" }] },
+          },
+        },
+        { keys: ["KWD"], labels: [null] },
+        {
+          keys: ["USD"],
+          labels: [null],
+          total: {
+            count: { count: 3 },
+            "sum:total": { byCurrency: [{ currency: "USD", value: "147.167" }] },
+          },
+        },
       ],
+      // Money in the grand total stays per currency; it is never added across them.
+      grandTotal: {
+        count: { count: 5 },
+        "sum:total": {
+          byCurrency: [
+            { currency: "EUR", value: "10.250" },
+            { currency: "KWD", value: "7.125" },
+            { currency: "USD", value: "147.167" },
+          ],
+        },
+      },
+      marginsComplete: true,
       rows: [
         {
-          key: "draft",
+          keys: ["draft"],
+          total: {
+            count: { count: 1 },
+            "sum:total": { byCurrency: [{ currency: "EUR", value: "10.250" }] },
+          },
           cells: [
             {
               count: { count: 1 },
@@ -1380,7 +1421,16 @@ describe("declared pivot, funnel and cohort reports, run as the viewer (ADR-0627
           ],
         },
         {
-          key: "sent",
+          keys: ["sent"],
+          total: {
+            count: { count: 4 },
+            "sum:total": {
+              byCurrency: [
+                { currency: "KWD", value: "7.125" },
+                { currency: "USD", value: "147.167" },
+              ],
+            },
+          },
           cells: [
             null,
             {
@@ -1431,10 +1481,16 @@ describe("declared pivot, funnel and cohort reports, run as the viewer (ADR-0627
         reason: "field_not_readable",
       },
     ]);
-    const pivot = res.json["pivot"] as { rows: { cells: unknown[] }[] };
+    const pivot = res.json["pivot"] as {
+      rows: { cells: unknown[]; total: unknown }[];
+      grandTotal: unknown;
+    };
     expect(pivot.rows[0]!.cells).toEqual([
       { count: { count: 1 }, "min:date_of_birth": { value: null } },
     ]);
+    // Withheld in the margins and the grand total too.
+    expect(pivot.rows[0]!.total).toEqual({ count: { count: 1 }, "min:date_of_birth": { value: null } });
+    expect(pivot.grandTotal).toEqual({ count: { count: 1 }, "min:date_of_birth": { value: null } });
     expect(JSON.stringify(res.json)).not.toContain("1990-01-02");
   });
 
@@ -1475,6 +1531,7 @@ describe("declared pivot, funnel and cohort reports, run as the viewer (ADR-0627
     // INV-4 was created in June 2025, outside the three months the window reaches back.
     expect(res.json["funnel"]).toEqual({
       computed: true,
+      path: "database",
       window: {
         declared: "P3M",
         field: "created_at",
@@ -1487,12 +1544,16 @@ describe("declared pivot, funnel and cohort reports, run as the viewer (ADR-0627
       ],
       snapshot: true,
     });
-    // One for the report's own total, one for the steps.
-    expect((store as unknown as { snapshots: number }).snapshots - before).toBe(2);
+    // One snapshot holds the report's own total and every step (ADR-0636).
+    expect((store as unknown as { snapshots: number }).snapshots - before).toBe(1);
+    // On the record path each step is the viewer's own list, drained and counted, and the window is
+    // applied to each record's own created_at: the same counts, said to be read record by record.
     const viaMemory = await run(memory, "invoicePipeline");
-    expect(viaMemory.json["funnel"]).toMatchObject({
-      computed: false,
-      reason: "pushdown_disabled",
+    expect(viaMemory.json["funnel"]).toEqual({
+      ...(res.json["funnel"] as Record<string, unknown>),
+      path: "memory",
+      memoryReason: "pushdown_disabled",
+      snapshot: false,
     });
     // The report's own total is every record its filters match; only the steps are windowed.
     expect(viaMemory.json["totals"]).toEqual({ count: { count: 6 } });
@@ -1570,11 +1631,43 @@ describe("declared pivot, funnel and cohort reports, run as the viewer (ADR-0627
     ]);
     expect(rows[1]).toMatchObject({ withoutEvent: 0, beforeCohort: 0, beyondWindow: 0 });
     expect(rows[3]).toMatchObject({ withoutEvent: 3 });
+    expect(cohort).toMatchObject({ path: "database", earlier: false, range: { before: null } });
+    // The record path cuts the same cohorts from the run's own records by the builder's own bucket.
     const viaMemory = await run(memory, "paidByIssueMonth");
-    expect(viaMemory.json["cohort"]).toMatchObject({
-      computed: false,
-      reason: "pushdown_disabled",
+    expect(viaMemory.json["cohort"]).toEqual({
+      ...cohort,
+      path: "memory",
+      memoryReason: "pushdown_disabled",
+      snapshot: false,
     });
+  });
+
+  it("shows an earlier range of cohorts when asked, and refuses a period that is not one", async () => {
+    const { database, memory, run } = await declaredHarness({
+      byIssueMonth: {
+        kind: "cohort",
+        entity: "Invoice",
+        cohortField: "issue_date",
+        cohortBucket: "month",
+        retentionEvent: { field: "paid_at", operator: "is_not_null" },
+        retentionBuckets: 2,
+      },
+    });
+    for (const server of [database, memory]) {
+      const res = await run(server, "byIssueMonth", "key-acct", "?cohortsBefore=2026-12");
+      expect(res.status).toBe(200);
+      const cohort = res.json["cohort"] as Record<string, unknown>;
+      const rows = cohort["rows"] as { cohort: string }[];
+      expect(rows.map((r) => r.cohort)).toEqual(["2025-06", "2026-11"]);
+      // A bounded range leaves out the records with no cohort date, so it does not count them.
+      expect(cohort).toMatchObject({
+        range: { before: "2026-12" },
+        withoutCohortDate: null,
+        earlier: false,
+      });
+    }
+    const bad = await run(database, "byIssueMonth", "key-acct", "?cohortsBefore=2026-11-01");
+    expect([bad.status, bad.json["error"]]).toEqual([400, "report_request_invalid"]);
   });
 
   it("refuses a cohort cut by a date the viewer may not read", async () => {
@@ -1610,5 +1703,279 @@ describe("declared pivot, funnel and cohort reports, run as the viewer (ADR-0627
       previous: { from: "2026-11-01", to: "2026-11-24", value: { count: 1 } },
     });
     expect(kpi["sparkline"]).toBeUndefined();
+  });
+});
+
+describe("saved reports of kind pivot, funnel and cohort, run as the viewer (ADR-0636)", () => {
+  async function request(
+    server: OperateHttpServer,
+    method: string,
+    url: string,
+    key: string,
+    body?: unknown,
+  ) {
+    const res = await server.dispatch(
+      {
+        method,
+        url,
+        headers: {
+          "x-api-key": key,
+          host: "api.example.com",
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        },
+        remoteAddress: "203.0.113.1",
+      },
+      body === undefined ? null : new TextEncoder().encode(JSON.stringify(body)),
+    );
+    const text = res.body === null ? "" : new TextDecoder().decode(res.body);
+    return {
+      status: res.status,
+      json: text.length > 0 ? (JSON.parse(text) as Record<string, unknown>) : {},
+    };
+  }
+
+  const withoutWhere = (v: unknown) => ({
+    ...(v as Record<string, unknown>),
+    path: null,
+    snapshot: null,
+    memoryReason: null,
+  });
+
+  it("lays out two row fields by a column field with margins, the same on both paths", async () => {
+    const { database, memory, seed } = await harness({ snapshots: true });
+    await seedInvoices(seed);
+    const definition = {
+      ...BASE,
+      groupBy: [{ field: "state" }, { field: "account_id" }, { field: "currency" }],
+      aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }],
+      limit: 5000,
+      kind: "pivot",
+      pivot: { rows: 2 },
+    };
+    const viaDatabase = await send(database, "key-acct", { definition });
+    const viaMemory = await send(memory, "key-acct", { definition });
+    expect(viaDatabase.status).toBe(200);
+    const pivot = viaDatabase.json["pivot"] as Record<string, unknown>;
+    expect(withoutWhere(pivot)).toEqual(withoutWhere(viaMemory.json["pivot"]));
+    // The cells, the margins and the report's own total were read in one snapshot.
+    expect([pivot["path"], pivot["snapshot"]]).toEqual(["database", true]);
+    expect(pivot).toMatchObject({
+      rowKeys: ["state", "account_id"],
+      columnKeys: ["currency"],
+      marginsComplete: true,
+      grandTotal: viaDatabase.json["totals"],
+    });
+    const rows = pivot["rows"] as { keys: unknown[]; total: Record<string, unknown> }[];
+    expect(rows.map((r) => [r.keys[0], r.total["count"]])).toEqual([
+      ["draft", { count: 1 }],
+      ["sent", { count: 2 }],
+      ["sent", { count: 2 }],
+    ]);
+  });
+
+  it("counts a saved funnel's steps with the report's own total in one snapshot", async () => {
+    const { database, memory, seed, store } = await harness({ snapshots: true });
+    await seedInvoices(seed);
+    const definition = {
+      ...BASE,
+      aggregates: [{ fn: "count" }],
+      kind: "funnel",
+      funnel: {
+        steps: [
+          { name: "open", filters: [{ field: "state", op: "in", value: "sent,draft" }] },
+          { name: "sent", filters: [{ field: "state", op: "eq", value: "sent" }] },
+        ],
+        window: null,
+      },
+    };
+    const before = (store as unknown as { snapshots: number }).snapshots;
+    const res = await send(database, "key-acct", { definition });
+    expect(res.status).toBe(200);
+    expect((store as unknown as { snapshots: number }).snapshots - before).toBe(1);
+    expect(res.json["totals"]).toEqual({ count: { count: 5 } });
+    expect(res.json["funnel"]).toMatchObject({
+      computed: true,
+      path: "database",
+      snapshot: true,
+      window: null,
+      steps: [
+        { name: "open", count: 5 },
+        { name: "sent", count: 4, fromPrevious: 80 },
+      ],
+    });
+    const viaMemory = await send(memory, "key-acct", { definition });
+    expect(withoutWhere(viaMemory.json["funnel"])).toEqual(withoutWhere(res.json["funnel"]));
+  });
+
+  it("cuts a saved cohort by month, the same on both paths", async () => {
+    const { database, memory, seed } = await harness();
+    await seedInvoices(seed);
+    const definition = {
+      ...BASE,
+      groupBy: [{ field: "issue_date", bucket: "month" }],
+      aggregates: [{ fn: "count" }],
+      limit: 5000,
+      kind: "cohort",
+      cohort: { activityField: "created_at", retentionFilters: [], retentionBuckets: 2 },
+    };
+    const res = await send(database, "key-acct", { definition });
+    expect(res.status).toBe(200);
+    const cohort = res.json["cohort"] as Record<string, unknown>;
+    const rows = cohort["rows"] as { cohort: string; size: number; cells: { count: number }[] }[];
+    expect(rows.map((r) => [r.cohort, r.size, r.cells.map((c) => c.count)])).toEqual([
+      ["2025-06", 1, [1, 0]],
+      ["2026-11", 1, [1, 0]],
+      ["2026-12", 3, [3, 0]],
+    ]);
+    const viaMemory = await send(memory, "key-acct", { definition });
+    expect(withoutWhere(viaMemory.json["cohort"])).toEqual(withoutWhere(cohort));
+  });
+
+  it("refuses a definition whose shape is not the one its kind lays out", async () => {
+    const { database } = await harness();
+    const refusal = async (definition: Record<string, unknown>) => {
+      const res = await send(database, "key-acct", { definition: { ...BASE, ...definition } });
+      return [res.status, res.json["error"]];
+    };
+    const count = [{ fn: "count" }];
+    // A table groups by two things at most; only a pivot takes more.
+    expect(
+      await refusal({
+        groupBy: [{ field: "state" }, { field: "currency" }, { field: "account_id" }],
+        aggregates: count,
+      }),
+    ).toEqual([400, "report_definition_invalid"]);
+    expect(
+      await refusal({ groupBy: [{ field: "state" }], aggregates: count, pivot: { rows: 1 } }),
+    ).toEqual([400, "report_definition_invalid"]);
+    // A pivot of two row fields needs a column field after them.
+    expect(
+      await refusal({
+        groupBy: [{ field: "state" }, { field: "currency" }],
+        aggregates: count,
+        kind: "pivot",
+        pivot: { rows: 2 },
+      }),
+    ).toEqual([400, "report_definition_invalid"]);
+    expect(
+      await refusal({
+        aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }],
+        kind: "funnel",
+        funnel: {
+          steps: [
+            { name: "a", filters: [{ field: "state", op: "eq", value: "sent" }] },
+            { name: "b", filters: [{ field: "state", op: "eq", value: "paid" }] },
+          ],
+          window: null,
+        },
+      }),
+    ).toEqual([400, "report_definition_invalid"]);
+    expect(
+      await refusal({
+        groupBy: [{ field: "issue_date", bucket: "month" }],
+        aggregates: count,
+        kind: "cohort",
+        cohort: { activityField: "state", retentionFilters: [], retentionBuckets: 3 },
+      }),
+    ).toEqual([400, "report_field_not_reportable"]);
+  });
+
+  it("saves a funnel and runs it as another viewer it is shared with", async () => {
+    const { database, seed } = await harness();
+    await seedInvoices(seed);
+    const saved = await request(database, "POST", "/v1/report-builder/reports", "key-acct", {
+      name: "Pipeline",
+      sharing: "entity_readers",
+      definition: {
+        ...BASE,
+        aggregates: [{ fn: "count" }],
+        kind: "funnel",
+        funnel: {
+          steps: [
+            { name: "open", filters: [{ field: "state", op: "in", value: "sent,draft" }] },
+            { name: "sent", filters: [{ field: "state", op: "eq", value: "sent" }] },
+          ],
+          window: "P30D",
+        },
+      },
+    });
+    expect(saved.status).toBe(201);
+    expect(saved.json["definition"]).toMatchObject({ kind: "funnel" });
+    const id = saved.json["id"] as string;
+    const run = await request(database, "GET", `/v1/report-builder/reports/${id}/run`, "key-admin");
+    expect(run.status).toBe(200);
+    // The window reaches back thirty days from the run, so INV-1 (created 3 November) and the 2025
+    // invoice are outside it.
+    expect(run.json["funnel"]).toMatchObject({
+      computed: true,
+      window: { declared: "P30D", field: "created_at" },
+      steps: [
+        { name: "open", count: 3 },
+        { name: "sent", count: 2 },
+      ],
+    });
+    const bad = await request(
+      database,
+      "GET",
+      `/v1/report-builder/reports/${id}/run?cohortsBefore=2026-01`,
+      "key-admin",
+    );
+    expect([bad.status, bad.json["error"]]).toEqual([400, "report_request_invalid"]);
+  });
+
+  it("pages back through cohorts past the latest sixty", async () => {
+    for (const pushdown of [true, false]) {
+      const { database, memory, seed } = await harness();
+      const server = pushdown ? database : memory;
+      const acme = await seed("Account", {
+        name: "Acme",
+        billing_email: "ap@acme.example",
+        status: "active",
+      });
+      for (let i = 0; i < 62; i += 1) {
+        const day = new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+        await seed("Invoice", {
+          account_id: acme.id,
+          invoice_number: `INV-${i.toString()}`,
+          state: "sent",
+          document_type: "invoice",
+          currency: "USD",
+          subtotal: "1.000",
+          tax_total: "0.000",
+          total: "1.000",
+          issue_date: day,
+          due_date: "2026-12-31",
+        });
+      }
+      const saved = await request(server, "POST", "/v1/report-builder/reports", "key-acct", {
+        name: "Daily",
+        sharing: "private",
+        definition: {
+          ...BASE,
+          groupBy: [{ field: "issue_date", bucket: "day" }],
+          aggregates: [{ fn: "count" }],
+          limit: 5000,
+          kind: "cohort",
+          cohort: { activityField: "issue_date", retentionFilters: [], retentionBuckets: 1 },
+        },
+      });
+      const id = saved.json["id"] as string;
+      const latest = await request(server, "GET", `/v1/report-builder/reports/${id}/run`, "key-acct");
+      const first = latest.json["cohort"] as { rows: { cohort: string }[] } & Record<string, unknown>;
+      expect(first).toMatchObject({ cohortsShown: 60, earlier: true, truncated: true });
+      expect(first.rows[0]!.cohort).toBe("2026-01-03");
+      const older = await request(
+        server,
+        "GET",
+        `/v1/report-builder/reports/${id}/run?cohortsBefore=2026-01-03`,
+        "key-acct",
+      );
+      const page = older.json["cohort"] as { rows: { cohort: string; size: number }[] } & Record<
+        string,
+        unknown
+      >;
+      expect(page.rows.map((r) => r.cohort)).toEqual(["2026-01-01", "2026-01-02"]);
+      expect(page).toMatchObject({ earlier: false, withoutCohortDate: null });
+    }
   });
 });

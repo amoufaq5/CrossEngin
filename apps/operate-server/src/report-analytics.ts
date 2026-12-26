@@ -1,4 +1,5 @@
 import {
+  FUNNEL_MAX_STEPS,
   compareGroupKeys,
   type AggregateValue,
   type GroupedRow,
@@ -12,30 +13,59 @@ import {
  * module what came back. Nothing here reads a record, decides who may see one, or converts money.
  */
 
-// ---- pivot -----------------------------------------------------------------------------------------
+// ---- pivot ----------------------------------------------------------------------------------------
 
 /** Column keys one pivot shows at most. Past it the extra columns are cut and the answer says so. */
 export const PIVOT_MAX_COLUMNS = 50;
 
+type Figures = Readonly<Record<string, AggregateValue>>;
+
 export interface PivotColumn {
-  readonly key: Scalar;
-  /** The value read through a reference for this column, or null when there is none or it is withheld. */
-  readonly label: Scalar;
+  /** One key per column field, in the column fields' order. */
+  readonly keys: readonly Scalar[];
+  /** The value read through a reference for each column field, or null when there is none or it is withheld. */
+  readonly labels: readonly Scalar[];
+  /** The column's margin: its figures over every row (ADR-0636), or null when no margin was read for it. */
+  readonly total: Figures | null;
 }
 
 export interface PivotRow {
-  readonly key: Scalar;
-  readonly label: Scalar;
+  readonly keys: readonly Scalar[];
+  readonly labels: readonly Scalar[];
   /** One entry per shown column, in the columns' order: the measures there, or null for an empty cell. */
-  readonly cells: readonly (Readonly<Record<string, AggregateValue>> | null)[];
+  readonly cells: readonly (Figures | null)[];
+  /** The row's margin: its figures over every column (ADR-0636), or null when no margin was read for it. */
+  readonly total: Figures | null;
+}
+
+/**
+ * A pivot's margins as read (ADR-0636): the grouped run by the row fields alone, the grouped run by the
+ * column fields alone, and the report's own totals. Each is read as its own grouping rather than
+ * added up from the cells, because an average or a lowest value cannot be combined from cells and a
+ * cut table's cells are not every record.
+ */
+export interface PivotMarginsInput {
+  /** The row fields' margin groups. A cut margin run leaves a shown row with no margin, which `marginsComplete` says. */
+  readonly rows: readonly GroupedRow[];
+  readonly columns: readonly GroupedRow[];
+  readonly grand: Figures;
 }
 
 export interface PivotTable {
-  readonly rowKey: string;
-  readonly columnKey: string;
+  /** The row fields' group keys, in order. */
+  readonly rowKeys: readonly string[];
+  /** The column fields' group keys, in order. */
+  readonly columnKeys: readonly string[];
   readonly measureKeys: readonly string[];
   readonly columns: readonly PivotColumn[];
   readonly rows: readonly PivotRow[];
+  /** The figures over every record the report counts: the report's own totals. */
+  readonly grandTotal: Figures;
+  /**
+   * True when every shown row and column has its margin. False when a margin run was cut and a shown
+   * row or column has none, which is said rather than left blank.
+   */
+  readonly marginsComplete: boolean;
   /** Cells shown (non-empty intersections, after any cut). */
   readonly cellsShown: number;
   /** Cells there were in all: every (row, column) group that held a record. */
@@ -46,69 +76,109 @@ export interface PivotTable {
   readonly truncated: boolean;
 }
 
+/** One tuple of group keys as a map key: JSON keeps a number and its numeral apart. */
+function tupleId(keys: readonly Scalar[]): string {
+  return JSON.stringify(keys);
+}
+
+function compareTuples(a: readonly Scalar[], b: readonly Scalar[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const c = compareGroupKeys(a[i] ?? null, b[i] ?? null);
+    if (c !== 0) return c;
+  }
+  return 0;
+}
+
+function measuresOf(v: Figures, measureKeys: readonly string[]): Figures {
+  const out: Record<string, AggregateValue> = {};
+  for (const m of measureKeys) if (v[m] !== undefined) out[m] = v[m]!;
+  return out;
+}
+
 /**
- * A grouped report's rows — grouped by the row field, then the column field — laid out as a table.
- * Rows and columns are in the report builder's own group-key order (ADR-0620), so the table orders
- * the same on the database and the record path. A cell is the group's own figures, unchanged: money
- * stays per currency, and a withheld measure stays withheld.
+ * A grouped report's rows — grouped by the row fields, then the column fields — laid out as a table.
+ * Rows and columns are in the report builder's own group-key order (ADR-0620), field by field, so the
+ * table orders the same on the database and the record path. A cell is the group's own figures,
+ * unchanged: money stays per currency, and a withheld measure stays withheld. Margins, when read, are
+ * the separate groupings' own figures beside each row and column, matched by key, never sums of cells.
  */
 export function pivotOf(input: {
-  readonly rowKey: string;
-  readonly columnKey: string;
+  readonly rowKeys: readonly string[];
+  readonly columnKeys: readonly string[];
   readonly measureKeys: readonly string[];
   /** The grouped run's groups. Named `groups`, not `rows`: they are a report's groups, not a database page. */
   readonly groups: readonly GroupedRow[];
   /** Groups there were in all, which can be more than `groups` when the run cut them. */
   readonly groupsTotal: number;
+  readonly margins: PivotMarginsInput;
   readonly maxColumns?: number;
 }): PivotTable {
   const maxColumns = input.maxColumns ?? PIVOT_MAX_COLUMNS;
-  const colKeys: Scalar[] = [];
-  const colLabels = new Map<Scalar, Scalar>();
-  const rowKeys: Scalar[] = [];
-  const rowLabels = new Map<Scalar, Scalar>();
-  const cells = new Map<Scalar, Map<Scalar, Readonly<Record<string, AggregateValue>>>>();
+  const pick = (g: GroupedRow, keys: readonly string[]) => ({
+    keys: keys.map((k) => g.keys[k] ?? null),
+    labels: keys.map((k) => g.labels[k] ?? null),
+  });
+  const cols = new Map<string, { keys: Scalar[]; labels: Scalar[] }>();
+  const rows = new Map<string, { keys: Scalar[]; labels: Scalar[] }>();
+  const cells = new Map<string, Map<string, Figures>>();
   for (const g of input.groups) {
-    const rk = g.keys[input.rowKey] ?? null;
-    const ck = g.keys[input.columnKey] ?? null;
-    if (!cells.has(rk)) {
-      cells.set(rk, new Map());
-      rowKeys.push(rk);
-      rowLabels.set(rk, g.labels[input.rowKey] ?? null);
+    const r = pick(g, input.rowKeys);
+    const c = pick(g, input.columnKeys);
+    const rid = tupleId(r.keys);
+    const cid = tupleId(c.keys);
+    if (!rows.has(rid)) {
+      rows.set(rid, r);
+      cells.set(rid, new Map());
     }
-    if (!colLabels.has(ck)) {
-      colKeys.push(ck);
-      colLabels.set(ck, g.labels[input.columnKey] ?? null);
-    }
-    cells.get(rk)!.set(ck, g.values);
+    if (!cols.has(cid)) cols.set(cid, c);
+    cells.get(rid)!.set(cid, g.values);
   }
-  rowKeys.sort(compareGroupKeys);
-  colKeys.sort(compareGroupKeys);
-  const shownCols = colKeys.slice(0, maxColumns);
-  const columnsCut = colKeys.length - shownCols.length;
+  const marginOf = (groups: readonly GroupedRow[], keys: readonly string[]) =>
+    new Map(groups.map((g) => [tupleId(keys.map((k) => g.keys[k] ?? null)), g.values] as const));
+  const rowMargins = marginOf(input.margins.rows, input.rowKeys);
+  const colMargins = marginOf(input.margins.columns, input.columnKeys);
+  const rowIds = [...rows.keys()].sort((a, b) => compareTuples(rows.get(a)!.keys, rows.get(b)!.keys));
+  const colIds = [...cols.keys()].sort((a, b) => compareTuples(cols.get(a)!.keys, cols.get(b)!.keys));
+  const shownCols = colIds.slice(0, maxColumns);
+  const columnsCut = colIds.length - shownCols.length;
   let cellsShown = 0;
-  const rows: PivotRow[] = rowKeys.map((rk) => {
-    const byCol = cells.get(rk)!;
+  let marginsComplete = true;
+  const totalFor = (margins: Map<string, Figures>, id: string): Figures | null => {
+    const v = margins.get(id);
+    if (v === undefined) {
+      marginsComplete = false;
+      return null;
+    }
+    return measuresOf(v, input.measureKeys);
+  };
+  const outRows: PivotRow[] = rowIds.map((rid) => {
+    const r = rows.get(rid)!;
+    const byCol = cells.get(rid)!;
     return {
-      key: rk,
-      label: rowLabels.get(rk) ?? null,
-      cells: shownCols.map((ck) => {
-        const v = byCol.get(ck);
+      keys: r.keys,
+      labels: r.labels,
+      cells: shownCols.map((cid) => {
+        const v = byCol.get(cid);
         if (v === undefined) return null;
         cellsShown += 1;
-        const out: Record<string, AggregateValue> = {};
-        for (const m of input.measureKeys) if (v[m] !== undefined) out[m] = v[m]!;
-        return out;
+        return measuresOf(v, input.measureKeys);
       }),
+      total: totalFor(rowMargins, rid),
     };
+  });
+  const outCols: PivotColumn[] = shownCols.map((cid) => {
+    const c = cols.get(cid)!;
+    return { keys: c.keys, labels: c.labels, total: totalFor(colMargins, cid) };
   });
   const cellsTotal = Math.max(input.groupsTotal, input.groups.length);
   return {
-    rowKey: input.rowKey,
-    columnKey: input.columnKey,
+    rowKeys: input.rowKeys,
+    columnKeys: input.columnKeys,
     measureKeys: input.measureKeys,
-    columns: shownCols.map((k) => ({ key: k, label: colLabels.get(k) ?? null })),
-    rows,
+    columns: outCols,
+    rows: outRows,
+    grandTotal: measuresOf(input.margins.grand, input.measureKeys),
+    marginsComplete,
     cellsShown,
     cellsTotal,
     columnsCut,
@@ -128,8 +198,8 @@ const DAY_MS = 86_400_000;
 
 // ---- funnel ----------------------------------------------------------------------------------------
 
-/** Steps one funnel may declare; past it the report is not runnable. */
-export const FUNNEL_MAX_STEPS = 10;
+/** Steps one funnel may declare; past it the report is not runnable. Declared beside the definition. */
+export { FUNNEL_MAX_STEPS };
 
 /** A declared ISO 8601 window, `P<n>D|W|M|Y`, as an amount and a unit. */
 export interface FunnelWindow {

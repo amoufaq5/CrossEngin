@@ -20,17 +20,20 @@ const row = (state: string | null, currency: string | null, n: number): GroupedR
   values: { count: { count: n } },
 });
 
+const noMargins = { rows: [], columns: [], grand: { count: { count: 0 } } };
+
 describe("pivotOf", () => {
   it("lays grouped rows out as a table in group-key order, an empty intersection left empty", () => {
     const t = pivotOf({
-      rowKey: "state",
-      columnKey: "currency",
+      rowKeys: ["state"],
+      columnKeys: ["currency"],
       measureKeys: ["count"],
       groups: [row("sent", "USD", 3), row("draft", "EUR", 1), row("sent", "KWD", 1)],
       groupsTotal: 3,
+      margins: noMargins,
     });
-    expect(t.columns.map((c) => c.key)).toEqual(["EUR", "KWD", "USD"]);
-    expect(t.rows.map((r) => r.key)).toEqual(["draft", "sent"]);
+    expect(t.columns.map((c) => c.keys)).toEqual([["EUR"], ["KWD"], ["USD"]]);
+    expect(t.rows.map((r) => r.keys)).toEqual([["draft"], ["sent"]]);
     expect(t.rows[0]!.cells).toEqual([{ count: { count: 1 } }, null, null]);
     expect(t.rows[1]!.cells).toEqual([null, { count: { count: 1 } }, { count: { count: 3 } }]);
     expect([t.cellsShown, t.cellsTotal, t.columnsCut, t.truncated]).toEqual([3, 3, 0, false]);
@@ -38,13 +41,14 @@ describe("pivotOf", () => {
 
   it("orders numerals before text by value, and a missing value last, as the group order does", () => {
     const t = pivotOf({
-      rowKey: "state",
-      columnKey: "currency",
+      rowKeys: ["state"],
+      columnKeys: ["currency"],
       measureKeys: ["count"],
       groups: [row("10", "A", 1), row(null, "A", 1), row("9", "A", 1), row("B", "A", 1)],
       groupsTotal: 4,
+      margins: noMargins,
     });
-    expect(t.rows.map((r) => r.key)).toEqual(["9", "10", "B", null]);
+    expect(t.rows.map((r) => r.keys[0])).toEqual(["9", "10", "B", null]);
   });
 
   it("cuts columns past the ceiling and says how many cells it did not show", () => {
@@ -52,11 +56,12 @@ describe("pivotOf", () => {
       row("sent", `C${String(i).padStart(3, "0")}`, 1),
     );
     const t = pivotOf({
-      rowKey: "state",
-      columnKey: "currency",
+      rowKeys: ["state"],
+      columnKeys: ["currency"],
       measureKeys: ["count"],
       groups: rows,
       groupsTotal: rows.length,
+      margins: noMargins,
     });
     expect(t.columns).toHaveLength(PIVOT_MAX_COLUMNS);
     expect(t.columnsCut).toBe(3);
@@ -66,19 +71,20 @@ describe("pivotOf", () => {
 
   it("says it is truncated when the run cut the groups, whatever the columns", () => {
     const t = pivotOf({
-      rowKey: "state",
-      columnKey: "currency",
+      rowKeys: ["state"],
+      columnKeys: ["currency"],
       measureKeys: ["count"],
       groups: [row("sent", "USD", 1)],
       groupsTotal: 9,
+      margins: noMargins,
     });
     expect([t.cellsShown, t.cellsTotal, t.truncated]).toEqual([1, 9, true]);
   });
 
   it("keeps labels read through a reference, and only the measures it was asked for", () => {
     const t = pivotOf({
-      rowKey: "account_id.name",
-      columnKey: "currency",
+      rowKeys: ["account_id.name"],
+      columnKeys: ["currency"],
       measureKeys: ["count"],
       groups: [
         {
@@ -88,12 +94,90 @@ describe("pivotOf", () => {
         },
       ],
       groupsTotal: 1,
+      margins: noMargins,
     });
     expect(t.rows[0]).toEqual({
-      key: "acc-1",
-      label: "Acme",
+      keys: ["acc-1"],
+      labels: ["Acme"],
       cells: [{ count: { count: 2 } }],
+      total: null,
     });
+    expect(t.marginsComplete).toBe(false);
+  });
+
+  it("puts each grouping's own margin beside its row and column, never a sum of the cells", () => {
+    const avg = (v: string) => ({ count: { count: 1 }, "avg:total": { value: v } });
+    const t = pivotOf({
+      rowKeys: ["state"],
+      columnKeys: ["currency"],
+      measureKeys: ["count", "avg:total"],
+      groups: [
+        { keys: { state: "paid", currency: "USD" }, labels: {}, values: avg("10.00") },
+        { keys: { state: "paid", currency: "EUR" }, labels: {}, values: avg("30.00") },
+        { keys: { state: "sent", currency: "USD" }, labels: {}, values: avg("50.00") },
+      ],
+      groupsTotal: 3,
+      margins: {
+        // An average over a row is the row grouping's own: it is not the mean of its cells' averages.
+        rows: [
+          { keys: { state: "paid" }, labels: {}, values: { count: { count: 2 }, "avg:total": { value: "25.00" } } },
+          { keys: { state: "sent" }, labels: {}, values: { count: { count: 1 }, "avg:total": { value: "50.00" } } },
+        ],
+        columns: [
+          { keys: { currency: "EUR" }, labels: {}, values: { count: { count: 1 }, "avg:total": { value: "30.00" } } },
+          { keys: { currency: "USD" }, labels: {}, values: { count: { count: 2 }, "avg:total": { value: "30.00" } } },
+        ],
+        grand: { count: { count: 3 }, "avg:total": { value: "30.00" }, "sum:other": { value: "9" } },
+      },
+    });
+    expect(t.rows.map((r) => r.total)).toEqual([
+      { count: { count: 2 }, "avg:total": { value: "25.00" } },
+      { count: { count: 1 }, "avg:total": { value: "50.00" } },
+    ]);
+    expect(t.columns.map((c) => c.total?.["count"])).toEqual([{ count: 1 }, { count: 2 }]);
+    expect(t.grandTotal).toEqual({ count: { count: 3 }, "avg:total": { value: "30.00" } });
+    expect(t.marginsComplete).toBe(true);
+  });
+
+  it("takes two fields a side, ordered field by field, with a margin per tuple", () => {
+    const g = (a: string, b: string, c: string, d: string, n: number): GroupedRow => ({
+      keys: { a, b, c, d },
+      labels: {},
+      values: { count: { count: n } },
+    });
+    const t = pivotOf({
+      rowKeys: ["a", "b"],
+      columnKeys: ["c", "d"],
+      measureKeys: ["count"],
+      groups: [g("x", "2", "p", "1", 1), g("x", "10", "p", "1", 2), g("w", "2", "q", "1", 3)],
+      groupsTotal: 3,
+      margins: {
+        rows: [
+          { keys: { a: "w", b: "2" }, labels: {}, values: { count: { count: 3 } } },
+          { keys: { a: "x", b: "2" }, labels: {}, values: { count: { count: 1 } } },
+          { keys: { a: "x", b: "10" }, labels: {}, values: { count: { count: 2 } } },
+        ],
+        columns: [{ keys: { c: "p", d: "1" }, labels: {}, values: { count: { count: 3 } } }],
+        grand: { count: { count: 6 } },
+      },
+    });
+    expect(t.rows.map((r) => r.keys)).toEqual([
+      ["w", "2"],
+      ["x", "2"],
+      ["x", "10"],
+    ]);
+    expect(t.columns.map((c) => c.keys)).toEqual([
+      ["p", "1"],
+      ["q", "1"],
+    ]);
+    expect(t.rows.map((r) => r.total)).toEqual([
+      { count: { count: 3 } },
+      { count: { count: 1 } },
+      { count: { count: 2 } },
+    ]);
+    // The (q, 1) column has no margin read for it, which is said.
+    expect(t.columns[1]!.total).toBeNull();
+    expect(t.marginsComplete).toBe(false);
   });
 });
 

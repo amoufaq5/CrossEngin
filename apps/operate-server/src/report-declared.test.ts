@@ -542,20 +542,21 @@ describe("declared pivot, funnel and cohort reports (ADR-0627)", () => {
     ]);
     expect(r.definition.aggregates).toEqual([{ fn: "count" }, { fn: "sum", field: "total" }]);
     expect(r.pivot).toEqual({
-      rowKey: "account_id.name",
-      columnKey: "currency",
+      rowKeys: ["account_id.name"],
+      columnKeys: ["currency"],
       measureKeys: ["count", "sum:total"],
     });
+    expect([r.definition.kind, r.definition.pivot]).toEqual(["pivot", { rows: 1 }]);
     expect([r.funnel, r.cohort, r.kpi]).toEqual([null, null, null]);
   });
 
   it("refuses a pivot it cannot lay out, naming why", async () => {
     const all = declaredReports(
       await withReports({
-        twoRows: {
+        threeRows: {
           kind: "pivot",
           entity: "Invoice",
-          rows: ["state", "document_type"],
+          rows: ["state", "document_type", "account_id"],
           columns: ["currency"],
           measures: [{ name: "n", kind: "count" }],
         },
@@ -586,8 +587,33 @@ describe("declared pivot, funnel and cohort reports (ADR-0627)", () => {
       byInstant: "shape_not_runnable",
       byItself: "shape_not_runnable",
       median: "aggregation_not_runnable",
-      twoRows: "shape_not_runnable",
+      threeRows: "shape_not_runnable",
     });
+  });
+
+  it("pivots up to two row fields by up to two column fields (ADR-0636)", async () => {
+    const r = find(
+      declaredReports(
+        await withReports({
+          wide: {
+            kind: "pivot",
+            entity: "Invoice",
+            rows: ["state", "document_type"],
+            columns: ["currency", "account_id"],
+            measures: [{ name: "n", kind: "count" }],
+          },
+        }),
+      ),
+      "wide",
+    );
+    if (!r.runnable) throw new Error(r.detail);
+    expect(r.pivot).toEqual({
+      rowKeys: ["state", "document_type"],
+      columnKeys: ["currency", "account_id"],
+      measureKeys: ["count"],
+    });
+    expect(r.definition.groupBy).toHaveLength(4);
+    expect(r.definition.pivot).toEqual({ rows: 2 });
   });
 
   it("translates a funnel's steps into list filters and bounds its window by created_at", async () => {

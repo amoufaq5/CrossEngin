@@ -37,6 +37,15 @@ export default function DeclaredReportPage({
   const [live, setLive] = useState(false);
   const [fromDelivery, setFromDelivery] = useState(false);
 
+  // A delivery is a record of one run, so only a live run pages to earlier cohorts (ADR-0636).
+  function showCohorts(before: string | null): void {
+    runDeclaredReport(id, before ?? undefined)
+      .then(setResult)
+      .catch((error: unknown) =>
+        setFailure({ error, operation: `GET /v1/report-builder/declared/${id}/run` }),
+      );
+  }
+
   useEffect(() => {
     let alive = true;
     // `window.location` rather than `useSearchParams()`, as the saved report's schedule panel reads it.
@@ -155,7 +164,13 @@ export default function DeclaredReportPage({
         {result === null && failure === null && delivery === null && (
           <p className="text-sm text-ink-muted">{tr("common.loading")}</p>
         )}
-        {result !== null && <ReportAnalyticsView schema={schema} result={result} />}
+        {result !== null && (
+          <ReportAnalyticsView
+            schema={schema}
+            result={result}
+            onCohortsBefore={delivery === null ? showCohorts : undefined}
+          />
+        )}
         {result !== null && <ReportResultView schema={schema} result={result} />}
       </div>
     </>

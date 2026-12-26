@@ -2,10 +2,13 @@ import { cronExpressionCanEverMatch, isResolvableTimeZone } from "@crossengin/jo
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import {
+  PIVOT_MAX_FIELDS_PER_SIDE,
   REPORT_MAX_GROUPS,
   REPORT_ROW_LIMIT_MAX,
   ReportDefinitionSchema,
   reportFields,
+  reportKindOf,
+  tableDefinitionOf,
   aggregateKey,
   columnKey,
   groupKey,
@@ -130,12 +133,13 @@ export const DECLARED_MACHINE_FORMATS = ["csv", "json"] as const;
 export type DeclaredMachineFormat = (typeof DECLARED_MACHINE_FORMATS)[number];
 
 /**
- * A declared pivot (ADR-0627): the report's grouped run by its row field then its column field, laid
- * out as a table. The keys are the grouped run's own group keys.
+ * A pivot (ADR-0627): the report's grouped run by its row fields then its column fields, laid out as
+ * a table. The keys are the grouped run's own group keys; since ADR-0636 a side takes up to two fields,
+ * and a saved report of kind `pivot` is laid out by the same structure.
  */
 export interface DeclaredPivot {
-  readonly rowKey: string;
-  readonly columnKey: string;
+  readonly rowKeys: readonly string[];
+  readonly columnKeys: readonly string[];
   readonly measureKeys: readonly string[];
 }
 
@@ -435,9 +439,6 @@ function translate(
     omittedReasons[part] = why;
   };
   let kpi: DeclaredKpi | null = null;
-  let pivot: DeclaredPivot | null = null;
-  let funnel: DeclaredFunnel | null = null;
-  let cohort: DeclaredCohort | null = null;
   const fields = reportFields(manifest, r.entity);
   /** A date or an instant of the entity's own, or why it is not one. */
   const temporal = (path: string, role: string): "date" | "datetime" => {
@@ -602,17 +603,16 @@ function translate(
       break;
     }
     case "pivot": {
-      // One row field by one column field: the grouped run groups by both, and a report groups by
-      // at most two things (`REPORT_MAX_GROUPS`).
-      if (r.rows.length + r.columns.length > REPORT_MAX_GROUPS) {
+      // Up to two row fields by up to two column fields (ADR-0636): the grouped run groups by all of
+      // them, which only a pivot may.
+      if (r.rows.length > PIVOT_MAX_FIELDS_PER_SIDE || r.columns.length > PIVOT_MAX_FIELDS_PER_SIDE) {
         throw new NotRunnable(
           "shape_not_runnable",
-          `${id} pivots ${r.rows.length.toString()} row field(s) by ${r.columns.length.toString()} column field(s); a pivot here is one row field by one column field`,
+          `${id} pivots ${r.rows.length.toString()} row field(s) by ${r.columns.length.toString()} column field(s); a pivot here takes at most ${PIVOT_MAX_FIELDS_PER_SIDE.toString()} on each side`,
         );
       }
-      const row = pathOf(id, r.rows[0]!);
-      const col = pathOf(id, r.columns[0]!);
-      for (const g of [row, col]) {
+      const sides = [...r.rows, ...r.columns].map((f) => pathOf(id, f));
+      for (const g of sides) {
         if (fields?.get(g.field)?.use === "datetime") {
           throw new NotRunnable(
             "shape_not_runnable",
@@ -625,23 +625,23 @@ function translate(
       if (new Set(keys).size !== keys.length) {
         throw new NotRunnable("shape_not_runnable", `${id} takes the same measure twice`);
       }
-      const rowKey = groupKey(row.field, row.via, undefined);
-      const columnKey = groupKey(col.field, col.via, undefined);
-      if (rowKey === columnKey) {
+      const sideKeys = sides.map((g) => groupKey(g.field, g.via, undefined));
+      if (new Set(sideKeys).size !== sideKeys.length) {
         throw new NotRunnable(
           "shape_not_runnable",
-          `${id} pivots ${rowKey} by itself; its row and column fields must differ`,
+          `${id} pivots by one field twice; its row and column fields must all differ`,
         );
       }
-      pivot = { rowKey, columnKey, measureKeys: keys };
       definition = {
         entity: r.entity,
         columns: [],
         filters,
-        groupBy: [row, col],
+        groupBy: sides,
         aggregates: measures,
         sort: [],
         limit: REPORT_ROW_LIMIT_MAX,
+        kind: "pivot",
+        pivot: { rows: r.rows.length },
       };
       break;
     }
@@ -669,11 +669,6 @@ function translate(
           `${r.entity} records no created_at instant, so the window ${r.timeWindow} bounds nothing and every record is counted`,
         );
       }
-      funnel = {
-        steps,
-        window: created ? window : null,
-        windowField: created ? "created_at" : null,
-      };
       definition = {
         entity: r.entity,
         columns: [],
@@ -682,6 +677,8 @@ function translate(
         aggregates: [{ fn: "count" }],
         sort: [],
         limit: 1,
+        kind: "funnel",
+        funnel: { steps, window: created ? window.declared : null },
       };
       break;
     }
@@ -693,9 +690,9 @@ function translate(
         );
       }
       const bucket = r.cohortBucket as CohortBucket;
-      const cohortKind = temporal(r.cohortField, "cohort field");
+      temporal(r.cohortField, "cohort field");
       const activityField = r.retentionEvent.field;
-      const activityKind = temporal(activityField, "retention event's field");
+      temporal(activityField, "retention event's field");
       // The activity's period is read from its field, so "the event happened" is the field holding a
       // date. An `is_not_null` condition says exactly that and adds nothing; `is_null` asks for the
       // records with no activity, which have no period to place.
@@ -708,36 +705,20 @@ function translate(
       } else if (r.retentionEvent.operator !== "is_not_null") {
         retentionFilters = filtersOf(id, [r.retentionEvent]);
       }
-      const cohortGroup = { field: r.cohortField, bucket };
-      cohort = {
-        cohortField: r.cohortField,
-        cohortKind,
-        activityField,
-        activityKind,
-        bucket,
-        retentionBuckets: r.retentionBuckets,
-        retentionFilters,
-        activityDefinition: {
-          entity: r.entity,
-          columns: [],
-          filters: [...filters, ...retentionFilters],
-          groupBy:
-            activityField === r.cohortField
-              ? [cohortGroup]
-              : [cohortGroup, { field: activityField, bucket }],
-          aggregates: [{ fn: "count" }],
-          sort: [],
-          limit: REPORT_ROW_LIMIT_MAX,
-        },
-      };
       definition = {
         entity: r.entity,
         columns: [],
         filters,
-        groupBy: [cohortGroup],
+        groupBy: [{ field: r.cohortField, bucket }],
         aggregates: [{ fn: "count" }],
         sort: [],
         limit: REPORT_ROW_LIMIT_MAX,
+        kind: "cohort",
+        cohort: {
+          activityField,
+          retentionFilters,
+          retentionBuckets: r.retentionBuckets,
+        },
       };
       break;
     }
@@ -755,9 +736,13 @@ function translate(
       `${id} does not translate into a report: ${issue?.path.join(".") ?? "definition"}: ${issue?.message ?? "invalid"}`,
     );
   }
+  const { pivot, funnel, cohort } = analysisOfDefinition(parsed.data, manifest);
   if (funnel !== null) {
     for (const st of funnel.steps) {
-      const step = ReportDefinitionSchema.safeParse({ ...parsed.data, filters: st.filters });
+      const step = ReportDefinitionSchema.safeParse({
+        ...tableDefinitionOf(parsed.data),
+        filters: st.filters,
+      });
       if (!step.success) {
         const issue = step.error.issues[0];
         throw new NotRunnable(
@@ -776,9 +761,80 @@ function translate(
         `${id}'s retention reading does not translate into a report: ${issue?.path.join(".") ?? "definition"}: ${issue?.message ?? "invalid"}`,
       );
     }
-    cohort = { ...cohort, activityDefinition: activity.data };
   }
   return { definition: parsed.data, omitted, omittedReasons, kpi, pivot, funnel, cohort };
+}
+
+/**
+ * The layout a definition's kind adds (ADR-0636): a pivot's row and column keys, a funnel's steps and
+ * window, a cohort's fields and its activity reading. One function for a declared report and a saved
+ * one, so the two are laid out by the same structure. Pure, and it trusts the definition: the plan
+ * checks a definition's kind and its fields (`planReport`) before anything is run.
+ */
+export function analysisOfDefinition(
+  d: ReportDefinition,
+  manifest: Manifest,
+): {
+  readonly pivot: DeclaredPivot | null;
+  readonly funnel: DeclaredFunnel | null;
+  readonly cohort: DeclaredCohort | null;
+} {
+  const kind = reportKindOf(d);
+  const none = { pivot: null, funnel: null, cohort: null };
+  if (kind === "pivot" && d.pivot !== undefined) {
+    const keys = d.groupBy.map((g) => groupKey(g.field, g.via, g.bucket));
+    return {
+      ...none,
+      pivot: {
+        rowKeys: keys.slice(0, d.pivot.rows),
+        columnKeys: keys.slice(d.pivot.rows),
+        measureKeys: d.aggregates.map((a) => aggregateKey(a.fn, a.field)),
+      },
+    };
+  }
+  if (kind === "funnel" && d.funnel !== undefined) {
+    const window = d.funnel.window === null ? null : parseFunnelWindow(d.funnel.window);
+    return {
+      ...none,
+      funnel: {
+        steps: d.funnel.steps,
+        window,
+        windowField: window === null ? null : "created_at",
+      },
+    };
+  }
+  if (kind === "cohort" && d.cohort !== undefined && d.groupBy[0] !== undefined) {
+    const g = d.groupBy[0];
+    const fields = reportFields(manifest, d.entity);
+    const kindOf = (f: string): "date" | "datetime" =>
+      fields?.get(f)?.use === "datetime" ? "datetime" : "date";
+    const bucket = (g.bucket ?? "month") as CohortBucket;
+    const cohortGroup = { field: g.field, bucket };
+    const activityField = d.cohort.activityField;
+    return {
+      ...none,
+      cohort: {
+        cohortField: g.field,
+        cohortKind: kindOf(g.field),
+        activityField,
+        activityKind: kindOf(activityField),
+        bucket,
+        retentionBuckets: d.cohort.retentionBuckets,
+        retentionFilters: d.cohort.retentionFilters,
+        activityDefinition: {
+          entity: d.entity,
+          columns: [],
+          filters: [...d.filters, ...d.cohort.retentionFilters],
+          groupBy:
+            activityField === g.field ? [cohortGroup] : [cohortGroup, { field: activityField, bucket }],
+          aggregates: [{ fn: "count" }],
+          sort: [],
+          limit: REPORT_ROW_LIMIT_MAX,
+        },
+      },
+    };
+  }
+  return none;
 }
 
 /** A declared schedule as this engine runs it, or why it does not. Pure. */

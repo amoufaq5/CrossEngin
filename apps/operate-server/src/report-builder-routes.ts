@@ -37,12 +37,16 @@ import {
   REPORT_HOP_READ_CEILING,
   REPORT_READ_CEILING,
   ReportDefinitionSchema,
+  REPORT_ROW_LIMIT_MAX,
   SAVED_REPORT_SHARINGS,
   attachHops,
+  bucketValue,
+  compareGroupKeys,
   computeReport,
   planReport,
   reportCsv,
   reportFields,
+  tableDefinitionOf,
   type AggregateValue,
   type ComputedReport,
   type CsvHeadings,
@@ -58,6 +62,7 @@ import {
   type SavedReportStorePort,
 } from "./report-builder-store.js";
 import {
+  analysisOfDefinition,
   declaredReportAdmits,
   declaredReports,
   type DeclaredCohort,
@@ -70,6 +75,7 @@ import {
 import {
   COHORT_MAX_ROWS,
   bucketBound,
+  bucketKeyStart,
   cohortOf as cohortTableOf,
   funnelSteps,
   funnelWindowStart,
@@ -142,6 +148,23 @@ export const REPORT_BUILDER_REFUSAL_CODES = [
 ] as const;
 
 type Rec = Readonly<Record<string, unknown>>;
+
+/**
+ * A reading a run makes beside its own figures (ADR-0636): a pivot's margins, a funnel's steps, a
+ * cohort's periods. On the database path it is read inside the run's own snapshot, so it and the
+ * report's figures describe one moment; `database` answering null hands it to `memory` instead. On
+ * the record path `memory` is given the records the run drained, when it drained them.
+ */
+interface RunExtra<T> {
+  readonly database: (agg: EntityAggregator, snapshot: boolean) => Promise<T | null>;
+  readonly memory: (drained: {
+    /** The run's own records, or null when the run was computed by the database. */
+    readonly records: readonly Rec[] | null;
+    readonly complete: boolean;
+    /** Why the run itself was computed record by record, or null when it was not. */
+    readonly reason: ReportMemoryReason | null;
+  }) => Promise<T>;
+}
 
 function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
@@ -258,11 +281,18 @@ const RUN_REFUSALS: readonly OpenApiRouteRefusal[] = [
   },
 ];
 
+/** How a cohort period is spelled, by bucket, for a refusal naming the expected shape (ADR-0636). */
+const COHORT_KEY_SHAPE: Readonly<Record<"day" | "month" | "year", string>> = {
+  day: "YYYY-MM-DD",
+  month: "YYYY-MM",
+  year: "YYYY",
+};
+
 /** One sentence per code across every route: the API description holds one body per code. */
 const REQUEST_INVALID: OpenApiRouteRefusal = {
   status: "400",
   code: "report_request_invalid",
-  sentence: "The body is not what this route takes.",
+  sentence: "The request is not what this route takes.",
 };
 const NOT_FOUND: OpenApiRouteRefusal = {
   status: "404",
@@ -319,9 +349,9 @@ export const REPORT_BUILDER_ROUTE_REFUSALS: Readonly<
     ...RUN_REFUSALS,
   ],
   deleteSaved: [NOT_OWNER, NOT_FOUND],
-  runSaved: [NOT_FOUND, ...RUN_REFUSALS],
+  runSaved: [REQUEST_INVALID, NOT_FOUND, ...RUN_REFUSALS],
   exportSaved: [NOT_FOUND, ...RUN_REFUSALS],
-  runDeclared: [NOT_FOUND, NOT_RUNNABLE, ...RUN_REFUSALS],
+  runDeclared: [REQUEST_INVALID, NOT_FOUND, NOT_RUNNABLE, ...RUN_REFUSALS],
   exportDeclared: [NOT_FOUND, NOT_RUNNABLE, ...RUN_REFUSALS],
 };
 
@@ -710,9 +740,10 @@ export function buildReportBuilder(
    * totals and row count from that statement, and its rows from the entity's own list in the list's
    * order: the store never re-implements a cursor, and the figures cover every matching record.
    */
-  const pushedDown = async (
+  const pushedDown = async <T>(
     c: Caller,
     p: ReportPlan,
+    extra: RunExtra<T> | undefined,
   ): Promise<
     | {
         readonly computed: ComputedReport;
@@ -720,6 +751,8 @@ export function buildReportBuilder(
         readonly aggregation: ReportAggregation;
         /** The labels read through a hop, read inside the same snapshot as the figures (ADR-0628). */
         readonly answers: HopLabels["answers"];
+        /** The run's extra reading, read inside the same snapshot (ADR-0636), or null when it declined. */
+        readonly extra: { readonly value: T } | null;
       }
     | { readonly memory: ReportMemoryReason; readonly field: string | null }
   > => {
@@ -772,7 +805,11 @@ export function buildReportBuilder(
       })();
       // Read inside the snapshot too (ADR-0628), so a label a hop shows describes the same moment as
       // the rows and figures it sits beside, not a write that landed after the snapshot closed.
-      return { ...figures, answers: await readHops(c, figures.computed) };
+      const answers = await readHops(c, figures.computed);
+      // And the run's extra reading (ADR-0636) — a pivot's margins, a funnel's steps, a cohort's
+      // periods — so it describes the moment the report's own figures do.
+      const read = extra === undefined ? null : await extra.database(agg, snapshot);
+      return { ...figures, answers, extra: read === null ? null : { value: read } };
     };
     try {
       return await inOneSnapshot(c, aggregator, compute);
@@ -844,24 +881,40 @@ export function buildReportBuilder(
    * arithmetic counts (ADR-0598), so both paths name an unreadable value in `unreadableValues`
    * rather than one counting it and the other refusing the report with `500 page_unreadable`.
    */
-  const run = (c: Caller, p: ReportPlan) => keepingUnreadableStoredValues(() => runKeeping(c, p));
+  const run = <T = never>(c: Caller, p: ReportPlan, extra?: RunExtra<T>) =>
+    keepingUnreadableStoredValues(() => runKeeping(c, p, extra));
 
-  const runKeeping = async (c: Caller, p: ReportPlan) => {
-    const pushed = await pushedDown(c, p);
+  /** One run's answer, whatever reading it made beside its figures. */
+  type RunResult = Awaited<ReturnType<typeof runKeeping<unknown>>>;
+
+  const runKeeping = async <T = never>(c: Caller, p: ReportPlan, extra?: RunExtra<T>) => {
+    const pushed = await pushedDown(c, p, extra);
     let computed: ComputedReport;
     let recordsRead: number;
     let complete: boolean;
     let aggregation: ReportAggregation;
+    let extraValue: T | undefined;
     if ("memory" in pushed) {
       const drained = await drain(c, p);
       computed = computeReport(p, drained.records);
       recordsRead = drained.records.length;
       complete = drained.complete;
       aggregation = { path: "memory", reason: pushed.memory, field: pushed.field };
+      if (extra !== undefined)
+        extraValue = await extra.memory({
+          records: drained.records,
+          complete: drained.complete,
+          reason: pushed.memory,
+        });
     } else {
       ({ computed, recordsRead, aggregation } = pushed);
       // Every matching record was totalled; a cut in the groups is said by `aggregation` and `truncated`.
       complete = true;
+      if (extra !== undefined)
+        extraValue =
+          pushed.extra !== null
+            ? pushed.extra.value
+            : await extra.memory({ records: null, complete: false, reason: null });
     }
     // The database path read its labels inside its snapshot; the record path reads them now.
     const answers = "answers" in pushed ? pushed.answers : await readHops(c, computed);
@@ -891,6 +944,7 @@ export function buildReportBuilder(
       plan: p,
       finished,
       computed,
+      extra: extraValue,
       body: {
         entity: p.entity,
         mode: p.mode,
@@ -1246,191 +1300,482 @@ export function buildReportBuilder(
     return out;
   };
 
-  /**
-   * A declared pivot (ADR-0627): the report's own grouped run, by its row field then its column
-   * field, laid out as a table. The run is the report builder's, on either path, so the viewer's
-   * grant, withholding and refusals are exactly a grouped report's, and a measure they may not read is
-   * withheld in every cell and named in the answer's `withheld`.
-   */
-  const pivotTableOf = (
-    pv: DeclaredPivot,
-    result: Awaited<ReturnType<typeof run>>,
-  ): Record<string, unknown> => ({
-    computed: true,
-    ...pivotOf({
-      rowKey: pv.rowKey,
-      columnKey: pv.columnKey,
-      measureKeys: pv.measureKeys,
-      groups: result.finished.groupedRows,
-      groupsTotal: result.computed.rowsTotal,
-    }),
-  });
-
-  /** A plan for a definition derived from a declared report, refused exactly as the report's own. */
+  /** A plan for a definition derived from a report, refused exactly as the report's own. */
   const derivedPlan = (c: Caller, d: ReportDefinition): ReportPlan => {
     const p = plan(c, d);
     if ("kind" in p) throw new Answered(p);
     return p;
   };
 
+  /** A part of an analysis that is not computed, and why. */
+  const notComputed = (reason: string, detail: string) => ({ computed: false, reason, detail });
+
   /**
-   * A declared funnel's steps (ADR-0627). Step `n` counts the records meeting the report's own
-   * filters, the window, and the conditions of steps `1 .. n` together — one aggregate statement per
-   * step, all in one snapshot, as the viewer. Each step's condition is first planned as a filter of
-   * this viewer's report, so a step on a field they may not read, or one the list does not filter by,
-   * refuses the run exactly as the report's own filter would.
+   * The records a plan's list returns as the viewer, for a reading the record path makes beside a run
+   * (ADR-0636), or why they could not be read: a filter the list does not serve is the reading's own
+   * refusal rather than the report's, and a read the ceiling cut is not counted from.
    */
-  const funnelOf = async (
+  const drainForReading = async (
     c: Caller,
     p: ReportPlan,
-    f: DeclaredFunnel,
-    r: Extract<DeclaredReport, { runnable: true }>,
-  ): Promise<Record<string, unknown>> => {
-    const stepPlans = f.steps.map((st) => derivedPlan(c, { ...r.definition, filters: st.filters }));
-    const notComputed = (reason: string, detail: string) => ({ computed: false, reason, detail });
-    const ready = databaseReadiness(c, p);
-    if (!ready.ok) return notComputed(ready.reason, ready.detail);
-    const entry = c.facts.recordQuery.catalog.get(p.entity);
-    if (entry === undefined)
-      return notComputed("store_does_not_aggregate", "no list of this entity");
-    const stepFilters: (typeof ready.decision.query.filters)[] = [];
-    for (const sp of stepPlans) {
-      const d = pushdownFor(sp, manifest, entry.listConfig);
-      if (d.kind === "memory")
-        return notComputed(d.reason, `a step's condition is not computed by the database here`);
-      stepFilters.push(d.query.filters);
-    }
-    const at = now();
-    let window: Record<string, unknown> | null = null;
-    const base = [...ready.decision.query.filters];
-    if (f.window !== null && f.windowField !== null) {
-      const use = timeFieldUse(c, p.entity, f.windowField);
-      if (!use.ok) return notComputed(use.reason, use.detail);
-      const from =
-        use.kind === "datetime"
-          ? funnelWindowStart(at, f.window).toISOString()
-          : funnelWindowStart(at, f.window).toISOString().slice(0, 10);
-      base.push({ field: f.windowField, op: "gte" as const, value: from });
-      window = { declared: f.window.declared, field: f.windowField, from, to: at.toISOString() };
-    }
+  ): Promise<{ readonly records: readonly Rec[] } | { readonly refused: Record<string, unknown> }> => {
     try {
-      return await inOneSnapshot(c, ready.aggregator, async (agg, snapshot) => {
-        const counts: { name: string; count: number }[] = [];
-        const filters = [...base];
-        for (let i = 0; i < f.steps.length; i += 1) {
-          filters.push(...stepFilters[i]!);
-          const res = await agg.aggregateRecords(c.tenantId, p.entity, {
-            ...ready.decision.query,
-            filters: [...filters],
-          });
-          const total = totalsOfGroup(p, ready.decision, res.groups[0])["count"];
-          counts.push({
-            name: f.steps[i]!.name,
-            count: total !== undefined && "count" in total ? total.count : 0,
-          });
-        }
-        return { computed: true, window, steps: funnelSteps(counts), snapshot };
-      });
+      const d = await drain(c, p);
+      if (!d.complete)
+        return {
+          refused: notComputed(
+            "read_ceiling",
+            `more than ${REPORT_READ_CEILING.toString()} records would have to be read one by one to count this`,
+          ),
+        };
+      return { records: d.records };
     } catch (err) {
-      if (!(err instanceof AggregateDeclined)) throw err;
-      return notComputed(
-        memoryReasonForDecline(err.reason),
-        "the store declined to compute these figures",
-      );
+      if (err instanceof Answered && err.output.kind === "json" && err.output.status === 400)
+        return {
+          refused: notComputed(
+            "filter_not_served",
+            "the list does not serve this condition, so it is not counted record by record",
+          ),
+        };
+      throw err;
     }
   };
 
+  /** What a pivot's margins read: the row and column groupings, and where they were computed. */
+  interface PivotMarginsRead {
+    readonly rows: ComputedReport["groupedRows"];
+    readonly columns: ComputedReport["groupedRows"];
+    readonly path: "database" | "memory";
+    readonly snapshot: boolean;
+  }
+
   /**
-   * A declared cohort (ADR-0627): each cohort's size and how many of its records had their activity
-   * in each period after it, from two aggregate statements in one snapshot, as the viewer. The latest
-   * `COHORT_MAX_ROWS` cohorts are shown, oldest first; the retention reading is bounded to them. The
-   * activity reading is planned as this viewer's own grouped report first, so a retention condition
-   * or an activity date they may not read refuses the run as grouping by it would.
+   * A pivot's margins (ADR-0636): the same report grouped by its row fields alone and by its column
+   * fields alone, read beside the cells — inside the run's own snapshot on the database path, and over
+   * the run's own records on the record path — so a margin is that grouping's own figure and never a
+   * sum of cells. Both plans are derived from the viewer's report before anything is read, so they are
+   * refused exactly as it is.
    */
-  const cohortOf = async (
+  const pivotExtra = (
+    c: Caller,
+    p: ReportPlan,
+    d: ReportDefinition,
+    pv: DeclaredPivot,
+  ): RunExtra<PivotMarginsRead> => {
+    const table = tableDefinitionOf(d);
+    const rows = pv.rowKeys.length;
+    const marginPlan = (groupBy: ReportDefinition["groupBy"]) =>
+      derivedPlan(c, { ...table, groupBy, sort: [], limit: REPORT_ROW_LIMIT_MAX });
+    const rowPlan = marginPlan(d.groupBy.slice(0, rows));
+    const colPlan = marginPlan(d.groupBy.slice(rows));
+    return {
+      database: async (agg, snapshot) => {
+        const entry = c.facts.recordQuery.catalog.get(p.entity);
+        if (entry === undefined) return null;
+        const read = async (mp: ReportPlan) => {
+          const dec = pushdownFor(mp, manifest, entry.listConfig);
+          if (dec.kind === "memory") return null;
+          const res = await agg.aggregateRecords(c.tenantId, mp.entity, dec.query);
+          return reportFromAggregate(mp, dec, res, null, snapshot).computed.groupedRows;
+        };
+        const r = await read(rowPlan);
+        const col = await read(colPlan);
+        if (r === null || col === null) return null;
+        return { rows: r, columns: col, path: "database", snapshot };
+      },
+      memory: async ({ records }) => {
+        const recs = records ?? (await drain(c, p)).records;
+        return {
+          rows: computeReport(rowPlan, recs).groupedRows,
+          columns: computeReport(colPlan, recs).groupedRows,
+          path: "memory",
+          snapshot: false,
+        };
+      },
+    };
+  };
+
+  /**
+   * A pivot (ADR-0627, ADR-0636): the report's own grouped run, by its row fields then its column
+   * fields, laid out as a table with its margins. The run is the report builder's, on either path, so
+   * the viewer's grant, withholding and refusals are exactly a grouped report's, and a measure they may
+   * not read is withheld in every cell, every margin and the grand total, and named in `withheld`.
+   */
+  const pivotTableOf = (
+    pv: DeclaredPivot,
+    result: Awaited<ReturnType<typeof runKeeping<PivotMarginsRead>>>,
+  ): Record<string, unknown> => {
+    const margins = result.extra!;
+    return {
+      computed: true,
+      path: margins.path,
+      // The cells, the margins and the grand total read one moment only on the database path inside
+      // the store's snapshot; the record path reads them from one drain, which is many reads.
+      snapshot: margins.snapshot,
+      ...pivotOf({
+        rowKeys: pv.rowKeys,
+        columnKeys: pv.columnKeys,
+        measureKeys: pv.measureKeys,
+        groups: result.finished.groupedRows,
+        groupsTotal: result.computed.rowsTotal,
+        margins: {
+          rows: margins.rows,
+          columns: margins.columns,
+          grand: result.computed.totals,
+        },
+      }),
+    };
+  };
+
+  /**
+   * A funnel's steps (ADR-0627, ADR-0636). Step `n` counts the records meeting the report's own
+   * filters, the window, and the conditions of steps `1 .. n` together.
+   *
+   * On the database path that is one aggregate statement per step, read inside the report's own
+   * snapshot, so the steps and the report's own total describe one moment. On the record path each
+   * step is the viewer's own list with every condition up to it, drained and counted, and the window
+   * is applied to the records' own `created_at` — the one bound this engine chose, compared as the
+   * canonical instant the list serves. A step read the ceiling cut is not counted from.
+   *
+   * Each step's condition is first planned as a filter of this viewer's report, so a step on a field
+   * they may not read, or one the list does not filter by, refuses the run exactly as the report's own
+   * filter would.
+   */
+  const funnelExtra = (
+    c: Caller,
+    p: ReportPlan,
+    d: ReportDefinition,
+    f: DeclaredFunnel,
+  ): RunExtra<Record<string, unknown>> => {
+    const table = tableDefinitionOf(d);
+    for (const st of f.steps) derivedPlan(c, { ...table, filters: st.filters });
+    const at = now();
+    let window: { declared: string; field: string; from: string; to: string } | null = null;
+    let refused: Record<string, unknown> | null = null;
+    if (f.window !== null && f.windowField !== null) {
+      const use = timeFieldUse(c, p.entity, f.windowField);
+      if (!use.ok) refused = notComputed(use.reason, use.detail);
+      else {
+        const start = funnelWindowStart(at, f.window).toISOString();
+        window = {
+          declared: f.window.declared,
+          field: f.windowField,
+          from: use.kind === "datetime" ? start : start.slice(0, 10),
+          to: at.toISOString(),
+        };
+      }
+    }
+    return {
+      database: async (agg, snapshot) => {
+        if (refused !== null) return refused;
+        const ready = databaseReadiness(c, p);
+        const entry = c.facts.recordQuery.catalog.get(p.entity);
+        if (!ready.ok || entry === undefined) return null;
+        const stepFilters: (typeof ready.decision.query.filters)[] = [];
+        for (const st of f.steps) {
+          const sp = derivedPlan(c, { ...table, filters: st.filters });
+          const dec = pushdownFor(sp, manifest, entry.listConfig);
+          if (dec.kind === "memory") return null;
+          stepFilters.push(dec.query.filters);
+        }
+        const filters = [...ready.decision.query.filters];
+        if (window !== null) filters.push({ field: window.field, op: "gte", value: window.from });
+        try {
+          const counts: { name: string; count: number }[] = [];
+          for (let i = 0; i < f.steps.length; i += 1) {
+            filters.push(...stepFilters[i]!);
+            const res = await agg.aggregateRecords(c.tenantId, p.entity, {
+              ...ready.decision.query,
+              filters: [...filters],
+            });
+            const total = totalsOfGroup(p, ready.decision, res.groups[0])["count"];
+            counts.push({
+              name: f.steps[i]!.name,
+              count: total !== undefined && "count" in total ? total.count : 0,
+            });
+          }
+          return { computed: true, path: "database", window, steps: funnelSteps(counts), snapshot };
+        } catch (err) {
+          if (err instanceof AggregateDeclined) return null;
+          throw err;
+        }
+      },
+      memory: async ({ reason }) => {
+        if (refused !== null) return refused;
+        const counts: { name: string; count: number }[] = [];
+        const conditions: ReportDefinition["filters"][number][] = [...table.filters];
+        for (const st of f.steps) {
+          conditions.push(...st.filters);
+          const sp = plan(c, { ...table, filters: [...conditions] });
+          if ("kind" in sp) {
+            return notComputed(
+              "filter_not_served",
+              "the steps' conditions together are not one list query, so they are not counted record by record",
+            );
+          }
+          const read = await drainForReading(c, sp);
+          if ("refused" in read) return read.refused;
+          const from = window?.from ?? null;
+          counts.push({
+            name: st.name,
+            count:
+              from === null
+                ? read.records.length
+                : read.records.filter((r) => {
+                    const v = r[window!.field];
+                    return typeof v === "string" && v >= from;
+                  }).length,
+          });
+        }
+        return {
+          computed: true,
+          path: "memory",
+          memoryReason: reason,
+          window,
+          steps: funnelSteps(counts),
+          snapshot: false,
+        };
+      },
+    };
+  };
+
+  /** A cohort range as the run route reads it (ADR-0636): only cohorts before this period are shown. */
+  interface CohortRange {
+    readonly before: string | null;
+  }
+
+  /**
+   * A cohort (ADR-0627, ADR-0636): each cohort's size and how many of its records had their activity
+   * in each period after it, as the viewer. The latest `COHORT_MAX_ROWS` cohorts are shown, oldest
+   * first, or the latest before `range.before` when the reader asks for an earlier range; the activity
+   * reading is bounded to the cohorts shown.
+   *
+   * On the database path that is two aggregate statements inside the report's own snapshot. On the
+   * record path the cohorts are cut from the run's own records by the builder's own bucket, and the
+   * activity reading is the viewer's list with the retention condition, drained and placed the same
+   * way. The activity reading is planned as this viewer's own grouped report first, so a retention
+   * condition or an activity date they may not read refuses the run as grouping by it would.
+   */
+  const cohortExtra = (
     c: Caller,
     p: ReportPlan,
     co: DeclaredCohort,
-  ): Promise<Record<string, unknown>> => {
+    range: CohortRange,
+  ): RunExtra<Record<string, unknown>> => {
     const activityPlan = derivedPlan(c, co.activityDefinition);
-    const notComputed = (reason: string, detail: string) => ({ computed: false, reason, detail });
-    const ready = databaseReadiness(c, p);
-    if (!ready.ok) return notComputed(ready.reason, ready.detail);
-    const entry = c.facts.recordQuery.catalog.get(p.entity);
-    if (entry === undefined)
-      return notComputed("store_does_not_aggregate", "no list of this entity");
-    const activity = pushdownFor(activityPlan, manifest, entry.listConfig);
-    if (activity.kind === "memory")
-      return notComputed(
-        activity.reason,
-        "the retention reading is not computed by the database here",
-      );
     const single = co.activityField === co.cohortField;
-    try {
-      return await inOneSnapshot(c, ready.aggregator, async (agg, snapshot) => {
-        // The latest cohorts: key descending, one more than shown so a cohort of records with no
-        // cohort date (which sorts among them) never takes a shown cohort's place.
-        const sizes = await agg.aggregateRecords(c.tenantId, p.entity, {
-          ...ready.decision.query,
-          order: [{ by: "key", group: 0, direction: "desc" }],
-          groupCeiling: COHORT_MAX_ROWS + 1,
-        });
-        let withoutCohortDate = 0;
-        const cohorts: { cohort: string; size: number }[] = [];
-        for (const g of sizes.groups) {
-          const key = g.keys[0] ?? null;
-          const size = g.parts.reduce((n, part) => n + part.count, 0);
-          if (key === null) withoutCohortDate += size;
-          else if (cohorts.length < COHORT_MAX_ROWS) cohorts.push({ cohort: key, size });
-        }
-        cohorts.reverse();
-        const cohortGroupsTotal =
-          sizes.groupCount - (sizes.groups.some((g) => (g.keys[0] ?? null) === null) ? 1 : 0);
-        const earliest = cohorts[0]?.cohort ?? null;
-        const bound = earliest === null ? null : bucketBound(earliest, co.bucket, co.cohortKind);
-        let pairs: { cohort: string | null; activity: string | null; count: number }[] = [];
-        let pairsComplete = true;
-        if (bound !== null) {
-          const res = await agg.aggregateRecords(c.tenantId, p.entity, {
-            ...activity.query,
-            filters: [
-              ...activity.query.filters,
-              { field: co.cohortField, op: "gte" as const, value: bound },
-            ],
-            groupCeiling: REPORT_GROUP_CEILING,
-          });
-          pairsComplete = res.groupCount <= res.groups.length;
-          pairs = res.groups.map((g) => ({
-            cohort: g.keys[0] ?? null,
-            activity: single ? (g.keys[0] ?? null) : (g.keys[1] ?? null),
-            count: g.parts.reduce((n, part) => n + part.count, 0),
-          }));
-        }
-        const table = cohortTableOf({
-          bucket: co.bucket,
-          retentionBuckets: co.retentionBuckets,
-          sizes: cohorts,
-          pairs,
-        });
-        return {
-          computed: true,
-          cohortField: co.cohortField,
-          activityField: co.activityField,
-          ...table,
-          cohortsShown: cohorts.length,
-          cohortsTotal: Math.max(cohortGroupsTotal, cohorts.length),
-          withoutCohortDate,
-          truncated: cohortGroupsTotal > cohorts.length || !pairsComplete,
-          snapshot,
-        };
+    const beforeBound =
+      range.before === null ? null : bucketBound(range.before, co.bucket, co.cohortKind);
+    const finish = (
+      sizes: readonly { cohort: string; size: number }[],
+      cohortsTotal: number,
+      withoutCohortDate: number | null,
+      pairs: readonly { cohort: string | null; activity: string | null; count: number }[],
+      pairsComplete: boolean,
+      extra: Record<string, unknown>,
+    ) => {
+      const table = cohortTableOf({
+        bucket: co.bucket,
+        retentionBuckets: co.retentionBuckets,
+        sizes,
+        pairs,
       });
-    } catch (err) {
-      if (!(err instanceof AggregateDeclined)) throw err;
-      return notComputed(
-        memoryReasonForDecline(err.reason),
-        "the store declined to compute these figures",
-      );
+      return {
+        computed: true,
+        ...extra,
+        cohortField: co.cohortField,
+        activityField: co.activityField,
+        ...table,
+        range: { before: range.before },
+        cohortsShown: sizes.length,
+        cohortsTotal: Math.max(cohortsTotal, sizes.length),
+        // Cohorts exist before the oldest one shown, which an earlier range would show.
+        earlier: cohortsTotal > sizes.length,
+        withoutCohortDate,
+        truncated: cohortsTotal > sizes.length || !pairsComplete,
+      };
+    };
+    return {
+      database: async (agg, snapshot) => {
+        const ready = databaseReadiness(c, p);
+        const entry = c.facts.recordQuery.catalog.get(p.entity);
+        if (!ready.ok || entry === undefined) return null;
+        const activity = pushdownFor(activityPlan, manifest, entry.listConfig);
+        if (activity.kind === "memory") return null;
+        const bounded =
+          beforeBound === null
+            ? []
+            : [{ field: co.cohortField, op: "lt" as const, value: beforeBound }];
+        try {
+          // The latest cohorts: key descending, one more than shown so a cohort of records with no
+          // cohort date (which sorts among them) never takes a shown cohort's place.
+          const sizes = await agg.aggregateRecords(c.tenantId, p.entity, {
+            ...ready.decision.query,
+            filters: [...ready.decision.query.filters, ...bounded],
+            order: [{ by: "key", group: 0, direction: "desc" }],
+            groupCeiling: COHORT_MAX_ROWS + 1,
+          });
+          let withoutCohortDate = 0;
+          const cohorts: { cohort: string; size: number }[] = [];
+          for (const g of sizes.groups) {
+            const key = g.keys[0] ?? null;
+            const size = g.parts.reduce((n, part) => n + part.count, 0);
+            if (key === null) withoutCohortDate += size;
+            else if (cohorts.length < COHORT_MAX_ROWS) cohorts.push({ cohort: key, size });
+          }
+          cohorts.reverse();
+          const cohortGroupsTotal =
+            sizes.groupCount - (sizes.groups.some((g) => (g.keys[0] ?? null) === null) ? 1 : 0);
+          const earliest = cohorts[0]?.cohort ?? null;
+          const bound = earliest === null ? null : bucketBound(earliest, co.bucket, co.cohortKind);
+          let pairs: { cohort: string | null; activity: string | null; count: number }[] = [];
+          let pairsComplete = true;
+          if (bound !== null) {
+            const res = await agg.aggregateRecords(c.tenantId, p.entity, {
+              ...activity.query,
+              filters: [
+                ...activity.query.filters,
+                { field: co.cohortField, op: "gte" as const, value: bound },
+                ...bounded,
+              ],
+              groupCeiling: REPORT_GROUP_CEILING,
+            });
+            pairsComplete = res.groupCount <= res.groups.length;
+            pairs = res.groups.map((g) => ({
+              cohort: g.keys[0] ?? null,
+              activity: single ? (g.keys[0] ?? null) : (g.keys[1] ?? null),
+              count: g.parts.reduce((n, part) => n + part.count, 0),
+            }));
+          }
+          return finish(
+            cohorts,
+            cohortGroupsTotal,
+            // A bounded range excludes the records with no cohort date, so it does not count them.
+            beforeBound === null ? withoutCohortDate : null,
+            pairs,
+            pairsComplete,
+            { path: "database", snapshot },
+          );
+        } catch (err) {
+          if (err instanceof AggregateDeclined) return null;
+          throw err;
+        }
+      },
+      memory: async ({ records, complete, reason }) => {
+        let recs = records;
+        if (recs === null) {
+          const read = await drainForReading(c, p);
+          if ("refused" in read) return read.refused;
+          recs = read.records;
+        } else if (!complete) {
+          return notComputed(
+            "read_ceiling",
+            `more than ${REPORT_READ_CEILING.toString()} records would have to be read one by one to count this`,
+          );
+        }
+        const keyOf = (r: Rec, field: string) => bucketValue(r[field], co.bucket);
+        const inRange = (k: string) => range.before === null || k < range.before;
+        const sizesByKey = new Map<string, number>();
+        let withoutCohortDate = 0;
+        for (const r of recs) {
+          const k = keyOf(r, co.cohortField);
+          if (k === null) withoutCohortDate += 1;
+          else if (inRange(k)) sizesByKey.set(k, (sizesByKey.get(k) ?? 0) + 1);
+        }
+        const keys = [...sizesByKey.keys()].sort(compareGroupKeys);
+        const shownKeys = keys.slice(Math.max(0, keys.length - COHORT_MAX_ROWS));
+        const shown = new Set(shownKeys);
+        let activityRecs: readonly Rec[] = recs;
+        if (co.retentionFilters.length > 0) {
+          const read = await drainForReading(c, activityPlan);
+          if ("refused" in read) return read.refused;
+          activityRecs = read.records;
+        }
+        const pairCounts = new Map<string, { cohort: string; activity: string; count: number }>();
+        for (const r of activityRecs) {
+          const ck = keyOf(r, co.cohortField);
+          const ak = keyOf(r, co.activityField);
+          if (ck === null || ak === null || !shown.has(ck)) continue;
+          const id = `${ck}\u0000${ak}`;
+          const cur = pairCounts.get(id) ?? { cohort: ck, activity: ak, count: 0 };
+          pairCounts.set(id, { ...cur, count: cur.count + 1 });
+        }
+        return finish(
+          shownKeys.map((k) => ({ cohort: k, size: sizesByKey.get(k)! })),
+          keys.length,
+          range.before === null ? withoutCohortDate : null,
+          [...pairCounts.values()],
+          true,
+          { path: "memory", memoryReason: reason, snapshot: false },
+        );
+      },
+    };
+  };
+
+  /** The layout a report's kind adds, as the run route answers it beside the body. */
+  interface Analysed {
+    readonly pivot: Record<string, unknown> | null;
+    readonly funnel: Record<string, unknown> | null;
+    readonly cohort: Record<string, unknown> | null;
+  }
+
+  /**
+   * Runs a planned definition as the viewer with the reading its kind adds (ADR-0636), in one run:
+   * a pivot's margins, a funnel's steps or a cohort's periods are read inside the report's own
+   * snapshot on the database path and over its own records on the record path. A definition of no
+   * analysed kind is the plain run.
+   */
+  const runAnalysed = async (
+    c: Caller,
+    p: ReportPlan,
+    d: ReportDefinition,
+    layout: ReturnType<typeof analysisOfDefinition>,
+    range: CohortRange,
+  ): Promise<{ readonly result: RunResult; readonly analysed: Analysed }> => {
+    const none: Analysed = { pivot: null, funnel: null, cohort: null };
+    if (layout.pivot !== null) {
+      const result = await run(c, p, pivotExtra(c, p, d, layout.pivot));
+      return { result, analysed: { ...none, pivot: pivotTableOf(layout.pivot, result) } };
     }
+    if (layout.funnel !== null) {
+      const result = await run(c, p, funnelExtra(c, p, d, layout.funnel));
+      return { result, analysed: { ...none, funnel: result.extra ?? null } };
+    }
+    if (layout.cohort !== null) {
+      const result = await run(c, p, cohortExtra(c, p, layout.cohort, range));
+      return { result, analysed: { ...none, cohort: result.extra ?? null } };
+    }
+    return { result: await run(c, p), analysed: none };
+  };
+
+  /** The answer fields a report's kind adds beside its body. */
+  const analysedFields = (a: Analysed): Record<string, unknown> => ({
+    ...(a.pivot !== null ? { pivot: a.pivot } : {}),
+    ...(a.funnel !== null ? { funnel: a.funnel } : {}),
+    ...(a.cohort !== null ? { cohort: a.cohort } : {}),
+  });
+
+  /**
+   * The cohort range a run route was asked for (ADR-0636), or the refusal: `cohortsBefore` names a
+   * period of the report's own cohort bucket, and only a cohort report takes one.
+   */
+  const cohortRangeOf = (
+    raw: unknown,
+    cohort: DeclaredCohort | null,
+  ): CohortRange | HandlerOutput => {
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (value === undefined || value === null || value === "") return { before: null };
+    if (typeof value !== "string" || Array.isArray(raw) && raw.length > 1)
+      return refuse(400, "report_request_invalid", "cohortsBefore names one period");
+    if (cohort === null)
+      return refuse(400, "report_request_invalid", "only a cohort report takes cohortsBefore");
+    if (bucketKeyStart(value, cohort.bucket) === null)
+      return refuse(
+        400,
+        "report_request_invalid",
+        `cohortsBefore is a ${cohort.bucket} period of this report's cohorts (${COHORT_KEY_SHAPE[cohort.bucket]})`,
+      );
+    return { before: value };
   };
 
   // ---- handlers ----------------------------------------------------------------------------------
@@ -1440,9 +1785,17 @@ export function buildReportBuilder(
     if ("kind" in c) return c;
     const parsed = PreviewBody.safeParse(input.parsedBody ?? {});
     if (!parsed.success) return refuse(400, "report_request_invalid", issues(parsed.error));
-    const p = plan(c, parsed.data.definition);
+    const d = parsed.data.definition;
+    const p = plan(c, d);
     if ("kind" in p) return p;
-    return json(200, (await run(c, p)).body);
+    const { result, analysed } = await runAnalysed(
+      c,
+      p,
+      d,
+      analysisOfDefinition(d, manifest),
+      { before: null },
+    );
+    return json(200, { ...result.body, ...analysedFields(analysed) });
   });
 
   const listSaved: Handler = guarded(async (input) => {
@@ -1461,21 +1814,24 @@ export function buildReportBuilder(
     const c = callerOf(input.principal, input.request.id);
     if ("kind" in c) return c;
     const r = runnableDeclared(c, input.params["reportId"] ?? "");
+    const range = cohortRangeOf(input.request.query["cohortsBefore"], r.cohort);
+    if ("kind" in range) return range;
     const p = plan(c, r.definition);
     if ("kind" in p) return p;
-    const result = await run(c, p);
+    const { result, analysed } = await runAnalysed(
+      c,
+      p,
+      r.definition,
+      { pivot: r.pivot, funnel: r.funnel, cohort: r.cohort },
+      range,
+    );
     const { body } = result;
     const kpi = r.kpi === null ? null : await kpiOf(c, p, r.kpi, body.totals);
-    const pivot = r.pivot === null ? null : pivotTableOf(r.pivot, result);
-    const funnel = r.funnel === null ? null : await funnelOf(c, p, r.funnel, r);
-    const cohort = r.cohort === null ? null : await cohortOf(c, p, r.cohort);
     return json(200, {
       ...body,
       report: declaredView(r),
       ...(kpi !== null ? { kpi } : {}),
-      ...(pivot !== null ? { pivot } : {}),
-      ...(funnel !== null ? { funnel } : {}),
-      ...(cohort !== null ? { cohort } : {}),
+      ...analysedFields(analysed),
     });
   });
 
@@ -1585,16 +1941,19 @@ export function buildReportBuilder(
     const c = callerOf(input.principal, input.request.id);
     if ("kind" in c) return c;
     const saved = await visible(c, input.params["reportId"] ?? "");
+    const layout = analysisOfDefinition(saved.definition, manifest);
+    const range = cohortRangeOf(input.request.query["cohortsBefore"], layout.cohort);
+    if ("kind" in range) return range;
     const p = plan(c, saved.definition);
     if ("kind" in p) return p;
-    const { body } = await run(c, p);
-    return json(200, { ...body, report: view(c, saved) });
+    const { result, analysed } = await runAnalysed(c, p, saved.definition, layout, range);
+    return json(200, { ...result.body, report: view(c, saved), ...analysedFields(analysed) });
   });
 
   /** The CSV of one run, headed in `requestedLocale` (the manifest's default when it names none it carries). */
   const csvOf = (
     p: ReportPlan,
-    result: Awaited<ReturnType<typeof runKeeping>>,
+    result: RunResult,
     requestedLocale: string | null,
   ): string => {
     const locale = pickManifestLocale(manifest, requestedLocale);
@@ -1714,7 +2073,7 @@ export function buildReportBuilder(
   /** A declared report's result for a storage object or a webhook (ADR-0628): no sensitive value. */
   const machineOf = (
     p: ReportPlan,
-    result: Awaited<ReturnType<typeof runKeeping>>,
+    result: RunResult,
     body: Readonly<Record<string, unknown>>,
     locale: string | null,
   ): DeclaredMachineOutput => {
