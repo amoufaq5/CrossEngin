@@ -16072,6 +16072,47 @@ export const META_TENANT_PAYMENT_GATEWAYS: TableDefinition = {
   },
 };
 
+/**
+ * The payment disputes (chargebacks) `erp-core-payment-gateway-sync` has seen on a company's own
+ * gateway (ADR-0630): a Stripe dispute, or one Adyen chargeback row. `status` is the ERP's view —
+ * `open` moves no money, `won` closes it, `lost` reverses the recorded payment — and never goes
+ * back to `open` once closed. `fee_journal_entry_id` names the journal entry a closed dispute's fee
+ * was booked in, so the fee is booked once whatever runs read it again. Erased with the company.
+ */
+export const META_PAYMENT_GATEWAY_DISPUTES: TableDefinition = {
+  schema: "meta",
+  name: "payment_gateway_disputes",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "provider", type: "TEXT", notNull: true, check: "provider IN ('stripe', 'adyen')" },
+    {
+      name: "dispute_ref",
+      type: "TEXT",
+      notNull: true,
+      check: "dispute_ref ~ '^[A-Za-z0-9_~]{1,140}$'",
+    },
+    {
+      name: "payment_ref",
+      type: "TEXT",
+      notNull: true,
+      check: "payment_ref ~ '^[A-Za-z0-9_]{1,120}$'",
+    },
+    { name: "status", type: "TEXT", notNull: true, check: "status IN ('open', 'won', 'lost')" },
+    {
+      name: "fee_journal_entry_id",
+      type: "TEXT",
+      check: "char_length(fee_journal_entry_id) BETWEEN 1 AND 64",
+    },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["tenant_id", "provider", "dispute_ref"],
+  rls: {
+    enabled: true,
+    policies: [{ name: "payment_gateway_disputes_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
 // ── Bank feeds (ADR-0616) ── begin ─────────────────────────────────────────────────────────────────
 
 /**
@@ -16640,6 +16681,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_SUBJECT_ERASURE_RETENTIONS,
   META_NOTIFICATION_DEVICE_TOKENS,
   META_SUBJECT_ERASURE_RETENTION_PERIODS,
+  META_PAYMENT_GATEWAY_DISPUTES,
 ];
 
 /**

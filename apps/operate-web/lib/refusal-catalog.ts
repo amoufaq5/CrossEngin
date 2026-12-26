@@ -1663,6 +1663,18 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "A re-sync reaches back at most a year.",
     "Choose a date within the last year.",
   ),
+  payment_gateway_sync_not_running: e(
+    "Nothing would read the re-synced window: no job worker runs the payment gateway sync for this company.",
+    "Ask an administrator to run a job worker (--workflow-workers) for this deployment, then re-sync again.",
+  ),
+  payment_reference_taken: e(
+    "A live card payment already carries this reference, so recording it again would count the same money twice.",
+    "Open the payment that already carries it, or fail that payment first if it is wrong.",
+  ),
+  payment_reference_lock_unavailable: e(
+    "This server cannot check that a card payment's reference is recorded once.",
+    "Ask an administrator: this store cannot lock a payment reference.",
+  ),
   // Bank feeds (ADR-0616).
   bank_feeds_unavailable: e("Bank feeds are not switched on for this deployment.", DEPLOYMENT),
   bank_feed_provider_unknown: e(

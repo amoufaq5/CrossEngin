@@ -28,5 +28,7 @@ export const adminPaymentGateway: TranslationOf<typeof en> = {
   "adminPaymentGateway.resync": "إعادة المزامنة",
   "adminPaymentGateway.working": "جارٍ العمل…",
   "adminPaymentGateway.enqueued": "بدأت إعادة المزامنة. سيقرأ التشغيل الفترة قريبًا.",
+  "adminPaymentGateway.enqueuedUnconfirmed":
+    "بدأت إعادة المزامنة، لكن الخادم لم يستطع التأكد من أن منفّذ مهام سيلتقط التشغيل. إن لم يتغيّر شيء خلال ساعة فاطلب من المسؤول.",
   "adminPaymentGateway.notEnqueued": "سُجّلت إعادة المزامنة. {reason}",
 };

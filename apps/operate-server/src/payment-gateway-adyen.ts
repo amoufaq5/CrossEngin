@@ -113,7 +113,39 @@ export type AdyenSettlementRow =
       readonly currency: string;
       readonly amount: string;
     }
+  /**
+   * A chargeback taking a payment's money (`Chargeback`, or `SecondChargeback` after a reversal):
+   * ADR-0630. Applied to the payment its PSP reference was recorded as, by state, keyed by its own
+   * modification reference, and its fees booked to bank charges.
+   */
+  | {
+      readonly kind: "chargeback";
+      readonly second: boolean;
+      readonly pspReference: string;
+      readonly modificationReference: string;
+      readonly currency: string;
+      readonly amount: string;
+      /** Adyen's fees on the row in its currency (possibly zero); null when in another currency. */
+      readonly fee: string | null;
+    }
+  /** A chargeback reversed in the merchant's favour (`ChargebackReversed`): the money came back. */
+  | {
+      readonly kind: "chargeback_reversed";
+      readonly pspReference: string;
+      readonly modificationReference: string;
+      readonly currency: string;
+      readonly amount: string;
+    }
   | { readonly kind: "other"; readonly type: string };
+
+/** The settlement row types that are chargebacks (ADR-0630), and what each one does to the money. */
+export const ADYEN_CHARGEBACK_TYPES: Readonly<
+  Record<string, "chargeback" | "second_chargeback" | "chargeback_reversed">
+> = Object.freeze({
+  Chargeback: "chargeback",
+  SecondChargeback: "second_chargeback",
+  ChargebackReversed: "chargeback_reversed",
+});
 
 export interface AdyenSettlementBatch {
   readonly batch: number;
@@ -258,7 +290,8 @@ export function parseAdyenSettlementReport(
     if (rowBatch !== "" && rowBatch !== batch.toString())
       return { ok: false, detail: `${where} names another batch` };
     const type = cell(r.cells, "Type");
-    if (type !== "Settled" && type !== "Refunded") {
+    const chargeback = ADYEN_CHARGEBACK_TYPES[type];
+    if (type !== "Settled" && type !== "Refunded" && chargeback === undefined) {
       rows.push({ kind: "other", type: type === "" ? "(blank)" : type.slice(0, 40) });
       continue;
     }
@@ -267,22 +300,52 @@ export function parseAdyenSettlementReport(
     const currency = cell(r.cells, "Gross Currency").toUpperCase();
     if (!/^[A-Z]{3}$/.test(currency) || isoMinorUnits(currency) === null)
       return { ok: false, detail: `${where}: Gross Currency` };
+    // Adyen's fees on the row when they are in the gross currency; null otherwise.
+    const rowFee = (): bigint | null => {
+      if (cell(r.cells, "Net Currency").toUpperCase() !== currency) return null;
+      let fee = 0n;
+      for (const c of FEE_COLUMNS) {
+        const f = adyenAmount(cell(r.cells, c), currency);
+        if (f === null) return null;
+        fee += f;
+      }
+      return fee;
+    };
+    if (chargeback !== undefined) {
+      const modification = cell(r.cells, "Modification Reference");
+      if (!/^[A-Za-z0-9]{1,32}$/.test(modification))
+        return { ok: false, detail: `${where}: Modification Reference` };
+      const column = chargeback === "chargeback_reversed" ? "Gross Credit (GC)" : "Gross Debit (GC)";
+      const gross = adyenAmount(cell(r.cells, column), currency);
+      if (gross === null || gross <= 0n) return { ok: false, detail: `${where}: ${column}` };
+      if (chargeback === "chargeback_reversed") {
+        rows.push({
+          kind: "chargeback_reversed",
+          pspReference: psp,
+          modificationReference: modification,
+          currency,
+          amount: renderMinor(gross, currency),
+        });
+      } else {
+        const fee = rowFee();
+        rows.push({
+          kind: "chargeback",
+          second: chargeback === "second_chargeback",
+          pspReference: psp,
+          modificationReference: modification,
+          currency,
+          amount: renderMinor(gross, currency),
+          // Zero is kept as zero: null means the fee is in another currency and is not booked here.
+          fee: fee === null ? null : renderMinor(fee, currency),
+        });
+      }
+      continue;
+    }
     if (type === "Settled") {
       const gross = adyenAmount(cell(r.cells, "Gross Credit (GC)"), currency);
       if (gross === null || gross <= 0n)
         return { ok: false, detail: `${where}: Gross Credit (GC)` };
-      let fee: bigint | null = null;
-      if (cell(r.cells, "Net Currency").toUpperCase() === currency) {
-        fee = 0n;
-        for (const c of FEE_COLUMNS) {
-          const f = adyenAmount(cell(r.cells, c), currency);
-          if (f === null) {
-            fee = null;
-            break;
-          }
-          fee += f;
-        }
-      }
+      const fee = rowFee();
       rows.push({
         kind: "settled",
         pspReference: psp,

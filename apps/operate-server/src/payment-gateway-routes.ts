@@ -7,6 +7,7 @@ import {
   type RouteDefinition,
 } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
+import { cronNextAfter, type JobDeclaration } from "@crossengin/jobs";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import { z } from "zod";
 
@@ -56,9 +57,50 @@ export interface PaymentGatewayResyncEvent {
 }
 
 export type ResyncRunOutcome =
-  | { readonly kind: "enqueued"; readonly runId: string }
-  /** The job does not run for this company, or the deployment mounts no worker; said, not refused. */
+  | {
+      readonly kind: "enqueued";
+      readonly runId: string;
+      /** Who is expected to claim it: this server's worker, or another worker seen claiming the job. */
+      readonly claimant: ResyncClaimant;
+    }
+  /** The job does not run for this company here, or the enqueue failed; said, not refused. */
   | { readonly kind: "not_enqueued"; readonly reason: string };
+
+/** The floor and ceiling on how recent a claim must be to count as a worker serving the sync. */
+export const RESYNC_CLAIM_WINDOW_MIN_MS = 60 * 60_000;
+export const RESYNC_CLAIM_WINDOW_MAX_MS = 8 * 86_400_000;
+
+/**
+ * How recently a run of the sync must have been claimed for a worker to count as serving it
+ * (ADR-0630): four of the company's own scheduled ticks (a design may reschedule the job, ADR-0548),
+ * never less than an hour and never more than eight days. Four, so one slow or skipped tick does not
+ * make a working deployment refuse a re-sync.
+ */
+export function resyncClaimWindowMs(job: JobDeclaration, now: Date): number {
+  if (job.trigger.kind !== "scheduled") return RESYNC_CLAIM_WINDOW_MIN_MS;
+  const tz = job.trigger.timezone;
+  const first = cronNextAfter(job.trigger.cron, now, tz);
+  const second = first === null ? null : cronNextAfter(job.trigger.cron, first, tz);
+  if (first === null || second === null) return RESYNC_CLAIM_WINDOW_MIN_MS;
+  const gap = second.getTime() - first.getTime();
+  return Math.min(RESYNC_CLAIM_WINDOW_MAX_MS, Math.max(RESYNC_CLAIM_WINDOW_MIN_MS, gap * 4));
+}
+
+export type ResyncClaimant = "this_server" | "another_worker" | "unconfirmed";
+
+/**
+ * Whether any worker will claim a run of the sync for this company (ADR-0630). `here` is decided by
+ * the boot (this server mounts the job worker and executes the sync); `elsewhere` by evidence, a run
+ * of the sync claimed for this company recently enough that a worker is plainly serving it; `none`
+ * when there is neither, and a re-sync is then refused before anything is recorded, because the
+ * rewound window would wait for a worker that does not exist and the run enqueued for it would never
+ * be claimed. `unknown` when the evidence could not be read: the re-sync proceeds and says so.
+ */
+export type ResyncWorker =
+  | { readonly kind: "here" }
+  | { readonly kind: "elsewhere"; readonly lastClaimedAt: string }
+  | { readonly kind: "none"; readonly reason: string }
+  | { readonly kind: "unknown" };
 
 export interface PaymentGatewayRoutesContext {
   readonly store: Pick<PostgresPaymentGatewayStore, "list" | "get" | "rewind">;
@@ -67,7 +109,11 @@ export interface PaymentGatewayRoutesContext {
   /** Records the re-sync; throws when it cannot, and the re-sync is then refused. */
   readonly audit: (event: PaymentGatewayResyncEvent) => Promise<void>;
   /** Enqueues a run of the sync now; null where the deployment cannot (the next tick reads the window). */
-  readonly enqueueRun: ((tenantId: string, requestId: string) => Promise<ResyncRunOutcome>) | null;
+  readonly enqueueRun:
+    | ((tenantId: string, requestId: string, claimant: ResyncClaimant) => Promise<ResyncRunOutcome>)
+    | null;
+  /** Whether anything will claim the run; asked before the re-sync is recorded. Must not throw. */
+  readonly worker: (tenantId: string) => Promise<ResyncWorker>;
   readonly now?: () => Date;
 }
 
@@ -226,6 +272,18 @@ export function buildPaymentGatewayRoutes(
         });
       to = { fromBatch };
     }
+    const worker = await ctx.worker(who.tenantId);
+    if (worker.kind === "none")
+      return json(409, {
+        error: "payment_gateway_sync_not_running",
+        detail: worker.reason,
+      });
+    const claimant: ResyncClaimant =
+      worker.kind === "here"
+        ? "this_server"
+        : worker.kind === "elsewhere"
+          ? "another_worker"
+          : "unconfirmed";
     const requestId = randomUUID();
     try {
       await ctx.audit({
@@ -255,7 +313,7 @@ export function buildPaymentGatewayRoutes(
             kind: "not_enqueued",
             reason: "this server enqueues no run on request; the next scheduled run reads the window",
           }
-        : await ctx.enqueueRun(who.tenantId, requestId);
+        : await ctx.enqueueRun(who.tenantId, requestId, claimant);
     return json(200, { connection: paymentGatewayView(after), run });
   };
 

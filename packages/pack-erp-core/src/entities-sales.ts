@@ -352,6 +352,10 @@ export const SHIPMENT_ENTITY: Entity = {
       },
     },
     { name: "tracking_status_at", type: { kind: "datetime" } },
+    // The carrier's own date and time of the status when it gave no instant (ADR-0630: UPS without
+    // its GMT fields), as `YYYY-MM-DDTHH:MM:SS` in the carrier's local time, with no zone — kept as
+    // given rather than turned into an instant by guessing one.
+    { name: "tracking_status_local_time", type: { kind: "text", maxLength: 19 } },
   ],
   indexes: [{ fields: ["state", "sales_order_id"] }],
 };

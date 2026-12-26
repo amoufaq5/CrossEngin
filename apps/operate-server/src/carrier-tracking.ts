@@ -34,6 +34,12 @@ export type TrackingAnswer =
       readonly status: TrackingStatus;
       /** When the carrier says the status became true, ISO; null when it gave none. */
       readonly statusAt: string | null;
+      /**
+       * The carrier's own date and time of the status, as it gave them, with no zone
+       * (`YYYY-MM-DDTHH:MM:SS`), when it gave no instant (ADR-0630: UPS without its GMT fields);
+       * null when it gave neither, absent for a carrier that never reports one this way.
+       */
+      readonly statusLocalTime?: string | null;
     }
   | { readonly kind: "not_found" }
   | { readonly kind: "unavailable"; readonly retryable: boolean; readonly detail: string };
@@ -399,8 +405,11 @@ const UPS_STATUS: Readonly<Record<string, TrackingStatus>> = Object.freeze({
  * UPS Tracking API: an OAuth client-credentials token from `POST /security/v1/oauth/token` (HTTP
  * Basic with the client id and secret, form `grant_type=client_credentials`), then
  * `GET /api/track/v1/details/{inquiryNumber}` with the `transId` and `transactionSrc` headers UPS
- * requires. UPS dates an activity with a local date and time and no zone, so the status time is not
- * recorded (a delivered shipment's `delivered_at` falls back to the run's time).
+ * requires. UPS dates an activity with a local date and time and no zone, and (ADR-0630) also with
+ * `gmtDate`, `gmtTime` and `gmtOffset`: the status instant is read from the GMT fields when they are
+ * present and well formed, and otherwise the local date and time are recorded as they are, as local,
+ * in `statusLocalTime` — never turned into an instant by guessing a zone (a delivered shipment's
+ * `delivered_at` then falls back to the run's time).
  */
 export function buildUpsTrackingClient(opts: {
   readonly clientId: string;
@@ -482,12 +491,69 @@ export function upsAnswer(body: unknown): TrackingAnswer {
         | undefined)
     : undefined;
   if (pkg === undefined) return { kind: "not_found" };
+  const latest = Array.isArray(pkg.activity)
+    ? (pkg.activity as UpsActivity[])[0]
+    : undefined;
   let type = typeof pkg.currentStatus?.type === "string" ? pkg.currentStatus.type : "";
-  if (type === "" && Array.isArray(pkg.activity)) {
-    const a = (pkg.activity as { status?: { type?: unknown } }[])[0];
-    type = typeof a?.status?.type === "string" ? a.status.type : "";
+  if (type === "") type = typeof latest?.status?.type === "string" ? latest.status.type : "";
+  const when = upsActivityTime(latest);
+  return {
+    kind: "found",
+    status: UPS_STATUS[type] ?? "not_reported",
+    statusAt: when.statusAt,
+    statusLocalTime: when.statusLocalTime,
+  };
+}
+
+interface UpsActivity {
+  readonly status?: { readonly type?: unknown };
+  readonly date?: unknown;
+  readonly time?: unknown;
+  readonly gmtDate?: unknown;
+  readonly gmtTime?: unknown;
+  readonly gmtOffset?: unknown;
+}
+
+/** A real calendar date and time from parts, or null (`2026-02-30` is not one). */
+function calendar(
+  y: string,
+  mo: string,
+  d: string,
+  h: string,
+  mi: string,
+  sec: string,
+): { readonly iso: string; readonly local: string } | null {
+  const t = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(sec));
+  if (!Number.isFinite(t)) return null;
+  const iso = new Date(t).toISOString();
+  const local = `${y}-${mo}-${d}T${h}:${mi}:${sec}`;
+  return iso.slice(0, 19) === local ? { iso, local } : null;
+}
+
+/**
+ * When a UPS activity happened (ADR-0630). `gmtDate` (`YYYYMMDD`) with `gmtTime` (`HH:MM:SS`) is the
+ * instant in GMT, and is used when both are well formed and real; otherwise `date` (`YYYYMMDD`) with
+ * `time` (`HHMMSS`) is the carrier's local time and is returned as local, with no zone, so nothing
+ * downstream reads it as UTC.
+ */
+export function upsActivityTime(a: UpsActivity | undefined): {
+  readonly statusAt: string | null;
+  readonly statusLocalTime: string | null;
+} {
+  const s = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+  const gd = /^(\d{4})(\d{2})(\d{2})$/.exec(s(a?.gmtDate));
+  const gt = /^(\d{2}):(\d{2}):(\d{2})$/.exec(s(a?.gmtTime));
+  if (gd !== null && gt !== null) {
+    const c = calendar(gd[1]!, gd[2]!, gd[3]!, gt[1]!, gt[2]!, gt[3]!);
+    if (c !== null) return { statusAt: c.iso, statusLocalTime: null };
   }
-  return { kind: "found", status: UPS_STATUS[type] ?? "not_reported", statusAt: null };
+  const ld = /^(\d{4})(\d{2})(\d{2})$/.exec(s(a?.date));
+  const lt = /^(\d{2})(\d{2})(\d{2})$/.exec(s(a?.time));
+  if (ld !== null && lt !== null) {
+    const c = calendar(ld[1]!, ld[2]!, ld[3]!, lt[1]!, lt[2]!, lt[3]!);
+    if (c !== null) return { statusAt: null, statusLocalTime: c.local };
+  }
+  return { statusAt: null, statusLocalTime: null };
 }
 
 // ── Wiring from the environment (ADR-0622) ────────────────────────────────────────────────────────

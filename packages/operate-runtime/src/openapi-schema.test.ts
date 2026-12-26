@@ -264,8 +264,9 @@ describe("entitySchemas over the real erp-core pack", () => {
     // `BankStatementBalance.balance_type` and ADR-0624's `opening_balance_basis`; 687 and 959 with
     // ADR-0626's three settlement reversal stamps; 690 and 962 with ADR-0625's `Payslip.filing_facts`
     // and `PayslipLine.taxable` / `insurable`.
-    expect(own).toBe(690);
-    expect(resolved).toBe(962);
+    // 691 and 963 with ADR-0630's `Shipment.tracking_status_local_time`.
+    expect(own).toBe(691);
+    expect(resolved).toBe(963);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });

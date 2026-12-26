@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { PgConnection } from "@crossengin/kernel-pg";
+import { isoInstant, type PgConnection } from "@crossengin/kernel-pg";
 import {
   planJobRunsForEvent,
   planUserInvokedJobRuns,
@@ -327,5 +327,36 @@ export async function enqueueJobRunNow(
       ],
     );
     return { jobId: run.jobId, runId: run.runId, inserted: (result.rowCount ?? 0) > 0 };
+  });
+}
+
+export interface LatestJobClaimOptions {
+  readonly tenantId: string;
+  readonly jobId: string;
+  readonly schema?: string;
+}
+
+/**
+ * When a worker last claimed a run of this job for this company, or null when none ever has
+ * (ADR-0630). `claimed_at` is written on every claim (ADR-0554), so a recent one is evidence that
+ * some worker — on this replica or another — serves the job for the company; a request that would
+ * only enqueue a run asks this before claiming the run will be picked up. Read under the company's
+ * own context, because `meta.job_runs` carries one `ALL`-scope isolation policy and no platform arm.
+ */
+export async function latestJobClaimAt(
+  conn: PgConnection,
+  options: LatestJobClaimOptions,
+): Promise<string | null> {
+  const schema = options.schema ?? DEFAULT_SCHEMA;
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  return withTenantContext(conn, options.tenantId, async (tx) => {
+    const result = await tx.query<{ latest: unknown }>(
+      `SELECT max(claimed_at) AS latest
+         FROM ${schema}.job_runs
+        WHERE tenant_id = $1::uuid AND job_id = $2`,
+      [options.tenantId, options.jobId],
+    );
+    return isoInstant(result.rows[0]?.latest ?? null);
   });
 }

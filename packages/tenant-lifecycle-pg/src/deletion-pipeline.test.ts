@@ -827,7 +827,8 @@ describe("deleteTenantAtomically", () => {
     // company leaves behind are examined. 131 since ADR-0621's `meta.subject_erasure_retentions`, and
     // one more with ADR-0624's `meta.notification_device_tokens`. 133 since ADR-0629's
     // `meta.subject_erasure_retention_periods`, a company's own retention periods.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(133);
+    // Plus ADR-0630's `meta.payment_gateway_disputes`.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(134);
     expect(out.erasedSharedTables.retainedTables).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 
@@ -1331,7 +1332,8 @@ describe("the boot-schema target seam", () => {
     // order — the only list in which a boot target this tenant had no rows in is visible at all.
     // Plus ADR-0610's two identity tables, examined last, ADR-0624's device tokens and ADR-0629's
     // retention periods.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(135);
+    // Plus ADR-0630's `meta.payment_gateway_disputes`.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(136);
     expect(out.erasedSharedTables.examinedTables.slice(-2)).toEqual([
       "meta.user_phone_verifications",
       "meta.users",
@@ -1484,7 +1486,8 @@ describe("the boot-schema target seam", () => {
     // tables examined and a scope naming only the catalogued rows and the dropped schema's (and,
     // since ADR-0610, the two identity tables; since ADR-0624, the device tokens; since ADR-0629, the
     // company's retention periods).
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(133);
+    // Plus ADR-0630's `meta.payment_gateway_disputes`.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(134);
     expect(out.stored.record.scope.tables).toEqual([
       "meta.operate_entity_records",
       "meta.operate_sequences",

@@ -519,6 +519,11 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "created_by",
       "last_sync_error",
     ]);
+    // ADR-0630's dispute ledger: the fee entry id's text bound, named for the same reason.
+    const disputeChecks = unclassified.filter(
+      (d) => d.table === "meta.payment_gateway_disputes",
+    );
+    expect(disputeChecks.map((d) => d.column).sort()).toEqual(["fee_journal_entry_id"]);
     // ADR-0595's subject-access request: the extension reason's text bound, named for the same reason.
     const subjectAccessRequestChecks = unclassified.filter(
       (d) =>
@@ -562,6 +567,7 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       unclassified.length -
         retentionChecks.length -
         paymentGatewayChecks.length -
+        disputeChecks.length -
         deviceTokenChecks.length -
         bankFeedChecks.length -
         subjectAccessRequestChecks.length -

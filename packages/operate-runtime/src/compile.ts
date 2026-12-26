@@ -97,6 +97,7 @@ import {
   type WriteGuard,
 } from "./write-guards.js";
 import { paymentAllocationGuard, paymentAllocationShape } from "./payment-allocation.js";
+import { paymentReferenceGuard, paymentReferenceWired } from "./payment-reference.js";
 import {
   BANK_ACCOUNT_ENTITY,
   BANK_LINE_ENTITY,
@@ -818,6 +819,8 @@ function defaultWriteGuards(
   // A statement's stated balances hold still once written (ADR-0594).
   if (bankStatementsWired(manifest)) guards.push(bankStatementGuard());
   if (paymentFeeWired(manifest)) guards.push(paymentFeeGuard());
+  // A card payment's reference is the processor's transaction id, recorded once (ADR-0630).
+  if (paymentReferenceWired(manifest)) guards.push(paymentReferenceGuard());
   guards.push(...lockedDocumentGuardsFor(manifest, names, "WhtCertificate"));
   guards.push(...lockedDocumentGuardsFor(manifest, names, "FiscalPeriod"));
   // A document may not enter its settled state while completed payments do not cover its total.

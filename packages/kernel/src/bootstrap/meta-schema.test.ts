@@ -326,9 +326,11 @@ describe("no table carries the permissive platform arm any more", () => {
 });
 
 describe("META_TABLES", () => {
-  it("contains 186 tables", () => {
+  it("contains 187 tables", () => {
     // 186 since ADR-0629's `meta.subject_erasure_retention_periods`, a company's longer periods.
-    expect(META_TABLES).toHaveLength(186);
+    // 187 with ADR-0630's `meta.payment_gateway_disputes`.
+    // Plus ADR-0630's `meta.payment_gateway_disputes`.
+    expect(META_TABLES).toHaveLength(187);
   });
 
   it("each table is in the meta schema with a unique name", () => {
@@ -460,6 +462,7 @@ describe("META_TABLES", () => {
       "pack_installations",
       "pack_reviews",
       "pack_versions",
+      "payment_gateway_disputes",
       "plans",
       "provenance_records",
       "quota_definitions",

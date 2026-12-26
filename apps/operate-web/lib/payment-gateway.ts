@@ -25,7 +25,12 @@ export interface PaymentGatewayList {
 }
 
 export type ResyncRun =
-  | { readonly kind: "enqueued"; readonly runId: string }
+  | {
+      readonly kind: "enqueued";
+      readonly runId: string;
+      /** Who is expected to claim it (ADR-0630); absent from a server that predates the field. */
+      readonly claimant?: "this_server" | "another_worker" | "unconfirmed";
+    }
   | { readonly kind: "not_enqueued"; readonly reason: string };
 
 export interface ResyncAnswer {

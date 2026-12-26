@@ -316,10 +316,15 @@ import {
 } from "./carrier-tracking.js"; // ADR-0604
 import { buildStripeChargeReader, resolvePaymentGatewaySecret } from "./payment-gateway.js"; // ADR-0604
 import { ADYEN_REPORTS_BASE_URL_VAR, buildAdyenReportReader } from "./payment-gateway-adyen.js"; // ADR-0622
-import { buildPaymentGatewaySource, PostgresPaymentGatewayStore } from "./payment-gateway-store.js"; // ADR-0604
+import {
+  buildPaymentGatewaySource,
+  PostgresPaymentDisputeLedger,
+  PostgresPaymentGatewayStore,
+} from "./payment-gateway-store.js"; // ADR-0604, ADR-0630
 import {
   buildPaymentGatewayRoutes,
   PAYMENT_GATEWAY_RESYNC_OPERATION,
+  resyncClaimWindowMs,
 } from "./payment-gateway-routes.js"; // ADR-0622
 import { S3ObjectStore } from "@crossengin/files-s3";
 import { PostgresFileStore } from "./file-store.js";
@@ -635,6 +640,7 @@ import {
   buildJobHandlerRegistry,
   buildPersistentEngine,
   enqueueJobRunNow,
+  latestJobClaimAt,
   WorkflowReplayer,
   describeVerifyReport,
   formatWorkflowEngineReach,
@@ -6483,6 +6489,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // Settings → Payment gateway (ADR-0622): what is connected, and re-sync a window. Recorded in the
   // tenant's own audit scope before the watermark moves; the run is enqueued through the job's own
   // queue, so the worker runs it under the job's limits and its writes carry the job's origin.
+  // Set once the job worker is built below (ADR-0630): a re-sync asks it before enqueueing a run.
+  let paymentSyncWorkerHere = false;
   if (options.paymentGatewaySync && conn !== undefined) {
     const emitter = requireEmitter("--payment-gateway-sync");
     const resyncConn = conn;
@@ -6506,7 +6514,39 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             }),
           );
         },
-        enqueueRun: async (tenantId, requestId) => {
+        worker: async (tenantId) => {
+          if (paymentSyncWorkerHere) return { kind: "here" };
+          const job = (await jobsRunningFor(tenantId)).find(
+            (j) => j.id === "erp-core-payment-gateway-sync",
+          );
+          if (job === undefined)
+            return {
+              kind: "none",
+              reason:
+                "erp-core-payment-gateway-sync does not run for this company here, so nothing would read the re-synced window",
+            };
+          let latest: string | null;
+          try {
+            latest = await latestJobClaimAt(resyncConn, {
+              tenantId,
+              jobId: job.id,
+              ...schemaOpt,
+            });
+          } catch (err) {
+            console.error("[payment-gateway] could not read whether a worker serves the sync", err);
+            return { kind: "unknown" };
+          }
+          const window = resyncClaimWindowMs(job, new Date());
+          if (latest !== null && Date.now() - Date.parse(latest) <= window)
+            return { kind: "elsewhere", lastClaimedAt: latest };
+          return {
+            kind: "none",
+            reason:
+              `no job worker runs here (--workflow-workers) and no run of the sync was claimed for this company in the last ${Math.round(window / 60_000).toString()} minutes` +
+              `${latest === null ? "" : ` (last claimed ${latest})`}, so a re-synced window would wait for a worker that is not running`,
+          };
+        },
+        enqueueRun: async (tenantId, requestId, claimant) => {
           const job = (await jobsRunningFor(tenantId)).find(
             (j) => j.id === "erp-core-payment-gateway-sync",
           );
@@ -6523,7 +6563,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               requestKey: requestId,
               ...schemaOpt,
             });
-            return { kind: "enqueued", runId: r.runId };
+            return { kind: "enqueued", runId: r.runId, claimant };
           } catch (err) {
             console.error("[payment-gateway] a re-sync run could not be enqueued", err);
             return {
@@ -9092,9 +9132,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         fetch: (url, init) => fetch(url, init),
         baseUrl: adyenBase === undefined || adyenBase === "" ? null : adyenBase,
       }),
+      // ADR-0630: what each dispute has done in the ledger, so a retried run books a fee once.
+      disputeLedger: new PostgresPaymentDisputeLedger(conn, schemaOpt),
     });
     console.info(
-      `[payment-gateway] Stripe charges and Adyen settled rows that name an invoice are recorded as Payments every 15 minutes, and refunds made on them later reverse them, for each company that connected an account (operate-server payment-gateway connect); Stripe from ${stripeBaseUrl ?? "https://api.stripe.com"}, Adyen from ${adyenBase !== undefined && adyenBase !== "" ? adyenBase : "ca-test/ca-live.adyen.com"}; re-sync from Settings needs an --admin-role role; verified against stand-ins only`,
+      `[payment-gateway] Stripe charges and Adyen settled rows that name an invoice are recorded as Payments every 15 minutes, and refunds made on them later reverse them, for each company that connected an account (operate-server payment-gateway connect); Stripe from ${stripeBaseUrl ?? "https://api.stripe.com"}, Adyen from ${adyenBase !== undefined && adyenBase !== "" ? adyenBase : "ca-test/ca-live.adyen.com"}; disputes and chargebacks raise a notice to finance and a lost one reverses its payment; re-sync from Settings needs an --admin-role role; verified against stand-ins only`,
     );
   }
   // Each carrier's deployment credentials (a carrier issues them to an application, not to each shipper).
@@ -9495,6 +9537,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // exempt one alike. A confined session is therefore the expected state and said as such; what is
     // still a finding is a queue table with RLS off, or one that does not exist. Asked of the catalog
     // rather than by counting rows, because an empty queue and an invisible one both count 0.
+    paymentSyncWorkerHere = executableJobIds.includes("erp-core-payment-gateway-sync");
     const queueVisibility = await probeJobQueueVisibility(conn);
     if (queueVisibility.visibility === "confined_by_rls") {
       console.log(formatConfinedJobClaimLine(queueVisibility.role));

@@ -14,6 +14,7 @@ import {
   buildPackTenancyLapsedDispatch,
   buildPackReminderDispatches,
   buildBankFeedDispatches,
+  buildPaymentDisputeDispatches,
   buildDeclaredReportReadyDispatch,
   buildPvDeadlineDispatches,
   buildReportDeliveredDispatch,
@@ -244,6 +245,11 @@ function samples(): Record<string, DispatchInput> {
     [AUTOMATION_NOTICE_TEMPLATES.erasureReview]: buildErasureReviewDispatches(
       TENANT,
       [{ scheduleId: "11111111-1111-4111-8111-111111111111", dueAt: "2026-12-20T00:00:00.000Z" }],
+      NOW,
+    )[0] as DispatchInput,
+    [AUTOMATION_NOTICE_TEMPLATES.paymentDispute]: buildPaymentDisputeDispatches(
+      TENANT,
+      { provider: "stripe", stage: "opened", disputeRef: "dp_1AbC", invoiceId: "inv_1" },
       NOW,
     )[0] as DispatchInput,
     [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: buildApplicationReceivedDispatches(
