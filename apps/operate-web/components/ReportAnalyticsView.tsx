@@ -14,9 +14,12 @@ import { formatCell, formatCount } from "@/lib/format";
 import { tr } from "@/lib/i18n";
 import {
   isAnalyticsNotComputedReason,
+  type AggregateValue,
+  type AnalysedResult,
   type AnalyticsNotComputed,
-  type DeclaredRunResult,
+  type AnalyticsPath,
   type PivotAnswer,
+  type Scalar,
 } from "@/lib/report-builder";
 import { entityByName, type UiEntitySchema, type UiSchema } from "@/lib/schema";
 
@@ -29,6 +32,12 @@ function NotComputed({ answer }: { readonly answer: AnalyticsNotComputed }) {
       )}
     </div>
   );
+}
+
+/** Says when an analysis was read record by record, which is many reads rather than one snapshot. */
+function PathNote({ path }: { readonly path: AnalyticsPath | undefined }) {
+  if (path !== "memory") return null;
+  return <p className="text-xs text-ink-faint">{tr("reportBuilder.analyticsReadByRecord")}</p>;
 }
 
 function percent(value: number | null) {
@@ -44,67 +53,102 @@ function PivotView({
 }: {
   readonly schema: UiSchema | null;
   readonly entity: UiEntitySchema | undefined;
-  readonly result: DeclaredRunResult;
+  readonly result: AnalysedResult;
   readonly pivot: PivotAnswer;
 }) {
   const groupOf = (key: string) => result.groups.find((g) => g.key === key);
-  const rowGroup = groupOf(pivot.rowKey);
-  const colGroup = groupOf(pivot.columnKey);
+  const rowGroups = pivot.rowKeys.map(groupOf);
+  const colGroups = pivot.columnKeys.map(groupOf);
   const measures = pivot.measureKeys
     .map((k) => result.aggregates.find((a) => a.key === k))
     .filter((a): a is NonNullable<typeof a> => a !== undefined);
-  const keyCell = (
-    group: typeof rowGroup,
-    key: string | number | boolean | null,
-    label: string | number | boolean | null,
-  ) => {
+  const keyCell = (group: ReturnType<typeof groupOf>, key: Scalar, label: Scalar) => {
     if (group === undefined) return <>{String(key)}</>;
     if (group.via !== null && label !== null) return <>{String(label)}</>;
     return <ValueCell schema={schema} entity={entity} field={group.field} value={key} />;
   };
+  const figures = (cell: Readonly<Record<string, AggregateValue>> | null, strong = false) =>
+    cell === null ? (
+      <span className="text-ink-faint">{tr("reportBuilder.pivotEmptyCell")}</span>
+    ) : (
+      <span className={`flex flex-col items-end gap-1 ${strong ? "font-semibold" : ""}`}>
+        {measures.map((m) => (
+          <span key={m.key} title={aggregateLabel(entity, m.fn, m.field)}>
+            <AggregateCell value={cell[m.key]} measure={m.measure} />
+          </span>
+        ))}
+      </span>
+    );
   return (
     <section className="space-y-2">
       <h2 className="text-sm font-semibold text-ink">{tr("reportBuilder.pivotTitle")}</h2>
+      <PathNote path={pivot.path} />
       <div className="overflow-x-auto rounded-lg border border-line bg-white">
         <table className="min-w-full text-sm">
           <thead className="bg-surface-soft text-ink-muted">
             <tr>
-              <th className="px-3 py-2 text-start font-medium">
-                {rowGroup === undefined ? pivot.rowKey : fieldLabel(entity, rowGroup.field)}
-              </th>
-              {pivot.columns.map((c) => (
-                <th key={String(c.key)} className="px-3 py-2 text-end font-medium">
-                  {keyCell(colGroup, c.key, c.label)}
+              {pivot.rowKeys.map((k, i) => (
+                <th key={k} className="px-3 py-2 text-start font-medium">
+                  {rowGroups[i] === undefined ? k : fieldLabel(entity, rowGroups[i].field)}
                 </th>
               ))}
+              {pivot.columns.map((c, ci) => (
+                <th key={ci} className="px-3 py-2 text-end font-medium">
+                  <span className="flex flex-col items-end">
+                    {c.keys.map((key, i) => (
+                      <span key={i}>{keyCell(colGroups[i], key, c.labels[i] ?? null)}</span>
+                    ))}
+                  </span>
+                </th>
+              ))}
+              <th className="px-3 py-2 text-end font-semibold text-ink">
+                {tr("reportBuilder.pivotRowTotal")}
+              </th>
             </tr>
           </thead>
           <tbody>
-            {pivot.rows.map((r) => (
-              <tr key={String(r.key)} className="border-t border-line">
-                <th className="px-3 py-2 text-start font-medium text-ink">
-                  {keyCell(rowGroup, r.key, r.label)}
-                </th>
+            {pivot.rows.map((r, ri) => (
+              <tr key={ri} className="border-t border-line">
+                {r.keys.map((key, i) => (
+                  <th key={i} className="px-3 py-2 text-start font-medium text-ink">
+                    {keyCell(rowGroups[i], key, r.labels[i] ?? null)}
+                  </th>
+                ))}
                 {r.cells.map((cell, i) => (
                   <td key={i} className="px-3 py-2 text-end align-top">
-                    {cell === null ? (
-                      <span className="text-ink-faint">{tr("reportBuilder.pivotEmptyCell")}</span>
-                    ) : (
-                      <span className="flex flex-col items-end gap-1">
-                        {measures.map((m) => (
-                          <span key={m.key} title={aggregateLabel(entity, m.fn, m.field)}>
-                            <AggregateCell value={cell[m.key]} measure={m.measure} />
-                          </span>
-                        ))}
-                      </span>
-                    )}
+                    {figures(cell)}
                   </td>
                 ))}
+                <td className="bg-surface-soft px-3 py-2 text-end align-top">
+                  {figures(r.total, true)}
+                </td>
               </tr>
             ))}
           </tbody>
+          <tfoot className="border-t-2 border-line bg-surface-soft">
+            <tr>
+              <th
+                colSpan={pivot.rowKeys.length}
+                className="px-3 py-2 text-start font-semibold text-ink"
+              >
+                {tr("reportBuilder.pivotColumnTotal")}
+              </th>
+              {pivot.columns.map((c, i) => (
+                <td key={i} className="px-3 py-2 text-end align-top">
+                  {figures(c.total, true)}
+                </td>
+              ))}
+              <td className="px-3 py-2 text-end align-top" title={tr("reportBuilder.pivotGrandTotal")}>
+                {figures(pivot.grandTotal, true)}
+              </td>
+            </tr>
+          </tfoot>
         </table>
       </div>
+      <p className="text-xs text-ink-faint">{tr("reportBuilder.pivotMarginsNote")}</p>
+      {!pivot.marginsComplete && (
+        <p className="text-sm text-ink-muted">{tr("reportBuilder.pivotMarginsIncomplete")}</p>
+      )}
       {pivot.truncated && (
         <p className="text-sm text-ink-muted">
           {tr("reportBuilder.pivotTruncated", {
@@ -125,9 +169,12 @@ function PivotView({
 export function ReportAnalyticsView({
   schema,
   result,
+  onCohortsBefore,
 }: {
   readonly schema: UiSchema | null;
-  readonly result: DeclaredRunResult;
+  readonly result: AnalysedResult;
+  /** Asks for the cohorts before a period, or the latest with null; absent where a run takes no range. */
+  readonly onCohortsBefore?: (before: string | null) => void;
 }) {
   const entity = entityByName(schema, result.entity);
   const { pivot, funnel, cohort } = result;
@@ -143,6 +190,7 @@ export function ReportAnalyticsView({
             <NotComputed answer={funnel} />
           ) : (
             <>
+              <PathNote path={funnel.path} />
               {funnel.window !== null && (
                 <p className="text-sm text-ink-muted">
                   {tr("reportBuilder.funnelWindow", {
@@ -191,6 +239,12 @@ export function ReportAnalyticsView({
             <NotComputed answer={cohort} />
           ) : (
             <>
+              <PathNote path={cohort.path} />
+              {cohort.range?.before !== undefined && cohort.range.before !== null && (
+                <p className="text-sm text-ink-muted">
+                  {tr("reportBuilder.cohortRangeBefore", { before: cohort.range.before })}
+                </p>
+              )}
               <p className="text-sm text-ink-muted">
                 {tr("reportBuilder.cohortHint", {
                   activity: fieldLabel(entity, cohort.activityField),
@@ -251,6 +305,28 @@ export function ReportAnalyticsView({
                     total: formatCount(cohort.cohortsTotal),
                   })}
                 </p>
+              )}
+              {onCohortsBefore !== undefined && (
+                <div className="flex flex-wrap gap-3">
+                  {cohort.earlier === true && cohort.rows[0] !== undefined && (
+                    <button
+                      type="button"
+                      onClick={() => onCohortsBefore(cohort.rows[0]!.cohort)}
+                      className="text-sm font-semibold text-brand-700 hover:underline"
+                    >
+                      {tr("reportBuilder.cohortEarlier")}
+                    </button>
+                  )}
+                  {cohort.range?.before !== undefined && cohort.range.before !== null && (
+                    <button
+                      type="button"
+                      onClick={() => onCohortsBefore(null)}
+                      className="text-sm font-semibold text-brand-700 hover:underline"
+                    >
+                      {tr("reportBuilder.cohortLatest")}
+                    </button>
+                  )}
+                </div>
               )}
             </>
           )}

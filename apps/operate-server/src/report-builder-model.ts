@@ -57,13 +57,35 @@ export const REPORT_HOP_READ_CEILING = 500;
 export const REPORT_MAX_COLUMNS = 30;
 export const REPORT_MAX_FILTERS = 20;
 export const REPORT_MAX_AGGREGATES = 10;
+/** Groups a table report takes; a pivot takes up to two row fields and two column fields (ADR-0636). */
 export const REPORT_MAX_GROUPS = 2;
+/** Fields one side of a pivot takes at most (ADR-0636). */
+export const PIVOT_MAX_FIELDS_PER_SIDE = 2;
+/** Groups any definition carries at most: a pivot's two sides. Only a pivot reaches past `REPORT_MAX_GROUPS`. */
+export const REPORT_MAX_GROUPS_ANY_KIND = PIVOT_MAX_FIELDS_PER_SIDE * 2;
 export const REPORT_MAX_SORTS = 3;
+/** Steps one funnel may declare; past it the report is not runnable. */
+export const FUNNEL_MAX_STEPS = 10;
+/** Periods one cohort report counts activity across at most (the reporting contract's own bound). */
+export const COHORT_MAX_RETENTION_BUCKETS = 36;
+
+/**
+ * What a saved definition lays its figures out as (ADR-0636). `table` is the report builder's own
+ * detail, grouped or totals report; the other three are the analyses ADR-0627 gave declared reports.
+ * A definition that names none is a table, so every definition stored before ADR-0636 reads back as
+ * it was.
+ */
+export const REPORT_KINDS = ["table", "pivot", "funnel", "cohort"] as const;
+export type ReportKind = (typeof REPORT_KINDS)[number];
 
 const FIELD_NAME = /^[a-z][a-z0-9_]{0,99}$/;
 const ENTITY_NAME = /^[A-Z][A-Za-z0-9]{0,99}$/;
 
 const FieldName = z.string().regex(FIELD_NAME, "a field name is snake_case");
+
+const FilterSchema = z
+  .object({ field: FieldName, op: z.enum(FILTER_OPS), value: z.string().min(1).max(500) })
+  .strict();
 
 export const ReportDefinitionSchema = z
   .object({
@@ -71,13 +93,7 @@ export const ReportDefinitionSchema = z
     columns: z
       .array(z.object({ field: FieldName, via: FieldName.optional() }).strict())
       .max(REPORT_MAX_COLUMNS),
-    filters: z
-      .array(
-        z
-          .object({ field: FieldName, op: z.enum(FILTER_OPS), value: z.string().min(1).max(500) })
-          .strict(),
-      )
-      .max(REPORT_MAX_FILTERS),
+    filters: z.array(FilterSchema).max(REPORT_MAX_FILTERS),
     groupBy: z
       .array(
         z
@@ -88,7 +104,7 @@ export const ReportDefinitionSchema = z
           })
           .strict(),
       )
-      .max(REPORT_MAX_GROUPS),
+      .max(REPORT_MAX_GROUPS_ANY_KIND),
     aggregates: z
       .array(z.object({ fn: z.enum(REPORT_AGGREGATE_FNS), field: FieldName.optional() }).strict())
       .max(REPORT_MAX_AGGREGATES),
@@ -98,9 +114,75 @@ export const ReportDefinitionSchema = z
       )
       .max(REPORT_MAX_SORTS),
     limit: z.number().int().min(1).max(REPORT_ROW_LIMIT_MAX),
+    /** Absent is `table`, so a definition stored before ADR-0636 parses to what it was. */
+    kind: z.enum(REPORT_KINDS).optional(),
+    /** A pivot's split of `groupBy`: the first `rows` groups are its row fields, the rest its columns. */
+    pivot: z
+      .object({ rows: z.number().int().min(1).max(PIVOT_MAX_FIELDS_PER_SIDE) })
+      .strict()
+      .optional(),
+    /**
+     * A funnel's steps: step `n` counts the records meeting the report's filters and every step's
+     * filters up to `n`. `window` bounds `created_at` back from the run (`P30D`), or is null for none.
+     */
+    funnel: z
+      .object({
+        steps: z
+          .array(
+            z
+              .object({
+                name: z.string().trim().min(1).max(100),
+                filters: z.array(FilterSchema).min(1).max(REPORT_MAX_FILTERS),
+              })
+              .strict(),
+          )
+          .min(2)
+          .max(FUNNEL_MAX_STEPS),
+        window: z
+          .string()
+          .regex(/^P\d{1,4}[DWMY]$/)
+          .nullable(),
+      })
+      .strict()
+      .optional(),
+    /**
+     * A cohort: `groupBy` is its one cohort field cut by day, month or year, and each cohort's records
+     * are counted by the period their `activityField` fell in, up to `retentionBuckets` periods on.
+     * `retentionFilters` narrow which records' activity counts, beyond the activity date being present.
+     */
+    cohort: z
+      .object({
+        activityField: FieldName,
+        retentionFilters: z.array(FilterSchema).max(REPORT_MAX_FILTERS),
+        retentionBuckets: z.number().int().min(1).max(COHORT_MAX_RETENTION_BUCKETS),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type ReportDefinition = z.infer<typeof ReportDefinitionSchema>;
+
+/** The kind a definition is laid out as: `table` when it names none. */
+export function reportKindOf(d: ReportDefinition): ReportKind {
+  return d.kind ?? "table";
+}
+
+/**
+ * The definition with its kind and its kind's parameters taken off: the table report a pivot, funnel
+ * or cohort runs underneath, and the base its derived readings (a pivot's margins, a funnel's steps, a
+ * cohort's activity reading) are planned from.
+ */
+export function tableDefinitionOf(d: ReportDefinition): ReportDefinition {
+  return {
+    entity: d.entity,
+    columns: d.columns,
+    filters: d.filters,
+    groupBy: d.groupBy,
+    aggregates: d.aggregates,
+    sort: d.sort,
+    limit: d.limit,
+  };
+}
 
 /** Why a definition cannot run for this viewer. */
 export const REPORT_PLAN_REFUSALS = [
@@ -370,6 +452,10 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
     );
   }
 
+  // ---- kind (ADR-0636) ----
+  const kindRefusal = kindShapeRefusal(d, fields);
+  if (kindRefusal !== null) return kindRefusal;
+
   // ---- filters ----
   const listQuery: Record<string, string> = {};
   for (const f of d.filters) {
@@ -629,6 +715,111 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
     currencyField,
     withheld: shownWithheld,
   };
+}
+
+/** Whether a definition is only `count`, which a funnel and a cohort count by. */
+function countOnly(d: ReportDefinition): boolean {
+  return d.aggregates.length === 1 && d.aggregates[0]!.fn === "count";
+}
+
+/**
+ * Whether a definition's shape is the one its kind lays out (ADR-0636), or the refusal naming what is
+ * not. Field kinds are checked here too, against the entity as declared; whether the viewer may read a
+ * field is the plan's own question, asked of each group and filter as for any report.
+ */
+function kindShapeRefusal(
+  d: ReportDefinition,
+  fields: ReadonlyMap<string, ReportFieldInfo>,
+): ReportPlanRefused | null {
+  const kind = reportKindOf(d);
+  for (const k of ["pivot", "funnel", "cohort"] as const) {
+    if (d[k] !== undefined && kind !== k)
+      return refused(
+        "report_definition_invalid",
+        `a ${kind} report names no ${k}; set its kind to ${k} or remove the ${k} part`,
+      );
+    if (d[k] === undefined && kind === k)
+      return refused("report_definition_invalid", `a ${k} report names its ${k} part`);
+  }
+  if (kind === "table") {
+    if (d.groupBy.length > REPORT_MAX_GROUPS)
+      return refused(
+        "report_definition_invalid",
+        `a table groups by at most ${REPORT_MAX_GROUPS.toString()} things; a pivot takes up to ${PIVOT_MAX_FIELDS_PER_SIDE.toString()} row and ${PIVOT_MAX_FIELDS_PER_SIDE.toString()} column fields`,
+      );
+    return null;
+  }
+  if (d.sort.length > 0)
+    return refused(
+      "report_definition_invalid",
+      `a ${kind} is laid out by its own keys and names no sort`,
+    );
+  if (kind === "pivot") {
+    const rows = d.pivot!.rows;
+    const cols = d.groupBy.length - rows;
+    if (cols < 1 || cols > PIVOT_MAX_FIELDS_PER_SIDE)
+      return refused(
+        "report_definition_invalid",
+        `a pivot of ${rows.toString()} row field(s) takes 1 to ${PIVOT_MAX_FIELDS_PER_SIDE.toString()} column fields after them in its groups; it has ${Math.max(0, cols).toString()}`,
+      );
+    return null;
+  }
+  if (!countOnly(d))
+    return refused(
+      "report_definition_invalid",
+      `a ${kind} counts records; its only total is the count`,
+    );
+  if (kind === "funnel") {
+    if (d.groupBy.length > 0 || d.columns.length > 0)
+      return refused(
+        "report_definition_invalid",
+        "a funnel counts records step by step and shows no columns or groups",
+      );
+    const w = d.funnel!.window;
+    if (w !== null) {
+      if (Number(w.slice(1, -1)) < 1)
+        return refused(
+          "report_definition_invalid",
+          `the window ${w} is not a window of at least one day, week, month or year`,
+        );
+      if (fields.get("created_at")?.use !== "datetime")
+        return refused(
+          "report_field_not_reportable",
+          `${d.entity} records no created_at instant, so a window bounds nothing; remove the window`,
+        );
+    }
+    return null;
+  }
+  // cohort
+  const g = d.groupBy[0];
+  if (d.groupBy.length !== 1 || g === undefined)
+    return refused(
+      "report_definition_invalid",
+      "a cohort groups by its one cohort field and nothing else",
+    );
+  const temporal = (name: string, role: string): ReportPlanRefused | null => {
+    const use = fields.get(name)?.use;
+    if (use === undefined) return refused("report_field_unknown", `${d.entity} has no field ${name}`);
+    return use === "date" || use === "datetime"
+      ? null
+      : refused(
+          "report_field_not_reportable",
+          `a cohort's ${role} is a date or an instant of ${d.entity}, and ${name} is a ${fields.get(name)!.kind} field`,
+        );
+  };
+  if (g.via !== undefined)
+    return refused(
+      "report_field_not_reportable",
+      `a cohort is cut by ${d.entity}'s own date, not one read through ${g.field}`,
+    );
+  const cohortField = temporal(g.field, "cohort field");
+  if (cohortField !== null) return cohortField;
+  if (g.bucket !== "day" && g.bucket !== "month" && g.bucket !== "year")
+    return refused(
+      "report_definition_invalid",
+      "a cohort's field is cut by day, month or year",
+    );
+  return temporal(d.cohort!.activityField, "activity field");
 }
 
 // ---- arithmetic ------------------------------------------------------------------------------------

@@ -20,6 +20,22 @@ export const SHARINGS = ["private", "entity_readers", "roles"] as const;
 export type Sharing = (typeof SHARINGS)[number];
 export const ROW_LIMIT_MAX = 5000;
 
+/** What a saved report lays its figures out as (ADR-0636); a definition naming none is a table. */
+export const REPORT_KINDS = ["table", "pivot", "funnel", "cohort"] as const;
+export type ReportKind = (typeof REPORT_KINDS)[number];
+/** Fields one side of a pivot takes at most. */
+export const PIVOT_MAX_FIELDS_PER_SIDE = 2;
+export const FUNNEL_MAX_STEPS = 10;
+export const COHORT_MAX_RETENTION_BUCKETS = 36;
+/** The buckets a cohort is cut by. */
+export const COHORT_BUCKETS = ["day", "month", "year"] as const;
+
+export interface ReportFilter {
+  readonly field: string;
+  readonly op: FilterOp;
+  readonly value: string;
+}
+
 export interface ReportDefinition {
   readonly entity: string;
   readonly columns: readonly { readonly field: string; readonly via?: string }[];
@@ -36,10 +52,83 @@ export interface ReportDefinition {
   readonly aggregates: readonly { readonly fn: AggregateFn; readonly field?: string }[];
   readonly sort: readonly { readonly key: string; readonly direction: "asc" | "desc" }[];
   readonly limit: number;
+  /** Absent on a table, and on every definition saved before ADR-0636. */
+  readonly kind?: ReportKind;
+  /** A pivot: the first `rows` groups are its row fields, the rest its column fields. */
+  readonly pivot?: { readonly rows: number };
+  /** A funnel: each step within every step before it; `window` bounds `created_at` (`P30D`), or null. */
+  readonly funnel?: {
+    readonly steps: readonly { readonly name: string; readonly filters: readonly ReportFilter[] }[];
+    readonly window: string | null;
+  };
+  /** A cohort: the one group is its cohort field; activity is counted by the period it fell in. */
+  readonly cohort?: {
+    readonly activityField: string;
+    readonly retentionFilters: readonly ReportFilter[];
+    readonly retentionBuckets: number;
+  };
 }
 
 export function emptyDefinition(entity: string): ReportDefinition {
   return { entity, columns: [], filters: [], groupBy: [], aggregates: [], sort: [], limit: 500 };
+}
+
+export function kindOf(d: ReportDefinition): ReportKind {
+  return d.kind ?? "table";
+}
+
+/**
+ * A definition moved to another kind, keeping what the new kind can use and setting what it needs
+ * (ADR-0636). The server checks the result again and refuses what does not fit, by name.
+ */
+export function withKind(d: ReportDefinition, kind: ReportKind): ReportDefinition {
+  const table: ReportDefinition = {
+    entity: d.entity,
+    columns: d.columns,
+    filters: d.filters,
+    groupBy: d.groupBy,
+    aggregates: d.aggregates,
+    sort: d.sort,
+    limit: d.limit,
+  };
+  const count = [{ fn: "count" as const }];
+  switch (kind) {
+    case "table":
+      return { ...table, groupBy: table.groupBy.slice(0, 2) };
+    case "pivot":
+      return {
+        ...table,
+        columns: [],
+        sort: [],
+        limit: ROW_LIMIT_MAX,
+        aggregates: table.aggregates.length === 0 ? count : table.aggregates,
+        groupBy: table.groupBy.slice(0, PIVOT_MAX_FIELDS_PER_SIDE * 2),
+        kind,
+        pivot: { rows: Math.min(PIVOT_MAX_FIELDS_PER_SIDE, Math.max(1, table.groupBy.length - 1)) },
+      };
+    case "funnel":
+      return {
+        ...table,
+        columns: [],
+        groupBy: [],
+        sort: [],
+        aggregates: count,
+        limit: 1,
+        kind,
+        funnel: d.funnel ?? { steps: [], window: null },
+      };
+    case "cohort":
+      return {
+        ...table,
+        columns: [],
+        sort: [],
+        aggregates: count,
+        limit: ROW_LIMIT_MAX,
+        groupBy: [],
+        kind,
+        cohort: d.cohort ?? { activityField: "", retentionFilters: [], retentionBuckets: 12 },
+      };
+  }
 }
 
 export type Scalar = string | number | boolean | null;
@@ -174,8 +263,11 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-export function previewReport(definition: ReportDefinition): Promise<ReportResult> {
-  return call<ReportResult>("/preview", { method: "POST", body: JSON.stringify({ definition }) });
+export function previewReport(definition: ReportDefinition): Promise<AnalysedResult> {
+  return call<AnalysedResult>("/preview", {
+    method: "POST",
+    body: JSON.stringify({ definition }),
+  });
 }
 
 export function getSavedReport(id: string): Promise<SavedReport> {
@@ -256,13 +348,15 @@ export async function listReports(): Promise<ReportCatalog> {
   return { saved: body.data, declared: body.declared ?? [] };
 }
 
-/** Why a declared pivot, funnel or cohort was not computed, among the reasons the console names. */
+/** Why a pivot, funnel or cohort was not computed, among the reasons the console names. */
 export const ANALYTICS_NOT_COMPUTED_REASONS = [
   "pushdown_disabled",
   "row_policy",
   "store_does_not_aggregate",
   "time_field_withheld",
   "encrypted_at_rest",
+  "read_ceiling",
+  "filter_not_served",
 ] as const;
 export type AnalyticsNotComputedReason = (typeof ANALYTICS_NOT_COMPUTED_REASONS)[number];
 
@@ -276,28 +370,47 @@ export interface AnalyticsNotComputed {
   readonly detail: string;
 }
 
-/** A declared pivot (ADR-0627): one row field by one column field, a cell per intersection. */
+/** Where an analysis was computed (ADR-0636): in the database, or record by record from the list. */
+export type AnalyticsPath = "database" | "memory";
+
+type Figures = Readonly<Record<string, AggregateValue>>;
+
+/**
+ * A pivot (ADR-0627, ADR-0636): up to two row fields by up to two column fields, a cell per
+ * intersection, and each row's and column's own margin beside it. Absent margins (`total: null`) are
+ * said by `marginsComplete`.
+ */
 export interface PivotAnswer {
   readonly computed: true;
-  readonly rowKey: string;
-  readonly columnKey: string;
+  readonly path?: AnalyticsPath;
+  readonly snapshot?: boolean;
+  readonly rowKeys: readonly string[];
+  readonly columnKeys: readonly string[];
   readonly measureKeys: readonly string[];
-  readonly columns: readonly { readonly key: Scalar; readonly label: Scalar }[];
-  readonly rows: readonly {
-    readonly key: Scalar;
-    readonly label: Scalar;
-    readonly cells: readonly (Readonly<Record<string, AggregateValue>> | null)[];
+  readonly columns: readonly {
+    readonly keys: readonly Scalar[];
+    readonly labels: readonly Scalar[];
+    readonly total: Figures | null;
   }[];
+  readonly rows: readonly {
+    readonly keys: readonly Scalar[];
+    readonly labels: readonly Scalar[];
+    readonly cells: readonly (Figures | null)[];
+    readonly total: Figures | null;
+  }[];
+  readonly grandTotal: Figures;
+  readonly marginsComplete: boolean;
   readonly cellsShown: number;
   readonly cellsTotal: number;
   readonly columnsCut: number;
   readonly truncated: boolean;
 }
 
-/** A declared funnel (ADR-0627): each step within every step before it. */
+/** A funnel (ADR-0627): each step within every step before it. */
 export type FunnelAnswer =
   | {
       readonly computed: true;
+      readonly path?: AnalyticsPath;
       readonly window: {
         readonly declared: string;
         readonly field: string;
@@ -310,14 +423,16 @@ export type FunnelAnswer =
         readonly fromPrevious: number | null;
         readonly fromFirst: number | null;
       }[];
+      /** On the database path, whether the steps and the report's own total read one snapshot. */
       readonly snapshot: boolean;
     }
   | AnalyticsNotComputed;
 
-/** A declared cohort (ADR-0627): records by the period of one date, activity by periods after it. */
+/** A cohort (ADR-0627): records by the period of one date, activity by periods after it. */
 export type CohortAnswer =
   | {
       readonly computed: true;
+      readonly path?: AnalyticsPath;
       readonly cohortField: string;
       readonly activityField: string;
       readonly bucket: "day" | "month" | "year";
@@ -334,24 +449,48 @@ export type CohortAnswer =
         readonly beyondWindow: number;
         readonly withoutEvent: number;
       }[];
+      /** The range shown: only cohorts before `before` (ADR-0636), or the latest when null. */
+      readonly range?: { readonly before: string | null };
+      /** Whether cohorts exist before the oldest one shown. */
+      readonly earlier?: boolean;
       readonly cohortsShown: number;
       readonly cohortsTotal: number;
-      readonly withoutCohortDate: number;
+      /** Null on an earlier range, which does not count the records with no cohort date. */
+      readonly withoutCohortDate: number | null;
       readonly truncated: boolean;
       readonly snapshot: boolean;
     }
   | AnalyticsNotComputed;
 
-/** A declared report's run: the report it ran, and the layout its kind adds (absent for other kinds). */
-export type DeclaredRunResult = ReportResult & {
-  readonly report: DeclaredReport;
+/** The layout a report's kind adds beside its run (absent for a table). */
+export interface ReportAnalytics {
   readonly pivot?: PivotAnswer;
   readonly funnel?: FunnelAnswer;
   readonly cohort?: CohortAnswer;
+}
+
+/** A run with the layout its kind adds. */
+export type AnalysedResult = ReportResult & ReportAnalytics;
+
+/** A declared report's run: the report it ran, and the layout its kind adds (absent for other kinds). */
+export type DeclaredRunResult = AnalysedResult & {
+  readonly report: DeclaredReport;
 };
 
-export function runDeclaredReport(id: string): Promise<DeclaredRunResult> {
-  return call<DeclaredRunResult>(`/declared/${encodeURIComponent(id)}/run`);
+/** The query a run asks for an earlier range of cohorts with, or none (ADR-0636). */
+function rangeQuery(cohortsBefore: string | null | undefined): string {
+  return cohortsBefore === undefined || cohortsBefore === null
+    ? ""
+    : `?cohortsBefore=${encodeURIComponent(cohortsBefore)}`;
+}
+
+export function runDeclaredReport(
+  id: string,
+  cohortsBefore?: string | null,
+): Promise<DeclaredRunResult> {
+  return call<DeclaredRunResult>(
+    `/declared/${encodeURIComponent(id)}/run${rangeQuery(cohortsBefore)}`,
+  );
 }
 
 /** What a declared report's scheduled slot left for the reader (ADR-0628). */
@@ -401,9 +540,10 @@ export function isDeclaredOmittedPart(v: string): v is DeclaredOmittedPart {
 
 export function runSavedReport(
   id: string,
-): Promise<ReportResult & { readonly report: SavedReport }> {
-  return call<ReportResult & { readonly report: SavedReport }>(
-    `/reports/${encodeURIComponent(id)}/run`,
+  cohortsBefore?: string | null,
+): Promise<AnalysedResult & { readonly report: SavedReport }> {
+  return call<AnalysedResult & { readonly report: SavedReport }>(
+    `/reports/${encodeURIComponent(id)}/run${rangeQuery(cohortsBefore)}`,
   );
 }
 
@@ -457,6 +597,8 @@ export function aggregateKey(fn: AggregateFn, field: string | undefined): string
 
 /** The keys a definition may be sorted by, as the server will accept them. */
 export function sortKeys(d: ReportDefinition): readonly string[] {
+  // A pivot, a funnel and a cohort are laid out by their own keys and take no sort.
+  if (kindOf(d) !== "table") return [];
   if (d.groupBy.length > 0) {
     return [
       ...d.groupBy.map((g) => groupKey(g.field, g.via, g.bucket)),
@@ -469,10 +611,18 @@ export function sortKeys(d: ReportDefinition): readonly string[] {
 /** Drops parts of a definition that no longer apply after its shape changed (a sort on a removed column). */
 export function tidyDefinition(d: ReportDefinition): ReportDefinition {
   const keys = new Set(sortKeys(d));
+  const kind = kindOf(d);
+  const pivot =
+    kind === "pivot" && d.pivot !== undefined
+      ? {
+          rows: Math.max(1, Math.min(d.pivot.rows, PIVOT_MAX_FIELDS_PER_SIDE, d.groupBy.length)),
+        }
+      : d.pivot;
   return {
     ...d,
-    columns: d.groupBy.length > 0 ? [] : d.columns,
+    columns: d.groupBy.length > 0 || kind !== "table" ? [] : d.columns,
     sort: d.sort.filter((s) => keys.has(s.key)),
+    ...(pivot !== undefined ? { pivot } : {}),
   };
 }
 

@@ -161,8 +161,58 @@ export const reportBuilder = {
   "reportBuilder.cohortTruncated":
     "Only the latest {shown} of {total} cohorts are shown, or not every activity period was read.",
   "reportBuilder.percent": "{value}%",
-  "reportBuilder.analyticsNotComputed":
-    "These figures are computed in the database, and are not computed here.",
+  "reportBuilder.analyticsReadByRecord":
+    "These figures were read record by record through your own list, not computed in the database.",
+  "reportBuilder.pivotRowTotal": "Row total",
+  "reportBuilder.pivotColumnTotal": "Column total",
+  "reportBuilder.pivotGrandTotal": "Grand total",
+  "reportBuilder.pivotMarginsNote":
+    "Totals are computed over each row, each column and the whole report, not added up from the cells; an average or a count of distinct values is the total's own. Money is totalled per currency.",
+  "reportBuilder.pivotMarginsIncomplete":
+    "Some totals could not be read, so a row or column shows none.",
+  "reportBuilder.pivotFields": "Rows and columns",
+  "reportBuilder.pivotFieldsHint":
+    "The first fields are rows and the rest are columns: up to two of each.",
+  "reportBuilder.pivotRowCount": "Fields used as rows",
+  "reportBuilder.pivotRowField": "Row",
+  "reportBuilder.pivotColumnField": "Column",
+  "reportBuilder.kindLabel": "Kind of report",
+  "reportBuilder.kind.table": "Table",
+  "reportBuilder.kind.pivot": "Pivot table",
+  "reportBuilder.kind.funnel": "Funnel",
+  "reportBuilder.kind.cohort": "Cohorts",
+  "reportBuilder.kindHint.table": "Rows of records, or totals by up to two groups.",
+  "reportBuilder.kindHint.pivot": "Totals laid out by row fields and column fields, with row, column and grand totals.",
+  "reportBuilder.kindHint.funnel": "How many records reach each step, each step narrowing the one before.",
+  "reportBuilder.kindHint.cohort": "Records grouped by when they started, and how many later reached a second date.",
+  "reportBuilder.funnelSection": "Funnel steps",
+  "reportBuilder.funnelStepsHint":
+    "Each step counts the records that match its conditions and every step before it.",
+  "reportBuilder.funnelStepName": "Step name",
+  "reportBuilder.funnelStepDefaultName": "Step {n}",
+  "reportBuilder.funnelAddStep": "Add a step",
+  "reportBuilder.funnelWindowLabel": "Only records created in the last",
+  "reportBuilder.funnelWindowNone": "Any time",
+  "reportBuilder.funnelWindowDays": { one: "{count} day", other: "{count} days" },
+  "reportBuilder.funnelWindowWeeks": { one: "{count} week", other: "{count} weeks" },
+  "reportBuilder.funnelWindowMonths": { one: "{count} month", other: "{count} months" },
+  "reportBuilder.funnelWindowYears": { one: "{count} year", other: "{count} years" },
+  "reportBuilder.cohortSection": "Cohorts",
+  "reportBuilder.cohortFieldLabel": "Cohort by",
+  "reportBuilder.chooseDate": "Choose a date…",
+  "reportBuilder.cohortBucketLabel": "Period",
+  "reportBuilder.cohortActivityLabel": "Later date",
+  "reportBuilder.cohortPeriodsLabel": "Periods shown",
+  "reportBuilder.cohortRetentionHint":
+    "Only records matching these conditions count as having reached the later date.",
+  "reportBuilder.cohortRangeBefore": "Cohorts before {before}.",
+  "reportBuilder.cohortEarlier": "Earlier cohorts",
+  "reportBuilder.cohortLatest": "Latest cohorts",
+  "reportBuilder.analyticsNotComputedReason.read_ceiling":
+    "There are too many records to count one by one.",
+  "reportBuilder.analyticsNotComputedReason.filter_not_served":
+    "A condition in this report cannot be applied to your list of these records.",
+  "reportBuilder.analyticsNotComputed": "These figures could not be computed here.",
   "reportBuilder.analyticsNotComputedReason.pushdown_disabled":
     "This deployment computes reports record by record.",
   "reportBuilder.analyticsNotComputedReason.row_policy":

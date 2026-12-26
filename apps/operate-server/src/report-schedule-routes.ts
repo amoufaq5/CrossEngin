@@ -111,7 +111,7 @@ const UNAVAILABLE: OpenApiRouteRefusal = {
 const REQUEST_INVALID: OpenApiRouteRefusal = {
   status: "400",
   code: "report_request_invalid",
-  sentence: "The body is not what this route takes.",
+  sentence: "The request is not what this route takes.",
 };
 const NOT_FOUND: OpenApiRouteRefusal = {
   status: "404",

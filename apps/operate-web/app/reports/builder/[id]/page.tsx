@@ -8,14 +8,21 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
 
+import { ReportAnalyticsView } from "@/components/ReportAnalyticsView";
 import { aggregateLabel, fieldLabel, ReportResultView } from "@/components/ReportResultView";
 import { RefusalNotice } from "@/components/RefusalNotice";
 import { ReportSchedulePanel } from "@/components/ReportSchedulePanel";
 import { Topbar } from "@/components/Topbar";
+import { formatCount } from "@/lib/format";
 import { backArrow, currentLocale, tr } from "@/lib/i18n";
 import {
+  COHORT_BUCKETS,
+  COHORT_MAX_RETENTION_BUCKETS,
   DATE_BUCKETS,
   FILTER_OPS,
+  FUNNEL_MAX_STEPS,
+  PIVOT_MAX_FIELDS_PER_SIDE,
+  REPORT_KINDS,
   TIME_BUCKETS,
   ROW_LIMIT_MAX,
   SHARINGS,
@@ -31,17 +38,21 @@ import {
   isDateField,
   isGroupableField,
   isTimeField,
+  kindOf,
   previewReport,
   runSavedReport,
   saveReport,
   sortKeys,
   tidyDefinition,
   viaFields,
+  withKind,
   type AggregateFn,
+  type AnalysedResult,
   type DateBucket,
   type FilterOp,
   type ReportDefinition,
-  type ReportResult,
+  type ReportFilter,
+  type ReportKind,
   type SavedReport,
   type Sharing,
 } from "@/lib/report-builder";
@@ -73,7 +84,7 @@ export default function ReportBuilderPage({
   const [description, setDescription] = useState("");
   const [sharing, setSharing] = useState<Sharing>("private");
   const [sharedRoles, setSharedRoles] = useState<readonly string[]>([]);
-  const [result, setResult] = useState<ReportResult | null>(null);
+  const [result, setResult] = useState<AnalysedResult | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -157,6 +168,20 @@ export default function ReportBuilderPage({
         const next = await saveReport(input);
         router.replace(`/reports/builder/${next.id}`);
       }
+    } catch (e) {
+      setFailure(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Runs the saved report again for an earlier range of its cohorts, or the latest (ADR-0636). */
+  const showCohorts = async (before: string | null): Promise<void> => {
+    if (saved === null) return;
+    setBusy(true);
+    setFailure(null);
+    try {
+      setResult(await runSavedReport(saved.id, before));
     } catch (e) {
       setFailure(e);
     } finally {
@@ -328,6 +353,13 @@ export default function ReportBuilderPage({
             />
           </div>
         )}
+        {result !== null && (
+          <ReportAnalyticsView
+            schema={schema}
+            result={result}
+            {...(saved !== null ? { onCohortsBefore: (before) => void showCohorts(before) } : {})}
+          />
+        )}
         {result !== null && <ReportResultView schema={schema} result={result} />}
         {saved !== null && <ReportSchedulePanel reportId={saved.id} />}
         {!isNew && saved === null && failure === null && (
@@ -352,7 +384,10 @@ function Builder({
   readonly onChange: (d: ReportDefinition) => void;
 }) {
   const fields = entity?.fields ?? [];
+  const kind = kindOf(d);
   const grouped = d.groupBy.length > 0;
+  const dateFields = fields.filter(isDateField);
+  const maxGroups = kind === "pivot" ? PIVOT_MAX_FIELDS_PER_SIDE * 2 : 2;
   const filterable = fields.filter((f) => entity?.filterableFields.includes(f.name));
   const targetOf = (name: string): UiEntitySchema | undefined => {
     const t = fields.find((f) => f.name === name)?.referenceTarget;
@@ -375,6 +410,22 @@ function Builder({
           ))}
         </select>
         <label className="mt-3 block text-xs text-ink-muted">
+          {tr("reportBuilder.kindLabel")}
+          <select
+            value={kind}
+            onChange={(e) => onChange(withKind(d, e.target.value as ReportKind))}
+            className={`mt-1 block w-full ${inputClass}`}
+          >
+            {REPORT_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {tr(`reportBuilder.kind.${k}`)}
+              </option>
+            ))}
+          </select>
+          <span className="mt-1 block text-ink-faint">{tr(`reportBuilder.kindHint.${kind}`)}</span>
+        </label>
+        {kind === "table" && (
+        <label className="mt-3 block text-xs text-ink-muted">
           {tr("reportBuilder.rowLimit")}
           <input
             type="number"
@@ -390,15 +441,40 @@ function Builder({
             className={`mt-1 block w-32 ${inputClass}`}
           />
         </label>
+        )}
       </Section>
 
-      <Section title={tr("reportBuilder.groups")}>
-        <p className="mb-2 text-xs text-ink-faint">{tr("reportBuilder.groupsHint")}</p>
+      {(kind === "table" || kind === "pivot") && (
+      <Section title={kind === "pivot" ? tr("reportBuilder.pivotFields") : tr("reportBuilder.groups")}>
+        <p className="mb-2 text-xs text-ink-faint">
+          {kind === "pivot" ? tr("reportBuilder.pivotFieldsHint") : tr("reportBuilder.groupsHint")}
+        </p>
+        {kind === "pivot" && d.pivot !== undefined && (
+          <label className="mb-2 block text-xs text-ink-muted">
+            {tr("reportBuilder.pivotRowCount")}
+            <select
+              value={d.pivot.rows}
+              onChange={(e) => onChange({ ...d, pivot: { rows: Number(e.target.value) } })}
+              className={`ms-2 ${inputClass}`}
+            >
+              {Array.from({ length: PIVOT_MAX_FIELDS_PER_SIDE }, (_, k) => k + 1).map((n) => (
+                <option key={n} value={n}>
+                  {formatCount(n)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {d.groupBy.map((g, i) => {
           const f = fields.find((x) => x.name === g.field);
           const target = targetOf(g.field);
           return (
             <div key={i} className="mb-2 flex flex-wrap items-center gap-2">
+              {kind === "pivot" && d.pivot !== undefined && (
+                <span className="rounded bg-surface-soft px-2 py-0.5 text-xs text-ink-muted">
+                  {i < d.pivot.rows ? tr("reportBuilder.pivotRowField") : tr("reportBuilder.pivotColumnField")}
+                </span>
+              )}
               <span className="text-sm text-ink">{fieldLabel(entity, g.field)}</span>
               {target !== undefined && (
                 <select
@@ -498,7 +574,7 @@ function Builder({
             </div>
           );
         })}
-        {d.groupBy.length < 2 && (
+        {d.groupBy.length < maxGroups && (
           <select
             value=""
             onChange={(e) => {
@@ -526,8 +602,9 @@ function Builder({
           </select>
         )}
       </Section>
+      )}
 
-      {!grouped && (
+      {kind === "table" && !grouped && (
         <Section title={tr("reportBuilder.columns")}>
           <div className="max-h-72 space-y-1 overflow-y-auto">
             {fields
@@ -614,6 +691,7 @@ function Builder({
         </Section>
       )}
 
+      {(kind === "table" || kind === "pivot") && (
       <Section title={tr("reportBuilder.totalsSection")}>
         {d.aggregates.map((a, i) => (
           <div key={aggregateKey(a.fn, a.field)} className="mb-2 flex items-center gap-2 text-sm">
@@ -664,84 +742,221 @@ function Builder({
         </div>
         <p className="mt-2 text-xs text-ink-faint">{tr("reportBuilder.moneyNote")}</p>
       </Section>
+      )}
 
       <Section title={tr("reportBuilder.filters")}>
-        {d.filters.map((flt, i) => (
-          <div key={i} className="mb-2 flex flex-wrap items-center gap-2">
-            <select
-              value={flt.field}
-              onChange={(e) =>
-                onChange({
-                  ...d,
-                  filters: d.filters.map((x, j) => (j === i ? { ...x, field: e.target.value } : x)),
-                })
-              }
-              className={inputClass}
-              aria-label={tr("reportBuilder.filterField")}
-            >
-              {filterable.map((f) => (
-                <option key={f.name} value={f.name}>
-                  {f.label}
-                </option>
-              ))}
-            </select>
-            <select
-              value={flt.op}
-              onChange={(e) =>
-                onChange({
-                  ...d,
-                  filters: d.filters.map((x, j) =>
-                    j === i ? { ...x, op: e.target.value as FilterOp } : x,
-                  ),
-                })
-              }
-              className={inputClass}
-              aria-label={tr("reportBuilder.filterOp")}
-            >
-              {FILTER_OPS.map((op) => (
-                <option key={op} value={op}>
-                  {tr(`reportBuilder.op.${op}`)}
-                </option>
-              ))}
-            </select>
-            <input
-              value={flt.value}
-              onChange={(e) =>
-                onChange({
-                  ...d,
-                  filters: d.filters.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)),
-                })
-              }
-              className={inputClass}
-              aria-label={tr("reportBuilder.filterValue")}
-            />
-            <button
-              type="button"
-              onClick={() => onChange({ ...d, filters: d.filters.filter((_, j) => j !== i) })}
-              className="text-xs text-red-700 hover:underline"
-            >
-              {tr("reportBuilder.remove")}
-            </button>
-          </div>
-        ))}
-        {filterable.length > 0 ? (
-          <button
-            type="button"
-            onClick={() =>
-              onChange({
-                ...d,
-                filters: [...d.filters, { field: filterable[0].name, op: "eq", value: "" }],
-              })
-            }
-            className="rounded border border-line px-2 py-1 text-xs"
-          >
-            {tr("reportBuilder.addFilter")}
-          </button>
-        ) : (
-          <p className="text-xs text-ink-faint">{tr("reportBuilder.noFilters")}</p>
-        )}
+        <FilterRows
+          filters={d.filters}
+          filterable={filterable}
+          onChange={(filters) => onChange({ ...d, filters })}
+        />
       </Section>
 
+      {kind === "funnel" && d.funnel !== undefined && (
+        <Section title={tr("reportBuilder.funnelSection")}>
+          <p className="mb-2 text-xs text-ink-faint">{tr("reportBuilder.funnelStepsHint")}</p>
+          {d.funnel.steps.map((st, i) => (
+            <div key={i} className="mb-3 rounded border border-line p-2">
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <input
+                  value={st.name}
+                  maxLength={100}
+                  onChange={(e) =>
+                    onChange({
+                      ...d,
+                      funnel: {
+                        ...d.funnel!,
+                        steps: d.funnel!.steps.map((x, j) =>
+                          j === i ? { ...x, name: e.target.value } : x,
+                        ),
+                      },
+                    })
+                  }
+                  className={inputClass}
+                  aria-label={tr("reportBuilder.funnelStepName")}
+                  placeholder={tr("reportBuilder.funnelStepName")}
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...d,
+                      funnel: { ...d.funnel!, steps: d.funnel!.steps.filter((_, j) => j !== i) },
+                    })
+                  }
+                  className="text-xs text-red-700 hover:underline"
+                >
+                  {tr("reportBuilder.remove")}
+                </button>
+              </div>
+              <FilterRows
+                filters={st.filters}
+                filterable={filterable}
+                onChange={(filters) =>
+                  onChange({
+                    ...d,
+                    funnel: {
+                      ...d.funnel!,
+                      steps: d.funnel!.steps.map((x, j) => (j === i ? { ...x, filters } : x)),
+                    },
+                  })
+                }
+              />
+            </div>
+          ))}
+          {d.funnel.steps.length < FUNNEL_MAX_STEPS && filterable.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...d,
+                  funnel: {
+                    ...d.funnel!,
+                    steps: [
+                      ...d.funnel!.steps,
+                      {
+                        name: tr("reportBuilder.funnelStepDefaultName", {
+                          n: String(d.funnel!.steps.length + 1),
+                        }),
+                        filters: [{ field: filterable[0].name, op: "eq", value: "" }],
+                      },
+                    ],
+                  },
+                })
+              }
+              className="rounded border border-line px-2 py-1 text-xs"
+            >
+              {tr("reportBuilder.funnelAddStep")}
+            </button>
+          )}
+          <label className="mt-3 block text-xs text-ink-muted">
+            {tr("reportBuilder.funnelWindowLabel")}
+            <select
+              value={d.funnel.window ?? ""}
+              onChange={(e) =>
+                onChange({
+                  ...d,
+                  funnel: { ...d.funnel!, window: e.target.value === "" ? null : e.target.value },
+                })
+              }
+              className={`mt-1 block ${inputClass}`}
+            >
+              <option value="">{tr("reportBuilder.funnelWindowNone")}</option>
+              {[
+                ...FUNNEL_WINDOWS,
+                ...(d.funnel.window !== null && !FUNNEL_WINDOWS.includes(d.funnel.window)
+                  ? [d.funnel.window]
+                  : []),
+              ].map((w) => (
+                <option key={w} value={w}>
+                  {windowLabel(w)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </Section>
+      )}
+
+      {kind === "cohort" && d.cohort !== undefined && (
+        <Section title={tr("reportBuilder.cohortSection")}>
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="text-xs text-ink-muted">
+              {tr("reportBuilder.cohortFieldLabel")}
+              <select
+                value={d.groupBy[0]?.field ?? ""}
+                onChange={(e) =>
+                  onChange({
+                    ...d,
+                    groupBy:
+                      e.target.value === ""
+                        ? []
+                        : [{ field: e.target.value, bucket: cohortBucket(d) }],
+                  })
+                }
+                className={`mt-1 block w-full ${inputClass}`}
+              >
+                <option value="">{tr("reportBuilder.chooseDate")}</option>
+                {dateFields.map((f) => (
+                  <option key={f.name} value={f.name}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-ink-muted">
+              {tr("reportBuilder.cohortBucketLabel")}
+              <select
+                value={cohortBucket(d)}
+                onChange={(e) =>
+                  onChange({
+                    ...d,
+                    groupBy: d.groupBy.map((g) => ({
+                      field: g.field,
+                      bucket: e.target.value as DateBucket,
+                    })),
+                  })
+                }
+                className={`mt-1 block w-full ${inputClass}`}
+              >
+                {COHORT_BUCKETS.map((b) => (
+                  <option key={b} value={b}>
+                    {tr(`reportBuilder.bucket.${b}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-ink-muted">
+              {tr("reportBuilder.cohortActivityLabel")}
+              <select
+                value={d.cohort.activityField}
+                onChange={(e) =>
+                  onChange({ ...d, cohort: { ...d.cohort!, activityField: e.target.value } })
+                }
+                className={`mt-1 block w-full ${inputClass}`}
+              >
+                <option value="">{tr("reportBuilder.chooseDate")}</option>
+                {dateFields.map((f) => (
+                  <option key={f.name} value={f.name}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-ink-muted">
+              {tr("reportBuilder.cohortPeriodsLabel")}
+              <input
+                type="number"
+                min={1}
+                max={COHORT_MAX_RETENTION_BUCKETS}
+                value={d.cohort.retentionBuckets}
+                onChange={(e) =>
+                  onChange({
+                    ...d,
+                    cohort: {
+                      ...d.cohort!,
+                      retentionBuckets: Math.max(
+                        1,
+                        Math.min(COHORT_MAX_RETENTION_BUCKETS, Number(e.target.value) || 1),
+                      ),
+                    },
+                  })
+                }
+                className={`mt-1 block w-32 ${inputClass}`}
+              />
+            </label>
+          </div>
+          <p className="mb-2 mt-3 text-xs text-ink-muted">{tr("reportBuilder.cohortRetentionHint")}</p>
+          <FilterRows
+            filters={d.cohort.retentionFilters}
+            filterable={filterable}
+            onChange={(retentionFilters) =>
+              onChange({ ...d, cohort: { ...d.cohort!, retentionFilters } })
+            }
+          />
+        </Section>
+      )}
+
+      {kind === "table" && (
       <Section title={tr("reportBuilder.sortSection")}>
         {sortKeys(d).length === 0 ? (
           <p className="text-xs text-ink-faint">{tr("reportBuilder.noSort")}</p>
@@ -794,6 +1009,109 @@ function Builder({
           </div>
         )}
       </Section>
+      )}
     </div>
+  );
+}
+
+/** Windows a funnel offers back from its run, in the ISO 8601 spelling the server reads. */
+const FUNNEL_WINDOWS: readonly string[] = ["P7D", "P30D", "P3M", "P6M", "P1Y"];
+
+/** A window such as `P30D` in the reader's language. */
+function windowLabel(w: string): string {
+  const m = /^P(\d+)([DWMY])$/.exec(w);
+  if (m === null) return w;
+  const count = Number(m[1]);
+  switch (m[2]) {
+    case "D":
+      return tr("reportBuilder.funnelWindowDays", { count });
+    case "W":
+      return tr("reportBuilder.funnelWindowWeeks", { count });
+    case "M":
+      return tr("reportBuilder.funnelWindowMonths", { count });
+    default:
+      return tr("reportBuilder.funnelWindowYears", { count });
+  }
+}
+
+/** The bucket a cohort is cut by: its one group's, or a month when it has none yet. */
+function cohortBucket(d: ReportDefinition): DateBucket {
+  const b = d.groupBy[0]?.bucket;
+  return b === "day" || b === "month" || b === "year" ? b : "month";
+}
+
+/** Filters as the list grammar takes them: a field the entity filters by, an operator and a value. */
+function FilterRows({
+  filters,
+  filterable,
+  onChange,
+}: {
+  readonly filters: readonly ReportFilter[];
+  readonly filterable: readonly UiEntitySchema["fields"][number][];
+  readonly onChange: (filters: ReportFilter[]) => void;
+}) {
+  return (
+    <>
+      {filters.map((flt, i) => (
+        <div key={i} className="mb-2 flex flex-wrap items-center gap-2">
+          <select
+            value={flt.field}
+            onChange={(e) =>
+              onChange(filters.map((x, j) => (j === i ? { ...x, field: e.target.value } : x)))
+            }
+            className={inputClass}
+            aria-label={tr("reportBuilder.filterField")}
+          >
+            {filterable.map((f) => (
+              <option key={f.name} value={f.name}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+          <select
+            value={flt.op}
+            onChange={(e) =>
+              onChange(
+                filters.map((x, j) => (j === i ? { ...x, op: e.target.value as FilterOp } : x)),
+              )
+            }
+            className={inputClass}
+            aria-label={tr("reportBuilder.filterOp")}
+          >
+            {FILTER_OPS.map((op) => (
+              <option key={op} value={op}>
+                {tr(`reportBuilder.op.${op}`)}
+              </option>
+            ))}
+          </select>
+          <input
+            value={flt.value}
+            onChange={(e) =>
+              onChange(filters.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))
+            }
+            className={inputClass}
+            aria-label={tr("reportBuilder.filterValue")}
+          />
+          <button
+            type="button"
+            onClick={() => onChange(filters.filter((_, j) => j !== i))}
+            className="text-xs text-red-700 hover:underline"
+          >
+            {tr("reportBuilder.remove")}
+          </button>
+        </div>
+      ))}
+      {filterable.length > 0 ? (
+        <button
+          type="button"
+          onClick={() => onChange([...filters, { field: filterable[0].name, op: "eq", value: "" }])}
+          className="rounded border border-line px-2 py-1 text-xs"
+        >
+          {tr("reportBuilder.addFilter")}
+        </button>
+      ) : (
+        <p className="text-xs text-ink-faint">{tr("reportBuilder.noFilters")}</p>
+      )}
+    </>
   );
 }
