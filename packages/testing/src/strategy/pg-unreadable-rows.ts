@@ -2009,6 +2009,22 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     note: "The disputes recorded on one Adyen payment, read to decide which chargeback a ChargebackReversed row reverses (ADR-0639). The decision is 'exactly one unreversed chargeback', so a set missing an unreadable row could match the reversal to the wrong chargeback and settle it won. The throw escapes the sync run, which is retried, and nothing is settled from a partial set.",
   },
   {
+    file: "apps/operate-server/src/subject-erasure-period-backfill.ts",
+    scope: "backfillTenant",
+    conversion: "<inline>",
+    reason: "page_is_indivisible",
+    consumedBy: "formatErasurePeriodBackfill",
+    note: "The tenant's schedule rows with no recorded period (ADR-0648). The report states how many rows were examined and how many stay undetermined, so a run that silently skipped a row would claim a complete pass. A throw rolls back that tenant's transaction, so nothing is recorded and the command exits non-zero.",
+  },
+  {
+    file: "packages/kernel-pg/src/expression-render.ts",
+    scope: "addedDefaultsImplicationOne",
+    conversion: "<inline>",
+    reason: "page_is_indivisible",
+    consumedBy: "proveDeclarationWithAddedDefaults",
+    note: "One row per validated CHECK on the live table, each copied onto a rolled-back temporary table as a premise for the planner's prover (ADR-0648). Any throw is caught and answered unknown_unreadable, so the plan reports the declared constraint with its SQL instead of planning it; a partial set of premises could only make a proof harder, never easier.",
+  },
+  {
     file: "packages/workflow-runtime-pg/src/due-work-probe.ts",
     scope: "readDefinitionFingerprints",
     conversion: "<inline>",

@@ -25,6 +25,7 @@ import {
   anonymiseBody,
   auditPersonalFieldIndex,
   scheduledDeletionsOf,
+  type SubjectErasureRedatePreview,
   type SubjectErasureRedateResult,
   type SubjectErasureRetentionPeriod,
   type SubjectErasureRetentionPeriodEvent,
@@ -1075,6 +1076,26 @@ class MemoryPeriods {
     if (this.failRecord) throw new Error("no audit");
     this.reviewEvents.push(event);
   }
+  readonly previews: { obligation: string; years: number; statutoryYears: number }[] = [];
+  failPreview = false;
+  async previewRedate(
+    _tenantId: string,
+    obligation: SubjectErasureRetentionPeriod["obligation"],
+    years: number,
+    statutoryYears: number,
+  ): Promise<SubjectErasureRedatePreview> {
+    if (this.failPreview) throw new Error("unreadable");
+    this.previews.push({ obligation, years, statutoryYears });
+    return {
+      wouldMove: 3,
+      skippedClaimed: 1,
+      withoutRecordedPeriod: 2,
+      byShift: [
+        { years: years - 9, rows: 1 },
+        { years: years - statutoryYears, rows: 2 },
+      ],
+    };
+  }
 }
 
 describe("the company's retention periods (ADR-0629)", () => {
@@ -1635,5 +1656,82 @@ describe("re-dating the deletions already scheduled (ADR-0638)", () => {
     // Refused before anything was recorded or written.
     expect(periods.events.length).toBe(eventsBefore);
     expect(periods.rows.get(`${TENANT}/tax_records_7y`)?.years).toBe(12);
+  });
+});
+
+describe("a dry run of a period change (ADR-0648)", () => {
+  function setUp() {
+    const periods = new MemoryPeriods();
+    const h = harness(FOLLOW_UPS, true, new InMemoryEntityStore(), { retentionPeriods: periods });
+    const set = async (body: Record<string, unknown>) =>
+      json(
+        await h.call("retentionPeriodSet", person(BOB), {
+          params: { obligation: "tax_records_7y" },
+          body,
+        }),
+      );
+    return { periods, set };
+  }
+
+  it("counts what a re-date would move, and records and writes nothing", async () => {
+    const { periods, set } = setUp();
+    const out = await set({ years: 11, redateScheduled: true, dryRun: true });
+    expect(out.status).toBe(200);
+    expect(out.body["dryRun"]).toBe(true);
+    expect(out.body["proposed"]).toEqual({
+      obligation: "tax_records_7y",
+      statutoryYears: 7,
+      previousYears: null,
+      years: 11,
+      effectiveYears: 11,
+      redateScheduled: true,
+    });
+    expect(out.body["preview"]).toEqual({
+      wouldMove: 3,
+      skippedClaimed: 1,
+      withoutRecordedPeriod: 2,
+      byShift: [
+        { years: 2, rows: 1 },
+        { years: 4, rows: 2 },
+      ],
+    });
+    expect(periods.previews).toEqual([{ obligation: "tax_records_7y", years: 11, statutoryYears: 7 }]);
+    // Nothing recorded, nothing written, no re-date run: the obligations as they stand.
+    expect(periods.events).toEqual([]);
+    expect(periods.redates).toEqual([]);
+    expect(periods.rows.size).toBe(0);
+    const tax = (out.body["data"] as readonly Record<string, unknown>[]).find(
+      (r) => r["obligation"] === "tax_records_7y",
+    );
+    expect(tax?.["companyYears"]).toBeNull();
+  });
+
+  it("asks no preview when no re-date is asked", async () => {
+    const { periods, set } = setUp();
+    const out = await set({ years: 11, dryRun: true });
+    expect(out.status).toBe(200);
+    expect(out.body["preview"]).toBeNull();
+    expect(periods.previews).toEqual([]);
+    expect(periods.events).toEqual([]);
+  });
+
+  it("refuses exactly what the real change refuses, before any count", async () => {
+    const { periods, set } = setUp();
+    const short = await set({ years: 5, redateScheduled: true, dryRun: true });
+    expect(short.status).toBe(422);
+    expect(short.body["error"]).toBe("subject_erasure_retention_period_refused");
+    const notLonger = await set({ years: null, redateScheduled: true, dryRun: true });
+    expect(notLonger.status).toBe(422);
+    expect(notLonger.body["error"]).toBe("subject_erasure_redate_not_lengthening");
+    expect((await set({ years: 9, dryRun: "yes" })).status).toBe(400);
+    expect(periods.previews).toEqual([]);
+  });
+
+  it("answers 503 when the rows cannot be counted, rather than a zero", async () => {
+    const { periods, set } = setUp();
+    periods.failPreview = true;
+    const out = await set({ years: 11, redateScheduled: true, dryRun: true });
+    expect(out.status).toBe(503);
+    expect(out.body["error"]).toBe("subject_erasure_retention_periods_unreadable");
   });
 });

@@ -396,6 +396,25 @@ export interface SubjectErasureRedateResult {
   readonly skippedClaimed: number;
 }
 
+/**
+ * What a re-date to a given period would do, counted and not done (ADR-0648): the dry run behind
+ * `PUT …/retention-periods/{obligation}` with `dryRun: true`.
+ */
+export interface SubjectErasureRedatePreview {
+  /** Rows a re-date would move later now: waiting or failed, not held by a sweep. */
+  readonly wouldMove: number;
+  /** Rows that would move but a sweep holds them this moment, so a re-date now would leave them. */
+  readonly skippedClaimed: number;
+  /**
+   * Of the rows counted in `wouldMove`, those carrying no recorded period, counted as scheduled under
+   * the statutory one (ADR-0638). A back-fill (`operate-server backfill-erasure-periods`) can record
+   * it where the audit trail decides it.
+   */
+  readonly withoutRecordedPeriod: number;
+  /** `wouldMove` by how many years each row would move, shortest move first. */
+  readonly byShift: readonly { readonly years: number; readonly rows: number }[];
+}
+
 /** What a change to a company's period records before it is written (ADR-0629). */
 export interface SubjectErasureRetentionPeriodEvent {
   readonly tenantId: string;
@@ -451,6 +470,16 @@ export interface SubjectErasureRetentionPeriodSource {
     setBy: string,
     at: string,
   ): Promise<void>;
+  /**
+   * Counts what re-dating the obligation's scheduled deletions to `years` would move, writing nothing
+   * (ADR-0648). The same rows and the same rule as `set`'s re-date.
+   */
+  previewRedate(
+    tenantId: string,
+    obligation: ErasureRetentionObligation,
+    years: number,
+    statutoryYears: number,
+  ): Promise<SubjectErasureRedatePreview>;
   /** Records the change in the audit trail before it is written; a throw refuses it with a 503. */
   record(event: SubjectErasureRetentionPeriodEvent): Promise<void>;
   /** Records a review-interval change before it is written (ADR-0638). */

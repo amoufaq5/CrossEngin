@@ -7,6 +7,7 @@ import {
   buildRetentionPeriodSource,
   buildScheduleSource,
   PostgresSubjectErasureRetentionPeriodStore,
+  previewOf,
   retentionPeriodOperation,
   reviewIntervalOperation,
   scheduleActOperation,
@@ -205,6 +206,57 @@ describe("PostgresSubjectErasureRetentionPeriodStore (ADR-0629)", () => {
   });
 });
 
+describe("previewing a re-date (ADR-0648)", () => {
+  it("counts the rows a re-date would move under the tenant, with its own predicate, writing nothing", async () => {
+    const { conn, captured } = fakeConn([
+      {
+        match: /SELECT \(\$3::integer - COALESCE/,
+        rows: [
+          { shift: 2, held: false, unrecorded: false, n: "3" },
+          { shift: 4, held: false, unrecorded: true, n: "2" },
+          { shift: 4, held: true, unrecorded: true, n: "1" },
+        ],
+      },
+    ]);
+    const preview = await new PostgresSubjectErasureRetentionPeriodStore(conn).previewRedate(
+      T,
+      "tax_records_7y",
+      11,
+      7,
+    );
+    expect(preview).toEqual({
+      wouldMove: 5,
+      skippedClaimed: 1,
+      withoutRecordedPeriod: 2,
+      byShift: [
+        { years: 2, rows: 3 },
+        { years: 4, rows: 2 },
+      ],
+    });
+    expect(captured[0]?.sql).toMatch(/set_config/);
+    const read = captured[1];
+    expect(read?.params).toEqual([T, "tax_records_7y", 11, 7]);
+    // The re-date's own predicate, so the count and the move cannot disagree about which rows.
+    expect(read?.sql).toMatch(/action = 'delete'/);
+    expect(read?.sql).toMatch(/status IN \('scheduled', 'failed'\)/);
+    expect(read?.sql).toMatch(/COALESCE\(period_years, \$4::integer\) < \$3::integer/);
+    expect(captured.some((c) => /UPDATE|INSERT|DELETE/.test(c.sql))).toBe(false);
+  });
+
+  it("orders the moves shortest first and refuses a count that is not a whole number", () => {
+    expect(
+      previewOf([
+        { shift: 5, held: false, unrecorded: false, n: "1" },
+        { shift: 1, held: false, unrecorded: false, n: "4" },
+      ]).byShift,
+    ).toEqual([
+      { years: 1, rows: 4 },
+      { years: 5, rows: 1 },
+    ]);
+    expect(() => previewOf([{ shift: 1, held: false, unrecorded: false, n: "x" }])).toThrow();
+  });
+});
+
 describe("buildRetentionPeriodSource (ADR-0629)", () => {
   it("records a change in the audit trail with both periods and no person but the actor", async () => {
     const entries: AuditLogEntry[] = [];
@@ -213,6 +265,12 @@ describe("buildRetentionPeriodSource (ADR-0629)", () => {
         read: async () => [],
         set: async () => ({ redated: 0, skippedClaimed: 0 }),
         setReviewInterval: async () => undefined,
+        previewRedate: async () => ({
+          wouldMove: 0,
+          skippedClaimed: 0,
+          withoutRecordedPeriod: 0,
+          byShift: [],
+        }),
       },
       emit: async (e) => void entries.push(e),
     });

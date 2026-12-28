@@ -1876,21 +1876,40 @@ console's **Subject access** page offers each act:
 - **Re-dating**: lengthening a period may move the deletions already scheduled under it later by the
   same amount, when the change asks for it (`"redateScheduled": true`). Without it they keep their
   dates, as before. A deletion is never moved earlier, and a row the sweep holds at that moment keeps its
-  date and is counted in the answer (`redate.skippedClaimed`).
+  date and is counted in the answer (`redate.skippedClaimed`). Since ADR-0648 the same request with
+  `"dryRun": true` is checked and refused exactly as the real one and answers what it would move —
+  `preview.wouldMove`, `preview.byShift` (how many rows move by how many years),
+  `preview.withoutRecordedPeriod` and `preview.skippedClaimed` — recording and writing nothing; the
+  console asks it before you confirm a re-date.
 
 Each act is recorded in `meta.audit_log` before it is written (503 if it cannot be), naming the row and
 never the reason. The company's periods table is now fenced against a tenant `DELETE` like the schedule:
 clearing a setting writes `NULL`, it never deletes the row.
 
 **Upgrading**: `crossengin apply` adds the new columns, widens the two status CHECKs and adds the
-`DELETE` fence with no manual step. It also declares two table CHECKs over the new columns
-(`subject_erasure_retentions_closed_triple`, `subject_erasure_retention_periods_one_setting`); on a
-table that holds rows it reports each with `constraint_widening_unproven` and the
-`BEGIN; ALTER TABLE … ADD CONSTRAINT …; COMMIT;` block rather than running it. No row the platform has
-written can break them, so run the printed blocks once. `eraser-role` must run again so the deletion
-role keeps `DELETE` on the fenced periods table (the compose runs it on every `up`). Rows already
-scheduled have no recorded period; a re-date treats them as scheduled under the statutory period, so a
-row scheduled after an earlier company lengthening (ADR-0629) is moved too far, later and never earlier.
+`DELETE` fence with no manual step. Since ADR-0648 it also adds the two table CHECKs over the new
+columns (`subject_erasure_retentions_closed_triple`, `subject_erasure_retention_periods_one_setting`)
+on a populated table, as guarded steps: each names a column the same run adds and a column the table
+already had, and Postgres proves from the table's own constraints that every row it admits satisfies
+the CHECK once the added columns hold their defaults. A deployment that already ran ADR-0638's
+`apply` without running the printed blocks still sees the two CHECKs reported as
+`constraint_widening_unproven` with the `BEGIN; ALTER TABLE … ADD CONSTRAINT …; COMMIT;` block,
+because its columns are no longer new; run those blocks once. `eraser-role` must run again so the
+deletion role keeps `DELETE` on the fenced periods table (the compose runs it on every `up`).
+
+Rows scheduled before ADR-0638 have no recorded period, and a re-date treats them as scheduled under
+the statutory period, so a row scheduled after an earlier company lengthening (ADR-0629) would be
+moved too far, later and never earlier. Record their periods from the audit trail once (ADR-0648):
+
+```bash
+docker compose exec api node apps/operate-server/dist/bin/operate-server.js \
+  backfill-erasure-periods --all-tenants --plan   # then again without --plan
+```
+
+It records a row's period only when the erasure's own instant and that period produce the row's
+date to the millisecond **and** the company's period changes in `meta.audit_log` say the same period
+was in force; every other row stays as it was and is named with the reason, and the command exits 1
+while any is left.
 
 ## Rate limiting
 

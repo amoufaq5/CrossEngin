@@ -57,6 +57,7 @@ import {
   type SubjectErasureCompanyPeriods,
   type SubjectErasureCompanyReviewIntervals,
   type SubjectErasureEntityOps,
+  type SubjectErasureRedatePreview,
   type SubjectErasureRedateResult,
   type SubjectErasureRetentionPeriod,
   type SubjectErasureScheduleEntry,
@@ -89,6 +90,7 @@ import {
  *   POST /v1/meta/subject-access/erasure-schedule/{id}/close  close a failed row, or a review whose obligation ended
  *   GET  /v1/meta/subject-access/retention-periods            each obligation's period, and the company's own
  *   PUT  /v1/meta/subject-access/retention-periods/{obligation}  lengthen one, or return it to the statutory period
+ *        (with `dryRun: true`, what it would do — the re-dates it would make — and nothing written; ADR-0648)
  *   PUT  /v1/meta/subject-access/retention-periods/{obligation}/review-interval  the company's review interval
  *
  * An erasure request (`right: "erasure"`, Article 17) runs the same life — submitted, verified by
@@ -2020,7 +2022,7 @@ function buildRetentionPeriodSetHandler(ctx: SubjectAccessRequestContext): Handl
       return invalid(
         "a JSON body {years} is required; years: null returns to the statutory period",
       );
-    const extra = unknownKeys(parsedBody, ["years", "redateScheduled"]);
+    const extra = unknownKeys(parsedBody, ["years", "redateScheduled", "dryRun"]);
     if (extra !== null) return invalid(extra);
     if (!("years" in parsedBody))
       return invalid("years is required; years: null returns to the statutory period");
@@ -2028,6 +2030,10 @@ function buildRetentionPeriodSetHandler(ctx: SubjectAccessRequestContext): Handl
     if (redateRaw !== undefined && typeof redateRaw !== "boolean")
       return invalid("redateScheduled must be true or false");
     const redate = redateRaw === true;
+    const dryRunRaw = parsedBody["dryRun"];
+    if (dryRunRaw !== undefined && typeof dryRunRaw !== "boolean")
+      return invalid("dryRun must be true or false");
+    const dryRun = dryRunRaw === true;
     const obligation = params["obligation"] ?? "";
     const years = parsedBody["years"];
     if (years !== null) {
@@ -2071,6 +2077,36 @@ function buildRetentionPeriodSetHandler(ctx: SubjectAccessRequestContext): Handl
         `re-dating moves scheduled deletions later by a lengthening; ${ob} goes from ${(previous ?? statutory).toString()} to ${(next ?? statutory).toString()} years, which does not lengthen it. Nothing changed.`,
         { obligation: ob },
       );
+    }
+    // ADR-0648: a dry run is the same change asked and refused exactly as the real one, answered with
+    // what it would do and neither recorded nor written — the console shows the count before the
+    // person confirms. It reads, so it records nothing, as the periods list records nothing.
+    if (dryRun) {
+      let preview: SubjectErasureRedatePreview | null = null;
+      if (redate) {
+        try {
+          preview = await source.previewRedate(admitted.tenantId, ob, next ?? statutory, statutory);
+        } catch {
+          return periodsUnreadable();
+        }
+      }
+      return {
+        kind: "json",
+        status: 200,
+        headers: { "cache-control": "no-store" },
+        body: periodsBody(before, {
+          dryRun: true,
+          proposed: {
+            obligation: ob,
+            statutoryYears: statutory,
+            previousYears: previous,
+            years: next,
+            effectiveYears: next ?? statutory,
+            redateScheduled: redate,
+          },
+          preview,
+        }),
+      };
     }
     const at = now(ctx).toISOString();
     const event = {
@@ -2766,6 +2802,11 @@ const REQUEST_BODY_DESCRIPTIONS: Partial<
           description:
             "When true, the deletions already scheduled under the obligation move later by the lengthening, never earlier. Refused when the change does not lengthen the period. Default false.",
         },
+        dryRun: {
+          type: "boolean",
+          description:
+            "When true, the change is checked and refused exactly as it would be, and nothing is recorded or written: the answer is the obligations as they stand, `proposed` (the change), and with `redateScheduled` a `preview` counting the deletions it would move and by how many years. Default false.",
+        },
       },
     },
   },
@@ -2841,6 +2882,9 @@ const PERIODS_SCHEMA = {
     reviewIntervalMinMonths: { type: "integer" },
     reviewIntervalMaxMonths: { type: "integer" },
     redate: { type: ["object", "null"] },
+    dryRun: { type: "boolean" },
+    proposed: { type: "object" },
+    preview: { type: ["object", "null"] },
   },
 } as const;
 
@@ -2954,7 +2998,7 @@ export const SUBJECT_ACCESS_REQUEST_DESCRIPTIONS: Readonly<
   retentionPeriodSet: describe(
     "retentionPeriodSet",
     "200",
-    "The obligations after the change; `redate` counts the deletions moved later and those a sweep held, when a re-date was asked.",
+    "The obligations after the change; `redate` counts the deletions moved later and those a sweep held, when a re-date was asked. With `dryRun`, the obligations as they stand, `dryRun: true`, the `proposed` change and its `preview`; nothing changed.",
     PERIODS_SCHEMA,
   ),
   reviewIntervalSet: describe(

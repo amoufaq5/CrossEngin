@@ -830,7 +830,7 @@ export async function proveDeclarationWidens(
  *
  * node-postgres hands `json`/`jsonb` back parsed, so this walks objects and never a string.
  */
-function explainRefutesPredicate(plan: unknown): boolean {
+export function explainRefutesPredicate(plan: unknown): boolean {
   if (!Array.isArray(plan) || plan.length === 0) return false;
   const first: unknown = plan[0];
   if (typeof first !== "object" || first === null) return false;

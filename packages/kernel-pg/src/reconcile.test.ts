@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  CONSTRAINT_GUARD_REFUSAL,
   META_SCHEMA_NAME,
   META_TABLES,
   emitBootstrapSql,
@@ -2066,6 +2067,129 @@ describe("table-level constraints — planning", () => {
       };
       const plan = planOver(withDefaults, changed, ["recipient_count", "bounces_count"]);
       expect(plan.steps.some((s) => s.kind === "replace_table_constraint")).toBe(false);
+    });
+  });
+
+  // ADR-0648: a new CHECK naming an added column and a column the table already had is planned when
+  // Postgres proved the live constraints imply it with the added column at its default.
+  describe("a new CHECK over an added column and an existing one", () => {
+    const KEY = wideningProofKey("comms", "table_constraint", "comms_bounces_check");
+    const UNREADABLE: WideningSafety = {
+      proof: "unknown_unreadable",
+      violatingRows: null,
+      detail: 'column "bounces_count" does not exist',
+    };
+    /** The live table before the upgrade: `recipient_count` exists, `bounces_count` does not. */
+    const beforeOne: LiveTable = {
+      ...liveComms({ checkConstraints: [] }),
+      columns: liveComms().columns.filter((c) => c.name !== "bounces_count"),
+    };
+    const withDefault: TableDefinition = {
+      ...COMMS,
+      columns: COMMS.columns.map((c) => (c.name === "bounces_count" ? { ...c, default: "0" } : c)),
+    };
+
+    function planOver(
+      table: TableDefinition,
+      implication: WideningImplication | "absent",
+      opts: { confined?: boolean; referenced?: readonly string[] } = {},
+    ) {
+      const confined = opts.confined ?? false;
+      const probe: ReconciliationProbe = {
+        ...probeOf(
+          confined ? new Map() : new Map([["comms", 12]]),
+          new Map([[KEY, UNREADABLE]]),
+          confined ? new Set(["comms"]) : new Set(),
+          new Map([[KEY, "unknown_unreadable" as WideningImplication]]),
+          new Set(),
+          new Map([[KEY, opts.referenced ?? ["recipient_count", "bounces_count"]]]),
+        ),
+        ...(implication === "absent"
+          ? {}
+          : { addedDefaultsImplications: new Map([[KEY, implication]]) }),
+      };
+      return planSchemaReconciliation(
+        diffSchema([table], live([beforeOne]), RENDERED),
+        [table],
+        probe,
+      );
+    }
+
+    it("plans it on a populated table, guarded, naming its own gate", () => {
+      const plan = planOver(withDefault, "live_implies_declared");
+      expect(plan.unreconciled).toEqual([]);
+      const step = plan.steps.find((s) => s.kind === "add_table_constraint");
+      expect(step?.target).toBe("comms_bounces_check");
+      expect(step?.guarded).toBe(true);
+      expect(step?.sql).toContain("INTO _ce_violating");
+      expect(step?.sql).toContain("row_security_active");
+      expect(step?.sql).toContain(
+        CONSTRAINT_GUARD_REFUSAL.live_with_added_defaults_implies_declared.replace(/'/g, "''"),
+      );
+      const kinds = plan.steps.map((s) => s.kind);
+      expect(kinds.indexOf("add_column")).toBeLessThan(kinds.indexOf("add_table_constraint"));
+    });
+
+    it.each([
+      ["the prover could not show it", "not_implied"],
+      ["the probe could not run", "unknown_unreadable"],
+      ["nothing asked", "absent"],
+    ] as const)("reports it when %s", (_label, implication) => {
+      const plan = planOver(withDefault, implication);
+      expect(plan.steps.some((s) => s.kind === "add_table_constraint")).toBe(false);
+      expect(plan.unreconciled.map((u) => u.target)).toEqual(["comms_bounces_check"]);
+    });
+
+    it("reports it on a session the table's policies confine, proof or not", () => {
+      const plan = planOver(withDefault, "live_implies_declared", { confined: true });
+      expect(plan.steps.some((s) => s.kind === "add_table_constraint")).toBe(false);
+    });
+
+    it("reports it when the added column it names is one the plan refuses to add", () => {
+      // NOT NULL with no default on a populated table: the proof assumed a value the column will
+      // never hold, because the column will not exist.
+      const plan = planOver(COMMS, "live_implies_declared");
+      expect(plan.steps.some((s) => s.kind === "add_table_constraint")).toBe(false);
+      expect(plan.unreconciled.map((u) => u.reason).sort()).toEqual([
+        "column_needs_backfill",
+        "constraint_needs_validation",
+      ]);
+    });
+
+    it("reports it when the added column is filled from another column, not its default", () => {
+      const backfilled: TableDefinition = {
+        ...COMMS,
+        columns: [
+          ...COMMS.columns.map((c) =>
+            c.name === "bounces_count" ? { ...c, backfillFrom: "legacy_bounces" } : c,
+          ),
+          { name: "legacy_bounces", type: "INTEGER", notNull: true },
+        ],
+      };
+      const legacy: LiveTable = {
+        ...beforeOne,
+        columns: [
+          ...beforeOne.columns,
+          { name: "legacy_bounces", dataType: "integer", isNullable: false, defaultExpr: null },
+        ],
+      };
+      const plan = planSchemaReconciliation(
+        diffSchema([backfilled], live([legacy]), RENDERED),
+        [backfilled],
+        {
+          ...probeOf(
+            new Map([["comms", 12]]),
+            new Map([[KEY, UNREADABLE]]),
+            new Set(),
+            new Map([[KEY, "unknown_unreadable" as WideningImplication]]),
+            new Set(),
+            new Map([[KEY, ["recipient_count", "bounces_count"]]]),
+          ),
+          addedDefaultsImplications: new Map([[KEY, "live_implies_declared" as const]]),
+        },
+      );
+      expect(plan.steps.some((s) => s.kind === "add_table_constraint")).toBe(false);
+      expect(plan.unreconciled.map((u) => u.target)).toContain("comms_bounces_check");
     });
   });
 

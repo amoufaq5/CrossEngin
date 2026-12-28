@@ -55,6 +55,8 @@ import {
 import { statementRunsOutsideTransaction, type ApplyReport } from "./applier.js";
 import {
   columnsReferencedAfterAdding,
+  proveDeclarationWithAddedDefaults,
+  type AddedDefaultsImplicationRequest,
   renderExpressions,
   type CheckColumnsRequest,
   type RenderExpressionsOptions,
@@ -251,6 +253,14 @@ export interface ReconciliationProbe {
    * already had.
    */
   readonly addedCheckColumns: ReadonlyMap<string, readonly string[] | null>;
+  /**
+   * For a new table-level CHECK that names columns this plan adds **and** columns the table already
+   * has, whether the planner's prover says every row the live constraints admit — with each added
+   * column holding what its `ADD COLUMN` writes — satisfies it (ADR-0648). Keyed like
+   * `addedCheckColumns`. Optional so a probe assembled by hand need not answer it; an absent entry
+   * plans nothing.
+   */
+  readonly addedDefaultsImplications?: ReadonlyMap<string, WideningImplication>;
 }
 
 /** The two things a declared CHECK can be, which decides what `target` names. */
@@ -941,6 +951,13 @@ function planTableConstraints(
 ): void {
   const declared = new Map((table.constraints ?? []).map((c) => [c.name, c] as const));
   const changed = new Map(tableDiff.changedConstraints.map((c) => [c.name, c] as const));
+  // The added columns whose existing rows will hold their default (or NULL): an added column filled
+  // from another one (`backfillFrom`, ADR-0611) holds that column's values, which a write the live
+  // schema permitted could set, so neither ADR-0609's gate nor ADR-0648's may count it as new.
+  const backfilled = new Set(
+    table.columns.filter((c) => c.backfillFrom !== undefined).map((c) => c.name),
+  );
+  const defaultFilled = new Set([...addedColumns].filter((c) => !backfilled.has(c)));
 
   type Pending = { readonly constraint: TableConstraint; readonly replacing: boolean };
   const pending: Pending[] = [];
@@ -991,16 +1008,24 @@ function planTableConstraints(
       // column the plan refused (a NOT NULL with no default on a populated table), so such a CHECK
       // falls through to the ordinary decision rather than covering a column that will not exist.
       const referenced = replacing ? undefined : probe?.addedCheckColumns.get(key);
+      const known = referenced !== undefined && referenced !== null && referenced.length > 0;
+      const diffAdded = new Set(tableDiff.addedColumns);
       const decision = decideCheckPlan({
         implication: probe?.wideningImplications.get(key),
         proof: probe?.wideningProofs.get(key),
         rowCount: probe?.rowCounts.get(table.name),
         confined: probe?.confinedTables.has(table.name) ?? false,
-        overColumnsThisPlanAdds:
-          referenced !== undefined &&
-          referenced !== null &&
-          referenced.length > 0 &&
-          referenced.every((c) => addedColumns.has(c)),
+        overColumnsThisPlanAdds: known && referenced.every((c) => defaultFilled.has(c)),
+        // ADR-0648: a new CHECK naming added columns and columns the table already had. Every added
+        // column it names must be one this plan fills with its default — not refused, and not filled
+        // from another column — and Postgres must have proved the live constraints imply it with
+        // those columns at their defaults.
+        overLiveAndAddedColumnsProved:
+          known &&
+          referenced.some((c) => defaultFilled.has(c)) &&
+          referenced.some((c) => !diffAdded.has(c)) &&
+          referenced.every((c) => !diffAdded.has(c) || defaultFilled.has(c)) &&
+          probe?.addedDefaultsImplications?.get(key) === "live_implies_declared",
       });
       if (!decision.plan) {
         unreconciled.push({
@@ -1254,6 +1279,17 @@ interface CheckPlanInput {
    * empty gate, because the guard refuses a session whose count it cannot believe.
    */
   readonly overColumnsThisPlanAdds: boolean;
+  /**
+   * The declaration is a new table-level CHECK naming columns this plan adds and columns the table
+   * already had, and Postgres proved that every row the live constraints admit, with the added columns
+   * at the values their `ADD COLUMN` writes, satisfies it (ADR-0648). The fourth sufficient gate. It
+   * is ADR-0363's question asked of the only rows a write the live rule permits can produce: such a
+   * write cannot name a column the table does not have yet, so it leaves those columns at their
+   * defaults, and the proof covers every value it can give the rest. Like `live_implies_declared` it
+   * consults no row, but it is still refused for a confined session, because the step it plans is
+   * guarded by a violation count and the count would be the confined one.
+   */
+  readonly overLiveAndAddedColumnsProved?: boolean;
 }
 
 function decideCheckPlan(input: CheckPlanInput): CheckPlanDecision {
@@ -1262,6 +1298,8 @@ function decideCheckPlan(input: CheckPlanInput): CheckPlanDecision {
   if (!input.confined && input.rowCount === 0) return { plan: true, gate: "table_empty" };
   if (!input.confined && input.overColumnsThisPlanAdds)
     return { plan: true, gate: "columns_this_plan_adds" };
+  if (!input.confined && input.overLiveAndAddedColumnsProved === true)
+    return { plan: true, gate: "live_with_added_defaults_implies_declared" };
   const proof = input.proof;
   if (proof === undefined) {
     return {
@@ -1876,14 +1914,76 @@ async function probeForReconciliation(
     if (result.rows[0]?.populated === false) emptyTables.add(m.table);
   }
   const widening = await proveWidenings(conn, schema, diff, tables);
+  const addedCheckColumns = await askAddedCheckColumns(conn, schema, diff, tables, renderOptions);
   return {
     rowCounts,
     confinedTables,
     emptyTables,
     wideningProofs: widening.proofs,
     wideningImplications: widening.implications,
-    addedCheckColumns: await askAddedCheckColumns(conn, schema, diff, tables, renderOptions),
+    addedCheckColumns,
+    addedDefaultsImplications: await askAddedDefaultsImplications(
+      conn,
+      schema,
+      diff,
+      tables,
+      addedCheckColumns,
+      renderOptions,
+    ),
   };
+}
+
+/**
+ * For each new table-level CHECK whose referenced columns mix added and existing ones, whether the
+ * live constraints imply it with the added columns at their defaults (ADR-0648).
+ *
+ * Asked only of that mix: a CHECK over added columns alone is ADR-0609's gate, and one over existing
+ * columns alone is ADR-0363's `proveWidenings`. An added column filled from another one
+ * (`backfillFrom`, ADR-0611) holds that column's values and not its default, so a CHECK naming one is
+ * not asked — the default would describe rows that will not exist. A column the plan will refuse to
+ * add is asked about with its default anyway; the planner compares against the columns it really
+ * adds, so such a CHECK is not planned.
+ */
+async function askAddedDefaultsImplications(
+  conn: PgConnection,
+  schema: string,
+  diff: SchemaDiff,
+  tables: readonly TableDefinition[],
+  addedCheckColumns: ReadonlyMap<string, readonly string[] | null>,
+  renderOptions: RenderExpressionsOptions,
+): Promise<ReadonlyMap<string, WideningImplication>> {
+  const byName = new Map(tables.map((t) => [t.name, t] as const));
+  const requests: AddedDefaultsImplicationRequest[] = [];
+  for (const m of diff.modifiedTables) {
+    if (m.addedColumns.length === 0) continue;
+    const table = byName.get(m.table);
+    if (table === undefined) continue;
+    const diffAdded = new Set(m.addedColumns);
+    const declaredColumns = new Map(table.columns.map((c) => [c.name, c] as const));
+    const declared = new Map((table.constraints ?? []).map((c) => [c.name, c] as const));
+    for (const added of m.addedConstraints) {
+      const constraint = declared.get(added.name);
+      if (constraint?.kind !== "check") continue;
+      const key = wideningProofKey(m.table, "table_constraint", constraint.name);
+      const referenced = addedCheckColumns.get(key);
+      if (referenced === undefined || referenced === null) continue;
+      const newOnes = referenced.filter((c) => diffAdded.has(c));
+      if (newOnes.length === 0 || newOnes.length === referenced.length) continue;
+      const addColumns: AddedDefaultsImplicationRequest["addColumns"][number][] = [];
+      let usable = true;
+      for (const name of newOnes) {
+        const col = declaredColumns.get(name);
+        if (col === undefined || col.backfillFrom !== undefined) {
+          usable = false;
+          break;
+        }
+        addColumns.push({ name, type: col.type, default: col.default ?? null });
+      }
+      if (!usable) continue;
+      requests.push({ key, table: m.table, expression: constraint.expression, addColumns });
+    }
+  }
+  return proveDeclarationWithAddedDefaults(conn, schema, requests, renderOptions);
 }
 
 /**
