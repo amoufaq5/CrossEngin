@@ -17,20 +17,77 @@ import {
  * it, and the schedule runner refuses by name when it did not.
  */
 
-/** The deployment's object store, as `putObject` reaches it. */
-export interface ObjectPutter {
+/** One bucket of the deployment's object store, as a declared report's delivery reaches it. */
+export interface DeclaredObjectBucket {
   readonly bucket: string;
-  putObject(key: string, body: string, contentType: string): Promise<void>;
+  /** `GetBucketVersioning`: whether a delete must remove every version (ADR-0647). */
+  versioning(): Promise<"unversioned" | "enabled" | "suspended">;
   /** A 404 is "already gone" and resolves; the sweep relies on that (ADR-0637). */
   deleteObject(key: string): Promise<void>;
+  /** Every version and delete marker of exactly this key (ADR-0647). */
+  deleteAllVersions(key: string): Promise<number>;
 }
 
-export function declaredStoragePort(objects: ObjectPutter, keyPrefix: string): DeclaredStoragePort {
+/** The configured bucket, which a delivery also writes to. */
+export interface ObjectPutter extends DeclaredObjectBucket {
+  putObject(key: string, body: string, contentType: string): Promise<void>;
+}
+
+/**
+ * How long a bucket's versioning answer is trusted. Versioning can be turned on while the process
+ * runs, and a bucket answering "unversioned" from a stale probe would have its expired objects only
+ * hidden behind delete markers, so the answer is asked again on this cadence; it is cheap (one GET
+ * per bucket per hour) next to the deletes it decides.
+ */
+export const DECLARED_VERSIONING_PROBE_TTL_MS = 60 * 60 * 1000;
+
+export interface DeclaredStoragePortOptions {
+  /** Earlier buckets on the same endpoint and credentials, whose objects the sweep may still delete. */
+  readonly previousBuckets?: readonly DeclaredObjectBucket[];
+  /** Earlier `OBJECT_STORAGE_KEY_PREFIX` values; `""` for a deployment that once had none. */
+  readonly previousKeyPrefixes?: readonly string[];
+  readonly now?: () => number;
+}
+
+export function declaredStoragePort(
+  objects: ObjectPutter,
+  keyPrefix: string,
+  options: DeclaredStoragePortOptions = {},
+): DeclaredStoragePort {
+  const byBucket = new Map<string, DeclaredObjectBucket>([[objects.bucket, objects]]);
+  for (const b of options.previousBuckets ?? [])
+    if (!byBucket.has(b.bucket)) byBucket.set(b.bucket, b);
+  const now = options.now ?? ((): number => Date.now());
+  const probed = new Map<string, { readonly versioned: boolean; readonly at: number }>();
+  const versioned = async (b: DeclaredObjectBucket): Promise<boolean> => {
+    const cached = probed.get(b.bucket);
+    if (cached !== undefined && now() - cached.at < DECLARED_VERSIONING_PROBE_TTL_MS)
+      return cached.versioned;
+    // A probe that fails throws: the delete is then counted failed and its row kept, rather than
+    // guessing "unversioned" and leaving every version behind.
+    const state = await b.versioning();
+    // A suspended bucket still holds every version written while versioning was on.
+    const answer = state !== "unversioned";
+    probed.set(b.bucket, { versioned: answer, at: now() });
+    return answer;
+  };
   return {
     bucket: objects.bucket,
     keyPrefix,
+    previousKeyPrefixes: [...(options.previousKeyPrefixes ?? [])],
+    removableBuckets: [...byBucket.keys()],
     put: (key, body, contentType) => objects.putObject(key, body, contentType),
-    remove: (key) => objects.deleteObject(key),
+    remove: async (ref) => {
+      const b = byBucket.get(ref.bucket);
+      if (b === undefined)
+        throw new Error("the object is in a bucket this deployment does not declare");
+      if (await versioned(b)) {
+        await b.deleteAllVersions(ref.key);
+        return "versions_deleted";
+      }
+      await b.deleteObject(ref.key);
+      return "deleted";
+    },
   };
 }
 

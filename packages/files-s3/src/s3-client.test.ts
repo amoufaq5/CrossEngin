@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
@@ -329,5 +329,220 @@ describe("erasePrefix", () => {
     };
     const s = new S3ObjectStore(CONFIG, erroring, () => NOW);
     await expect(s.erasePrefix("t_1/")).rejects.toMatchObject({ code: "AccessDenied" });
+  });
+});
+
+/**
+ * SigV4 recomputed here from the specification, with nothing shared with `@crossengin/crypto`, so a
+ * request this client signs is checked against an independent reading of the canonical request
+ * rather than against the same code that produced it.
+ */
+function independentSignature(call: Call, secret: string, region: string): string {
+  const u = new URL(call.url);
+  const enc = (s: string): string =>
+    encodeURIComponent(s).replace(
+      /[!'()*]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+  // The URL carries the canonical query already encoded; decode and re-encode it independently.
+  const pairs = u.search
+    .slice(1)
+    .split("&")
+    .filter((p) => p !== "")
+    .map((p) => {
+      const i = p.indexOf("=");
+      const k = decodeURIComponent(i < 0 ? p : p.slice(0, i));
+      const v = decodeURIComponent(i < 0 ? "" : p.slice(i + 1));
+      return [enc(k), enc(v)] as const;
+    })
+    .sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : 1) : a[0] < b[0] ? -1 : 1));
+  const auth = call.headers["authorization"] ?? "";
+  const signed = /SignedHeaders=([^,]+)/.exec(auth)?.[1]?.split(";") ?? [];
+  const headerValue = (h: string): string => (h === "host" ? u.host : (call.headers[h] ?? ""));
+  const canonical = [
+    call.method,
+    u.pathname,
+    pairs.map(([k, v]) => `${k}=${v}`).join("&"),
+    signed.map((h) => `${h}:${headerValue(h).trim()}\n`).join(""),
+    signed.join(";"),
+    call.headers["x-amz-content-sha256"] ?? "",
+  ].join("\n");
+  const date = call.headers["x-amz-date"] ?? "";
+  const scope = `${date.slice(0, 8)}/${region}/s3/aws4_request`;
+  const toSign = [
+    "AWS4-HMAC-SHA256",
+    date,
+    scope,
+    createHash("sha256").update(canonical).digest("hex"),
+  ].join("\n");
+  const hmac = (k: Buffer | string, d: string): Buffer =>
+    createHmac("sha256", k).update(d).digest();
+  const kDate = hmac(`AWS4${secret}`, date.slice(0, 8));
+  const kSigning = hmac(hmac(hmac(kDate, region), "s3"), "aws4_request");
+  return createHmac("sha256", kSigning).update(toSign).digest("hex");
+}
+
+function signatureOf(call: Call | undefined): string {
+  return /Signature=([0-9a-f]{64})/.exec(call?.headers["authorization"] ?? "")?.[1] ?? "";
+}
+
+interface StoredVersion {
+  readonly key: string;
+  readonly versionId: string;
+  readonly deleteMarker: boolean;
+}
+
+/** A versioned bucket: every put adds a version, a plain delete adds a marker. */
+function fakeVersionedBucket(
+  state: "Enabled" | "Suspended" | null,
+  initial: readonly StoredVersion[] = [],
+  pageSize = 2,
+): { readonly fetch: S3Fetch; readonly calls: Call[]; readonly versions: StoredVersion[] } {
+  const versions: StoredVersion[] = [...initial];
+  const calls: Call[] = [];
+  const fetch: S3Fetch = (url, init) => {
+    const body = typeof init.body === "string" ? init.body : null;
+    calls.push({ url, method: init.method, headers: init.headers, body });
+    const u = new URL(url);
+    if (init.method === "GET" && u.searchParams.has("versioning")) {
+      return Promise.resolve(
+        response(
+          200,
+          state === null
+            ? "<VersioningConfiguration/>"
+            : `<VersioningConfiguration><Status>${state}</Status></VersioningConfiguration>`,
+        ),
+      );
+    }
+    if (init.method === "GET" && u.searchParams.has("versions")) {
+      const prefix = u.searchParams.get("prefix") ?? "";
+      const km = u.searchParams.get("key-marker");
+      const vm = u.searchParams.get("version-id-marker");
+      const all = versions
+        .filter((v) => v.key.startsWith(prefix))
+        .sort((a, b) =>
+          a.key === b.key ? (a.versionId < b.versionId ? -1 : 1) : a.key < b.key ? -1 : 1,
+        );
+      const start = km === null ? 0 : all.findIndex((v) => v.key === km && v.versionId === vm) + 1;
+      const page = all.slice(start, start + pageSize);
+      const truncated = start + pageSize < all.length;
+      const last = page[page.length - 1];
+      const items = page
+        .map((v) =>
+          v.deleteMarker
+            ? `<DeleteMarker><Key>${v.key}</Key><VersionId>${v.versionId}</VersionId></DeleteMarker>`
+            : `<Version><Key>${v.key}</Key><VersionId>${v.versionId}</VersionId><Size>1</Size></Version>`,
+        )
+        .join("");
+      const markers =
+        truncated && last !== undefined
+          ? `<NextKeyMarker>${last.key}</NextKeyMarker><NextVersionIdMarker>${last.versionId}</NextVersionIdMarker>`
+          : "";
+      return Promise.resolve(
+        response(
+          200,
+          `<ListVersionsResult><IsTruncated>${truncated ? "true" : "false"}</IsTruncated>${markers}${items}</ListVersionsResult>`,
+        ),
+      );
+    }
+    if (init.method === "POST" && u.searchParams.has("delete")) {
+      const named = [
+        ...(body ?? "").matchAll(/<Key>([^<]*)<\/Key><VersionId>([^<]*)<\/VersionId>/g),
+      ].map((m) => ({ key: m[1] ?? "", versionId: m[2] ?? "" }));
+      for (const n of named) {
+        const i = versions.findIndex((v) => v.key === n.key && v.versionId === n.versionId);
+        if (i >= 0) versions.splice(i, 1);
+      }
+      return Promise.resolve(
+        response(
+          200,
+          `<DeleteResult>${named.map((n) => `<Deleted><Key>${n.key}</Key><VersionId>${n.versionId}</VersionId></Deleted>`).join("")}</DeleteResult>`,
+        ),
+      );
+    }
+    return Promise.resolve(response(400, "<Error><Code>Unsupported</Code></Error>"));
+  };
+  return { fetch, calls, versions };
+}
+
+describe("versioned buckets", () => {
+  it("reads the bucket's versioning state with a signed ?versioning request", async () => {
+    for (const [state, want] of [
+      [null, "unversioned"],
+      ["Enabled", "enabled"],
+      ["Suspended", "suspended"],
+    ] as const) {
+      const b = fakeVersionedBucket(state);
+      const s = new S3ObjectStore(CONFIG, b.fetch, () => NOW);
+      expect(await s.versioning()).toBe(want);
+      const call = b.calls[0]!;
+      expect(call.url).toBe("https://s3.example.test/crossengin-files?versioning=");
+      expect(signatureOf(call)).toBe(
+        independentSignature(call, CONFIG.credentials.secretAccessKey, CONFIG.region),
+      );
+    }
+  });
+
+  it("deletes every version and delete marker of exactly one key, across pages, and no other key", async () => {
+    const b = fakeVersionedBucket("Enabled", [
+      { key: "t_1/reports/a.csv", versionId: "v1", deleteMarker: false },
+      { key: "t_1/reports/a.csv", versionId: "v2", deleteMarker: false },
+      { key: "t_1/reports/a.csv", versionId: "v3", deleteMarker: true },
+      { key: "t_1/reports/a.csvx", versionId: "v1", deleteMarker: false },
+      { key: "t_1/reports/b.csv", versionId: "v1", deleteMarker: false },
+    ]);
+    const s = new S3ObjectStore(CONFIG, b.fetch, () => NOW);
+    expect(await s.deleteAllVersions("t_1/reports/a.csv")).toBe(3);
+    expect(b.versions.map((v) => `${v.key}@${v.versionId}`)).toEqual([
+      "t_1/reports/a.csvx@v1",
+      "t_1/reports/b.csv@v1",
+    ]);
+    // Two pages of the listing (the fake answers two versions a page), each signed with its markers.
+    const listings = b.calls.filter((c) => c.method === "GET");
+    expect(listings).toHaveLength(2);
+    expect(listings[1]!.url).toContain("key-marker=t_1%2Freports%2Fa.csv");
+    expect(listings[1]!.url).toContain("version-id-marker=v2");
+    for (const c of b.calls) {
+      expect(signatureOf(c)).toBe(
+        independentSignature(c, CONFIG.credentials.secretAccessKey, CONFIG.region),
+      );
+    }
+    const del = b.calls.find((c) => c.method === "POST");
+    expect(del?.headers["content-md5"]).toBe(
+      createHash("md5")
+        .update(del?.body ?? "")
+        .digest("base64"),
+    );
+  });
+
+  it("answers 0 for a key with no versions, and throws on a per-version error", async () => {
+    const empty = fakeVersionedBucket("Enabled");
+    expect(await new S3ObjectStore(CONFIG, empty.fetch, () => NOW).deleteAllVersions("k")).toBe(0);
+    expect(empty.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+    const b = fakeVersionedBucket("Enabled", [{ key: "k", versionId: "v1", deleteMarker: false }]);
+    const erroring: S3Fetch = (url, init) =>
+      init.method === "POST"
+        ? Promise.resolve(
+            response(
+              200,
+              "<DeleteResult><Error><Key>k</Key><VersionId>v1</VersionId><Code>AccessDenied</Code></Error></DeleteResult>",
+            ),
+          )
+        : b.fetch(url, init);
+    await expect(
+      new S3ObjectStore(CONFIG, erroring, () => NOW).deleteAllVersions("k"),
+    ).rejects.toMatchObject({ code: "AccessDenied" });
+  });
+
+  it("signs the existing operations the same independent way", async () => {
+    const b = fakeBucket({ "t_1/a": "1" });
+    const s = new S3ObjectStore({ ...CONFIG, addressing: "virtual_host" }, b.fetch, () => NOW);
+    await s.listPage("t_1/", "tok/1");
+    await s.deleteObject("t_1/a b");
+    for (const c of b.calls) {
+      expect(signatureOf(c)).toBe(
+        independentSignature(c, CONFIG.credentials.secretAccessKey, CONFIG.region),
+      );
+    }
   });
 });

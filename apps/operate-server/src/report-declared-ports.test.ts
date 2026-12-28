@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { OutboundEvent } from "./integrations-model.js";
 import type { WebhookEndpoint } from "./integrations-store.js";
-import { declaredStoragePort, declaredWebhookPort } from "./report-declared-ports.js";
+import {
+  DECLARED_VERSIONING_PROBE_TTL_MS,
+  declaredStoragePort,
+  declaredWebhookPort,
+} from "./report-declared-ports.js";
 
 const TENANT = "00000000-0000-4000-8000-0000000000a1";
 const OWNER = "00000000-0000-4000-8000-0000000000c7";
@@ -100,26 +104,80 @@ describe("a declared report's webhook and storage ports (ADR-0628)", () => {
     ).rejects.toThrow("removed");
   });
 
-  it("writes storage through the deployment's object store", async () => {
-    const puts: string[] = [];
+  it("writes storage through the deployment's object store, and deletes in the row's own bucket", async () => {
+    const calls: string[] = [];
+    const bucket = (name: string, versioning: "unversioned" | "enabled" | "suspended") => ({
+      bucket: name,
+      versioning: () => {
+        calls.push(`probe ${name}`);
+        return Promise.resolve(versioning);
+      },
+      deleteObject: (key: string) => {
+        calls.push(`delete ${name} ${key}`);
+        return Promise.resolve();
+      },
+      deleteAllVersions: (key: string) => {
+        calls.push(`versions ${name} ${key}`);
+        return Promise.resolve(2);
+      },
+    });
+    let clock = 0;
     const s = declaredStoragePort(
       {
-        bucket: "exports",
+        ...bucket("exports", "unversioned"),
         putObject: (key, _body, type) => {
-          puts.push(`${key} ${type}`);
-          return Promise.resolve();
-        },
-        deleteObject: (key) => {
-          puts.push(`delete ${key}`);
+          calls.push(`put ${key} ${type}`);
           return Promise.resolve();
         },
       },
       "pre/",
+      {
+        previousBuckets: [bucket("exports-old", "suspended")],
+        previousKeyPrefixes: ["", "older/"],
+        now: () => clock,
+      },
     );
     expect(s.bucket).toBe("exports");
     expect(s.keyPrefix).toBe("pre/");
+    expect(s.removableBuckets).toEqual(["exports", "exports-old"]);
+    expect(s.previousKeyPrefixes).toEqual(["", "older/"]);
     await s.put("pre/k.csv", "a", "text/csv");
-    await s.remove("pre/k.csv");
-    expect(puts).toEqual(["pre/k.csv text/csv", "delete pre/k.csv"]);
+    expect(await s.remove({ bucket: "exports", key: "pre/k.csv" })).toBe("deleted");
+    // A suspended bucket still holds versions, so every one is deleted.
+    expect(await s.remove({ bucket: "exports-old", key: "older/k.csv" })).toBe("versions_deleted");
+    // The probe is cached per bucket, and asked again once its answer is an hour old.
+    await s.remove({ bucket: "exports", key: "pre/j.csv" });
+    clock += DECLARED_VERSIONING_PROBE_TTL_MS;
+    await s.remove({ bucket: "exports", key: "pre/i.csv" });
+    expect(calls).toEqual([
+      "put pre/k.csv text/csv",
+      "probe exports",
+      "delete exports pre/k.csv",
+      "probe exports-old",
+      "versions exports-old older/k.csv",
+      "delete exports pre/j.csv",
+      "probe exports",
+      "delete exports pre/i.csv",
+    ]);
+    await expect(s.remove({ bucket: "elsewhere", key: "k" })).rejects.toThrow(/does not declare/);
+  });
+
+  it("fails a delete whose versioning probe fails, rather than guessing the bucket unversioned", async () => {
+    const deleted: string[] = [];
+    const s = declaredStoragePort(
+      {
+        bucket: "exports",
+        versioning: () => Promise.reject(new Error("AccessDenied")),
+        deleteObject: (k) => {
+          deleted.push(k);
+          return Promise.resolve();
+        },
+        deleteAllVersions: () => Promise.resolve(0),
+        putObject: () => Promise.resolve(),
+      },
+      "",
+    );
+    await expect(s.remove({ bucket: "exports", key: "k" })).rejects.toThrow(/AccessDenied/);
+    expect(deleted).toEqual([]);
   });
 });

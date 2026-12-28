@@ -520,15 +520,28 @@ export function openDeclaredDelivery(deliveryId: string): Promise<OpenedDeclared
   return call<OpenedDeclaredDelivery>(`/declared-deliveries/${encodeURIComponent(deliveryId)}`);
 }
 
+/** One page of the reader's own earlier deliveries of a declared report (ADR-0647). */
+export interface DeclaredDeliveryPage {
+  readonly deliveries: readonly DeclaredDeliveryView[];
+  /** The cursor for the next, older page; null on the last page. */
+  readonly nextCursor: string | null;
+}
+
 /**
- * The reader's own earlier deliveries of a declared report, newest first (ADR-0637). The server lists
- * only the caller's own; a report not shown to them answers 404.
+ * The reader's own earlier deliveries of a declared report, newest first, one page at a time
+ * (ADR-0637, ADR-0647). The server lists only the caller's own; a report not shown to them answers
+ * 404. Pass the previous page's `nextCursor` to read the next.
  */
-export async function listDeclaredDeliveries(id: string): Promise<readonly DeclaredDeliveryView[]> {
-  const body = await call<{ deliveries: DeclaredDeliveryView[] }>(
-    `/declared/${encodeURIComponent(id)}/deliveries`,
+export async function listDeclaredDeliveries(
+  id: string,
+  cursor: string | null = null,
+): Promise<DeclaredDeliveryPage> {
+  const query = cursor === null ? "" : `?cursor=${encodeURIComponent(cursor)}`;
+  const body = await call<{ deliveries: DeclaredDeliveryView[]; nextCursor?: string | null }>(
+    `/declared/${encodeURIComponent(id)}/deliveries${query}`,
   );
-  return body.deliveries;
+  // A server from before paging answers no cursor: its one page is the whole list.
+  return { deliveries: body.deliveries, nextCursor: body.nextCursor ?? null };
 }
 
 /** Where the browser downloads what one delivery sent, as CSV headed in `locale` (ADR-0637). */

@@ -31,6 +31,21 @@ export const OBJECT_STORAGE_VARS = {
   keyPrefix: "OBJECT_STORAGE_KEY_PREFIX",
 } as const;
 
+/**
+ * Where this deployment wrote before (ADR-0647): earlier buckets on the same endpoint and credentials,
+ * and earlier key prefixes, comma-separated. Read only by the declared-report object sweep, so an
+ * expired object written before the bucket or prefix changed is still deleted where it was written
+ * rather than stranded. Optional, and not part of the all-or-none rule above: neither names a
+ * credential, and each is meaningful only once storage is configured.
+ */
+export const OBJECT_STORAGE_PREVIOUS_VARS = {
+  buckets: "OBJECT_STORAGE_PREVIOUS_BUCKETS",
+  keyPrefixes: "OBJECT_STORAGE_PREVIOUS_KEY_PREFIXES",
+} as const;
+
+/** The token in `OBJECT_STORAGE_PREVIOUS_KEY_PREFIXES` for a deployment that once had no prefix. */
+export const NO_KEY_PREFIX_TOKEN = "none";
+
 const REQUIRED = ["endpoint", "region", "bucket", "accessKeyId", "secretAccessKey"] as const;
 
 /**
@@ -48,6 +63,10 @@ export type ObjectStorageEnv =
       readonly config: S3ObjectStoreConfig;
       readonly keyPrefix: string;
       readonly addressingDeclared: boolean;
+      /** Earlier buckets, never including the configured one (ADR-0647). */
+      readonly previousBuckets: readonly string[];
+      /** Earlier key prefixes, `""` for none, never including the configured one (ADR-0647). */
+      readonly previousKeyPrefixes: readonly string[];
     }
   | { readonly kind: "refused"; readonly reason: string };
 
@@ -120,7 +139,42 @@ export function resolveObjectStorageEnv(
       reason: err instanceof Error ? err.message : "invalid object storage configuration",
     };
   }
-  return { kind: "configured", config, keyPrefix, addressingDeclared: addressingRaw !== undefined };
+  const list = (name: string): string[] =>
+    (read(name) ?? "")
+      .split(",")
+      .map((v) => v.trim())
+      .filter((v) => v !== "");
+  const previousBuckets: string[] = [];
+  for (const b of list(OBJECT_STORAGE_PREVIOUS_VARS.buckets)) {
+    try {
+      new S3ObjectStore({ ...config, bucket: b }, () => Promise.reject(new Error("unused")));
+    } catch {
+      return {
+        kind: "refused",
+        reason: `${OBJECT_STORAGE_PREVIOUS_VARS.buckets} names '${b}', which is not a valid bucket name`,
+      };
+    }
+    if (b !== config.bucket && !previousBuckets.includes(b)) previousBuckets.push(b);
+  }
+  const previousKeyPrefixes: string[] = [];
+  for (const raw of list(OBJECT_STORAGE_PREVIOUS_VARS.keyPrefixes)) {
+    const p = raw === NO_KEY_PREFIX_TOKEN ? "" : raw;
+    if (p !== "" && !KEY_PREFIX_RE.test(p)) {
+      return {
+        kind: "refused",
+        reason: `${OBJECT_STORAGE_PREVIOUS_VARS.keyPrefixes} names '${raw}'; each must be lower-case path segments ending in '/', or '${NO_KEY_PREFIX_TOKEN}' for no prefix`,
+      };
+    }
+    if (p !== keyPrefix && !previousKeyPrefixes.includes(p)) previousKeyPrefixes.push(p);
+  }
+  return {
+    kind: "configured",
+    config,
+    keyPrefix,
+    addressingDeclared: addressingRaw !== undefined,
+    previousBuckets,
+    previousKeyPrefixes,
+  };
 }
 
 /** The boot line. Names the endpoint's origin, the bucket and the style — never a credential. */
@@ -138,6 +192,15 @@ export function formatObjectStorage(resolved: ObjectStorageEnv, routesMounted: b
         `[files] object storage: ${resolved.config.endpoint} bucket ${resolved.config.bucket}` +
         ` (${resolved.config.addressing}-style${resolved.addressingDeclared ? "" : ", the default"},` +
         ` region ${resolved.config.region}${resolved.keyPrefix !== "" ? `, key prefix ${resolved.keyPrefix}` : ""})` +
+        (resolved.previousBuckets.length + resolved.previousKeyPrefixes.length > 0
+          ? `; expired report objects are also deleted where they were written before` +
+            (resolved.previousBuckets.length > 0
+              ? ` (bucket(s) ${resolved.previousBuckets.join(", ")})`
+              : "") +
+            (resolved.previousKeyPrefixes.length > 0
+              ? ` (key prefix(es) ${resolved.previousKeyPrefixes.map((p) => (p === "" ? NO_KEY_PREFIX_TOKEN : p)).join(", ")})`
+              : "")
+          : "") +
         (routesMounted
           ? "; /v1/files is mounted and the Article 17 erasure empties each tenant's prefix"
           : "; /v1/files is NOT mounted (--file-routes), so nothing can be uploaded, while the" +

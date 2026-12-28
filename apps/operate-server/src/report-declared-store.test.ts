@@ -9,6 +9,8 @@ import {
   declaredSlotExpiry,
   InMemoryDeclaredReportStore,
   PostgresDeclaredReportStore,
+  decodeDeclaredDeliveryCursor,
+  encodeDeclaredDeliveryCursor,
   type DeclaredDeliveryWrite,
 } from "./report-declared-store.js";
 
@@ -99,8 +101,15 @@ function fakeConn() {
         rowCount: 0,
       };
     }
-    if (sql.startsWith("SELECT DISTINCT d.destination FROM meta.declared_report_deliveries"))
+    if (sql.startsWith("SELECT DISTINCT COALESCE(d.object_bucket, $3) AS bucket"))
       return { rows: [], rowCount: 0 };
+    if (sql.startsWith("SELECT count(*) FILTER"))
+      return { rows: [{ other_bucket: "0", outside_prefix: "0" }], rowCount: 1 };
+    if (sql.startsWith("SELECT EXISTS (SELECT 1 FROM meta.declared_report_deliveries k"))
+      return { rows: [{ live: false }], rowCount: 1 };
+    if (sql.startsWith("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"))
+      return { rows: [{}], rowCount: 1 };
+    if (sql.startsWith("SELECT id, slot_id, report_id")) return { rows: [], rowCount: 0 };
     if (sql.startsWith("DELETE FROM meta.declared_report_")) return { rows: [], rowCount: 2 };
     throw new Error(`unexpected statement: ${sql}`);
   };
@@ -127,6 +136,7 @@ function write(slotId: string, key: string): DeclaredDeliveryWrite {
     deliveryKey: key,
     recipientId: "00000000-0000-4000-8000-0000000000c3",
     destination: null,
+    objectBucket: null,
     status: "delivered",
     reason: null,
     resultJson: "{}",
@@ -213,12 +223,24 @@ describe("the declared report store (ADR-0628)", () => {
     const { conn, statements } = fakeConn();
     const store = new PostgresDeclaredReportStore(conn, { onUnreadable });
     await store.claimSlot(TENANT, claim("a"));
-    await store.expiredObjectKeys(TENANT, NOW, 10);
-    await store.sweep(TENANT, NOW, null);
-    await store.sweep(TENANT, NOW, ["k"]);
+    const scope = { buckets: ["b1"], legacyBucket: "b1", ownPrefixes: [`t_${TENANT}/reports/`] };
+    await store.expiredObjects(TENANT, NOW, scope, 10);
+    await store.expiredObjects(TENANT, NOW, null, 10);
+    await store.objectLive(TENANT, { bucket: "b1", key: "k" }, "b1", NOW);
+    await store.deliveriesOf(TENANT, "r1", "u", 10, {
+      createdAt: NOW,
+      id: "00000000-0000-4000-8000-000000000001",
+    });
+    await store.sweep(TENANT, NOW, null, null);
+    await store.sweep(TENANT, NOW, [{ bucket: "b1", key: "k" }], "b1");
+    const lockSeen = await store.withObjectLock(TENANT, { bucket: "b1", key: "k" }, () =>
+      Promise.resolve(statements.at(-1)),
+    );
+    // The lock is taken under the tenant's context, in the transaction `fn` runs in.
+    expect(lockSeen).toBe("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))");
     expect(
       statements
-        .filter((s) => !s.startsWith("SELECT set_config"))
+        .filter((s) => !s.startsWith("SELECT set_config") && !s.startsWith("SELECT pg_advisory"))
         .every((s) => s.includes("tenant_id")),
     ).toBe(true);
   });
@@ -244,6 +266,7 @@ describe("the declared report store (ADR-0628)", () => {
         ...write(c.slotId, `r2:0:csv:${key}`),
         channel: "r2",
         destination: key,
+        objectBucket: "b1",
         resultJson: null,
         expiresAt,
       });
@@ -252,18 +275,29 @@ describe("the declared report store (ADR-0628)", () => {
     await stored("2026-12-08T00:00:00.000Z", "p/shared.csv", "2027-01-08T00:00:00.000Z");
     await stored("2026-12-02T00:00:00.000Z", "p/own.csv", "2027-01-01T00:00:00.000Z");
     const t = "2027-01-03T00:00:00.000Z";
+    const scope = { buckets: ["b1"], legacyBucket: "b1", ownPrefixes: ["p/"] };
     // `shared` is still named by the second slot's live row; `own` is not.
-    expect(await store.expiredObjectKeys(TENANT, t, 10)).toEqual(["p/own.csv"]);
-    expect(await store.expiredObjectKeys(OTHER, t, 10)).toEqual([]);
-    // Nothing released: every expired storage row is kept, and so is its slot.
-    await store.sweep(TENANT, t, []);
-    expect(store.deliveries).toHaveLength(3);
-    expect(store.slots).toHaveLength(3);
-    await store.sweep(TENANT, t, ["p/own.csv"]);
-    expect(store.deliveries.map((d) => d.destination)).toEqual(["p/shared.csv", "p/shared.csv"]);
+    expect(await store.expiredObjects(TENANT, t, scope, 10)).toEqual({
+      reachable: [{ bucket: "b1", key: "p/own.csv" }],
+      otherBucket: 0,
+      outsidePrefix: 0,
+    });
+    expect((await store.expiredObjects(OTHER, t, scope, 10)).reachable).toEqual([]);
+    // Nothing released: `own`'s expired row is kept, and so is its slot. The first `shared` row goes
+    // (ADR-0647): the second slot's live row names the same object, so it stays in sight, and a key
+    // that repeats across slots does not leave one kept row per slot behind.
+    await store.sweep(TENANT, t, [], "b1");
+    expect(store.deliveries.map((d) => d.destination).sort()).toEqual([
+      "p/own.csv",
+      "p/shared.csv",
+    ]);
     expect(store.slots).toHaveLength(2);
+    await store.sweep(TENANT, t, [{ bucket: "b1", key: "p/own.csv" }], "b1");
+    expect(store.deliveries.map((d) => d.destination)).toEqual(["p/shared.csv"]);
+    expect(store.deliveries[0]!.expiresAt).toBe("2027-01-08T00:00:00.000Z");
+    expect(store.slots).toHaveLength(1);
     // Released as a whole (no storage): everything expired goes.
-    await store.sweep(TENANT, "2027-01-09T00:00:00.000Z", null);
+    await store.sweep(TENANT, "2027-01-09T00:00:00.000Z", null, null);
     expect(store.deliveries).toEqual([]);
     expect(store.slots).toEqual([]);
   });
@@ -288,5 +322,170 @@ describe("the declared report store (ADR-0628)", () => {
     expect(declaredDeliveryExpiry(now, 30)).toBe(
       new Date(Date.parse(NOW) + 30 * 86_400_000).toISOString(),
     );
+  });
+});
+
+describe("stored objects across buckets and prefixes (ADR-0647)", () => {
+  const T = "2027-01-03T00:00:00.000Z";
+  async function seeded(
+    rows: readonly { key: string; bucket: string | null; expiresAt?: string }[],
+  ): Promise<InMemoryDeclaredReportStore> {
+    const store = new InMemoryDeclaredReportStore();
+    let i = 0;
+    for (const r of rows) {
+      i += 1;
+      const c = await store.claimSlot(TENANT, {
+        reportId: "r1",
+        slot: `2026-12-${String(i).padStart(2, "0")}T00:00:00.000Z`,
+        claimedBy: "a",
+        now: NOW,
+        expiresAt: "2027-01-01T00:00:00.000Z",
+      });
+      if (c.kind !== "claimed") throw new Error("not claimed");
+      await store.finishSlot(TENANT, c.slotId, {
+        claimedBy: "a",
+        delivered: 1,
+        skipped: 0,
+        now: NOW,
+      });
+      await store.recordDelivery(TENANT, {
+        ...write(c.slotId, `r2:0:csv:${r.key}`),
+        channel: "r2",
+        destination: r.key,
+        objectBucket: r.bucket,
+        resultJson: null,
+        expiresAt: r.expiresAt ?? "2027-01-01T00:00:00.000Z",
+      });
+    }
+    return store;
+  }
+  const own = `t_${TENANT}/reports/`;
+  const scope = {
+    buckets: ["now-bucket", "old-bucket"],
+    legacyBucket: "now-bucket",
+    ownPrefixes: [`new/${own}`, `old/${own}`],
+  };
+
+  it("offers an own key in a declared bucket, reads a row naming no bucket as the configured one, and counts the rest", async () => {
+    const store = await seeded([
+      { key: `new/${own}a.csv`, bucket: "now-bucket" },
+      { key: `old/${own}b.csv`, bucket: "old-bucket" },
+      { key: `new/${own}legacy.csv`, bucket: null },
+      { key: `new/${own}c.csv`, bucket: "gone-bucket" },
+      { key: `elsewhere/${own}d.csv`, bucket: "now-bucket" },
+      { key: `new/${own}../e.csv`, bucket: "now-bucket" },
+    ]);
+    const out = await store.expiredObjects(TENANT, T, scope, 10);
+    expect(out.reachable).toEqual([
+      { bucket: "now-bucket", key: `new/${own}a.csv` },
+      { bucket: "now-bucket", key: `new/${own}legacy.csv` },
+      { bucket: "old-bucket", key: `old/${own}b.csv` },
+    ]);
+    expect(out.otherBucket).toBe(1);
+    expect(out.outsidePrefix).toBe(2);
+    // An unreachable object never fills the page: a limit of 1 still offers a reachable one.
+    expect((await store.expiredObjects(TENANT, T, scope, 1)).reachable).toHaveLength(1);
+    // Released are the three reached; the unreachable three keep their rows.
+    await store.sweep(TENANT, T, out.reachable, "now-bucket");
+    expect(store.deliveries.map((d) => d.destination).sort()).toEqual(
+      [`elsewhere/${own}d.csv`, `new/${own}../e.csv`, `new/${own}c.csv`].sort(),
+    );
+  });
+
+  it("tells one key in two buckets apart: a live row in one bucket does not keep the other's", async () => {
+    const store = await seeded([
+      { key: `new/${own}x.csv`, bucket: "old-bucket" },
+      { key: `new/${own}x.csv`, bucket: "now-bucket", expiresAt: "2027-02-01T00:00:00.000Z" },
+    ]);
+    expect((await store.expiredObjects(TENANT, T, scope, 10)).reachable).toEqual([
+      { bucket: "old-bucket", key: `new/${own}x.csv` },
+    ]);
+    expect(
+      await store.objectLive(
+        TENANT,
+        { bucket: "now-bucket", key: `new/${own}x.csv` },
+        "now-bucket",
+        T,
+      ),
+    ).toBe(true);
+    expect(
+      await store.objectLive(
+        TENANT,
+        { bucket: "old-bucket", key: `new/${own}x.csv` },
+        "now-bucket",
+        T,
+      ),
+    ).toBe(false);
+  });
+
+  it("serialises work on one object and not on two", async () => {
+    const store = new InMemoryDeclaredReportStore();
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const a = store.withObjectLock(TENANT, { bucket: "b", key: "k" }, async () => {
+      order.push("a:start");
+      await gate;
+      order.push("a:end");
+    });
+    const b = store.withObjectLock(TENANT, { bucket: "b", key: "k" }, () => {
+      order.push("b");
+      return Promise.resolve();
+    });
+    const other = store.withObjectLock(TENANT, { bucket: "b", key: "other" }, () => {
+      order.push("other");
+      return Promise.resolve();
+    });
+    await other;
+    expect(order).toEqual(["a:start", "other"]);
+    release();
+    await Promise.all([a, b]);
+    expect(order).toEqual(["a:start", "other", "a:end", "b"]);
+  });
+
+  it("pages a person's deliveries by cursor, newest first, with no row twice or missed", async () => {
+    const store = new InMemoryDeclaredReportStore();
+    const c = await store.claimSlot(TENANT, {
+      reportId: "r1",
+      slot: SLOT,
+      claimedBy: "a",
+      now: NOW,
+      expiresAt: "2027-01-20T00:00:00.000Z",
+    });
+    if (c.kind !== "claimed") throw new Error("not claimed");
+    for (let i = 0; i < 5; i += 1)
+      await store.recordDelivery(TENANT, write(c.slotId, `person:${i}`));
+    const recipient = "00000000-0000-4000-8000-0000000000c3";
+    const first = await store.deliveriesOf(TENANT, "r1", recipient, 2);
+    const last = first.at(-1)!;
+    const second = await store.deliveriesOf(TENANT, "r1", recipient, 2, {
+      createdAt: last.createdAt,
+      id: last.id,
+    });
+    const third = await store.deliveriesOf(TENANT, "r1", recipient, 2, {
+      createdAt: second.at(-1)!.createdAt,
+      id: second.at(-1)!.id,
+    });
+    const all = [...first, ...second, ...third].map((d) => d.id);
+    expect(all).toHaveLength(5);
+    expect(new Set(all).size).toBe(5);
+  });
+
+  it("reads back only a cursor it issued", () => {
+    const cur = {
+      createdAt: "2026-12-21T02:10:00.123Z",
+      id: "00000000-0000-4000-8000-000000000001",
+    };
+    expect(decodeDeclaredDeliveryCursor(encodeDeclaredDeliveryCursor(cur))).toEqual(cur);
+    for (const bad of [
+      "",
+      "not base64!",
+      Buffer.from("[1,2]").toString("base64url"),
+      Buffer.from('["2026-12-21T02:10:00Z","00000000-0000-4000-8000-000000000001"]').toString(
+        "base64url",
+      ),
+      Buffer.from('["2026-12-21T02:10:00.123Z","x"]').toString("base64url"),
+    ])
+      expect(decodeDeclaredDeliveryCursor(bad)).toBeNull();
   });
 });

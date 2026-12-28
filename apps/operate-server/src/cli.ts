@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 
 import { DEFAULT_METRICS_HOST } from "./metrics-listener.js";
+import { DECLARED_SLOT_MIN_KEEP_DAYS } from "./report-declared-store.js";
 import {
   INCOMING_TRACEPARENT_POLICIES,
   OUTBOUND_TRACEPARENT_POLICIES,
@@ -678,6 +679,12 @@ export interface ServeOptions {
   readonly reportSchedules: boolean;
   /** Days a scheduled report's delivery is kept before it is swept (ADR-0582). */
   readonly reportRunRetentionDays: number;
+  /**
+   * Days a declared report's `report.delivered` webhook body stays in the outbound delivery log
+   * (ADR-0647); null keeps ADR-0637's rule, `--report-run-retention-days` (at least two days). Set,
+   * it may be longer than that, up to `--integrations-retention-days`.
+   */
+  readonly reportWebhookRetentionDays: number | null;
   /** How often the report scheduler looks for due schedules, in ms; null is once a minute (ADR-0582). */
   readonly reportScheduleTickMs: number | null;
   /** Hours an agent's proposal waits for a person before it expires (ADR-0502). */
@@ -1326,6 +1333,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let reportBuilderInMemory = false;
   let reportSchedules = false;
   let reportRunRetentionDays: number | null = null;
+  let reportWebhookRetentionDays: number | null = null; // ADR-0647
   let reportScheduleTickMs: number | null = null;
   let agentProposalTtlHours = 168;
   let tenantStatusGateFlag: "on" | "off" | null = null;
@@ -2133,6 +2141,20 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         );
       }
       reportRunRetentionDays = n;
+      i += consumed();
+    } else if (
+      arg === "--report-webhook-retention-days" ||
+      arg.startsWith("--report-webhook-retention-days=")
+    ) {
+      const raw = takeValue(arg, next, "--report-webhook-retention-days"); // ADR-0647
+      const n = Number(raw);
+      // Two days is a slot row's own minimum: a retaken slot must still find the event it queued.
+      if (!Number.isInteger(n) || n < DECLARED_SLOT_MIN_KEEP_DAYS || n > 3650) {
+        throw new CliUsageError(
+          `--report-webhook-retention-days must be an integer between ${DECLARED_SLOT_MIN_KEEP_DAYS.toString()} and 3650, got '${raw}'`,
+        );
+      }
+      reportWebhookRetentionDays = n;
       i += consumed();
     } else if (
       arg === "--report-schedule-tick-ms" ||
@@ -3122,6 +3144,21 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   }
   if (reportRunRetentionDays !== null && !reportSchedules) {
     throw new CliUsageError("--report-run-retention-days does nothing without --report-schedules");
+  }
+  if (reportWebhookRetentionDays !== null && !(reportSchedules && integrations)) {
+    throw new CliUsageError(
+      "--report-webhook-retention-days does nothing without --report-schedules and --integrations",
+    );
+  }
+  // The outbound log keeps no row past its own retention, so a longer figure here would be a setting
+  // that does nothing; it is refused, naming the flag that keeps them longer.
+  if (
+    reportWebhookRetentionDays !== null &&
+    reportWebhookRetentionDays > integrationsRetentionDays
+  ) {
+    throw new CliUsageError(
+      `--report-webhook-retention-days ${reportWebhookRetentionDays.toString()} is longer than --integrations-retention-days ${integrationsRetentionDays.toString()}; the delivery log keeps nothing longer, so raise --integrations-retention-days too`,
+    );
   }
   if (teamChat && store === "memory") {
     throw new CliUsageError(
@@ -4281,6 +4318,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     reportBuilderInMemory,
     reportSchedules,
     reportRunRetentionDays: reportRunRetentionDays ?? DEFAULT_REPORT_RUN_RETENTION_DAYS,
+    reportWebhookRetentionDays,
     reportScheduleTickMs,
     agentProposalTtlHours,
     tenantStatusGate,
@@ -5384,6 +5422,10 @@ Options:
                        nothing is sent — and each recipient gets a result computed under their own
                        access, kept as a CSV and announced in their inbox. Needs --report-builder
   --report-run-retention-days <n>  Days a scheduled report's result is kept (1-365; default 30)
+  --report-webhook-retention-days <n>  Days a declared report's report.delivered webhook body stays
+                       in the outbound delivery log (2-3650, at most --integrations-retention-days;
+                       default --report-run-retention-days, at least 2). Needs --report-schedules
+                       and --integrations (ADR-0647)
   --report-schedule-tick-ms <n>  How often due schedules are looked for (1000-3600000 ms; default
                        60000). A slot is a minute, so a shorter tick only runs a due report sooner
   --agent-proposal-ttl-hours <n>  Hours an agent's proposal waits for a person before it expires

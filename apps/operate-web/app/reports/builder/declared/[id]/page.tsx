@@ -7,7 +7,7 @@
 // The reader's own earlier deliveries are listed below it, each to open or download (ADR-0637).
 
 import Link from "next/link";
-import { use, useEffect, useState, type ReactElement } from "react";
+import { use, useEffect, useRef, useState, type ReactElement } from "react";
 
 import { RefusalNotice } from "@/components/RefusalNotice";
 import { ReportAnalyticsView } from "@/components/ReportAnalyticsView";
@@ -43,12 +43,23 @@ export default function DeclaredReportPage({
   const [picked, setPicked] = useState(0);
   // Null until loaded, and left null when the server does not list them (no report schedules here).
   const [earlier, setEarlier] = useState<readonly DeclaredDeliveryView[] | null>(null);
+  // The cursor for the next, older page of the list; null once the last page is shown (ADR-0647).
+  const [earlierCursor, setEarlierCursor] = useState<string | null>(null);
+  const [earlierMore, setEarlierMore] = useState<"idle" | "loading" | "failed">("idle");
+  // Which report the list in state is for, so an older page that lands after the report changed is
+  // dropped rather than appended to another report's list.
+  const listFor = useRef(id);
 
   useEffect(() => {
     let alive = true;
+    listFor.current = id;
+    setEarlierCursor(null);
+    setEarlierMore("idle");
     listDeclaredDeliveries(id)
-      .then((list) => {
-        if (alive) setEarlier(list);
+      .then((page) => {
+        if (!alive) return;
+        setEarlier(page.deliveries);
+        setEarlierCursor(page.nextCursor);
       })
       .catch(() => {
         // The list is a convenience beside the report; a deployment that serves no schedule answers
@@ -59,6 +70,28 @@ export default function DeclaredReportPage({
       alive = false;
     };
   }, [id]);
+
+  const loadOlder = (): void => {
+    if (earlierCursor === null || earlierMore === "loading") return;
+    const from = earlierCursor;
+    const forId = id;
+    setEarlierMore("loading");
+    listDeclaredDeliveries(forId, from)
+      .then((page) => {
+        // A page that landed after the report changed belongs to another list; drop it.
+        if (listFor.current !== forId) return;
+        setEarlier((prev) => {
+          if (prev === null) return prev;
+          const known = new Set(prev.map((d) => d.id));
+          return [...prev, ...page.deliveries.filter((d) => !known.has(d.id))];
+        });
+        setEarlierCursor((cur) => (cur === from ? page.nextCursor : cur));
+        setEarlierMore("idle");
+      })
+      .catch(() => {
+        if (listFor.current === forId) setEarlierMore("failed");
+      });
+  };
 
   const pick = (deliveryId: string): void => {
     const url = new URL(window.location.href);
@@ -249,6 +282,25 @@ export default function DeclaredReportPage({
                     </li>
                   ))}
                 </ul>
+                {earlierCursor !== null && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={loadOlder}
+                      disabled={earlierMore === "loading"}
+                      className="text-sm text-brand-700 hover:underline disabled:text-ink-muted"
+                    >
+                      {earlierMore === "loading"
+                        ? tr("reportBuilder.earlierDeliveriesMoreLoading")
+                        : tr("reportBuilder.earlierDeliveriesMore")}
+                    </button>
+                    {earlierMore === "failed" && (
+                      <span className="text-xs text-red-700">
+                        {tr("reportBuilder.earlierDeliveriesMoreFailed")}
+                      </span>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </section>

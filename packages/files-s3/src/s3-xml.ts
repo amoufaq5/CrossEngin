@@ -114,3 +114,117 @@ export function parseErrorCode(xml: string): string | null {
   if (errorBody === undefined) return null;
   return first(errorBody, "Code");
 }
+
+/** What `GetBucketVersioning` says about a bucket. */
+export const BUCKET_VERSIONING_STATES = ["unversioned", "enabled", "suspended"] as const;
+export type BucketVersioningState = (typeof BUCKET_VERSIONING_STATES)[number];
+
+/**
+ * A `VersioningConfiguration` document. A bucket that has never been versioned answers one with no
+ * `<Status>` at all; once versioning has been enabled it can only be `Enabled` or `Suspended`, and a
+ * suspended bucket still holds every version written while it was enabled — so the two are kept
+ * apart rather than folded into a boolean, and a caller deleting objects treats both as versioned.
+ */
+export function parseBucketVersioning(xml: string): BucketVersioningState {
+  if (!/<VersioningConfiguration[\s>/]/.test(xml)) {
+    throw new Error("the versioning response is not a VersioningConfiguration document");
+  }
+  const status = first(xml, "Status");
+  if (status === null || status === "") return "unversioned";
+  if (status === "Enabled") return "enabled";
+  if (status === "Suspended") return "suspended";
+  throw new Error("the bucket reports a versioning status this client does not know");
+}
+
+/** One version of an object, or a delete marker, as `ListObjectVersions` names it. */
+export interface ListedVersion {
+  readonly key: string;
+  readonly versionId: string;
+  readonly deleteMarker: boolean;
+}
+
+export interface ListVersionsPage {
+  readonly versions: readonly ListedVersion[];
+  /** Both non-null exactly when the listing is truncated and there is another page. */
+  readonly nextKeyMarker: string | null;
+  readonly nextVersionIdMarker: string | null;
+}
+
+/**
+ * A `ListVersionsResult`. Versions and delete markers are returned in one list, because deleting
+ * an object from a versioned bucket means deleting both: a delete marker left behind is a version
+ * of its own, and a version left behind is the object, recoverable by anybody who can list it.
+ *
+ * Throws on a truncated page with no key marker, for `parseListObjectsV2`'s reason.
+ */
+export function parseListObjectVersions(xml: string): ListVersionsPage {
+  if (!/<ListVersionsResult[\s>]/.test(xml)) {
+    throw new Error("the version listing is not a ListVersionsResult document");
+  }
+  const read = (body: string, deleteMarker: boolean): ListedVersion => {
+    const key = first(body, "Key");
+    const versionId = first(body, "VersionId");
+    if (key === null || versionId === null || versionId === "") {
+      throw new Error("a listed version carries no key or no version id");
+    }
+    return { key, versionId, deleteMarker };
+  };
+  // Document order is kept across both element kinds, so a page reads as the store ordered it.
+  const versions: ListedVersion[] = [];
+  const re = /<(Version|DeleteMarker)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/g;
+  for (const m of xml.matchAll(re)) versions.push(read(m[2] ?? "", m[1] === "DeleteMarker"));
+  const truncated = first(xml, "IsTruncated") === "true";
+  const keyMarker = first(xml, "NextKeyMarker");
+  const versionIdMarker = first(xml, "NextVersionIdMarker");
+  if (truncated && (keyMarker === null || keyMarker === "")) {
+    throw new Error("the version listing is truncated and names no key marker");
+  }
+  return {
+    versions,
+    nextKeyMarker: truncated ? keyMarker : null,
+    nextVersionIdMarker: truncated ? (versionIdMarker === "" ? null : versionIdMarker) : null,
+  };
+}
+
+/** One object version a `DeleteObjects` request names. */
+export interface VersionToDelete {
+  readonly key: string;
+  readonly versionId: string;
+}
+
+/** The body of a `DeleteObjects` request naming versions. Not quiet, for `buildDeleteObjectsXml`'s reason. */
+export function buildDeleteVersionsXml(versions: readonly VersionToDelete[]): string {
+  const objects = versions
+    .map(
+      (v) =>
+        `<Object><Key>${xmlEscape(v.key)}</Key><VersionId>${xmlEscape(v.versionId)}</VersionId></Object>`,
+    )
+    .join("");
+  return `<?xml version="1.0" encoding="UTF-8"?><Delete><Quiet>false</Quiet>${objects}</Delete>`;
+}
+
+export interface DeleteVersionsResult {
+  readonly deleted: readonly VersionToDelete[];
+  readonly errors: readonly {
+    readonly key: string;
+    readonly versionId: string;
+    readonly code: string;
+  }[];
+}
+
+/** A `DeleteResult` for a request that named versions: each answer names the version it is about. */
+export function parseDeleteVersionsResult(xml: string): DeleteVersionsResult {
+  if (!/<DeleteResult[\s>/]/.test(xml)) {
+    throw new Error("the delete response is not a DeleteResult document");
+  }
+  const deleted = blocks(xml, "Deleted").map((d) => ({
+    key: first(d, "Key") ?? "",
+    versionId: first(d, "VersionId") ?? "",
+  }));
+  const errors = blocks(xml, "Error").map((e) => ({
+    key: first(e, "Key") ?? "",
+    versionId: first(e, "VersionId") ?? "",
+    code: first(e, "Code") ?? "Unknown",
+  }));
+  return { deleted, errors };
+}
