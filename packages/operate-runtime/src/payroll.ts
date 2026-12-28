@@ -30,12 +30,20 @@ import {
  */
 export {
   GB_BANK_HOLIDAY_SOURCE,
+  GB_ENGLAND_WALES_BANK_HOLIDAYS,
   GB_MODULUS_TABLE_SOURCE,
+  GbBankHolidaysInvalid,
   MODULUS_TABLE_VERSION_PATTERN,
   ModulusTableInvalid,
+  buildGbBankHolidaySupplement,
   buildModulusTable,
   compareModulusTableVersions,
   gbBankHolidayCoverage,
+  gbBankHolidaySource,
+  installGbBankHolidays,
+  parseGovUkBankHolidays,
+  type GbBankHolidayEntry,
+  type GbBankHolidaySource,
   gbModulusTableSource,
   gbShippedModulusTable,
   installGbModulusTable,
@@ -95,6 +103,8 @@ export const PAYROLL_ENTITY = Object.freeze({
   payslip: "Payslip",
   line: "PayslipLine",
   endOfService: "GratuitySettlement",
+  /** A repayment of an award reversed to the employee receivable (ADR-0645). */
+  repayment: "GratuityRepayment",
   employee: "Employee",
 } as const);
 
@@ -222,6 +232,21 @@ export const PAYROLL_REQUIREMENTS = Object.freeze({
     "reversal_requested_at",
     "payment_reversal_entry_id",
     "reversal_recovery",
+    "receivable_outstanding",
+  ],
+  GratuityRepayment: [
+    "settlement_id",
+    "amount",
+    "currency",
+    "repaid_on",
+    "method",
+    "status",
+    "posted_by",
+    "posted_at",
+    "journal_entry_id",
+    "reversed_by",
+    "reversed_at",
+    "reversal_entry_id",
   ],
   Employee: ["given_name", "family_name", "employee_number", "work_email", "personal_email"],
 } satisfies Record<string, readonly string[]>);
@@ -276,12 +301,22 @@ const END_OF_SERVICE_STAMPS = [
   "reversal_requested_by",
   "reversal_requested_at",
   "payment_reversal_entry_id",
+  "receivable_outstanding",
+] as const;
+const REPAYMENT_STAMPS = [
+  "posted_by",
+  "posted_at",
+  "journal_entry_id",
+  "reversed_by",
+  "reversed_at",
+  "reversal_entry_id",
 ] as const;
 
 /** What the effects below stamp: server-owned, refused from a client body (ADR-0421). */
 export const PAYROLL_EFFECT_STAMPS: readonly EffectStamp[] = Object.freeze([
   ...RUN_STAMPS.map((field) => ({ entity: PAYROLL_ENTITY.run, field })),
   ...END_OF_SERVICE_STAMPS.map((field) => ({ entity: PAYROLL_ENTITY.endOfService, field })),
+  ...REPAYMENT_STAMPS.map((field) => ({ entity: PAYROLL_ENTITY.repayment, field })),
 ]);
 
 /** The most employees one run calculates; a larger run is refused rather than calculated in part. */
@@ -1229,6 +1264,208 @@ function reversalFourEyesRefusal(
   return null;
 }
 
+// ---- end of service repayments (ADR-0645) ---------------------------------------------------------
+
+/** The most repayments one settlement's outstanding balance is summed over; more is refused, not summed in part. */
+export const END_OF_SERVICE_REPAYMENT_CEILING = 1_000;
+
+/** The key every posting or reversal of one settlement's repayments takes, so they decide in turn. */
+function repaymentLockKey(settlementId: string): string {
+  return `payroll_end_of_service_repayment:${settlementId}`;
+}
+
+/**
+ * Whether a settlement is one a repayment can be recorded against: reversed after it was paid, with
+ * the award recorded as owed back by the leaver (`reversal_recovery: receivable`, ADR-0635). Null
+ * when it is; the refusal otherwise.
+ */
+function receivableSettlementRefusal(settlement: EntityRecord | null): WriteGuardBlock | null {
+  if (settlement === null) {
+    return refusal(
+      422,
+      "payroll_repayment_settlement_missing",
+      "the repayment names no end of service settlement",
+      { field: "settlement_id" },
+    );
+  }
+  if (
+    str(settlement, "status") !== "reversed" ||
+    reversalRecoveryOf(settlement) !== "receivable" ||
+    str(settlement, "payment_reversal_entry_id") === null
+  ) {
+    return refusal(
+      409,
+      "payroll_repayment_not_receivable",
+      "a repayment is recorded only against a paid end of service settlement that was reversed with reversal_recovery receivable, the award then being owed back by the leaver; this settlement is not one",
+      { settlementId: String(settlement["id"]) },
+    );
+  }
+  return null;
+}
+
+/**
+ * What the leaver still owes on a receivable settlement, in ledger units: the award, less every
+ * posted repayment except `excluding` (the repayment being decided, whose own status may already
+ * read posted inside this write). Read in full or refused, never summed over part of the list.
+ */
+async function receivableOutstanding(
+  store: EntityStore,
+  tenantId: string,
+  settlement: EntityRecord,
+  excluding: string | null,
+): Promise<bigint> {
+  const award = ledgerUnits(settlement["amount"]);
+  if (award === null) {
+    throw new PostingRefused(
+      409,
+      "payroll_end_of_service_not_calculated",
+      "this settlement carries no award amount to measure a repayment against",
+    );
+  }
+  const settlementId = String(settlement["id"]);
+  const repayments = await drainAll(
+    store,
+    tenantId,
+    PAYROLL_ENTITY.repayment,
+    [{ field: "settlement_id", op: "eq", value: settlementId }],
+    END_OF_SERVICE_REPAYMENT_CEILING,
+    "the settlement's repayments",
+  );
+  let repaid = 0n;
+  for (const r of repayments) {
+    if (str(r, "settlement_id") !== settlementId || str(r, "status") !== "posted") continue;
+    if (excluding !== null && String(r["id"]) === excluding) continue;
+    repaid += ledgerUnits(r["amount"]) ?? 0n;
+  }
+  return award - repaid;
+}
+
+const REPAYMENT_FIXED: WriteGuardBlock = {
+  status: 409,
+  error: "payroll_repayment_fixed",
+  detail:
+    "a posted or reversed repayment changes only by its transitions: reverse a posted one to correct it",
+};
+
+async function repaymentGuard(input: WriteGuardInput): Promise<WriteGuardBlock | null> {
+  const status = str(input.before, "status") ?? "draft";
+  if ((input.operation === "update" || input.operation === "delete") && status !== "draft") {
+    return REPAYMENT_FIXED;
+  }
+  if (input.operation === "delete") return null;
+  const posting = input.operation === "transition" && str(input.after, "status") === "posted";
+  const reversing = input.operation === "transition" && str(input.after, "status") === "reversed";
+  if (input.operation === "transition" && !posting && !reversing) return null;
+  const settlementId = str(input.after, "settlement_id");
+  if (settlementId === null) {
+    return refusal(
+      422,
+      "payroll_repayment_settlement_missing",
+      "the repayment names no end of service settlement",
+      {
+        field: "settlement_id",
+      },
+    );
+  }
+  if (posting || reversing) {
+    // Two repayments of one settlement decide against the same outstanding balance in turn: the
+    // second reads what the first committed, so together they never repay more than was owed.
+    if (typeof input.store.lockKey !== "function") return LOCK_UNAVAILABLE;
+    await input.store.lockKey(input.tenantId, repaymentLockKey(settlementId));
+  }
+  if (reversing) {
+    return fourEyes(
+      str(input.before, "posted_by"),
+      str(input.after, "updated_by"),
+      "posted",
+      "reverse",
+    );
+  }
+  const currency = input.after["currency"];
+  if (typeof currency !== "string" || !CURRENCY.test(currency)) {
+    return refusal(
+      422,
+      "payroll_currency_invalid",
+      "currency is a three-letter ISO 4217 code in capitals",
+      {
+        field: "currency",
+      },
+    );
+  }
+  const units = ledgerUnits(input.after["amount"]);
+  if (units === null || units <= 0n || units % quantumOfCurrency(currency) !== 0n) {
+    return refusal(
+      422,
+      "payroll_repayment_amount_invalid",
+      `amount is a positive whole number of ${currency}'s smallest unit`,
+      { field: "amount" },
+    );
+  }
+  const settlement = await input.store.get(
+    input.tenantId,
+    PAYROLL_ENTITY.endOfService,
+    settlementId,
+  );
+  const notReceivable = receivableSettlementRefusal(settlement);
+  if (notReceivable !== null) return notReceivable;
+  if (str(settlement, "currency") !== currency) {
+    return refusal(
+      422,
+      "payroll_currency_mismatch",
+      `the settlement was paid in ${str(settlement, "currency") ?? "another currency"}; record its repayment in the same currency`,
+      { field: "currency" },
+    );
+  }
+  // At recording this is a courtesy; at posting, under the lock, it is the rule. Drafts owe nothing.
+  const outstanding = await receivableOutstanding(
+    input.store,
+    input.tenantId,
+    settlement!,
+    input.id,
+  );
+  if (units > outstanding) {
+    return refusal(
+      409,
+      "payroll_repayment_exceeds_outstanding",
+      `the leaver owes ${renderLedgerUnits(outstanding)} ${currency} on this settlement, less than this repayment of ${renderLedgerUnits(units)}; record what was actually repaid`,
+      { outstanding: renderLedgerUnits(outstanding), currency },
+    );
+  }
+  if (posting) {
+    return fourEyes(
+      str(input.before, "created_by"),
+      str(input.after, "updated_by"),
+      "recorded",
+      "post",
+    );
+  }
+  return null;
+}
+
+/** A repayment is posted by somebody other than whoever recorded it, and reversed by somebody other than whoever posted it. */
+function fourEyes(
+  maker: string | null,
+  actor: string | null,
+  made: "recorded" | "posted",
+  act: "post" | "reverse",
+): WriteGuardBlock | null {
+  if (maker === null || actor === null) {
+    return refusal(
+      422,
+      "payroll_four_eyes_unverifiable",
+      `to ${act} this repayment needs a person who has not ${made} it, and the record or this request names no person`,
+    );
+  }
+  if (maker === actor) {
+    return refusal(
+      422,
+      "payroll_four_eyes",
+      `the person who ${made} this repayment may not ${act} it; another person must`,
+    );
+  }
+  return null;
+}
+
 const PAYSLIP_READ_ONLY: WriteGuardBlock = {
   status: 409,
   error: "payroll_payslip_read_only",
@@ -1253,6 +1490,8 @@ export function payrollGuards(options: PayrollGuardOptions = {}): readonly Write
           return PAYSLIP_READ_ONLY;
         case PAYROLL_ENTITY.endOfService:
           return endOfServiceGuard(input);
+        case PAYROLL_ENTITY.repayment:
+          return repaymentGuard(input);
         case PAYROLL_ENTITY.employee:
           return employeeEmailGuard(input, options);
         default:
@@ -2304,6 +2543,16 @@ export function endOfServiceEntryNumber(id: string, suffix: "" | "-PAID"): strin
   return `EOS-${createHash("sha256").update(id).digest("hex").slice(0, 24)}${suffix}`;
 }
 
+/**
+ * A repayment's entry number (ADR-0645): `EOS-RPY-` and its id, with room for the reversal's `-REV`,
+ * or a digest of an id too long for the 50-character entry number.
+ */
+export function endOfServiceRepaymentEntryNumber(id: string): string {
+  const plain = `EOS-RPY-${id}`;
+  if (plain.length + 4 <= 50) return plain;
+  return `EOS-RPY-${createHash("sha256").update(id).digest("hex").slice(0, 24)}`;
+}
+
 function settlementAmount(r: EntityRecord): { currency: string; units: bigint } {
   const currency = str(r, "currency");
   const units = ledgerUnits(r["amount"]);
@@ -2604,8 +2853,165 @@ async function reversePaidEndOfService(
   await input.store.update(input.tenantId, PAYROLL_ENTITY.endOfService, id, {
     payment_reversal_entry_id: paymentMirror,
     reversal_entry_id: awardMirror,
+    // What the leaver owes back (ADR-0645): the whole award, until a repayment is posted.
+    ...(recovery === "receivable"
+      ? { receivable_outstanding: renderLedgerUnits(settlementAmount(r).units) }
+      : {}),
     updated_at: nowIso(config),
   });
+}
+
+/** Stamps what a receivable settlement is still owed, recomputed from its posted repayments. */
+async function restampOutstanding(
+  input: WriteEffectInput,
+  config: PayrollConfig,
+  settlement: EntityRecord,
+  outstanding: bigint,
+): Promise<void> {
+  await input.store.update(input.tenantId, PAYROLL_ENTITY.endOfService, String(settlement["id"]), {
+    receivable_outstanding: renderLedgerUnits(outstanding),
+    updated_at: nowIso(config),
+  });
+}
+
+async function receivableSettlementOf(input: WriteEffectInput): Promise<EntityRecord> {
+  const settlement = await input.store.get(
+    input.tenantId,
+    PAYROLL_ENTITY.endOfService,
+    str(input.after, "settlement_id") ?? "",
+  );
+  // The guard has refused both cases already; re-checked here because the effect runs after it,
+  // with each code written out (the refusal census reads a literal code at every site).
+  if (settlement === null) {
+    throw new PostingRefused(
+      422,
+      "payroll_repayment_settlement_missing",
+      "the repayment names no end of service settlement",
+    );
+  }
+  if (receivableSettlementRefusal(settlement) !== null) {
+    throw new PostingRefused(
+      409,
+      "payroll_repayment_not_receivable",
+      "the settlement this repayment names is not a reversed settlement owed back by the leaver",
+    );
+  }
+  return settlement;
+}
+
+/**
+ * Posting a repayment (`post`, ADR-0645): Dr cash, Cr the employee receivable, dated the day it was
+ * repaid, through the same guarded posting every payroll entry takes (period lock, currency
+ * conversion, minor units). The guard has already checked, under the settlement's repayment lock,
+ * that it is no more than the leaver owes; this re-checks under the same lock rather than trust it,
+ * then stamps the repayment and the settlement's outstanding balance.
+ */
+async function postRepayment(input: WriteEffectInput, config: PayrollConfig): Promise<void> {
+  const id = input.id!;
+  const r = input.after;
+  const settlement = await receivableSettlementOf(input);
+  const currency = str(r, "currency") ?? "";
+  const units = ledgerUnits(r["amount"]) ?? 0n;
+  const before = await receivableOutstanding(input.store, input.tenantId, settlement, id);
+  if (units <= 0n || units > before) {
+    throw new PostingRefused(
+      409,
+      "payroll_repayment_exceeds_outstanding",
+      `the leaver owes ${renderLedgerUnits(before)} ${currency} on this settlement, less than this repayment`,
+      { outstanding: renderLedgerUnits(before), currency },
+    );
+  }
+  const codes =
+    config.resolveAccountCodes !== undefined
+      ? await config.resolveAccountCodes(input.tenantId)
+      : {};
+  const cash = await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.cash);
+  const receivable = await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.employeeReceivable);
+  const now = nowIso(config);
+  const actor = str(r, "updated_by");
+  const entryId = await postSignedEntry(
+    input,
+    config,
+    {
+      number: endOfServiceRepaymentEntryNumber(id),
+      memo: `Repayment ${id} of end of service settlement ${String(settlement["id"])} (${str(r, "method") ?? ""})`,
+      date: day(r, "repaid_on") ?? now.slice(0, 10),
+      currency,
+    },
+    [
+      {
+        account: cash,
+        description: "End of service award repaid by the leaver",
+        units,
+        natural: "debit",
+      },
+      {
+        account: receivable,
+        description: "End of service award owed back by the leaver, repaid",
+        units,
+        natural: "credit",
+      },
+    ],
+    actor,
+  );
+  await input.store.update(input.tenantId, PAYROLL_ENTITY.repayment, id, {
+    posted_by: actor,
+    posted_at: now,
+    journal_entry_id: entryId,
+    updated_at: now,
+  });
+  await restampOutstanding(input, config, settlement, before - units);
+}
+
+/**
+ * Reversing a posted repayment (`reverse`, ADR-0645): the mirror of its entry (Dr the receivable,
+ * Cr cash), the original marked reversed, and the amount back on what the leaver owes.
+ */
+async function reverseRepayment(input: WriteEffectInput, config: PayrollConfig): Promise<void> {
+  const id = input.id!;
+  const r = input.after;
+  const entryId = str(r, "journal_entry_id");
+  const original =
+    entryId === null ? null : await input.store.get(input.tenantId, "JournalEntry", entryId);
+  if (entryId === null || original === null) {
+    throw new PostingRefused(
+      409,
+      "payroll_repayment_not_posted",
+      "this repayment has no posted entry to reverse",
+    );
+  }
+  const settlement = await receivableSettlementOf(input);
+  const lines = (
+    await drainAll(
+      input.store,
+      input.tenantId,
+      "JournalLine",
+      [{ field: "journal_entry_id", op: "eq", value: entryId }],
+      100,
+      "the repayment's journal lines",
+    )
+  ).filter((l) => str(l, "journal_entry_id") === entryId);
+  const actor = str(r, "updated_by");
+  const mirrorId = await postMirror(
+    input,
+    config,
+    { original, lines, fallbackNumber: endOfServiceRepaymentEntryNumber(id) },
+    `Reversal of repayment ${id} of end of service settlement ${String(settlement["id"])}`,
+    actor,
+  );
+  const now = nowIso(config);
+  await input.store.update(input.tenantId, PAYROLL_ENTITY.repayment, id, {
+    reversed_by: actor,
+    reversed_at: now,
+    reversal_entry_id: mirrorId,
+    updated_at: now,
+  });
+  await restampOutstanding(
+    input,
+    config,
+    settlement,
+    await receivableOutstanding(input.store, input.tenantId, settlement, id),
+  );
 }
 
 function entered(input: WriteEffectInput, state: string): boolean {
@@ -2677,6 +3083,10 @@ export function payrollEffects(config: PayrollConfig = {}): readonly WriteEffect
             ? reversePaidEndOfService(input, config)
             : reverseEndOfService(input, config);
         }
+      }
+      if (input.entity === PAYROLL_ENTITY.repayment) {
+        if (entered(input, "posted")) return postRepayment(input, config);
+        if (entered(input, "reversed")) return reverseRepayment(input, config);
       }
     },
   ];

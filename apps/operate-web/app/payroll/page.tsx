@@ -14,6 +14,8 @@ import { localizeDigits, tr } from "@/lib/i18n";
 import {
   downloadPaymentFile,
   EMPLOYEE_PAY_COMPONENT_SLUG,
+  fetchStaleSignInLinks,
+  GRATUITY_REPAYMENT_SLUG,
   GRATUITY_SETTLEMENT_SLUG,
   money,
   PAY_COMPONENT_SLUG,
@@ -25,6 +27,7 @@ import {
   RUN_ACTION_FROM,
   RUN_ACTIONS,
   type RunAction,
+  type StaleSignInLinkReport,
 } from "@/lib/payroll";
 import { listAllRecords, text, type BoundedRecords } from "@/lib/recruiting";
 import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
@@ -49,6 +52,7 @@ export default function PayrollPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [links, setLinks] = useState<StaleSignInLinkReport | null>(null);
   const [form, setForm] = useState({
     jurisdiction: "GB",
     pay_frequency: "monthly",
@@ -104,6 +108,20 @@ export default function PayrollPage() {
     }
   }
 
+  async function checkLinks(): Promise<void> {
+    setRefusal(null);
+    setNotice(null);
+    setBusy("links");
+    try {
+      setLinks(await fetchStaleSignInLinks());
+    } catch (err: unknown) {
+      setLinks(null);
+      setRefusal({ err, operation: "GET /v1/payroll/stale-sign-in-links" });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function download(id: string, format?: string): Promise<void> {
     setRefusal(null);
     setNotice(null);
@@ -142,7 +160,53 @@ export default function PayrollPage() {
             <Link className="text-brand-700 underline" href={`/e/${GRATUITY_SETTLEMENT_SLUG}`}>
               {tr("payroll.setupGratuity")}
             </Link>
+            <Link className="text-brand-700 underline" href={`/e/${GRATUITY_REPAYMENT_SLUG}`}>
+              {tr("payroll.setupRepayments")}
+            </Link>
           </div>
+        </section>
+
+        <section className="rounded-xl border border-line bg-white p-4">
+          <h2 className="mb-2 text-sm font-semibold text-ink">{tr("payroll.linksHeading")}</h2>
+          <p className="mb-3 text-sm text-ink-muted">{tr("payroll.linksHint")}</p>
+          <button
+            type="button"
+            onClick={() => void checkLinks()}
+            disabled={busy !== null}
+            className="rounded-lg border border-line px-3 py-2 text-sm disabled:opacity-50"
+          >
+            {tr("payroll.linksCheck")}
+          </button>
+          {links !== null && (
+            <div className="mt-3 text-sm">
+              <p className="text-ink">
+                {links.stale.length === 0
+                  ? tr("payroll.linksNone", { checked: n(links.checked) })
+                  : tr("payroll.linksSome", {
+                      count: n(links.stale.length),
+                      checked: n(links.checked),
+                    })}
+              </p>
+              {links.stale.length > 0 && (
+                <ul className="mt-2 space-y-1">
+                  {links.stale.map((l) => (
+                    <li key={l.profileId} className="flex flex-wrap gap-2">
+                      <span className="text-ink">{n(l.employeeNumber ?? l.employeeId)}</span>
+                      <span className="text-ink-muted">
+                        {tr(`payroll.linkStanding.${l.standing}`)}
+                      </span>
+                      <Link
+                        className="text-brand-700 underline"
+                        href={`/e/${PAYROLL_PROFILE_SLUG}/${encodeURIComponent(l.profileId)}`}
+                      >
+                        {tr("payroll.linkOpenProfile")}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </section>
 
         <form

@@ -8,6 +8,7 @@ import {
   GB_BACS_STANDARD18_FORMAT,
 } from "./gb-bacs.js";
 import { gbPayroll } from "./gb.js";
+import { installGbBankHolidays } from "./gb-bank-holidays.js";
 
 const day = (iso: string): number => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
 
@@ -251,6 +252,46 @@ describe("Bacs processing day and bank holidays (ADR-0626)", () => {
         ),
       ),
     ).toMatch(/^bank_holidays_unknown.*2025 to 2029/);
+  });
+
+  it("names what to supply for a later year, and makes the file once a supplied list covers it (ADR-0645)", () => {
+    const later = (): string =>
+      refusal(() =>
+        gbBacsStandard18File(
+          input({
+            period: { ...input().period, payDate: "2030-01-31" },
+            createdAt: "2030-01-20T10:00:00.000Z",
+          }),
+        ),
+      );
+    expect(later()).toMatch(
+      /GOV\.UK publishes 2030 at https:\/\/www\.gov\.uk\/bank-holidays\.json/,
+    );
+    expect(later()).toMatch(/GB_BANK_HOLIDAYS_FILE/);
+    expect(refusal(() => bacsProcessingDay(day("2025-01-02")))).toMatch(/before the table starts/);
+    // A test fixture shaped as every England and Wales year is, not GOV.UK's 2030.
+    installGbBankHolidays({
+      added: [
+        { date: "2030-01-01", title: "New Year’s Day" },
+        { date: "2030-04-19", title: "Good Friday" },
+        { date: "2030-04-22", title: "Easter Monday" },
+        { date: "2030-05-06", title: "Early May bank holiday" },
+        { date: "2030-05-27", title: "Spring bank holiday" },
+        { date: "2030-08-26", title: "Summer bank holiday" },
+        { date: "2030-12-25", title: "Christmas Day" },
+        { date: "2030-12-26", title: "Boxing Day" },
+      ],
+      location: "/fixture.json",
+    });
+    try {
+      // Tuesday 23 April 2030: Easter Monday 22nd, the weekend and Good Friday 19th are skipped.
+      expect(bacsProcessingDay(day("2030-04-23"))).toBe(day("2030-04-18"));
+      expect(refusal(() => bacsProcessingDay(day("2031-01-02")))).toMatch(
+        /2025 to 2030.*publishes 2031/,
+      );
+    } finally {
+      installGbBankHolidays(null);
+    }
   });
 
   it("refuses a pay date that is a bank holiday", () => {

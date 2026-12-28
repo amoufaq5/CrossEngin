@@ -11,6 +11,7 @@ import {
   automationNoticeContent,
   buildBillingBandDispatch,
   buildJobFailureDispatch,
+  buildPayrollLinkStaleDispatches,
   buildPvDeadlineDispatches,
   buildUnusualEntriesDispatch,
   displayableFailureCode,
@@ -23,6 +24,9 @@ import {
   type FailedJobRun,
   type FailedJobRunSource,
   type NoticeRecorder,
+  type PayrollLinkScanPlan,
+  PAYROLL_LINK_STALE_NOTICE_ROLE,
+  payrollLinkStaleFingerprint,
   type UnusualEntriesScanPlan,
 } from "./automation-notices.js";
 import type { DispatchInput } from "./notification-store.js";
@@ -777,5 +781,120 @@ describe("pharmacovigilance deadline notices", () => {
     ]) {
       expect(show(bad)).toBeNull();
     }
+  });
+});
+
+describe("stale payroll sign-in link notices (ADR-0645)", () => {
+  const LINK = {
+    profileId: "rec_prof1",
+    userId: "22222222-2222-4222-8222-222222222222",
+    standing: "email_mismatch" as const,
+    profileUpdatedAt: "2026-12-01T00:00:00.000Z",
+    employeeUpdatedAt: "2026-12-02T00:00:00.000Z",
+  };
+
+  it("tells the payroll officers and the administrators, naming no email, with one key per link", () => {
+    const [officers, admins] = buildPayrollLinkStaleDispatches(TENANT, LINK, NOW);
+    expect(officers?.audienceJson).toEqual({
+      kind: "role_in_tenant",
+      tenantId: TENANT,
+      roleSlug: PAYROLL_LINK_STALE_NOTICE_ROLE,
+    });
+    expect(admins?.audienceJson["kind"]).toBe("tenant_admins");
+    expect(officers?.idempotencyKey).not.toBe(admins?.idempotencyKey);
+    expect(officers?.correlationId).toBe("rec_prof1:email_mismatch");
+    const shown = automationNoticeContent(
+      officers!.templateId,
+      officers!.correlationId,
+      () => null,
+    );
+    expect(shown?.href).toBe("/e/payroll-profiles/rec_prof1");
+    expect(shown?.detail).toContain("no longer the employee's work or personal email");
+    expect(JSON.stringify([officers, admins])).not.toContain("@");
+  });
+
+  it("is the same notice while neither record changes, and a new one after either does", () => {
+    const fp = payrollLinkStaleFingerprint(LINK);
+    // The standing is not in the fingerprint: a link that goes from one kind of stale to another
+    // with nothing edited is still the one stale link.
+    expect(payrollLinkStaleFingerprint({ ...LINK, standing: "sign_in_missing" })).toBe(fp);
+    expect(
+      payrollLinkStaleFingerprint({ ...LINK, profileUpdatedAt: "2026-12-03T00:00:00.000Z" }),
+    ).not.toBe(fp);
+    expect(payrollLinkStaleFingerprint({ ...LINK, employeeUpdatedAt: null })).not.toBe(fp);
+  });
+
+  it("refuses a correlation id it cannot read", () => {
+    for (const bad of ["rec_prof1", "rec_prof1:retired", "nope:email_mismatch:x"]) {
+      expect(
+        automationNoticeContent(AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale, bad, () => null),
+      ).toBeNull();
+    }
+  });
+
+  it("checks each tenant once per interval and records each stale link once across passes", async () => {
+    const keys = new Set<string>();
+    const rows: DispatchInput[] = [];
+    const ledger: NoticeRecorder = {
+      record: async (d) => {
+        if (keys.has(d.idempotencyKey)) return false;
+        keys.add(d.idempotencyKey);
+        rows.push(d);
+        return true;
+      },
+    };
+    let clock = Date.parse(NOW);
+    let scans = 0;
+    const plan: PayrollLinkScanPlan = {
+      resolve: async () => async () => {
+        scans += 1;
+        return { checked: 2, stale: [LINK] };
+      },
+      everyMs: 3_600_000,
+    };
+    const notices: string[] = [];
+    const s = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [TENANT] },
+      notices: ledger,
+      failures: null,
+      scan: null,
+      payrollLinks: plan,
+      now: () => new Date(clock),
+      onNotice: (e) => notices.push(`${e.kind}:${e.subject}:${e.recipients.toString()}`),
+      onError: (err) => {
+        throw err;
+      },
+    });
+    await s.tick();
+    await s.tick(); // within the hour: not checked again
+    expect(scans).toBe(1);
+    clock += 3_600_000;
+    await s.tick(); // checked again, finds the same link, records nothing new
+    expect(scans).toBe(2);
+    expect(rows).toHaveLength(2);
+    expect(notices).toEqual(["payroll_link_stale:rec_prof1:2"]);
+  });
+
+  it("reports a failing check and goes on to the next tenant", async () => {
+    const errors: string[] = [];
+    const s = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [TENANT, "t2"] },
+      notices: { record: async () => true },
+      failures: null,
+      scan: null,
+      payrollLinks: {
+        resolve: async (tenantId) =>
+          tenantId === TENANT
+            ? async () => {
+                throw new Error("directory down");
+              }
+            : null,
+        everyMs: 3_600_000,
+      },
+      now: () => new Date(NOW),
+      onError: (_err, where) => errors.push(`${where.pass}:${where.tenantId ?? ""}`),
+    });
+    await s.tick();
+    expect(errors).toEqual([`payroll_link_stale:${TENANT}`]);
   });
 });

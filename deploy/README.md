@@ -1668,10 +1668,30 @@ half the shipped rows, or an empty substitution table. It warns, and starts, whe
 declared is not newer than the shipped one or the table has fewer rows than the shipped one. To go
 back to the shipped table, remove both variables.
 
-**The bank holiday table** runs to the end of 2029. From one year before its last day the boot line
-is a warning saying how many days are left; after it, a Bacs file for a later pay date is refused
-`payroll_bank_holidays_unknown` until a release adds the next year's dates. There is no runtime route
-for it, because one-off holidays are proclaimed and must be read from GOV.UK's list.
+**The bank holiday table** runs to the end of 2029, because GOV.UK's list did not yet go further
+when it was taken. From one year before its last day the boot line is a warning saying how many days
+are left; after it, a Bacs file for a later pay date is refused `payroll_bank_holidays_unknown`.
+Once GOV.UK publishes the next year, supply its list without waiting for a release (ADR-0645):
+save `https://www.gov.uk/bank-holidays.json` unchanged, mount it read-only and name it in
+`GB_BANK_HOLIDAYS_FILE`:
+
+```yaml
+# docker-compose.override.yml
+services:
+  api:
+    volumes:
+      - ./bank-holidays.json:/etc/crossengin/bank-holidays.json:ro
+    environment:
+      GB_BANK_HOLIDAYS_FILE: /etc/crossengin/bank-holidays.json
+```
+
+The boot line then names the file, its SHA-256 and the years it added. The file is read whole or
+the API **refuses to start**: it must be GOV.UK's JSON (the `england-and-wales` division), its dates
+for 2025 to 2029 must be exactly the ones this build holds (a changed past year is a release's to
+take), each later year must look complete (at least eight holidays, one in January, two in December, and
+Good Friday and Easter Monday on the dates Easter gives) and the years must follow on from 2029 with no gap; no holiday may fall on a weekend. A file
+that adds no year (today's download) starts the API with a warning saying so. Do not write the dates
+by hand: one-off holidays are proclaimed, and GOV.UK's list is the only source this accepts.
 
 ## Webhooks, Slack and Microsoft Teams (ADR-0567)
 

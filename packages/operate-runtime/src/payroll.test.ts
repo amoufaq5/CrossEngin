@@ -17,6 +17,8 @@ import {
 import {
   PAYROLL_PAYMENT_FILE_OPERATION_ID,
   PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
+  PAYROLL_STALE_SIGN_IN_LINKS_OPERATION_ID,
+  payrollSignInLinkStanding,
 } from "./payroll-handler.js";
 import { InMemorySettingsStore, type TenantSettings } from "./settings.js";
 import { InMemoryEntityStore, type EntityRecord } from "./store.js";
@@ -1859,6 +1861,225 @@ describe("ADR-0626: one live settlement per profile, and a paid one reversed by 
     expect(out).toMatchObject({ status: 422, error: "payroll_reversal_recovery_unset" });
     expect((await h.get("GratuitySettlement", id))["status"]).toBe("reversal_requested");
   });
+
+  // ---- repayments of a receivable (ADR-0645) ----
+
+  async function receivableSettlement(
+    h: Awaited<ReturnType<typeof harness>>,
+    n: number,
+  ): Promise<{ id: string; amount: string }> {
+    const id = await paidSettlement(h, n);
+    await h.ok("gratuitySettlement.update", {
+      params: { id },
+      body: { reversal_recovery: "receivable" },
+    });
+    await h.ok("gratuitySettlement.request_reversal", { params: { id } });
+    await h.ok("gratuitySettlement.reverse", { params: { id }, as: OFFICER_B });
+    return { id, amount: String((await h.get("GratuitySettlement", id))["amount"]) };
+  }
+  const REPAYMENT = { currency: "SAR", repaid_on: "2026-12-20", method: "bank_transfer" };
+  const units = (v: unknown): number => Math.round(Number(v) * 1000);
+  const render = (u: number): string => (u / 1000).toFixed(3);
+  /** One SAR halala, in thousandths: a repayment is a whole number of the currency's minor unit. */
+  const HALALA = 10;
+  const halalas = (u: number): number => Math.floor(u / HALALA) * HALALA;
+  async function netByAccount(
+    h: Awaited<ReturnType<typeof harness>>,
+  ): Promise<Map<string, number>> {
+    const net = new Map<string, number>();
+    for (const l of await h.list("JournalLine")) {
+      const code = String(
+        (await h.get("LedgerAccount", String(l["ledger_account_id"])))["account_code"],
+      );
+      net.set(code, (net.get(code) ?? 0) + units(l["debit"]) - units(l["credit"]));
+    }
+    return net;
+  }
+
+  it("ADR-0645: stamps the whole award as outstanding when the reversal posts to the receivable", async () => {
+    const h = await harness("SAR");
+    const { id, amount } = await receivableSettlement(h, 31);
+    expect(units((await h.get("GratuitySettlement", id))["receivable_outstanding"])).toBe(
+      units(amount),
+    );
+  });
+
+  it("ADR-0645: posts a partial repayment by a second person (Dr cash, Cr receivable) and lowers what is owed", async () => {
+    const h = await harness("SAR");
+    const { id, amount } = await receivableSettlement(h, 32);
+    const part = render(halalas(units(amount) / 3));
+    const rec = await h.ok("gratuityRepayment.create", {
+      body: { ...REPAYMENT, settlement_id: id, amount: part, reference: "TRX-1" },
+    });
+    const rid = String(rec["id"]);
+    expect(rec["status"]).toBe("draft");
+    // Recorded by A, so A may not post it.
+    expect(await h.refused("gratuityRepayment.post", { params: { id: rid } })).toMatchObject({
+      status: 422,
+      error: "payroll_four_eyes",
+    });
+    await h.ok("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B });
+    const posted = await h.get("GratuityRepayment", rid);
+    expect(posted).toMatchObject({ status: "posted", posted_by: OFFICER_B });
+    const entryId = String(posted["journal_entry_id"]);
+    const entry = await h.get("JournalEntry", entryId);
+    expect(entry).toMatchObject({ state: "posted", source: "payroll", entry_date: "2026-12-20" });
+    expect(await h.entryImbalance(entryId)).toBe(0);
+    const outstanding = units(amount) - units(part);
+    expect(units((await h.get("GratuitySettlement", id))["receivable_outstanding"])).toBe(
+      outstanding,
+    );
+    const net = await netByAccount(h);
+    // The leaver now owes the rest; cash is down by the award less what came back.
+    expect(net.get("1150")).toBe(outstanding);
+    expect(net.get("1000")).toBe(-outstanding);
+    expect(net.get("2470")).toBe(0);
+    expect(net.get("6320")).toBe(0);
+  });
+
+  it("ADR-0645: refuses a repayment of more than is owed, at recording and at posting", async () => {
+    const h = await harness("SAR");
+    const { id, amount } = await receivableSettlement(h, 33);
+    const over = await h.refused("gratuityRepayment.create", {
+      body: { ...REPAYMENT, settlement_id: id, amount: render(units(amount) + HALALA) },
+    });
+    expect(over).toMatchObject({ status: 409, error: "payroll_repayment_exceeds_outstanding" });
+    expect(over.body["outstanding"]).toBe(render(units(amount)));
+    // Two drafts that each fit, but not together: the second post is refused.
+    const half = render(halalas(units(amount) / 2) + HALALA);
+    const a = String(
+      (
+        await h.ok("gratuityRepayment.create", {
+          body: { ...REPAYMENT, settlement_id: id, amount: half },
+        })
+      )["id"],
+    );
+    const b = String(
+      (
+        await h.ok("gratuityRepayment.create", {
+          body: { ...REPAYMENT, settlement_id: id, amount: half },
+        })
+      )["id"],
+    );
+    await h.ok("gratuityRepayment.post", { params: { id: a }, as: OFFICER_B });
+    const second = await h.refused("gratuityRepayment.post", { params: { id: b }, as: OFFICER_B });
+    expect(second).toMatchObject({ status: 409, error: "payroll_repayment_exceeds_outstanding" });
+    expect((await h.get("GratuityRepayment", b))["status"]).toBe("draft");
+  });
+
+  it("ADR-0645: lets only one of two concurrent posts that together exceed the balance through", async () => {
+    const h = await harness("SAR");
+    const { id, amount } = await receivableSettlement(h, 34);
+    const most = render(units(amount) - HALALA);
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      ids.push(
+        String(
+          (
+            await h.ok("gratuityRepayment.create", {
+              body: { ...REPAYMENT, settlement_id: id, amount: most },
+            })
+          )["id"],
+        ),
+      );
+    }
+    const outs = await Promise.all(
+      ids.map((rid) => h.call("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B })),
+    );
+    const statuses = outs.map((o) => (o.kind === "json" ? o.status : 0));
+    expect(statuses.filter((st) => st === 200)).toHaveLength(1);
+    expect(statuses.filter((st) => st === 409)).toHaveLength(3);
+    expect(units((await h.get("GratuitySettlement", id))["receivable_outstanding"])).toBe(HALALA);
+  });
+
+  it("ADR-0645: reverses a posted repayment by a third person, mirroring it and restoring what is owed", async () => {
+    const h = await harness("SAR");
+    const { id, amount } = await receivableSettlement(h, 35);
+    const all = render(units(amount));
+    const rid = String(
+      (
+        await h.ok("gratuityRepayment.create", {
+          body: { ...REPAYMENT, settlement_id: id, amount: all },
+        })
+      )["id"],
+    );
+    await h.ok("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B });
+    expect(units((await h.get("GratuitySettlement", id))["receivable_outstanding"])).toBe(0);
+    // A posted repayment is changed only by reversing it.
+    expect(
+      await h.refused("gratuityRepayment.update", {
+        params: { id: rid },
+        body: { reference: "x" },
+      }),
+    ).toMatchObject({ status: 409, error: "payroll_repayment_fixed" });
+    expect(
+      await h.refused("gratuityRepayment.reverse", { params: { id: rid }, as: OFFICER_B }),
+    ).toMatchObject({ status: 422, error: "payroll_four_eyes" });
+    await h.ok("gratuityRepayment.reverse", { params: { id: rid } });
+    const reversed = await h.get("GratuityRepayment", rid);
+    expect(reversed).toMatchObject({ status: "reversed", reversed_by: OFFICER_A });
+    expect((await h.get("JournalEntry", String(reversed["journal_entry_id"])))["state"]).toBe(
+      "reversed",
+    );
+    expect(await h.entryImbalance(String(reversed["reversal_entry_id"]))).toBe(0);
+    expect(units((await h.get("GratuitySettlement", id))["receivable_outstanding"])).toBe(
+      units(amount),
+    );
+    expect((await netByAccount(h)).get("1150")).toBe(units(amount));
+  });
+
+  it("ADR-0645: refuses a repayment against a settlement reversed as repaid, or one not reversed", async () => {
+    const h = await harness("SAR");
+    const paid = await paidSettlement(h, 36);
+    expect(
+      await h.refused("gratuityRepayment.create", {
+        body: { ...REPAYMENT, settlement_id: paid, amount: "1.000" },
+      }),
+    ).toMatchObject({ status: 409, error: "payroll_repayment_not_receivable" });
+    await h.ok("gratuitySettlement.update", {
+      params: { id: paid },
+      body: { reversal_recovery: "repaid" },
+    });
+    await h.ok("gratuitySettlement.request_reversal", { params: { id: paid } });
+    await h.ok("gratuitySettlement.reverse", { params: { id: paid }, as: OFFICER_B });
+    expect((await h.get("GratuitySettlement", paid))["receivable_outstanding"] ?? null).toBeNull();
+    expect(
+      await h.refused("gratuityRepayment.create", {
+        body: { ...REPAYMENT, settlement_id: paid, amount: "1.000" },
+      }),
+    ).toMatchObject({ status: 409, error: "payroll_repayment_not_receivable" });
+  });
+
+  it("ADR-0645: refuses a repayment in another currency, of nothing, or finer than the currency", async () => {
+    const h = await harness("SAR");
+    const { id } = await receivableSettlement(h, 37);
+    expect(
+      await h.refused("gratuityRepayment.create", {
+        body: { ...REPAYMENT, currency: "USD", settlement_id: id, amount: "1.000" },
+      }),
+    ).toMatchObject({ status: 422, error: "payroll_currency_mismatch" });
+    expect(
+      await h.refused("gratuityRepayment.create", {
+        body: { ...REPAYMENT, settlement_id: id, amount: "0.000" },
+      }),
+    ).toMatchObject({ status: 422 });
+  });
+
+  it("ADR-0645: refuses to post when the receivable account is unset, writing nothing", async () => {
+    const h = await harness("SAR");
+    const { id } = await receivableSettlement(h, 38);
+    const rid = String(
+      (
+        await h.ok("gratuityRepayment.create", {
+          body: { ...REPAYMENT, settlement_id: id, amount: "10.000" },
+        })
+      )["id"],
+    );
+    await h.unsetSetting("payrollEmployeeReceivableAccountCode");
+    const out = await h.refused("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B });
+    expect(out).toMatchObject({ status: 422, error: "payroll_account_unset" });
+    expect((await h.get("GratuityRepayment", rid))["status"]).toBe("draft");
+  });
 });
 
 describe("ADR-0626: an employee's email change re-checks a linked payroll sign-in", () => {
@@ -1935,5 +2156,108 @@ describe("ADR-0626: an employee's email change re-checks a linked payroll sign-i
       role: "erp_admin",
     });
     expect(asked).toBe(0);
+  });
+});
+
+describe("ADR-0645: payroll staff see which sign-in links have gone stale", () => {
+  async function linkedProfile(directory: Map<string, PayrollSignIn>) {
+    const h = await harness("GBP", {
+      signIns: async (tenantId, userId) =>
+        tenantId === TENANT ? (directory.get(userId) ?? null) : null,
+    });
+    const emp = await h.employee(1);
+    const profile = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "GB",
+        nationality: "GB",
+        hire_date: "2024-01-15",
+        jurisdiction_facts: GB_FACTS,
+        user_id: EMPLOYEE_USER,
+      },
+    });
+    // A profile naming no sign-in is not checked.
+    await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: await h.employee(2),
+        jurisdiction: "GB",
+        nationality: "GB",
+        hire_date: "2024-01-15",
+        jurisdiction_facts: GB_FACTS,
+      },
+    });
+    return { h, emp, profileId: String(profile["id"]) };
+  }
+
+  it("reports nothing while the link holds, and the reason once it does not, naming no address", async () => {
+    const directory = new Map<string, PayrollSignIn>([
+      [EMPLOYEE_USER, { email: "e1@example.test", membership: "active" }],
+    ]);
+    const { h, emp, profileId } = await linkedProfile(directory);
+    const read = async (role = "payroll_officer") =>
+      (await h.ok(PAYROLL_STALE_SIGN_IN_LINKS_OPERATION_ID, { role })) as unknown as {
+        checked: number;
+        stale: { profileId: string; employeeId: string; standing: string }[];
+      };
+    expect(await read()).toEqual({ checked: 1, stale: [] });
+    directory.set(EMPLOYEE_USER, { email: "renamed@example.test", membership: "active" });
+    const stale = await read("hr_manager");
+    expect(stale.stale).toEqual([
+      {
+        profileId,
+        employeeId: emp,
+        employeeNumber: "E1",
+        userId: EMPLOYEE_USER,
+        standing: "email_mismatch",
+      },
+    ]);
+    expect(JSON.stringify(stale)).not.toContain("@");
+    directory.set(EMPLOYEE_USER, { email: "e1@example.test", membership: "inactive" });
+    expect((await read()).stale[0]?.standing).toBe("membership_inactive");
+    directory.delete(EMPLOYEE_USER);
+    expect((await read()).stale[0]?.standing).toBe("sign_in_missing");
+  });
+
+  it("refuses a role that may not list payroll profiles, and an unreadable directory", async () => {
+    const directory = new Map<string, PayrollSignIn>([
+      [EMPLOYEE_USER, { email: "e1@example.test", membership: "active" }],
+    ]);
+    const { h } = await linkedProfile(directory);
+    expect(
+      await h.refused(PAYROLL_STALE_SIGN_IN_LINKS_OPERATION_ID, { role: "erp_viewer" }),
+    ).toMatchObject({ status: 403, error: "forbidden" });
+    const down = await harness("GBP", {
+      store: h.store,
+      signIns: () => Promise.reject(new Error("pool exhausted")),
+    });
+    expect(await down.refused(PAYROLL_STALE_SIGN_IN_LINKS_OPERATION_ID)).toMatchObject({
+      status: 503,
+      error: "payroll_user_unverifiable",
+    });
+    const none = await harness("GBP", { store: h.store, signIns: null });
+    expect(await none.refused(PAYROLL_STALE_SIGN_IN_LINKS_OPERATION_ID)).toMatchObject({
+      status: 503,
+      error: "payroll_user_unverifiable",
+    });
+  });
+
+  it("decides a link exactly as the employee's own read does", () => {
+    const employee = { work_email: "A@x.test", personal_email: "b@x.test" };
+    expect(payrollSignInLinkStanding({ email: "a@X.test ", membership: "active" }, employee)).toBe(
+      "linked",
+    );
+    expect(payrollSignInLinkStanding({ email: "b@x.test", membership: "active" }, employee)).toBe(
+      "linked",
+    );
+    expect(payrollSignInLinkStanding({ email: "c@x.test", membership: "active" }, employee)).toBe(
+      "email_mismatch",
+    );
+    expect(payrollSignInLinkStanding({ email: "a@x.test", membership: "none" }, employee)).toBe(
+      "membership_inactive",
+    );
+    expect(payrollSignInLinkStanding(null, employee)).toBe("sign_in_missing");
+    expect(payrollSignInLinkStanding({ email: "a@x.test", membership: "active" }, null)).toBe(
+      "email_mismatch",
+    );
   });
 });

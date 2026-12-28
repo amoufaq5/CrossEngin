@@ -7,8 +7,9 @@ import {
 } from "../contract.js";
 import {
   GB_BANK_HOLIDAY_FIRST_YEAR,
-  GB_BANK_HOLIDAY_LAST_YEAR,
+  GB_BANK_HOLIDAY_SOURCE,
   gbBankHoliday,
+  gbBankHolidayLastYear,
   gbBankHolidaysCover,
 } from "./gb-bank-holidays.js";
 import {
@@ -34,7 +35,8 @@ import {
  * Choices this builder makes, each stated where a bank's own rules may differ:
  * - The Bacs processing day is the banking day before the pay date (the value day). Weekends and
  *   England and Wales bank holidays are skipped (`gb-bank-holidays.ts`, GOV.UK's list for the years
- *   `GB_BANK_HOLIDAY_FIRST_YEAR` to `GB_BANK_HOLIDAY_LAST_YEAR`); a pay date, processing day or day
+ *   `GB_BANK_HOLIDAY_FIRST_YEAR` to `gbBankHolidayLastYear()`, which is the shipped last year unless
+ *   the operator supplied GOV.UK's later list at boot, ADR-0645); a pay date, processing day or day
  *   between them outside the years that list covers is refused `bank_holidays_unknown` rather than
  *   guessed (ADR-0626). `bacs.processingDay` still overrides the computed day, and must itself be a
  *   banking day.
@@ -127,9 +129,17 @@ const isoOf = (day: number): string => new Date(day * 86_400_000).toISOString().
 function requireCovered(day: number, what: string): void {
   const iso = isoOf(day);
   if (!gbBankHolidaysCover(iso)) {
+    const year = Number(iso.slice(0, 4));
+    const known = `${GB_BANK_HOLIDAY_FIRST_YEAR.toString()} to ${gbBankHolidayLastYear().toString()}`;
+    // Names exactly what would let the file be made (ADR-0645): GOV.UK's list for the missing year,
+    // supplied to the server as downloaded. A year before the table is one no Bacs file is made for.
+    const remedy =
+      year < GB_BANK_HOLIDAY_FIRST_YEAR
+        ? "no Bacs file is made for a year before the table starts; correct the date"
+        : `once GOV.UK publishes ${year.toString()} at ${GB_BANK_HOLIDAY_SOURCE.url}, the operator saves that file unchanged and names it in GB_BANK_HOLIDAYS_FILE, then restarts the server (or a release adds the year); until then pay this run another way`;
     throw new PayrollRefusal(
       "bank_holidays_unknown",
-      `${what} ${iso} is outside the England and Wales bank holidays this build knows (${GB_BANK_HOLIDAY_FIRST_YEAR.toString()} to ${GB_BANK_HOLIDAY_LAST_YEAR.toString()}), so whether it is a banking day cannot be told; pay this run another way until the table is extended`,
+      `${what} ${iso} is outside the England and Wales bank holidays this deployment knows (${known}), so whether it is a banking day cannot be told; ${remedy}`,
     );
   }
 }

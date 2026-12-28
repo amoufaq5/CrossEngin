@@ -89,6 +89,7 @@ import {
   type RecordImportOptions,
   type TaxRemittanceWiring,
   type UnusualEntriesScan,
+  type StalePayrollSignInLinkReport,
   type RecordQuerySurface,
   type WriteEffect,
   type WriteGuard,
@@ -346,6 +347,11 @@ export class OperateHttpServer {
   /** The scheduled unusual-entries scan on this server's manifest (ADR-0500), for the same reason; null when unmounted. */
   get unusualEntriesScan(): UnusualEntriesScan | null {
     return this.gateway.unusualEntriesScan;
+  }
+
+  /** The stale payroll sign-in link check on this server's manifest (ADR-0645), for the same reason; null when payroll has no directory. */
+  get payrollStaleLinkScan(): ((tenantId: string) => Promise<StalePayrollSignInLinkReport>) | null {
+    return this.gateway.payrollStaleLinkScan;
   }
 
   /**

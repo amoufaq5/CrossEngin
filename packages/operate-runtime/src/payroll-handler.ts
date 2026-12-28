@@ -16,6 +16,7 @@ import {
 } from "@crossengin/payroll";
 
 import { authPrincipal, type HandlerContext } from "./handlers.js";
+import { drainList } from "./list-drain.js";
 import {
   minorUnitsOf,
   payrollPeriodFor,
@@ -55,6 +56,12 @@ import type { EntityRecord, EntityStore } from "./store.js";
  */
 export const PAYROLL_PAYMENT_FILE_OPERATION_ID = "payroll.runs.payment_file";
 export const PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID = "payroll.payslips.document";
+/**
+ * `GET /v1/payroll/stale-sign-in-links` (ADR-0645): the payroll profiles whose linked sign-in no
+ * longer links them — the condition the employee's own payslip read refuses `payroll_user_link_stale`
+ * — so payroll staff can repair a link before the employee meets the refusal.
+ */
+export const PAYROLL_STALE_SIGN_IN_LINKS_OPERATION_ID = "payroll.profiles.stale_sign_in_links";
 
 export interface PayrollHandlerContext {
   readonly ctx: HandlerContext;
@@ -71,6 +78,134 @@ export interface PayrollHandlerContext {
 /** An address as a sign-in compares it: trimmed and case-folded. */
 function foldEmail(v: unknown): string | null {
   return typeof v === "string" && v.trim().length > 0 ? v.trim().toLowerCase() : null;
+}
+
+/**
+ * Whether a profile's linked sign-in still links it to the employee (ADR-0635, ADR-0645), and if not
+ * why: no such sign-in, the sign-in is not an active member of this company, or its email is neither
+ * the employee's work nor personal email. `linked` is the one answer under which the employee reads
+ * their own payslip; every other is the `payroll_user_link_stale` refusal. The one spelling, read by
+ * that refusal and by the staff report and notice, so the three cannot disagree about a link.
+ */
+export const PAYROLL_SIGN_IN_LINK_STANDINGS = [
+  "linked",
+  "sign_in_missing",
+  "membership_inactive",
+  "email_mismatch",
+] as const;
+export type PayrollSignInLinkStanding = (typeof PAYROLL_SIGN_IN_LINK_STANDINGS)[number];
+
+export function payrollSignInLinkStanding(
+  signIn: { readonly email: string; readonly membership: string } | null,
+  employee: EntityRecord | null,
+): PayrollSignInLinkStanding {
+  if (signIn === null) return "sign_in_missing";
+  if (signIn.membership !== "active") return "membership_inactive";
+  const email = foldEmail(signIn.email);
+  const employeeEmails = [
+    foldEmail(employee?.["work_email"]),
+    foldEmail(employee?.["personal_email"]),
+  ].filter((e) => e !== null);
+  return email !== null && employeeEmails.includes(email) ? "linked" : "email_mismatch";
+}
+
+/** One payroll profile whose link has gone stale: ids and the reason, never an address. */
+export interface StalePayrollSignInLink {
+  readonly profileId: string;
+  readonly employeeId: string | null;
+  readonly employeeNumber: string | null;
+  readonly userId: string;
+  readonly standing: Exclude<PayrollSignInLinkStanding, "linked">;
+  /**
+   * When the profile and the employee were last changed, so a link fixed and broken again is a new
+   * finding rather than the old one (the notice's idempotency key reads it).
+   */
+  readonly profileUpdatedAt: string | null;
+  readonly employeeUpdatedAt: string | null;
+}
+
+export interface StalePayrollSignInLinkReport {
+  /** Profiles naming a sign-in, all of which were checked. */
+  readonly checked: number;
+  readonly stale: readonly StalePayrollSignInLink[];
+}
+
+/** The most payroll profiles one check reads; a larger company is refused rather than checked in part. */
+export const PAYROLL_STALE_LINK_CEILING = 20_000;
+
+const SIGN_IN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The sign-in directory could not be read; nothing is said about any link. */
+export class PayrollSignInsUnavailable extends Error {
+  override readonly name = "PayrollSignInsUnavailable";
+}
+
+/** A check that read more profiles than it can check in full; never answered from part of the list. */
+export class PayrollStaleLinkCeilingExceeded extends Error {
+  override readonly name = "PayrollStaleLinkCeilingExceeded";
+}
+
+/**
+ * Every payroll profile of the tenant that names a sign-in, checked against the directory as the
+ * employee's own read checks it. **Throws** `PayrollSignInsUnavailable` when the directory cannot be
+ * read — an outage is not a stale link — and `PayrollStaleLinkCeilingExceeded` when there are more
+ * profiles than `PAYROLL_STALE_LINK_CEILING`.
+ */
+export async function findStalePayrollSignInLinks(
+  store: EntityStore,
+  tenantId: string,
+  signIns: PayrollSignInDirectory,
+): Promise<StalePayrollSignInLinkReport> {
+  const profiles: EntityRecord[] = [];
+  const outcome = await drainList(
+    store,
+    tenantId,
+    PAYROLL_ENTITY.profile,
+    { sort: [], filters: [] },
+    { ceiling: PAYROLL_STALE_LINK_CEILING },
+    (rows) => {
+      profiles.push(...rows);
+    },
+  );
+  if (!outcome.complete) {
+    throw new PayrollStaleLinkCeilingExceeded(
+      `this company has more than ${PAYROLL_STALE_LINK_CEILING.toString()} payroll profiles, more than one check reads in full`,
+    );
+  }
+  const employees = new Map<string, EntityRecord | null>();
+  const stale: StalePayrollSignInLink[] = [];
+  let checked = 0;
+  for (const profile of profiles) {
+    const userId = s(profile, "user_id")?.toLowerCase() ?? null;
+    if (userId === null) continue;
+    checked += 1;
+    const employeeId = s(profile, "employee_id");
+    if (employeeId !== null && !employees.has(employeeId)) {
+      employees.set(employeeId, await store.get(tenantId, PAYROLL_ENTITY.employee, employeeId));
+    }
+    const employee = employeeId === null ? null : (employees.get(employeeId) ?? null);
+    // A user id that is not a sign-in id cannot be looked up; it links nobody.
+    let signIn: Awaited<ReturnType<PayrollSignInDirectory>> = null;
+    if (SIGN_IN_ID.test(userId)) {
+      try {
+        signIn = await signIns(tenantId, userId);
+      } catch (e) {
+        throw new PayrollSignInsUnavailable(e instanceof Error ? e.message : String(e));
+      }
+    }
+    const standing = payrollSignInLinkStanding(signIn, employee);
+    if (standing === "linked") continue;
+    stale.push({
+      profileId: String(profile["id"]),
+      employeeId,
+      employeeNumber: s(employee, "employee_number"),
+      userId,
+      standing,
+      profileUpdatedAt: s(profile, "updated_at"),
+      employeeUpdatedAt: s(employee, "updated_at"),
+    });
+  }
+  return { checked, stale };
 }
 
 /**
@@ -101,17 +236,7 @@ async function ownLinkRefusal(
         "your sign-in could not be looked up just now to show this payslip as yours; try again",
     });
   }
-  const email = foldEmail(signIn?.email);
-  const employeeEmails = [
-    foldEmail(employee?.["work_email"]),
-    foldEmail(employee?.["personal_email"]),
-  ];
-  if (
-    signIn === null ||
-    signIn.membership !== "active" ||
-    email === null ||
-    !employeeEmails.includes(email)
-  ) {
+  if (payrollSignInLinkStanding(signIn, employee) !== "linked") {
     return json(403, {
       error: "payroll_user_link_stale",
       detail:
@@ -570,6 +695,66 @@ export function buildPayslipDocumentHandler(input: PayrollHandlerContext): Handl
               sources: ruleSet.sources.map((src) => ({ title: src.title, url: src.url })),
             },
       viewer: staff ? "payroll_staff" : "employee",
+    });
+  };
+}
+
+/**
+ * `GET /v1/payroll/stale-sign-in-links` (ADR-0645). Served to whoever may list payroll profiles; it
+ * names profiles, employees and the reason each link is stale, never an email address — the reason a
+ * sign-in no longer matches is the employee's business, and an address is not needed to repair it.
+ */
+export function buildPayrollStaleSignInLinksHandler(input: PayrollHandlerContext): Handler {
+  const { ctx, store } = input;
+  return async ({ principal }) => {
+    const tenantId = principal?.tenantId ?? null;
+    if (tenantId === null)
+      return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
+    const p = authPrincipal(principal, ctx.principalRoles);
+    const allowed = rbacCheck({
+      principal: p,
+      permissions: ctx.permissions,
+      roles: ctx.roles,
+      entity: PAYROLL_ENTITY.profile,
+      operation: "list",
+      ...(ctx.abacEvaluator !== undefined ? { abacEvaluator: ctx.abacEvaluator } : {}),
+    }).allowed;
+    if (!allowed) {
+      return json(403, {
+        error: "forbidden",
+        detail: "checking payroll sign-in links needs the right to list payroll profiles",
+      });
+    }
+    if (input.signIns === undefined) {
+      return json(503, {
+        error: "payroll_user_unverifiable",
+        detail:
+          "this deployment has no directory of sign-ins to check payroll profiles' links against",
+      });
+    }
+    let report: StalePayrollSignInLinkReport;
+    try {
+      report = await findStalePayrollSignInLinks(store, tenantId, input.signIns);
+    } catch (e) {
+      if (e instanceof PayrollStaleLinkCeilingExceeded) {
+        return json(409, { error: "payroll_read_ceiling", detail: e.message });
+      }
+      if (!(e instanceof PayrollSignInsUnavailable)) throw e;
+      return json(503, {
+        error: "payroll_user_unverifiable",
+        detail:
+          "the sign-ins could not be looked up just now to check payroll profiles' links; try again",
+      });
+    }
+    return json(200, {
+      checked: report.checked,
+      stale: report.stale.map((l) => ({
+        profileId: l.profileId,
+        employeeId: l.employeeId,
+        employeeNumber: l.employeeNumber,
+        userId: l.userId,
+        standing: l.standing,
+      })),
     });
   };
 }

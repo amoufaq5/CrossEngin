@@ -70,4 +70,15 @@ export const payroll = {
   "payroll.ruleSetUnverified": "This rule set is marked unverified.",
   "payroll.sources": "Sources",
   "payroll.notFound": "No such payslip, or it is not yours to read.",
+  "payroll.setupRepayments": "End-of-service repayments",
+  "payroll.linksHeading": "Payroll sign-in links",
+  "payroll.linksHint":
+    "An employee reads their own payslips through the sign-in named on their payroll profile. Check which links no longer hold.",
+  "payroll.linksCheck": "Check sign-in links",
+  "payroll.linksNone": "All {checked} linked profiles are sound.",
+  "payroll.linksSome": "{count} of {checked} linked profiles have a stale sign-in link.",
+  "payroll.linkStanding.sign_in_missing": "The sign-in no longer exists",
+  "payroll.linkStanding.membership_inactive": "The sign-in is no longer an active member",
+  "payroll.linkStanding.email_mismatch": "The sign-in's email is no longer the employee's",
+  "payroll.linkOpenProfile": "Open profile",
 } as const;

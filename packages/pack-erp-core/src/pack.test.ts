@@ -57,19 +57,19 @@ describe("buildErpCorePack — full kernel cross-validation", () => {
 });
 
 describe("buildErpCorePack — counts", () => {
-  it("has 68 entities", () => {
+  it("has 69 entities", () => {
     // 51 until ADR-0504 added BankAccount and BankStatementLine; ADR-0565's Activity and ADR-0564's
     // recruiting four; ADR-0594's BankStatementBalance and InventoryOpeningBalance; ADR-0606's seven
-    // payroll entities.
-    expect(buildErpCorePack().entities).toHaveLength(68);
+    // payroll entities; ADR-0645's GratuityRepayment.
+    expect(buildErpCorePack().entities).toHaveLength(69);
   });
 
-  it("has 111 relations", () => {
+  it("has 114 relations", () => {
     // +8 with ADR-0565 (three lead-conversion links, five activity links), +16 with ADR-0564, +4 with
     // ADR-0594 (a statement's account; an opening stock value's item, warehouse and entry), +11 with
     // ADR-0606's payroll, +3 with ADR-0617's end of service settlement entries, +1 with ADR-0626's
-    // payment reversal entry.
-    expect(buildErpCorePack().relations).toHaveLength(111);
+    // payment reversal entry, +3 with ADR-0645's repayment (its settlement and its two entries).
+    expect(buildErpCorePack().relations).toHaveLength(114);
   });
 
   it("has 17 roles", () => {
@@ -95,18 +95,19 @@ describe("buildErpCorePack — counts", () => {
     expect(granted.size).toBe(entities.length);
   });
 
-  it("has 26 workflows", () => {
-    // ADR-0606 adds the payroll run's and the end of service settlement's.
-    expect(Object.keys(buildErpCorePack().workflows ?? {})).toHaveLength(26);
+  it("has 27 workflows", () => {
+    // ADR-0606 adds the payroll run's and the end of service settlement's; ADR-0645 the repayment's.
+    expect(Object.keys(buildErpCorePack().workflows ?? {})).toHaveLength(27);
   });
 
   it("has 16 jobs", () => {
     expect(Object.keys(buildErpCorePack().jobs ?? {})).toHaveLength(16);
   });
 
-  it("has 34 views", () => {
-    // ADR-0606 adds one list view per payroll entity; ADR-0624 one for bank statements.
-    expect(Object.keys(buildErpCorePack().views ?? {})).toHaveLength(34);
+  it("has 35 views", () => {
+    // ADR-0606 adds one list view per payroll entity; ADR-0624 one for bank statements; ADR-0645 one
+    // for end-of-service repayments.
+    expect(Object.keys(buildErpCorePack().views ?? {})).toHaveLength(35);
   });
 });
 

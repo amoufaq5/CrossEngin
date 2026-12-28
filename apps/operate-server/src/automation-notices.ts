@@ -58,6 +58,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   deviceTokenMoved: "automation.device_token_moved",
   erasureReview: "automation.erasure_review",
   paymentDispute: "automation.payment_dispute",
+  payrollLinkStale: "automation.payroll_link_stale",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -604,7 +605,10 @@ export const DEVICE_TOKEN_PROVIDER_LABEL: Readonly<
 /** The token ending a device-moved notice carries, or null when the correlation id does not parse. */
 export function deviceTokenMovedParts(
   correlationId: string | null,
-): { readonly provider: (typeof DEVICE_TOKEN_MOVED_PROVIDERS)[number]; readonly ending: string } | null {
+): {
+  readonly provider: (typeof DEVICE_TOKEN_MOVED_PROVIDERS)[number];
+  readonly ending: string;
+} | null {
   const fields = (correlationId ?? "").split(":");
   if (fields.length !== 2) return null;
   const [provider, endingHex] = fields as [string, string];
@@ -1169,6 +1173,91 @@ export function buildErasureReviewDispatches(
   ];
 }
 
+/**
+ * A payroll profile whose linked sign-in no longer links it to the employee (ADR-0645): the employee's
+ * own payslip read is then refused `payroll_user_link_stale`, and payroll staff are told so they can
+ * repair the link before the employee meets the refusal. Told to the payroll officers and to the
+ * company's administrators, **once per stale link**: the idempotency key names the profile, the
+ * sign-in and when the profile and the employee were last changed, so the hourly scan over a link
+ * that stays stale raises nothing new, and a link repaired (by changing either record) and broken
+ * again is a new notice. The correlation id is the profile id and why the link is stale — never an
+ * address, a name or the sign-in's email.
+ */
+export const PAYROLL_LINK_STALE_NOTICE_ROLE = "payroll_officer";
+/** How often each tenant's payroll sign-in links are checked (ADR-0645). */
+export const PAYROLL_LINK_SCAN_EVERY_MS = 60 * 60 * 1000;
+export const PAYROLL_LINK_STALE_STANDINGS = [
+  "sign_in_missing",
+  "membership_inactive",
+  "email_mismatch",
+] as const;
+export type PayrollLinkStaleStanding = (typeof PAYROLL_LINK_STALE_STANDINGS)[number];
+
+export interface PayrollLinkStaleNotice {
+  readonly profileId: string;
+  readonly userId: string;
+  readonly standing: PayrollLinkStaleStanding;
+  readonly profileUpdatedAt: string | null;
+  readonly employeeUpdatedAt: string | null;
+}
+
+/** Which stale link a notice is about: the same link, unchanged on both records, is the same notice. */
+export function payrollLinkStaleFingerprint(notice: PayrollLinkStaleNotice): string {
+  return sha256(
+    [
+      notice.profileId,
+      notice.userId.toLowerCase(),
+      notice.profileUpdatedAt ?? "-",
+      notice.employeeUpdatedAt ?? "-",
+    ].join("|"),
+  ).slice(0, FINGERPRINT_HEX);
+}
+
+export function buildPayrollLinkStaleDispatches(
+  tenantId: string,
+  notice: PayrollLinkStaleNotice,
+  now: string,
+): readonly DispatchInput[] {
+  if (
+    !RECORD_ID.test(notice.profileId) ||
+    !(PAYROLL_LINK_STALE_STANDINGS as readonly string[]).includes(notice.standing)
+  ) {
+    throw new Error("a stale payroll link notice needs a profile id and why the link is stale");
+  }
+  const fingerprint = payrollLinkStaleFingerprint(notice);
+  const correlationId = `${notice.profileId}:${notice.standing}`;
+  const key = (audience: string): string =>
+    `${AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale}:${audience}:${notice.profileId}:${fingerprint}`;
+  return [
+    baseDispatch({
+      tenantId,
+      templateId: AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale,
+      idempotencyKey: key("officers"),
+      correlationId,
+      audience: { kind: "role_in_tenant", tenantId, roleSlug: PAYROLL_LINK_STALE_NOTICE_ROLE },
+      priority: "normal",
+      queuedAt: now,
+    }),
+    baseDispatch({
+      tenantId,
+      templateId: AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale,
+      idempotencyKey: key("admins"),
+      correlationId,
+      audience: { kind: "tenant_admins", tenantId },
+      priority: "normal",
+      queuedAt: now,
+    }),
+  ];
+}
+
+/** Why the link no longer holds, as payroll staff are told it: what changed, never what it now is. */
+export const PAYROLL_LINK_STALE_REASONS: Readonly<Record<PayrollLinkStaleStanding, string>> = {
+  sign_in_missing: "the sign-in it names no longer exists",
+  membership_inactive: "the sign-in it names is no longer an active member of this company",
+  email_mismatch:
+    "the sign-in's email is no longer the employee's work or personal email (the sign-in or the employee was renamed)",
+};
+
 /** What the owner is told about each way a scheduled run can stop; any other code is a plan refusal. */
 export const REPORT_RUN_REFUSAL_SENTENCES: Readonly<Record<string, string>> = Object.freeze({
   report_owner_not_active:
@@ -1299,7 +1388,8 @@ export function automationNoticeContent(
 ): AutomationNoticeContent | null {
   if (correlationId === null) return null;
   const parts = correlationId.split(":");
-  if (templateId === AUTOMATION_NOTICE_TEMPLATES.paymentDispute) return paymentDisputeContent(parts);
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.paymentDispute)
+    return paymentDisputeContent(parts);
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.jobFailed) {
     if (parts.length !== 3) return null;
     const [jobId, code, runId] = parts as [string, string, string];
@@ -1404,6 +1494,23 @@ export function automationNoticeContent(
         "needs doing. If it is still your phone, sign in on it again to take it back, and tell your " +
         "administrator.",
       href: "/account",
+    };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale) {
+    if (parts.length !== 2) return null;
+    const [profileId, standing] = parts as [string, string];
+    if (
+      !RECORD_ID.test(profileId) ||
+      !(PAYROLL_LINK_STALE_STANDINGS as readonly string[]).includes(standing)
+    ) {
+      return null;
+    }
+    return {
+      title: "An employee's payroll sign-in link has gone stale",
+      detail:
+        `A payroll profile is linked to a sign-in, but ${PAYROLL_LINK_STALE_REASONS[standing as PayrollLinkStaleStanding]}.` +
+        " Until the link is repaired the employee cannot read their payslips as their own. Update the employee's email, or the profile's sign-in. The stale sign-in links report on the payroll page lists every one.",
+      href: `/e/payroll-profiles/${profileId}`,
     };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.payslipReady) {
@@ -1785,9 +1892,28 @@ export interface UnusualEntriesScanPlan {
   readonly everyMs: number;
 }
 
+/**
+ * The stale payroll sign-in link scan (ADR-0645), run on this scheduler: per tenant, every `everyMs`,
+ * the compiled server's own check (`payrollStaleLinkScan`), each stale link told once.
+ */
+export interface PayrollLinkScanPlan {
+  /** The tenant's check, or null when its served manifest has no payroll or no directory. */
+  readonly resolve: (tenantId: string) => Promise<PayrollStaleLinkScan | null>;
+  readonly everyMs: number;
+}
+
+export type PayrollStaleLinkScan = (tenantId: string) => Promise<{
+  readonly checked: number;
+  readonly stale: readonly (PayrollLinkStaleNotice & { readonly standing: string })[];
+}>;
+
 export interface AutomationNoticeEvent {
   readonly tenantId: string;
-  readonly kind: "job_failed" | "unusual_entries" | "subject_access_deadline";
+  readonly kind:
+    | "job_failed"
+    | "unusual_entries"
+    | "subject_access_deadline"
+    | "payroll_link_stale";
   /** The run id, or the findings fingerprint. */
   readonly subject: string;
   readonly recipients: number;
@@ -1827,6 +1953,8 @@ export interface AutomationNoticeSchedulerOptions {
   readonly scan: UnusualEntriesScanPlan | null;
   /** Absent means no access-request sweep; a deployment with no request store passes nothing. */
   readonly subjectAccessDeadlines?: SubjectAccessDeadlinePlan | null;
+  /** Absent means no stale payroll link scan (ADR-0645). */
+  readonly payrollLinks?: PayrollLinkScanPlan | null;
   readonly intervalMs?: number;
   readonly now?: () => Date;
   readonly scheduler?: IntervalScheduler;
@@ -1862,6 +1990,8 @@ export class AutomationNoticeScheduler {
   private readonly lastScan = new Map<string, number>();
   /** When each tenant's access requests were last swept by this process. */
   private readonly lastDeadlineSweep = new Map<string, number>();
+  /** When each tenant's payroll links were last checked by this process. */
+  private readonly lastLinkScan = new Map<string, number>();
   private sequence = 0;
 
   constructor(private readonly opts: AutomationNoticeSchedulerOptions) {}
@@ -1910,6 +2040,8 @@ export class AutomationNoticeScheduler {
         if (this.opts.failures !== null && (failuresDue === null || failuresDue.has(tenantId)))
           await this.announceFailures(tenantId, this.opts.failures);
         if (this.opts.scan !== null) await this.scanIfDue(tenantId, this.opts.scan);
+        const links = this.opts.payrollLinks ?? null;
+        if (links !== null) await this.scanLinksIfDue(tenantId, links);
       }
       const plan = this.opts.subjectAccessDeadlines ?? null;
       if (plan !== null) await this.sweepDeadlines(plan);
@@ -1978,6 +2110,36 @@ export class AutomationNoticeScheduler {
       }
     } catch (err) {
       this.opts.onError(err, { tenantId, pass: "unusual_entries" });
+    }
+  }
+
+  private async scanLinksIfDue(tenantId: string, plan: PayrollLinkScanPlan): Promise<void> {
+    const now = this.now();
+    const last = this.lastLinkScan.get(tenantId);
+    if (last !== undefined && now.getTime() - last < plan.everyMs) return;
+    // Marked first, as the unusual-entries scan is: a failing check waits an interval.
+    this.lastLinkScan.set(tenantId, now.getTime());
+    try {
+      const scan = await plan.resolve(tenantId);
+      if (scan === null) return;
+      const report = await scan(tenantId);
+      for (const link of report.stale) {
+        if (!(PAYROLL_LINK_STALE_STANDINGS as readonly string[]).includes(link.standing)) continue;
+        let recorded = 0;
+        for (const dispatch of buildPayrollLinkStaleDispatches(tenantId, link, now.toISOString())) {
+          if (await this.opts.notices.record(dispatch)) recorded += 1;
+        }
+        if (recorded > 0) {
+          this.opts.onNotice?.({
+            tenantId,
+            kind: "payroll_link_stale",
+            subject: link.profileId,
+            recipients: recorded,
+          });
+        }
+      }
+    } catch (err) {
+      this.opts.onError(err, { tenantId, pass: "payroll_link_stale" });
     }
   }
 

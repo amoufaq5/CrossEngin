@@ -11,6 +11,7 @@ export const PAYROLL_PROFILE_SLUG = "payroll-profiles";
 export const PAY_COMPONENT_SLUG = "pay-components";
 export const EMPLOYEE_PAY_COMPONENT_SLUG = "employee-pay-components";
 export const GRATUITY_SETTLEMENT_SLUG = "gratuity-settlements";
+export const GRATUITY_REPAYMENT_SLUG = "gratuity-repayments";
 
 export const PAYROLL_JURISDICTIONS = ["GB", "EG", "SA", "AE"] as const;
 export type PayrollJurisdiction = (typeof PAYROLL_JURISDICTIONS)[number];
@@ -93,6 +94,27 @@ export async function downloadPaymentFile(runId: string, format?: string): Promi
   a.download = match?.[1] ?? `payroll-${runId}.txt`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+/** One payroll profile whose sign-in link no longer holds (ADR-0645); no email is sent. */
+export interface StaleSignInLink {
+  readonly profileId: string;
+  readonly employeeId: string;
+  readonly employeeNumber: string | null;
+  readonly userId: string;
+  readonly standing: "sign_in_missing" | "membership_inactive" | "email_mismatch";
+}
+
+export interface StaleSignInLinkReport {
+  readonly checked: number;
+  readonly stale: readonly StaleSignInLink[];
+}
+
+/** The payroll profiles whose sign-in link has gone stale, as the signed-in person may list them. */
+export async function fetchStaleSignInLinks(): Promise<StaleSignInLinkReport> {
+  const res = await fetch("/api/v1/payroll/stale-sign-in-links");
+  if (!res.ok) return failure(res);
+  return (await res.json()) as StaleSignInLinkReport;
 }
 
 /** A money string at the ledger's three places, shown at the currency's two (every payroll currency has two). */
