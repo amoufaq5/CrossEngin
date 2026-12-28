@@ -129,6 +129,7 @@ import {
   paymentSettlementGlPostingEffect,
   bankCashPlacementEffect,
   bankCashPlacementReversalEffect,
+  gatewayPayoutCashEffect,
   recognitionGlPostingEffect,
   taxRemittanceGlPostingEffect,
   taxRemittanceReversalCheckEffect,
@@ -1421,9 +1422,21 @@ function defaultWriteEffectsWithStamps(
   }
   // Payment-driven settlement (supports partial payments + realized FX gain/loss).
   const shareOpt = paymentBankLinesWired(manifest) ? { shareEntity: PAYMENT_BANK_LINE_ENTITY } : {};
-  const cashCodeResolver = codeResolver((f) =>
-    f.cashAccountCode !== undefined ? { cash: f.cashAccountCode } : {},
-  );
+  // ADR-0649: a card payment's cash waits in the gateway clearing account until its payout is
+  // recorded on the payment — only where the manifest's Payment declares the field to record it in,
+  // since otherwise nothing could ever move it out.
+  const payoutRecorded =
+    (manifest.entities ?? [])
+      .find((e) => e.name === "Payment")
+      ?.fields.some((f) => f.name === "payout_reference") === true;
+  const clearingCode = (f: { paymentGatewayClearingAccountCode?: string }) =>
+    payoutRecorded && f.paymentGatewayClearingAccountCode !== undefined
+      ? { gatewayClearing: f.paymentGatewayClearingAccountCode }
+      : {};
+  const cashCodeResolver = codeResolver((f) => ({
+    ...(f.cashAccountCode !== undefined ? { cash: f.cashAccountCode } : {}),
+    ...clearingCode(f),
+  }));
   if (names.has("Payment") && hasGl) {
     effects.push(
       paymentSettlementGlPostingEffect({
@@ -1445,6 +1458,7 @@ function defaultWriteEffectsWithStamps(
             ? { bankCharges: f.bankChargesAccountCode }
             : {}),
           ...(f.expenseAccountCode !== undefined ? { expense: f.expenseAccountCode } : {}),
+          ...clearingCode(f),
         })),
       }),
       // A refund takes the money back, so it reverses the settlement the completion posted.
@@ -1463,11 +1477,18 @@ function defaultWriteEffectsWithStamps(
     // A completed payment linked afterwards to a bank statement line — its own reference filled in
     // (ADR-0507), or a share of another line added (ADR-0508) — moves its cash to where its lines say,
     // and a refund reverses every such move, so the money leaves the accounts it is in.
-    if (names.has(BANK_LINE_ENTITY) && names.has(BANK_ACCOUNT_ENTITY)) {
+    const bankLinks = names.has(BANK_LINE_ENTITY) && names.has(BANK_ACCOUNT_ENTITY);
+    if (bankLinks) {
       effects.push(
         bankCashPlacementEffect({ ...clockOpt, ...periodsOpt, ...shareOpt, ...cashCodeResolver }),
-        bankCashPlacementReversalEffect({ ...clockOpt, ...periodsOpt }),
       );
+    }
+    if (payoutRecorded) {
+      effects.push(gatewayPayoutCashEffect({ ...clockOpt, ...periodsOpt, ...cashCodeResolver }));
+    }
+    // One reversal for every `-BANK` move, whichever effect posted it.
+    if (bankLinks || payoutRecorded) {
+      effects.push(bankCashPlacementReversalEffect({ ...clockOpt, ...periodsOpt }));
     }
   }
   // Per-document application: a completed payment linked to an invoice/bill

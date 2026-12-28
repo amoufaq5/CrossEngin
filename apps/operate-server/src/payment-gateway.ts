@@ -206,6 +206,25 @@ export interface StripeDispute {
   readonly reinstated?: number | null;
 }
 
+/**
+ * One Stripe payout (`GET /v1/payouts`, ADR-0649): the money Stripe sent from the company's balance
+ * to its bank. Read only for a company that books card money through a gateway clearing account, to
+ * move each card payment it paid out from that account to cash.
+ */
+export interface StripePayout {
+  readonly id: string;
+  readonly created: number;
+  /** Stripe's documented `pending`, `in_transit`, `paid`, `failed` or `canceled`; anything else is kept as read. */
+  readonly status: string;
+  readonly livemode: boolean;
+  /**
+   * Whether Stripe made it on its own schedule. Stripe lists the balance transactions a payout paid
+   * out (`GET /v1/balance_transactions?payout=…`) for automatic payouts only, so a manual payout's
+   * charges cannot be told and it is reported rather than guessed at.
+   */
+  readonly automatic: boolean;
+}
+
 /** One Stripe refund (`GET /v1/refunds`, ADR-0630): only what finds its charge again. */
 export interface StripeRefund {
   readonly id: string;
@@ -258,6 +277,13 @@ export interface StripeChargeReader {
    * (`GET /v1/charges/{id}`, ADR-0630); null when Stripe has no such charge.
    */
   charge(key: string, chargeId: string): Promise<StripeCharge | null>;
+  /** Every payout created at or after `createdGte`, oldest first (`GET /v1/payouts`, ADR-0649). */
+  payoutsSince(key: string, createdGte: number): Promise<readonly StripePayout[]>;
+  /**
+   * The ids of the charges one automatic payout paid out: the `source` of each `charge` balance
+   * transaction Stripe lists for it (`GET /v1/balance_transactions?payout=…&type=charge`, ADR-0649).
+   */
+  payoutChargeIds(key: string, payoutId: string): Promise<readonly string[]>;
 }
 
 /** One `charge.refunded` event (ADR-0622): its id, when it was raised, and the charge it carries. */
@@ -428,6 +454,26 @@ export function buildStripeChargeReader(opts: {
       const out = await listAll(key, "/v1/disputes", [since(createdGte)], parseDispute, "disputes");
       return out.sort(byCreated);
     },
+    async payoutsSince(key, createdGte) {
+      const out = await listAll(key, "/v1/payouts", [since(createdGte)], parsePayout, "payouts");
+      return out.sort(byCreated);
+    },
+    async payoutChargeIds(key, payoutId) {
+      if (!PAYOUT_ID.test(payoutId)) return [];
+      const txns = await listAll(
+        key,
+        "/v1/balance_transactions",
+        [
+          ["payout", payoutId],
+          ["type", "charge"],
+        ],
+        parseBalanceTransactionSource,
+        "balance transactions",
+      );
+      const ids = new Set<string>();
+      for (const t of txns) if (CHARGE_ID.test(t.source)) ids.add(t.source);
+      return [...ids].sort();
+    },
     async charge(key, chargeId) {
       if (!CHARGE_ID.test(chargeId)) return null;
       const q = new URLSearchParams([
@@ -449,6 +495,48 @@ export function buildStripeChargeReader(opts: {
 
 const CHARGE_ID = /^ch_[A-Za-z0-9]{1,200}$/;
 const DISPUTE_ID = /^dp_[A-Za-z0-9]{1,120}$/;
+/** A Stripe payout id; it is recorded on each payment it paid out, whose field holds 120 characters. */
+const PAYOUT_ID = /^po_[A-Za-z0-9]{1,100}$/;
+
+function parsePayout(raw: unknown): StripePayout | null {
+  if (raw === null || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const id = typeof o["id"] === "string" && PAYOUT_ID.test(o["id"]) ? o["id"] : null;
+  const created = int(o["created"]);
+  const status = typeof o["status"] === "string" ? o["status"].slice(0, 40) : null;
+  if (id === null || created === null || status === null) return null;
+  return {
+    id,
+    created,
+    status,
+    livemode: o["livemode"] === true,
+    // Stripe documents `automatic` as a boolean; one it does not state is treated as manual, so its
+    // charges are not looked up through a list that serves automatic payouts only.
+    automatic: o["automatic"] === true,
+  };
+}
+
+/**
+ * One balance transaction's id and the id of the object that caused it (`source`, a string unless
+ * expanded). A transaction with no readable source is kept with an empty one rather than refusing the
+ * list: only a charge's is acted on.
+ */
+function parseBalanceTransactionSource(
+  raw: unknown,
+): { readonly id: string; readonly source: string } | null {
+  if (raw === null || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const id = typeof o["id"] === "string" && /^txn_[A-Za-z0-9]{1,200}$/.test(o["id"]) ? o["id"] : null;
+  if (id === null) return null;
+  const src = o["source"];
+  const source =
+    typeof src === "string"
+      ? src
+      : src !== null && typeof src === "object" && typeof (src as { id?: unknown }).id === "string"
+        ? (src as { id: string }).id
+        : "";
+  return { id, source };
+}
 
 /**
  * A `charge.refunded` or `charge.dispute.*` event; anything else (another type, an unreadable object)

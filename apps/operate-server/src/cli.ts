@@ -4934,6 +4934,7 @@ Subcommands (each takes --help):
   backfill-bill-withholding  Stamp legacy bills' withholding from their posted -GL entries
   backfill-erasure-periods  Record the period older scheduled erasure deletions were counted with
   fx-backfill          Record the ECB's reference rates for past dates, as the daily refresh would
+  card-reference-survey  List payments recorded on a refunded card payment's reference (reads only)
   set-credential       Set a user's login password (the bootstrap path; no mail channel)
   ai-pseudonym-lookup  Name the tenant an AI provider's report means by its ctp_ pseudonym
   stripe-catalog       Create the Stripe products and prices module billing reads (STRIPE_API_KEY)

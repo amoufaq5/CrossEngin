@@ -2253,7 +2253,18 @@ export interface PaymentSettlementGlConfig {
     fx?: string;
     bankCharges?: string;
     expense?: string;
+    /**
+     * `finance.paymentGatewayClearingAccountCode` (ADR-0649): when set, a card payment that names no
+     * bank line posts its cash here rather than to cash, and moves to cash when its gateway paid it
+     * out (`payoutReferenceField`, {@link gatewayPayoutCashEffect}). Unset, nothing changes.
+     */
+    gatewayClearing?: string;
   }>;
+  /** The payment's method field (ADR-0649); a payment whose method is `cardMethod` is a card payment. */
+  readonly methodField?: string;
+  readonly cardMethod?: string;
+  /** The field the gateway's payout is recorded in (ADR-0649). */
+  readonly payoutReferenceField?: string;
   readonly cashAccountRef?: string;
   readonly arAccountRef?: string;
   readonly apAccountRef?: string;
@@ -2315,7 +2326,50 @@ const SETTLEMENT_FALLBACKS = {
   apAccountRef: "accounts_payable",
   fxAccountRef: "fx_gain_loss",
   bankChargesAccountRef: "bank_charges",
+  methodField: "method",
+  cardMethod: "card",
+  payoutReferenceField: "payout_reference",
 } as const;
+
+/**
+ * The gateway clearing account a card payment's cash lands in (ADR-0649), or null when the payment is
+ * not a card payment or the company books card money straight to cash (the setting is unset).
+ *
+ * Refused — never quietly posted to cash instead — when the setting names a code no usable account
+ * carries: the company chose to keep card money apart until the gateway pays it out, and posting it
+ * to cash would mix it back in unseen, which is ADR-0506's rule for a bank account's own ledger
+ * account and ADR-0639's for the dispute fee.
+ */
+async function gatewayClearingAccountFor(
+  input: WriteEffectInput,
+  c: {
+    readonly ledgerAccountEntity: string;
+    readonly accountCodeField: string;
+    readonly methodField: string;
+    readonly cardMethod: string;
+  },
+  code: string | undefined,
+  pay: EntityRecord,
+): Promise<string | null> {
+  if (pay[c.methodField] !== c.cardMethod) return null;
+  if (code === undefined || code.trim().length === 0) return null;
+  const id = await resolveAccountId(input, c, code);
+  const account =
+    id === null ? null : await input.store.get(input.tenantId, c.ledgerAccountEntity, id);
+  const why =
+    account === null
+      ? "no ledger account carries the code finance.paymentGatewayClearingAccountCode names"
+      : cashLedgerAccountUnusable(account);
+  if (id === null || why !== null) {
+    throw new PostingRefused(
+      409,
+      "payment_gateway_clearing_account_unusable",
+      `this card payment's cash goes to the gateway clearing account, and ${why ?? "it cannot be read"}; ` +
+        "point finance.paymentGatewayClearingAccountCode at an active, postable asset account, or clear it to post card payments to cash",
+    );
+  }
+  return id;
+}
 
 /**
  * A record *enters* a state, whichever way it got there — the one trigger every effect keyed on an
@@ -2493,7 +2547,18 @@ export function paymentSettlementGlPostingEffect(
       ? await config.resolveAccountCodes(input.tenantId)
       : {};
     const defaultCash = (await resolveAccountId(input, c, codes.cash)) ?? c.cashAccountRef;
-    const placement = await desiredCashPlacement(input, c, pay, payId, cashUnits, defaultCash);
+    // A card payment's cash that no bank line accounts for is still at the gateway (ADR-0649): to
+    // the clearing account when the company keeps one, moved to cash when its payout is recorded.
+    const clearing = await gatewayClearingAccountFor(input, c, codes.gatewayClearing, pay);
+    const placement = await desiredCashPlacement(
+      input,
+      c,
+      pay,
+      payId,
+      cashUnits,
+      defaultCash,
+      clearing,
+    );
     const arAccount = (await resolveAccountId(input, c, codes.ar)) ?? c.arAccountRef;
     const apAccount = (await resolveAccountId(input, c, codes.ap)) ?? c.apAccountRef;
     const fxAccount = (await resolveAccountId(input, c, codes.fx)) ?? c.fxAccountRef;
@@ -2629,6 +2694,11 @@ async function desiredCashPlacement(
   payId: string,
   cashUnits: bigint,
   defaultCash: string,
+  /**
+   * Where cash no bank line accounts for goes, when not `defaultCash` (ADR-0649): a card payment's
+   * gateway clearing account. A part with a line is in the bank, so it never takes this.
+   */
+  unlinkedDefault: string | null = null,
 ): Promise<CashPlacement[]> {
   const parts: CashPlacement[] = [];
   let shared = 0n;
@@ -2670,9 +2740,12 @@ async function desiredCashPlacement(
     );
   }
   if (cashUnits - shared > 0n) {
+    const ownLine = pay[c.paymentBankLineField];
+    const linked = typeof ownLine === "string" && ownLine.length > 0;
     parts.push({
       account:
-        (await bankLedgerAccountOfLine(input, c, pay[c.paymentBankLineField])) ?? defaultCash,
+        (await bankLedgerAccountOfLine(input, c, ownLine)) ??
+        (linked ? defaultCash : (unlinkedDefault ?? defaultCash)),
       units: cashUnits - shared,
     });
   }
@@ -2771,49 +2844,9 @@ export function bankCashPlacementEffect(config: BankCashPlacementConfig = {}): W
       };
     const payNumber =
       typeof pay[c.numberField] === "string" ? (pay[c.numberField] as string) : payId;
-    const settlement = await findEntryByNumber(
-      input,
-      c.entryEntity,
-      `${payNumber}${c.entrySuffix}`,
-    );
-    if (settlement === null || settlement[DEFAULTS.stateField] !== DEFAULTS.postedState) return;
-    const shape = {
-      lineEntity: c.lineEntity,
-      lineEntryRefField: DEFAULTS.lineEntryRefField,
-      maxLines: DEFAULTS.maxLines,
-    };
-
-    // Where the cash is now: the settlement's cash lines and every earlier move, signed debit − credit.
-    const current = new Map<string, { units: bigint; functional: bigint }>();
-    const add = (l: EntityRecord) => {
-      const account = String(l["ledger_account_id"]);
-      const was = current.get(account) ?? { units: 0n, functional: 0n };
-      current.set(account, {
-        units: was.units + unitsOf(l["debit"]) - unitsOf(l["credit"]),
-        functional:
-          was.functional + unitsOf(l["functional_debit"]) - unitsOf(l["functional_credit"]),
-      });
-    };
-    for (const l of await readEntryLines(input, String(settlement["id"]), shape)) {
-      if (l["description"] === SETTLEMENT_CASH_DESCRIPTION) add(l);
-    }
-    let next = 1;
-    for (; next <= BANK_LINK_ENTRY_LIMIT; next++) {
-      const moved = await findEntryByNumber(
-        input,
-        c.entryEntity,
-        bankLinkEntryNumber(payNumber, next),
-      );
-      if (moved === null) break;
-      for (const l of await readEntryLines(input, String(moved["id"]), shape)) add(l);
-    }
-    if (next > BANK_LINK_ENTRY_LIMIT) {
-      throw new PostingRefused(
-        409,
-        "settlement_cash_unidentified",
-        `payment ${payNumber} already carries ${BANK_LINK_ENTRY_LIMIT.toString()} cash moves`,
-      );
-    }
+    const holdings = await settledCashHoldings(input, c, payNumber);
+    if (holdings === null) return;
+    const { current, next } = holdings;
     let units = 0n;
     let functional = 0n;
     for (const v of current.values()) {
@@ -2834,7 +2867,22 @@ export function bankCashPlacementEffect(config: BankCashPlacementConfig = {}): W
       ? await config.resolveAccountCodes(input.tenantId)
       : {};
     const defaultCash = (await resolveAccountId(input, c, codes.cash)) ?? c.cashAccountRef;
-    const placement = await desiredCashPlacement(input, c, pay, payId, cashUnits, defaultCash);
+    // Cash no line accounts for stays where the settlement put it: a card payment not yet paid out
+    // keeps its unlinked part in the gateway clearing account (ADR-0649).
+    const payout = pay[c.payoutReferenceField];
+    const paidOut = typeof payout === "string" && payout.length > 0;
+    const clearing = paidOut
+      ? null
+      : await gatewayClearingAccountFor(input, c, codes.gatewayClearing, pay);
+    const placement = await desiredCashPlacement(
+      input,
+      c,
+      pay,
+      payId,
+      cashUnits,
+      defaultCash,
+      clearing,
+    );
     const desired = new Map<string, { units: bigint; functional: bigint }>();
     // The cash was posted at rate 1 (its functional figures are its own) or converted into the
     // functional currency; either way the split is rounded to the minor unit those figures are in.
@@ -2895,6 +2943,149 @@ export function bankCashPlacementEffect(config: BankCashPlacementConfig = {}): W
           d.units > 0n || (d.units === 0n && d.functional > 0n)
             ? "Bank link — cash in"
             : "Bank link — cash out",
+        currency,
+        fx_rate: u === 0n || f === u ? 1 : quotientRate(f, u),
+        debit: unitsToNumber(d.units > 0n ? d.units : 0n),
+        credit: unitsToNumber(d.units < 0n ? -d.units : 0n),
+        functional_debit: unitsToNumber(d.functional > 0n ? d.functional : 0n),
+        functional_credit: unitsToNumber(d.functional < 0n ? -d.functional : 0n),
+        created_at: nowIso,
+        updated_at: nowIso,
+        ...actor,
+      });
+    }
+  };
+}
+
+/**
+ * Where a completed payment's cash is now (ADR-0507, ADR-0649): its settlement's cash lines and every
+ * earlier `-BANK` move, signed debit − credit per account, and the number of the next move. Null when
+ * the payment never posted a settlement (no GL), or its settlement is not posted.
+ */
+async function settledCashHoldings(
+  input: WriteEffectInput,
+  c: { readonly entryEntity: string; readonly lineEntity: string; readonly entrySuffix: string },
+  payNumber: string,
+): Promise<{
+  readonly current: Map<string, { units: bigint; functional: bigint }>;
+  readonly next: number;
+} | null> {
+  const settlement = await findEntryByNumber(input, c.entryEntity, `${payNumber}${c.entrySuffix}`);
+  if (settlement === null || settlement[DEFAULTS.stateField] !== DEFAULTS.postedState) return null;
+  const shape = {
+    lineEntity: c.lineEntity,
+    lineEntryRefField: DEFAULTS.lineEntryRefField,
+    maxLines: DEFAULTS.maxLines,
+  };
+  const current = new Map<string, { units: bigint; functional: bigint }>();
+  const add = (l: EntityRecord) => {
+    const account = String(l["ledger_account_id"]);
+    const was = current.get(account) ?? { units: 0n, functional: 0n };
+    current.set(account, {
+      units: was.units + unitsOf(l["debit"]) - unitsOf(l["credit"]),
+      functional: was.functional + unitsOf(l["functional_debit"]) - unitsOf(l["functional_credit"]),
+    });
+  };
+  for (const l of await readEntryLines(input, String(settlement["id"]), shape)) {
+    if (l["description"] === SETTLEMENT_CASH_DESCRIPTION) add(l);
+  }
+  let next = 1;
+  for (; next <= BANK_LINK_ENTRY_LIMIT; next++) {
+    const moved = await findEntryByNumber(
+      input,
+      c.entryEntity,
+      bankLinkEntryNumber(payNumber, next),
+    );
+    if (moved === null) break;
+    for (const l of await readEntryLines(input, String(moved["id"]), shape)) add(l);
+  }
+  if (next > BANK_LINK_ENTRY_LIMIT) {
+    throw new PostingRefused(
+      409,
+      "settlement_cash_unidentified",
+      `payment ${payNumber} already carries ${BANK_LINK_ENTRY_LIMIT.toString()} cash moves`,
+    );
+  }
+  return { current, next };
+}
+
+/** The memo and line descriptions of a gateway payout move (ADR-0649). */
+export const GATEWAY_PAYOUT_CASH_IN = "Gateway payout — cash in";
+export const GATEWAY_PAYOUT_CASH_OUT = "Gateway payout — cash out";
+
+/**
+ * Moves a card payment's cash from the gateway clearing account to cash once the gateway has paid it
+ * out to the bank (ADR-0649): when `payout_reference` is filled on a completed payment (the
+ * payment-gateway sync fills it from a Stripe payout or an Adyen settlement batch that paid out), or
+ * a payment is completed already carrying one (a refund's replacement of a charge already paid out).
+ *
+ * What is moved is read, not recomputed, as for a bank link (ADR-0507): whatever this payment's
+ * settlement and its earlier moves left in the clearing account, at the rate it was posted at, as the
+ * payment's next `-BANK` entry — so a refund reverses it with the other moves
+ * ({@link bankCashPlacementReversalEffect}), and nothing is posted when the clearing account holds
+ * none of it: a payment settled to cash before the company set the clearing account, or one a bank
+ * line already moved to the bank. Nothing changes for a company that does not set the account.
+ */
+export function gatewayPayoutCashEffect(config: PaymentSettlementGlConfig = {}): WriteEffect {
+  const c = { ...SETTLEMENT_FALLBACKS, ...config };
+  return async (input) => {
+    if (input.entity !== c.paymentEntity || input.operation === "delete") return;
+    const pay = input.after;
+    if (pay[c.stateField] !== c.completedState) return;
+    const payout = pay[c.payoutReferenceField];
+    if (typeof payout !== "string" || payout.length === 0) return;
+    const before = input.before;
+    const had = before?.[c.payoutReferenceField];
+    if (before?.[c.stateField] === c.completedState && typeof had === "string" && had.length > 0)
+      return;
+    const payId = input.id;
+    if (payId === null) return;
+    const codes = config.resolveAccountCodes
+      ? await config.resolveAccountCodes(input.tenantId)
+      : {};
+    const clearing = await gatewayClearingAccountFor(input, c, codes.gatewayClearing, pay);
+    if (clearing === null) return;
+    const payNumber =
+      typeof pay[c.numberField] === "string" ? (pay[c.numberField] as string) : payId;
+    const holdings = await settledCashHoldings(input, c, payNumber);
+    if (holdings === null) return;
+    const held = holdings.current.get(clearing);
+    if (held === undefined || (held.units === 0n && held.functional === 0n)) return;
+    const cash = (await resolveAccountId(input, c, codes.cash)) ?? c.cashAccountRef;
+    if (cash === clearing) return;
+    const nowIso = (c.clock?.now() ?? new Date()).toISOString();
+    const actor = attributedToTrigger(input.after);
+    const entry = await createPostedEntry(
+      input,
+      c.entryEntity,
+      {
+        entry_number: bankLinkEntryNumber(payNumber, holdings.next),
+        entry_date: nowIso.slice(0, 10),
+        source: "payment",
+        state: "posted",
+        memo: `Cash of ${payNumber} moved from the gateway clearing account to cash: paid out in ${payout}`,
+        posted_at: nowIso,
+        created_at: nowIso,
+        updated_at: nowIso,
+        ...actor,
+      },
+      config.periods,
+    );
+    const currency = pay[c.currencyField];
+    const moves = [
+      { account: cash, units: held.units, functional: held.functional },
+      { account: clearing, units: -held.units, functional: -held.functional },
+    ].sort((a, b) => (b.units > a.units ? 1 : b.units < a.units ? -1 : 0));
+    for (const d of moves) {
+      const u = d.units < 0n ? -d.units : d.units;
+      const f = d.functional < 0n ? -d.functional : d.functional;
+      await input.store.create(input.tenantId, c.lineEntity, {
+        journal_entry_id: String(entry["id"]),
+        ledger_account_id: d.account,
+        description:
+          d.units > 0n || (d.units === 0n && d.functional > 0n)
+            ? GATEWAY_PAYOUT_CASH_IN
+            : GATEWAY_PAYOUT_CASH_OUT,
         currency,
         fx_rate: u === 0n || f === u ? 1 : quotientRate(f, u),
         debit: unitsToNumber(d.units > 0n ? d.units : 0n),

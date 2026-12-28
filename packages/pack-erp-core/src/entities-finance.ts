@@ -378,6 +378,11 @@ export const PAYMENT_ENTITY: Entity = {
       type: { kind: "reference", target: "BankStatementLine" },
       indexed: true,
     },
+    // The card gateway's payout that paid this payment's money out to the bank (ADR-0649): a Stripe
+    // payout id, or an Adyen settlement batch. Filled once by the payment-gateway sync, only for a
+    // company that books card money through a gateway clearing account; filling it moves the
+    // payment's cash from that account to cash, and a refund reverses the move.
+    { name: "payout_reference", type: { kind: "text", maxLength: 120 }, indexed: true },
   ],
   indexes: [{ fields: ["direction", "state"] }, { fields: ["account_id"] }],
 };

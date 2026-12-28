@@ -221,9 +221,10 @@ export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey,
  * (ADR-0639). Filling a setting changes where postings go, so it is done only where the starter
  * account is the right place for every posting that reads the setting.
  *
- * `paymentGatewayClearingAccountCode`: only the dispute fee reads it, while the sync's card payments
- * themselves settle to cash (and to a bank account's ledger account once matched to a statement line).
- * Filling it by default would credit the fee to a clearing account no receipt was ever debited to, so
+ * `paymentGatewayClearingAccountCode`: once set, every completed card payment settles into it and
+ * stays there until its gateway payout is recorded (ADR-0649) — by the payment-gateway sync, or by a
+ * person setting the payment's payout reference or matching it to a bank line. Filling it by default
+ * would park the card money of a workspace that runs no gateway sync in an account nothing clears, so
  * the account is offered and a company that books card money through clearing points the setting at
  * it.
  */

@@ -140,7 +140,15 @@ export type AdyenSettlementRow =
       /** The `Dispute Reference` column (ADR-0639): which chargeback this reverses; null when absent. */
       readonly disputeReference: string | null;
     }
+  /**
+   * The batch's payout to the merchant's bank (`MerchantPayout`, ADR-0649): the rows of a batch that
+   * carries one were paid out to the bank with it. Only its presence is read.
+   */
+  | { readonly kind: "payout" }
   | { readonly kind: "other"; readonly type: string };
+
+/** The settlement row type that pays a batch out to the merchant's bank account (ADR-0649). */
+export const ADYEN_PAYOUT_TYPE = "MerchantPayout";
 
 /** The settlement row types that are chargebacks (ADR-0630), and what each one does to the money. */
 export const ADYEN_CHARGEBACK_TYPES: Readonly<
@@ -303,6 +311,10 @@ export function parseAdyenSettlementReport(
       return { ok: false, detail: `${where} names another batch` };
     const type = cell(r.cells, "Type");
     const chargeback = ADYEN_CHARGEBACK_TYPES[type];
+    if (type === ADYEN_PAYOUT_TYPE) {
+      rows.push({ kind: "payout" });
+      continue;
+    }
     if (type !== "Settled" && type !== "Refunded" && chargeback === undefined) {
       rows.push({ kind: "other", type: type === "" ? "(blank)" : type.slice(0, 40) });
       continue;
