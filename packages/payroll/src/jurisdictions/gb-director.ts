@@ -21,7 +21,9 @@ import { taxWeekOf } from "./gb-period.js";
  * account per pay period, reassessed on the annual basis at the last payment of the tax year or of
  * the directorship) are worked out by the GB calculation over it (ADR-0625, ADR-0634). A directorship
  * that ends part-way through the year keeps this earnings period for the rest of the year (CA44
- * 2026-27, paragraphs 26 and 34).
+ * 2026-27, paragraphs 26 and 34), and a director reappointed in the same tax year keeps the one that
+ * applied before the resignation (paragraph 27): the first appointment that reaches the year
+ * decides it ({@link directorshipYear}, ADR-0644).
  */
 
 const pounds = (n: number): number => n * 100;
@@ -100,5 +102,55 @@ export function directorEarningsPeriod(
     thresholds: proRataDirectorThresholds(weeks),
     appointmentWeek: week,
     weeks,
+  };
+}
+
+/**
+ * One directorship with the company: the day it began (absent for one that began before anything
+ * here records, which is read as before the tax year) and its last day (absent while it goes on).
+ * A director who resigns and is reappointed has one span per appointment (ADR-0644).
+ */
+export interface DirectorshipSpan {
+  readonly since?: string | undefined;
+  readonly until?: string | undefined;
+}
+
+/** How a person's directorships fall in one tax year. */
+export interface DirectorshipYear {
+  /**
+   * The first appointment that reaches the tax year: absent when the person was a director at its
+   * start (or from a date nothing records). It decides the earnings period for the whole year, a
+   * reappointment included (CA44 2026-27, paragraph 27: "in the same tax year, the earnings period
+   * is the one which applied before resignation").
+   */
+  readonly firstSince: string | undefined;
+  /** Some directorship reaches the tax year. */
+  readonly inYear: boolean;
+  /** Every directorship ended before the tax year began (paragraph 35's former director). */
+  readonly endedBeforeYear: boolean;
+  /** Some directorship ended before the tax year began, whatever happened after it. */
+  readonly someEndedBeforeYear: boolean;
+  /** The last day of each directorship that ended in the tax year, earliest first. */
+  readonly endsInYear: readonly string[];
+}
+
+/** How `spans` (in order, as the facts give them) fall in the tax year `[start, end]`. */
+export function directorshipYear(
+  spans: readonly DirectorshipSpan[],
+  start: string,
+  end: string,
+): DirectorshipYear {
+  const reaching = spans.filter(
+    (s) => (s.until === undefined || s.until >= start) && (s.since === undefined || s.since <= end),
+  );
+  const ended = spans.filter((s) => s.until !== undefined && s.until < start);
+  return {
+    firstSince: reaching[0]?.since,
+    inYear: reaching.length > 0,
+    endedBeforeYear: spans.length > 0 && ended.length === spans.length,
+    someEndedBeforeYear: ended.length > 0,
+    endsInYear: reaching
+      .map((s) => s.until)
+      .filter((u): u is string => u !== undefined && u <= end),
   };
 }

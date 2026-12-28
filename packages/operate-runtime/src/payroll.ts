@@ -549,6 +549,73 @@ export const OpeningYearToDatePerEmploymentSchema = z
   .strict();
 export type OpeningYearToDatePerEmployment = z.infer<typeof OpeningYearToDatePerEmploymentSchema>;
 
+/**
+ * The per-employment form of a single-form opening year to date (ADR-0644): one entry for the
+ * profile's current employment, keyed by its hire date, carrying the same figures, so it opens the
+ * same employment the single form did. `payrollId` is the ID that employment was last reported
+ * under before these figures were entered, when the officer knows it.
+ *
+ * The two forms read the same in every case but one: when a payslip of an earlier employment in the
+ * same tax year is posted here, the single form is not read at all, while an entry for the current
+ * hire date is. Converting there would start reading figures nothing read before, so the caller
+ * must refuse that case ({@link earlierEmploymentPostedHere}) rather than convert.
+ */
+export function openingYearToDatePerEmploymentFrom(
+  single: YearToDate,
+  hireDate: string,
+  payrollId?: string,
+): OpeningYearToDatePerEmployment {
+  return OpeningYearToDatePerEmploymentSchema.parse({
+    taxYear: single.taxYear,
+    employments: [
+      {
+        hireDate,
+        figures: single.figures,
+        ...(payrollId !== undefined ? { payrollId } : {}),
+      },
+    ],
+  });
+}
+
+/**
+ * Whether a payslip of an earlier employment of this profile, in `taxYear`, is posted (or paid) here:
+ * one whose period ended before the profile's current hire date. That is the re-hire the single-form
+ * opening figures are not read for (ADR-0634).
+ */
+export async function earlierEmploymentPostedHere(
+  store: EntityStore,
+  tenantId: string,
+  profileId: string,
+  taxYear: string,
+  hireDate: string,
+): Promise<boolean> {
+  const slips = await drainAll(
+    store,
+    tenantId,
+    PAYROLL_ENTITY.payslip,
+    [
+      { field: "profile_id", op: "eq", value: profileId },
+      { field: "tax_year", op: "eq", value: taxYear },
+    ],
+    PER_EMPLOYEE_CEILING,
+    "one employee's payslips in a tax year",
+  );
+  return slips.some(
+    (p) =>
+      str(p, "profile_id") === profileId &&
+      str(p, "tax_year") === taxYear &&
+      (str(p, "status") === "posted" || str(p, "status") === "paid") &&
+      (day(p, "period_end") ?? "9999") < hireDate,
+  );
+}
+
+/**
+ * The calculation warning for a re-hire whose profile still has the single-form opening figures
+ * (ADR-0644): that form is not read once a payslip of the earlier employment is posted here.
+ */
+export const SINGLE_FORM_OPENING_NOT_READ_WARNING =
+  "this employee was employed earlier in the tax year and paid here, so the profile's opening year to date, in the single {taxYear, figures} form, is not read for this employment; if those figures belong to this employment, give them per employment (an entry for this employment's hire date), since the single form cannot say which employment they are for";
+
 /** The paths of a failed parse, never its values: facts carry identity numbers. */
 function issuePaths(issues: readonly { path: readonly (string | number)[] }[]): string[] {
   return [...new Set(issues.map((i) => i.path.join(".") || "(root)"))];
@@ -1389,6 +1456,8 @@ interface StartingYearToDate {
   readonly yearToDate: YearToDate;
   readonly earlierEmployment: EarlierEmployment | null;
   readonly previousPayment: PreviousPayment | null;
+  /** Warnings about how the figures were read, added to the payslip's own (ADR-0644). */
+  readonly notes: readonly string[];
 }
 
 async function yearToDateFor(
@@ -1453,6 +1522,13 @@ async function yearToDateFor(
       ? perEmploymentOpening.data.employments
       : [];
   const previousEmployment = posted.find(ofEarlierEmployment);
+  const singleOpening = YearToDateSchema.safeParse(profile["opening_year_to_date"]);
+  const notes: string[] =
+    previousEmployment !== undefined &&
+    singleOpening.success &&
+    singleOpening.data.taxYear === taxYear
+      ? [SINGLE_FORM_OPENING_NOT_READ_WARNING]
+      : [];
   let earlierEmployment: EarlierEmployment | null = null;
   if (previousEmployment !== undefined) {
     const ytd = readYtd(previousEmployment);
@@ -1485,6 +1561,7 @@ async function yearToDateFor(
       yearToDate: ytd,
       earlierEmployment,
       previousPayment: id === undefined ? null : { payrollId: id },
+      notes,
     };
   }
   const ownOpening = hire === null ? undefined : openings.find((e) => e.hireDate === hire);
@@ -1494,14 +1571,12 @@ async function yearToDateFor(
       earlierEmployment,
       previousPayment:
         ownOpening.payrollId === undefined ? null : { payrollId: ownOpening.payrollId },
+      notes,
     };
   }
-  if (earlierEmployment === null) {
-    const opening = YearToDateSchema.safeParse(profile["opening_year_to_date"]);
-    if (opening.success && opening.data.taxYear === taxYear)
-      return { yearToDate: opening.data, earlierEmployment, previousPayment: null };
-  }
-  return { yearToDate: { taxYear, figures: {} }, earlierEmployment, previousPayment: null };
+  if (earlierEmployment === null && singleOpening.success && singleOpening.data.taxYear === taxYear)
+    return { yearToDate: singleOpening.data, earlierEmployment, previousPayment: null, notes };
+  return { yearToDate: { taxYear, figures: {} }, earlierEmployment, previousPayment: null, notes };
 }
 
 function ruleSetVerified(module: JurisdictionModule, ruleSetId: string | null): boolean | null {
@@ -1621,6 +1696,7 @@ async function calculateRun(input: WriteEffectInput, config: PayrollConfig): Pro
     const profileId = String(profile["id"]);
     const employeeId = str(profile, "employee_id") ?? "";
     let outcome: PayrollCalculationResult | PayslipRefusal;
+    let notes: readonly string[] = [];
     const facts = employeeFactsOf(profile, jurisdiction);
     if (isRefusal(facts)) {
       outcome = facts;
@@ -1632,6 +1708,7 @@ async function calculateRun(input: WriteEffectInput, config: PayrollConfig): Pro
       if (isRefusal(lines)) outcome = lines;
       else if (isRefusal(ytd)) outcome = ytd;
       else {
+        notes = ytd.notes;
         try {
           outcome = module.calculate({
             employee: facts,
@@ -1687,7 +1764,7 @@ async function calculateRun(input: WriteEffectInput, config: PayrollConfig): Pro
       net: renderMinor(result.netMinor, currency),
       employer_cost: renderMinor(result.employerCostMinor, currency),
       year_to_date: result.yearToDate,
-      warnings: [...result.warnings],
+      warnings: [...result.warnings, ...notes],
       // What a statutory filing reads, as it was at this calculation (ADR-0625).
       ...(result.filingFacts !== undefined ? { filing_facts: result.filingFacts } : {}),
     });

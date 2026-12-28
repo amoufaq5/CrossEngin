@@ -220,10 +220,12 @@ import {
   type PayrollSignInDirectory,
 } from "./payroll.js";
 import {
+  buildOpeningPerEmploymentHandler,
   buildPayrollPaymentFileHandler,
   buildPayslipDocumentHandler,
   PAYROLL_PAYMENT_FILE_OPERATION_ID,
   PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
+  PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID,
 } from "./payroll-handler.js";
 import {
   buildOpenApiHandler,
@@ -1935,7 +1937,11 @@ export function manifestDerivedOperationIds(manifest: Manifest): readonly string
     // Literal routes a manifest switches on by the entities it declares (ADR-0533, ADR-0606).
     ...(pharmacovigilanceWired(manifest) ? [PV_ICSR_OPERATION_ID] : []),
     ...(payrollWired(manifest)
-      ? [PAYROLL_PAYMENT_FILE_OPERATION_ID, PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID]
+      ? [
+          PAYROLL_PAYMENT_FILE_OPERATION_ID,
+          PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
+          PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID,
+        ]
       : []),
   ];
 }
@@ -2693,6 +2699,46 @@ export function compileOperateServer(
     handlers.register(
       PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
       gate(buildPayslipDocumentHandler(payrollCtx), "read"),
+    );
+    // ADR-0644: a single-form opening year to date converted to the per-employment form. The write
+    // goes through the profile's own update handler, resolved at request time so it is the handler
+    // as decorated (gates, audit), with this request's principal.
+    const profileUpdateOperationId = "payrollProfile.update";
+    routes.register({
+      ...literalRoute(PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID, "POST", []),
+      pathSegments: [
+        lit("v1"),
+        lit("payroll"),
+        lit("profiles"),
+        { kind: "parameter", name: "id", pattern: null },
+        lit("opening-year-to-date"),
+        lit("per-employment"),
+      ],
+    });
+    handlers.register(
+      PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID,
+      gate(
+        buildOpeningPerEmploymentHandler({
+          ...payrollCtx,
+          updateProfile: async (input, profileId, body) => {
+            const update = handlers.resolve(profileUpdateOperationId);
+            const route = routes.list().find((r) => r.operationId === profileUpdateOperationId);
+            if (update === null || route === undefined) {
+              return {
+                kind: "json",
+                status: 503,
+                body: {
+                  error: "payroll_profile_update_unavailable",
+                  detail:
+                    "this deployment serves no payroll profile update to write the conversion through",
+                },
+              };
+            }
+            return update({ ...input, route, params: { id: profileId }, parsedBody: body });
+          },
+        }),
+        "write",
+      ),
     );
   }
   // ── end payroll ──

@@ -1,11 +1,14 @@
+import { z } from "zod";
+
 import { principalUserId } from "@crossengin/api-gateway";
-import type { Handler, HandlerOutput } from "@crossengin/api-gateway-runtime";
+import type { Handler, HandlerInput, HandlerOutput } from "@crossengin/api-gateway-runtime";
 import { computeClassifiedFieldRedaction, rbacCheck, type Principal } from "@crossengin/auth";
 import {
   PAYROLL_JURISDICTIONS,
   PAYROLL_MODULES,
   PayrollRefusal,
   PAY_LINE_KINDS,
+  YearToDateSchema,
   PAYROLL_LIABILITIES,
   type PaymentFileEntry,
   type PayrollEmployeeFacts,
@@ -17,11 +20,15 @@ import {
 
 import { authPrincipal, type HandlerContext } from "./handlers.js";
 import {
+  earlierEmploymentPostedHere,
   minorUnitsOf,
+  OpeningYearToDatePerEmploymentSchema,
+  openingYearToDatePerEmploymentFrom,
   payrollPeriodFor,
   PAYROLL_ENTITY,
   type PayrollSignInDirectory,
 } from "./payroll.js";
+import { PostingRefused } from "./posting-period.js";
 import type { EntityRecord, EntityStore } from "./store.js";
 
 /**
@@ -570,6 +577,121 @@ export function buildPayslipDocumentHandler(input: PayrollHandlerContext): Handl
               sources: ruleSet.sources.map((src) => ({ title: src.title, url: src.url })),
             },
       viewer: staff ? "payroll_staff" : "employee",
+    });
+  };
+}
+
+/**
+ * `POST /v1/payroll/profiles/{id}/opening-year-to-date/per-employment` (ADR-0644): converts a GB
+ * profile's single-form opening year to date (`{taxYear, figures}`) into the per-employment form,
+ * as one entry for the profile's current hire date carrying the same figures, so it opens the same
+ * employment. The body may name the payroll ID that employment was last reported under before the
+ * figures were entered (`{"payrollId": "..."}`), which the first FPS here then reports as changed.
+ *
+ * The write is the caller's own update of the profile through the profile's update handler, so it
+ * runs every guard, the write mask and the write's audit row as an ordinary edit would; this route
+ * only works out what to write. Refused rather than converted where the two forms would read
+ * differently: when a payslip of an earlier employment in the same tax year is posted here the
+ * single form is not read at all, so an entry for the current hire date would start reading figures
+ * nothing read before, and the single form cannot say whose they are.
+ */
+export const PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID =
+  "payroll.profiles.opening_per_employment";
+
+/** The profile update the conversion is written through; `null` output when it is not served. */
+export type PayrollProfileUpdate = (
+  input: HandlerInput,
+  profileId: string,
+  body: Record<string, unknown>,
+) => Promise<HandlerOutput>;
+
+const OpeningConversionBodySchema = z
+  .object({ payrollId: z.string().min(1).max(35).optional() })
+  .strict();
+
+export function buildOpeningPerEmploymentHandler(
+  input: PayrollHandlerContext & { readonly updateProfile: PayrollProfileUpdate },
+): Handler {
+  const { ctx, store } = input;
+  return async (handlerInput) => {
+    const { principal, params, parsedBody } = handlerInput;
+    const tenantId = principal?.tenantId ?? null;
+    if (tenantId === null)
+      return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
+    const id = params["id"];
+    if (id === undefined || id === "")
+      return json(400, { error: "invalid_request", detail: "a payroll profile id is required" });
+    const body = OpeningConversionBodySchema.safeParse(parsedBody ?? {});
+    if (!body.success) {
+      return json(400, {
+        error: "invalid_request",
+        detail:
+          'the body is empty, or {"payrollId": "<the ID this employment was last reported under, up to 35 characters>"}',
+      });
+    }
+    const p = authPrincipal(principal, ctx.principalRoles);
+    const profile = await store.get(tenantId, PAYROLL_ENTITY.profile, id);
+    if (profile === null || !canRead(ctx, p, PAYROLL_ENTITY.profile, profile))
+      return json(404, { error: "not_found", detail: "no such payroll profile" });
+    if (!readsInFull(ctx, p, PAYROLL_ENTITY.profile, profile)) {
+      return json(403, {
+        error: "payroll_profile_needs_full_read",
+        detail:
+          "converting the opening figures moves pay figures, and this role may not read all of the profile's",
+      });
+    }
+    const jurisdiction = profile["jurisdiction"];
+    if (
+      !isJurisdiction(jurisdiction) ||
+      PAYROLL_MODULES[jurisdiction].yearToDatePerEmployment !== true
+    ) {
+      return json(422, {
+        error: "payroll_opening_single_set",
+        detail:
+          "this profile's payroll country carries one set of figures through the tax year, so its opening figures stay in the single form",
+      });
+    }
+    const opening = profile["opening_year_to_date"];
+    if (OpeningYearToDatePerEmploymentSchema.safeParse(opening).success) {
+      return json(409, {
+        error: "payroll_opening_already_per_employment",
+        detail: "this profile's opening year to date is already per employment",
+      });
+    }
+    const single = YearToDateSchema.safeParse(opening);
+    if (!single.success) {
+      return json(409, {
+        error: "payroll_opening_absent",
+        detail: "this profile has no single-form opening year to date to convert",
+      });
+    }
+    const hire = s(profile, "hire_date")?.slice(0, 10) ?? null;
+    if (hire === null || !/^\d{4}-\d{2}-\d{2}$/.test(hire)) {
+      return json(422, {
+        error: "payroll_opening_hire_date_missing",
+        detail:
+          "the per-employment form keys each employment by the date it began, and this profile has no hire date",
+      });
+    }
+    try {
+      if (await earlierEmploymentPostedHere(store, tenantId, id, single.data.taxYear, hire)) {
+        return json(409, {
+          error: "payroll_opening_conversion_ambiguous",
+          detail:
+            "a payslip of an earlier employment in that tax year is posted here, so the single-form opening figures are not read today and cannot say which employment they belong to; give the figures per employment by hand, under the hire date of the employment they belong to",
+        });
+      }
+    } catch (e) {
+      // The one refusal the read raises: more of this employee's payslips than it reads in full.
+      if (e instanceof PostingRefused)
+        return json(409, { error: "payroll_read_ceiling", detail: e.detail });
+      throw e;
+    }
+    const converted = openingYearToDatePerEmploymentFrom(single.data, hire, body.data.payrollId);
+    const updatedAt = profile["updated_at"];
+    return input.updateProfile(handlerInput, id, {
+      opening_year_to_date: converted,
+      ...(typeof updatedAt === "string" ? { expectedUpdatedAt: updatedAt } : {}),
     });
   };
 }
