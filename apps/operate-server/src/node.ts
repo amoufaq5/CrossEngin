@@ -1010,7 +1010,11 @@ import {
 } from "./server.js";
 import { backfillChatSearchIndex, PostgresTeamChatStore } from "./team-chat-store.js";
 import { PostgresSavedReportStore } from "./report-builder-store.js";
-import { RECORD_SEARCH_BOUNDS, type RecordSearchWiring } from "./record-search-routes.js";
+import {
+  RECORD_SEARCH_BOUNDS,
+  RecordSearchRateLimiter,
+  type RecordSearchWiring,
+} from "./record-search-routes.js";
 import { declaredReports } from "./report-declared.js";
 import { PostgresReportScheduleStore } from "./report-schedule-store.js";
 import {
@@ -4475,18 +4479,30 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // Team chat ── end
   // Record search (ADR-0642): one wiring for the boot gateway and every per-tenant one, so a list that
   // throws during a search is logged under the request id the caller holds, whichever gateway ran it.
+  // One limiter for every gateway, so a tenant's own gateway and the boot one spend one budget per
+  // person (ADR-0651).
   const recordSearchWiring: RecordSearchWiring = {
     onFailure: ({ entity, requestId, error }) =>
       console.error(
         `[search] request ${requestId}: the ${entity} list threw during a search, so it is named as failed:`,
         error,
       ),
+    limiter: new RecordSearchRateLimiter(options.recordSearchRateLimit),
+    rateLimitPolicyId: options.recordSearchRateLimitPolicyId,
   };
   if (options.recordSearch) {
+    const rl = options.recordSearchRateLimit;
     console.log(
       `[search] record search: GET /v1/search runs each entity's own list as the caller ` +
-        `(at most ${RECORD_SEARCH_BOUNDS.maxEntities.toString()} entities, ` +
-        `${RECORD_SEARCH_BOUNDS.maxTotal.toString()} hits, ${RECORD_SEARCH_BOUNDS.budgetMs.toString()} ms per search)`,
+        `(at most ${RECORD_SEARCH_BOUNDS.maxEntities.toString()} entities per page, ` +
+        `${RECORD_SEARCH_BOUNDS.maxTotal.toString()} ranked hits, ${RECORD_SEARCH_BOUNDS.budgetMs.toString()} ms per search); ` +
+        `per person ${rl.searches.toString()} searches per ${rl.windowSeconds.toString()} s and ` +
+        `${rl.concurrent.toString()} at once in this process` +
+        (options.recordSearchRateLimitPolicyId !== null
+          ? `, and the gateway's rate limiter applies policy ${options.recordSearchRateLimitPolicyId}`
+          : options.rateLimitPolicies !== null
+            ? ", and the gateway's rate limiter applies its default policy"
+            : ""),
     );
   }
   // Report builder (ADR-0578) ── begin

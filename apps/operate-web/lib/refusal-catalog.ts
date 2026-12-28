@@ -3389,6 +3389,14 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The search named a kind of record this workspace does not have.",
     "Search again without naming it, or reload the page to see the current list.",
   ),
+  search_cursor_stale: e(
+    "The list of records to search changed since this search began, or the term did.",
+    "Search again from the start.",
+  ),
+  search_rate_limited: e(
+    "You have started more searches than are allowed in a short time, or too many at once.",
+    "Wait the number of seconds the message gives, then search again.",
+  ),
   search_unavailable: e("Search could not answer just now.", RETRY),
   // ── end record search ──
 };

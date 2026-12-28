@@ -4542,3 +4542,61 @@ describe("parseServeArgs — trace policies and definition reload (ADR-0623)", (
     ).toThrow(/1000\.\.86400000/);
   });
 });
+
+describe("--record-search-rate-limit and --record-search-rate-limit-policy (ADR-0651)", () => {
+  const PG = ["--pack", "erp-core", "--store", "pg", "--record-search"];
+
+  it("defaults to 30 searches a minute, two at once, and no named policy", () => {
+    const o = parseServeArgs(PG);
+    expect(o.recordSearchRateLimit).toEqual({ searches: 30, windowSeconds: 60, concurrent: 2 });
+    expect(o.recordSearchRateLimitPolicyId).toBeNull();
+  });
+
+  it("reads searches, window and an optional running cap", () => {
+    expect(parseServeArgs([...PG, "--record-search-rate-limit", "10:30"]).recordSearchRateLimit).toEqual({
+      searches: 10,
+      windowSeconds: 30,
+      concurrent: 2,
+    });
+    expect(
+      parseServeArgs([...PG, "--record-search-rate-limit=5:60:1"]).recordSearchRateLimit,
+    ).toEqual({ searches: 5, windowSeconds: 60, concurrent: 1 });
+  });
+
+  it("refuses a malformed limit and the flags without --record-search", () => {
+    for (const bad of ["0:60", "10", "10:0", "10:60:0", "x:y", "10:90000"])
+      expect(() => parseServeArgs([...PG, "--record-search-rate-limit", bad]), bad).toThrow(
+        /--record-search-rate-limit is/,
+      );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--record-search-rate-limit", "5:60"]),
+    ).toThrow(/require --record-search/);
+  });
+
+  it("names a declared policy and refuses an undeclared one", () => {
+    const o = parseServeArgs([
+      ...PG,
+      "--rate-limit-policy",
+      "rlp_standard:600:60",
+      "--rate-limit-policy",
+      "rlp_searches:20:60",
+      "--rate-limit-default-policy",
+      "rlp_standard",
+      "--record-search-rate-limit-policy",
+      "rlp_searches",
+    ]);
+    expect(o.recordSearchRateLimitPolicyId).toBe("rlp_searches");
+    expect(() =>
+      parseServeArgs([...PG, "--record-search-rate-limit-policy", "rlp_searches"]),
+    ).toThrow(/requires --rate-limit-policy/);
+    expect(() =>
+      parseServeArgs([
+        ...PG,
+        "--rate-limit-policy",
+        "rlp_standard:600:60",
+        "--record-search-rate-limit-policy",
+        "rlp_searches",
+      ]),
+    ).toThrow(/is not among the declared/);
+  });
+});

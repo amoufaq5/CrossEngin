@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengin/api-gateway";
 import {
   computeResponseRedaction,
@@ -18,7 +20,7 @@ import {
 import { refusalOf, type OperationDispatcher } from "./operation-dispatch.js";
 
 /**
- * Searching across the records a person may read (ADR-0642): `GET /v1/search?q=…`.
+ * Searching across the records a person may read (ADR-0642, ADR-0651): `GET /v1/search?q=…`.
  *
  * **No new read path.** Each entity is searched by running **its own list handler as the caller**
  * with `?q=` — the dispatcher of ADR-0502, which resolves the handler from the registry at call time,
@@ -33,12 +35,23 @@ import { refusalOf, type OperationDispatcher } from "./operation-dispatch.js";
  * fields the caller is not shown on that list — `redacted` and `deferred` both, as the report builder
  * does (ADR-0578) — and builds a hit only from the record's id and fields outside that set: a label
  * and, when one of the caller's readable searchable fields contains the term, that field's text. A
- * classified field the caller may not read never reaches a label or a snippet.
+ * classified field the caller may not read never reaches a label, a snippet or a score.
+ *
+ * **Ranked across entities** (ADR-0651). Each list's rows are the source of truth for *which*
+ * records match; this module only orders them, by a score computed from the caller's readable
+ * searchable fields alone (`recordSearchScore`), and keeps the best `maxTotal` across every entity.
+ *
+ * **Readable-only matching** (ADR-0651, `match=readable`). The list's `?q=` matches every searchable
+ * field, including one the caller may not read, so a hit can say that a hidden field contains the
+ * term. With `match=readable` an entity with a hidden searchable field is searched instead by one
+ * `<field>[contains]=` list per readable searchable field the list can filter by, and the rows are
+ * merged: each such list answers a subset of what `?q=` answers, so this narrows and never widens.
  *
  * **Never silent.** An entity that is searched and refused is named with the list's own code; an
  * entity the caller may list that declares no searchable field is named; an entity left out by the
- * entity cap or the time budget is named. Entities the caller may not list are not mentioned at all
- * unless the caller named them, because they are not part of what the caller may search.
+ * entity cap or the time budget is named, and the cap's remainder can be continued with a cursor.
+ * Entities the caller may not list are not mentioned at all unless the caller named them, because
+ * they are not part of what the caller may search.
  */
 
 export const RECORD_SEARCH_OPERATION = "records.search";
@@ -52,12 +65,17 @@ export const RECORD_SEARCH_BOUNDS = {
   /** Hits per entity when the caller names no `limit`, and the most it may name. */
   defaultPerEntity: 5,
   maxPerEntity: 10,
-  /** Hits in one answer across every entity; groups past it are cut and the answer says so. */
+  /**
+   * Rows each entity's list is asked for, so the ranking has more than the shown hits to choose
+   * from (never fewer than the hits asked for, never more than the list's own `maxLimit`).
+   */
+  rankPool: 20,
+  /** Hits in one answer across every entity; the lowest-ranked are cut and the answer says so. */
   maxTotal: 50,
   /**
-   * Entities searched in one request; the rest are named as not searched. Above every built-in pack's
-   * count of searchable entities (erp-core 54, the widest resolved pack under 80), so the cap bites
-   * only on a tenant's own wider design, and a caller can name the rest with `entity`.
+   * Entities searched in one request; the rest are named as not searched and a `continuation`
+   * cursor searches them. Above every built-in pack's count of searchable entities (erp-core 54, the
+   * widest resolved pack under 80), so the cap bites only on a tenant's own wider design.
    */
   maxEntities: 80,
   /** Entity lists run at once. */
@@ -66,13 +84,116 @@ export const RECORD_SEARCH_BOUNDS = {
   budgetMs: 3_000,
   /** Characters of a matching field's text returned beside a hit. */
   snippetLength: 120,
+  /**
+   * With `match=readable`, the most `[contains]` lists run for one entity; readable fields past it
+   * are named in the group's `unmatchedFields` as `field_cap`.
+   */
+  maxFieldListsPerEntity: 6,
 } as const;
+
+/** Searches one principal may start, per window, and may have running at once (ADR-0651). */
+export interface RecordSearchRateLimit {
+  readonly searches: number;
+  readonly windowSeconds: number;
+  readonly concurrent: number;
+}
+
+/**
+ * The default per-person limit. One search runs up to 80 lists, so 30 a minute is up to 2,400 list
+ * queries a minute for one person — a person typing and pressing Enter does not reach it, a script
+ * looping does. Two at once, because the console never has more than one in flight.
+ */
+export const DEFAULT_RECORD_SEARCH_RATE_LIMIT: RecordSearchRateLimit = {
+  searches: 30,
+  windowSeconds: 60,
+  concurrent: 2,
+};
+
+/** Past this many keys, keys with no search in the window and none running are swept. */
+export const RECORD_SEARCH_LIMITER_SWEEP_THRESHOLD = 10_000;
+
+export type RecordSearchAdmission =
+  | { readonly ok: true; readonly release: () => void }
+  | {
+      readonly ok: false;
+      readonly reason: "rate" | "concurrent";
+      readonly retryAfterSeconds: number;
+    };
+
+/**
+ * The per-person search limit, in this process. A sliding window over the instants searches were
+ * admitted (exact: at most `searches` in any `windowSeconds`), plus a cap on searches running at
+ * once. Keyed by tenant and principal, so a principal's budget in one tenant is not spent in another.
+ *
+ * Per process, like the Postgres checker's window (`RATE_LIMIT_WINDOW_SEMANTICS`): N replicas admit
+ * up to N times the figure. The deployment-wide figure is the gateway's own rate limiter, which this
+ * route names a policy for when `--record-search-rate-limit-policy` is passed.
+ */
+export class RecordSearchRateLimiter {
+  private readonly starts = new Map<string, number[]>();
+  private readonly running = new Map<string, number>();
+
+  constructor(
+    readonly limit: RecordSearchRateLimit,
+    private readonly clock: () => number = () => Date.now(),
+  ) {
+    if (!Number.isInteger(limit.searches) || limit.searches < 1)
+      throw new Error("searches must be a whole number of at least 1");
+    if (!Number.isInteger(limit.windowSeconds) || limit.windowSeconds < 1)
+      throw new Error("windowSeconds must be a whole number of at least 1");
+    if (!Number.isInteger(limit.concurrent) || limit.concurrent < 1)
+      throw new Error("concurrent must be a whole number of at least 1");
+  }
+
+  admit(tenantId: string, principalId: string): RecordSearchAdmission {
+    const key = `${tenantId}\u0000${principalId}`;
+    const now = this.clock();
+    const windowMs = this.limit.windowSeconds * 1000;
+    if (this.starts.size > RECORD_SEARCH_LIMITER_SWEEP_THRESHOLD) this.sweep(now, windowMs);
+    const running = this.running.get(key) ?? 0;
+    if (running >= this.limit.concurrent)
+      return { ok: false, reason: "concurrent", retryAfterSeconds: 1 };
+    const recent = (this.starts.get(key) ?? []).filter((t) => now - t < windowMs);
+    if (recent.length >= this.limit.searches) {
+      const oldest = recent[0]!;
+      this.starts.set(key, recent);
+      return {
+        ok: false,
+        reason: "rate",
+        retryAfterSeconds: Math.max(1, Math.ceil((oldest + windowMs - now) / 1000)),
+      };
+    }
+    recent.push(now);
+    this.starts.set(key, recent);
+    this.running.set(key, running + 1);
+    let released = false;
+    return {
+      ok: true,
+      release: () => {
+        if (released) return;
+        released = true;
+        const n = (this.running.get(key) ?? 1) - 1;
+        if (n <= 0) this.running.delete(key);
+        else this.running.set(key, n);
+      },
+    };
+  }
+
+  private sweep(now: number, windowMs: number): void {
+    for (const [key, times] of this.starts) {
+      if (this.running.has(key)) continue;
+      if (times.every((t) => now - t >= windowMs)) this.starts.delete(key);
+    }
+  }
+}
 
 export const RECORD_SEARCH_REFUSAL_CODES = [
   "search_query_too_short",
   "search_query_too_long",
   "search_request_invalid",
   "search_entity_unknown",
+  "search_cursor_stale",
+  "search_rate_limited",
   "search_unavailable",
 ] as const;
 
@@ -82,6 +203,11 @@ export const RECORD_SEARCH_SKIP_REASONS = [
   "not_listable",
   /** The caller may list it; it declares no searchable field, so `?q=` would be refused. */
   "no_searchable_fields",
+  /**
+   * `match=readable` only: the caller may read none of its searchable fields that its list can
+   * filter by, so nothing could be matched without matching a field the caller is not shown.
+   */
+  "no_readable_match",
   /** Its list refused the search; the list's own code and detail ride beside. */
   "refused",
   /** This gateway serves no list handler for it. */
@@ -94,14 +220,26 @@ export type RecordSearchSkipReason = (typeof RECORD_SEARCH_SKIP_REASONS)[number]
 export const RECORD_SEARCH_NOT_SEARCHED_REASONS = ["entity_cap", "time_budget"] as const;
 export type RecordSearchNotSearchedReason = (typeof RECORD_SEARCH_NOT_SEARCHED_REASONS)[number];
 
+export const RECORD_SEARCH_MATCH_MODES = ["all", "readable"] as const;
+export type RecordSearchMatchMode = (typeof RECORD_SEARCH_MATCH_MODES)[number];
+
+/** Why a readable searchable field was not matched under `match=readable`. */
+export const RECORD_SEARCH_UNMATCHED_REASONS = ["not_filterable", "field_cap"] as const;
+export type RecordSearchUnmatchedReason = (typeof RECORD_SEARCH_UNMATCHED_REASONS)[number];
+
 export interface RecordSearchHit {
   readonly id: string;
   /** A readable field's value, or the id when no readable field gives one. */
   readonly label: string;
   /** The field the label came from; `null` when the label is the id. */
   readonly labelField: string | null;
-  /** A readable searchable field containing the term, and its text; `null` when none visibly does. */
+  /**
+   * The readable searchable field that scored highest, and its text; `null` when no readable field
+   * visibly contains the term.
+   */
   readonly match: { readonly field: string; readonly text: string } | null;
+  /** `recordSearchScore`: 0 when no readable field visibly contains the term. */
+  readonly score: number;
 }
 
 export interface RecordSearchGroup {
@@ -114,6 +252,11 @@ export interface RecordSearchGroup {
   readonly cutByTotal: boolean;
   /** Searchable fields the store left out of the match (ADR-0359), as the list reported them. */
   readonly searchNarrowedBy?: readonly string[];
+  /** `match=readable` only: readable searchable fields that were not matched, and why. */
+  readonly unmatchedFields?: readonly {
+    readonly field: string;
+    readonly reason: RecordSearchUnmatchedReason;
+  }[];
 }
 
 export interface RecordSearchSkip {
@@ -126,6 +269,8 @@ export interface RecordSearchSkip {
 export interface RecordSearchAnswer {
   readonly query: string;
   readonly limitPerEntity: number;
+  readonly match: RecordSearchMatchMode;
+  /** Ordered by each group's best hit, best first; records in a group likewise. */
   readonly groups: readonly RecordSearchGroup[];
   readonly searched: number;
   readonly skipped: readonly RecordSearchSkip[];
@@ -135,6 +280,11 @@ export interface RecordSearchAnswer {
   }[];
   /** The total cap was reached, so at least one group was cut or emptied. */
   readonly truncated: boolean;
+  /**
+   * Sent back as `cursor=` to search the entities the entity cap left out; `null` when it left none.
+   * Bound to the term and to the ordered list of entities the caller may search.
+   */
+  readonly continuation: string | null;
 }
 
 /** What a gateway hands this route once it is built, read through a cell (server.ts). */
@@ -149,21 +299,37 @@ export interface RecordSearchWiring {
   readonly clock?: () => number;
   /** Replaces `RECORD_SEARCH_BOUNDS.budgetMs`; tests use it. */
   readonly budgetMs?: number;
+  /** Replaces `RECORD_SEARCH_BOUNDS.maxEntities` per page; tests use it to reach the cap. */
+  readonly maxEntities?: number;
   /** Where a list that threw is reported, with the request id the caller holds. */
   readonly onFailure?: (entry: {
     readonly entity: string;
     readonly requestId: string;
     readonly error: unknown;
   }) => void;
+  /**
+   * The per-person limit, shared by every gateway the wiring is handed to so a tenant's own gateway
+   * and the boot one spend one budget. Defaults to a limiter over `DEFAULT_RECORD_SEARCH_RATE_LIMIT`
+   * per `buildRecordSearchRoutes` call; `null` turns it off (tests only).
+   */
+  readonly limiter?: RecordSearchRateLimiter | null;
+  /**
+   * The gateway rate-limit policy this route names (`--record-search-rate-limit-policy`), so the
+   * deployment's Postgres rate limiter counts searches under their own terms rather than the
+   * default policy's. `null` or absent: the default policy applies, as on every other route.
+   */
+  readonly rateLimitPolicyId?: string | null;
 }
 
 type Rec = Readonly<Record<string, unknown>>;
 
-function json(status: number, body: unknown): HandlerOutput {
-  return { kind: "json", status, body };
+function json(status: number, body: unknown, headers?: Record<string, string>): HandlerOutput {
+  return headers === undefined
+    ? { kind: "json", status, body }
+    : { kind: "json", status, headers, body };
 }
 
-function route(): RouteDefinition {
+function route(rateLimitPolicyId: string | null): RouteDefinition {
   const pathSegments: PathSegment[] = RECORD_SEARCH_PATH_SEGMENTS.map((value) => ({
     kind: "literal",
     value,
@@ -179,7 +345,7 @@ function route(): RouteDefinition {
     sunsetAt: null,
     successorOperationId: null,
     requiredScopes: [],
-    rateLimitPolicyId: null,
+    rateLimitPolicyId,
     idempotencyRequired: false,
     requestSchemaSha256: null,
     responseSchemaSha256: null,
@@ -200,12 +366,29 @@ export const RECORD_SEARCH_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
   {
     status: "400",
     code: "search_request_invalid",
-    sentence: "A query parameter is repeated, malformed or out of range.",
+    sentence:
+      "A query parameter is repeated, malformed or out of range, or `cursor` is sent with `entity`.",
   },
   {
     status: "400",
     code: "search_entity_unknown",
     sentence: "An `entity` parameter names no entity this deployment lists.",
+  },
+  {
+    status: "400",
+    code: "search_cursor_stale",
+    sentence:
+      "The `cursor` was issued for another term, or the entities the caller may search have changed since; search again without it.",
+  },
+  {
+    status: "429",
+    code: "search_rate_limited",
+    sentence:
+      "The caller has started too many searches in the window, or has too many running at once; `retry-after` says how many seconds to wait.",
+    properties: {
+      retryAfterSeconds: { type: "integer" },
+      reason: { type: "string", enum: ["rate", "concurrent"] },
+    },
   },
   {
     status: "503",
@@ -220,9 +403,10 @@ export const RECORD_SEARCH_ROUTE_DESCRIPTION: OpenApiRouteDescription = {
   success: {
     status: "200",
     description:
-      "The records matching the term in each entity the caller may list, grouped by entity, each " +
-      "searched by that entity's own list as the caller; every entity searched and refused, or not " +
-      "searched, is named.",
+      "The records matching the term in each entity the caller may list, each entity searched by " +
+      "its own list as the caller, ranked across entities by a score over the caller's readable " +
+      "fields (groups and records best first); every entity searched and refused, or not searched, " +
+      "is named, and `continuation` searches the entities the entity cap left out.",
     content: {
       mediaType: "application/json",
       schema: {
@@ -230,17 +414,21 @@ export const RECORD_SEARCH_ROUTE_DESCRIPTION: OpenApiRouteDescription = {
         required: [
           "query",
           "limitPerEntity",
+          "match",
           "groups",
           "searched",
           "skipped",
           "notSearched",
           "truncated",
+          "continuation",
         ],
         properties: {
           query: { type: "string" },
           limitPerEntity: { type: "integer" },
+          match: { type: "string", enum: [...RECORD_SEARCH_MATCH_MODES] },
           searched: { type: "integer" },
           truncated: { type: "boolean" },
+          continuation: { type: ["string", "null"] },
           groups: {
             type: "array",
             items: {
@@ -252,15 +440,27 @@ export const RECORD_SEARCH_ROUTE_DESCRIPTION: OpenApiRouteDescription = {
                 hasMore: { type: "boolean" },
                 cutByTotal: { type: "boolean" },
                 searchNarrowedBy: STRING_ARRAY,
+                unmatchedFields: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    required: ["field", "reason"],
+                    properties: {
+                      field: { type: "string" },
+                      reason: { type: "string", enum: [...RECORD_SEARCH_UNMATCHED_REASONS] },
+                    },
+                  },
+                },
                 records: {
                   type: "array",
                   items: {
                     type: "object",
-                    required: ["id", "label", "labelField", "match"],
+                    required: ["id", "label", "labelField", "match", "score"],
                     properties: {
                       id: { type: "string" },
                       label: { type: "string" },
                       labelField: { type: ["string", "null"] },
+                      score: { type: "integer" },
                       match: {
                         type: ["object", "null"],
                         required: ["field", "text"],
@@ -322,6 +522,67 @@ const LABEL_FIELD_PREFERENCE = [
   "sku",
 ] as const;
 
+/** Fields that name a record: a match here is worth more than one in a free-text field. */
+const NAME_FIELDS: ReadonlySet<string> = new Set([
+  "name",
+  "title",
+  "full_name",
+  "display_name",
+  "legal_name",
+  "subject",
+  "given_name",
+  "family_name",
+  "first_name",
+  "last_name",
+]);
+
+/**
+ * How a folded value contains a folded term, best first: the whole value (4), its start (3), the
+ * start of a word in it (2), anywhere (1), not at all (0). A word starts after any character that is
+ * not a letter or a digit, so `ap@acme.example` has a word start at `acme`.
+ */
+export function matchTier(foldedValue: string, foldedTerm: string): 0 | 1 | 2 | 3 | 4 {
+  if (foldedTerm === "") return 0;
+  if (foldedValue === foldedTerm) return 4;
+  if (foldedValue.startsWith(foldedTerm)) return 3;
+  let from = foldedValue.indexOf(foldedTerm);
+  if (from < 0) return 0;
+  while (from >= 0) {
+    const before = foldedValue[from - 1];
+    if (before !== undefined && !/[\p{L}\p{N}]/u.test(before)) return 2;
+    from = foldedValue.indexOf(foldedTerm, from + 1);
+  }
+  return 1;
+}
+
+/**
+ * A field's weight in the score: 3 for a field that names the record, 2 for an identifier (`code`,
+ * `sku`, `*_code`, `*_number`, `email`, `*_email`), 1 for any other searchable field.
+ */
+export function fieldWeight(field: string): 1 | 2 | 3 {
+  if (NAME_FIELDS.has(field)) return 3;
+  if (
+    field === "code" ||
+    field === "sku" ||
+    field === "email" ||
+    field.endsWith("_code") ||
+    field.endsWith("_number") ||
+    field.endsWith("_email")
+  )
+    return 2;
+  return 1;
+}
+
+/**
+ * The score of one field against the term: `tier × 10 + weight`, so the kind of match always
+ * outranks the kind of field (an exact match in a note beats a partial match in a name), and the
+ * field breaks a tie between two matches of one kind. 0 when the field does not contain the term.
+ */
+export function recordSearchScore(field: string, value: string, term: string): number {
+  const tier = matchTier(foldForMatch(value), foldForMatch(term.trim()));
+  return tier === 0 ? 0 : tier * 10 + fieldWeight(field);
+}
+
 function snakeOf(entity: string): string {
   return entity.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
 }
@@ -339,7 +600,8 @@ function truncate(s: string, n: number): string {
 
 /**
  * A hit built only from the record's id and the fields in `readable`. Pure, and exported so the
- * one rule that matters — a field outside `readable` never reaches the output — is tested directly.
+ * one rule that matters — a field outside `readable` never reaches the output, the score included —
+ * is tested directly.
  */
 export function searchHitOf(input: {
   readonly entity: string;
@@ -371,15 +633,16 @@ export function searchHitOf(input: {
       break;
     }
   }
-  const folded = foldForMatch(input.term.trim());
   let match: RecordSearchHit["match"] = null;
-  if (folded !== "") {
-    for (const f of input.searchable) {
-      const v = value(f);
-      if (v !== null && foldForMatch(v).includes(folded)) {
-        match = { field: f, text: truncate(v, RECORD_SEARCH_BOUNDS.snippetLength) };
-        break;
-      }
+  let score = 0;
+  for (const f of input.searchable) {
+    const v = value(f);
+    if (v === null) continue;
+    const s = recordSearchScore(f, v, input.term);
+    // Strictly greater, so of two fields scoring alike the earlier in the list config wins.
+    if (s > score) {
+      score = s;
+      match = { field: f, text: truncate(v, RECORD_SEARCH_BOUNDS.snippetLength) };
     }
   }
   return {
@@ -387,7 +650,56 @@ export function searchHitOf(input: {
     label: label === null ? id : truncate(label, RECORD_SEARCH_BOUNDS.snippetLength),
     labelField,
     match,
+    score,
   };
+}
+
+/** One hit with its place in the deterministic order: score, then entity, then list position. */
+export interface RankedHit {
+  readonly entityIndex: number;
+  readonly position: number;
+  readonly hit: RecordSearchHit;
+}
+
+/**
+ * The one ordering every answer uses: score descending, then the entity's place in the catalog (the
+ * order the caller may search entities in), then the row's place in that entity's list (its own
+ * default sort). Every key is a number fixed by the request, so equal input orders equally.
+ */
+export function compareRankedHits(a: RankedHit, b: RankedHit): number {
+  return b.hit.score - a.hit.score || a.entityIndex - b.entityIndex || a.position - b.position;
+}
+
+/** A continuation cursor's binding: the term and the ordered entities the caller may search. */
+function cursorBinding(term: string, entities: readonly string[]): string {
+  return createHash("sha256")
+    .update(JSON.stringify([term, ...entities]))
+    .digest("hex")
+    .slice(0, 16);
+}
+
+const CURSOR_PREFIX = "c1.";
+
+export function encodeSearchCursor(offset: number, binding: string): string {
+  return `${CURSOR_PREFIX}${Buffer.from(JSON.stringify({ o: offset, h: binding }), "utf8").toString("base64url")}`;
+}
+
+/** The offset and binding a cursor carries, or `null` when it is not one this module wrote. */
+export function decodeSearchCursor(
+  cursor: string,
+): { readonly offset: number; readonly binding: string } | null {
+  if (!cursor.startsWith(CURSOR_PREFIX) || cursor.length > 200) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(cursor.slice(CURSOR_PREFIX.length), "base64url").toString());
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const { o, h } = parsed as { readonly o?: unknown; readonly h?: unknown };
+  if (typeof o !== "number" || !Number.isInteger(o) || o < 1) return null;
+  if (typeof h !== "string" || !/^[0-9a-f]{16}$/.test(h)) return null;
+  return { offset: o, binding: h };
 }
 
 type ParsedSearch =
@@ -396,12 +708,18 @@ type ParsedSearch =
       readonly term: string;
       readonly perEntity: number;
       readonly entities: readonly string[] | null;
+      readonly match: RecordSearchMatchMode;
+      readonly cursor: { readonly offset: number; readonly binding: string } | null;
     }
   | { readonly ok: false; readonly output: HandlerOutput };
 
 const ENTITY_NAME = /^[A-Z][A-Za-z0-9]{0,99}$/;
 
-/** The request's term, per-entity limit and named entities, or the refusal that stops it. */
+function invalid(detail: string): { readonly ok: false; readonly output: HandlerOutput } {
+  return { ok: false, output: json(400, { error: "search_request_invalid", detail }) };
+}
+
+/** The request's term, per-entity limit, named entities, match mode and cursor, or the refusal. */
 export function parseRecordSearchQuery(
   query: Readonly<Record<string, string | readonly string[]>>,
   catalog: ReadonlyMap<string, RecordQueryEntity>,
@@ -414,14 +732,7 @@ export function parseRecordSearchQuery(
     return v.length === 1 ? { value: v[0] ?? null } : "repeated";
   };
   const q = single("q");
-  if (q === "repeated")
-    return {
-      ok: false,
-      output: json(400, {
-        error: "search_request_invalid",
-        detail: "send one q parameter, not several",
-      }),
-    };
+  if (q === "repeated") return invalid("send one q parameter, not several");
   const term = (q.value ?? "").trim();
   const length = [...term].length;
   if (length < RECORD_SEARCH_BOUNDS.minQueryLength)
@@ -451,38 +762,40 @@ export function parseRecordSearchQuery(
       n < 1 ||
       n > RECORD_SEARCH_BOUNDS.maxPerEntity
     )
-      return {
-        ok: false,
-        output: json(400, {
-          error: "search_request_invalid",
-          detail: `limit is a whole number from 1 to ${RECORD_SEARCH_BOUNDS.maxPerEntity.toString()}`,
-        }),
-      };
+      return invalid(
+        `limit is a whole number from 1 to ${RECORD_SEARCH_BOUNDS.maxPerEntity.toString()}`,
+      );
     perEntity = n;
   }
+  const matchArg = single("match");
+  if (matchArg === "repeated") return invalid("send one match parameter, not several");
+  let match: RecordSearchMatchMode = "all";
+  if (matchArg.value !== null) {
+    if (!(RECORD_SEARCH_MATCH_MODES as readonly string[]).includes(matchArg.value))
+      return invalid(`match is one of ${RECORD_SEARCH_MATCH_MODES.join(", ")}`);
+    match = matchArg.value as RecordSearchMatchMode;
+  }
+  const cursorArg = single("cursor");
+  if (cursorArg === "repeated") return invalid("send one cursor parameter, not several");
+  let cursor: { readonly offset: number; readonly binding: string } | null = null;
+  if (cursorArg.value !== null) {
+    if (query["entity"] !== undefined)
+      return invalid("a cursor continues a search over every entity, so it is not sent with entity");
+    cursor = decodeSearchCursor(cursorArg.value);
+    if (cursor === null) return invalid("cursor is not one this route issued");
+  }
   const rawEntities = query["entity"];
-  if (rawEntities === undefined) return { ok: true, term, perEntity, entities: null };
+  if (rawEntities === undefined)
+    return { ok: true, term, perEntity, entities: null, match, cursor };
   const named = (typeof rawEntities === "string" ? [rawEntities] : [...rawEntities]).flatMap((v) =>
     v.split(","),
   );
   if (named.length > RECORD_SEARCH_BOUNDS.maxEntities)
-    return {
-      ok: false,
-      output: json(400, {
-        error: "search_request_invalid",
-        detail: `name at most ${RECORD_SEARCH_BOUNDS.maxEntities.toString()} entities`,
-      }),
-    };
+    return invalid(`name at most ${RECORD_SEARCH_BOUNDS.maxEntities.toString()} entities`);
   const seen = new Set<string>();
   for (const name of named) {
     if (!ENTITY_NAME.test(name))
-      return {
-        ok: false,
-        output: json(400, {
-          error: "search_request_invalid",
-          detail: "an entity parameter is an entity name such as Account",
-        }),
-      };
+      return invalid("an entity parameter is an entity name such as Account");
     if (!catalog.has(name))
       return {
         ok: false,
@@ -493,15 +806,20 @@ export function parseRecordSearchQuery(
       };
     seen.add(name);
   }
-  return { ok: true, term, perEntity, entities: [...seen] };
+  return { ok: true, term, perEntity, entities: [...seen], match, cursor };
 }
 
 type EntityOutcome =
   | {
       readonly kind: "hits";
+      /** In ranked order, best first, at most the hits asked for. */
       readonly records: readonly RecordSearchHit[];
       readonly hasMore: boolean;
       readonly searchNarrowedBy: readonly string[];
+      readonly unmatchedFields: readonly {
+        readonly field: string;
+        readonly reason: RecordSearchUnmatchedReason;
+      }[];
     }
   | { readonly kind: "skip"; readonly skip: RecordSearchSkip }
   | { readonly kind: "time_budget" };
@@ -519,12 +837,22 @@ function pageOf(
   return { data, page };
 }
 
+type ListRun =
+  | { readonly kind: "page"; readonly data: readonly Rec[]; readonly page: Rec | null }
+  | { readonly kind: "skip"; readonly skip: RecordSearchSkip }
+  | { readonly kind: "time_budget" };
+
 export function buildRecordSearchRoutes(
   wiring: RecordSearchWiring,
   factsOf: () => RecordSearchGatewayFacts | null,
 ): readonly ExtraGatewayRoute[] {
   const clock = wiring.clock ?? (() => Date.now());
   const budgetMs = wiring.budgetMs ?? RECORD_SEARCH_BOUNDS.budgetMs;
+  const maxEntities = wiring.maxEntities ?? RECORD_SEARCH_BOUNDS.maxEntities;
+  const limiter =
+    wiring.limiter === undefined
+      ? new RecordSearchRateLimiter(DEFAULT_RECORD_SEARCH_RATE_LIMIT)
+      : wiring.limiter;
 
   /** The fields the gateway would not show this caller on the entity's list, deferred ones included. */
   const withheldOn = (
@@ -540,23 +868,22 @@ export function buildRecordSearchRoutes(
     return new Set([...r.redacted, ...r.deferred]);
   };
 
-  const searchOne = async (
+  /** One run of the entity's own list as the caller, against the deadline. */
+  const listOnce = async (
     facts: RecordSearchGatewayFacts,
     principal: ResolvedPrincipal,
-    entry: RecordQueryEntity,
-    term: string,
-    perEntity: number,
+    entity: string,
+    query: Readonly<Record<string, string>>,
     requestId: string,
     deadline: number,
-  ): Promise<EntityOutcome> => {
-    const limit = Math.max(1, Math.min(perEntity, entry.listConfig.maxLimit));
+  ): Promise<ListRun> => {
     const run = facts.dispatcher
       .dispatch({
-        operationId: operationId(entry.entity, "list"),
+        operationId: operationId(entity, "list"),
         principal,
         params: {},
         body: null,
-        query: { q: term, limit: String(limit) },
+        query,
         requestId,
         at: new Date(),
       })
@@ -572,18 +899,17 @@ export function buildRecordSearchRoutes(
     if (timer !== undefined) clearTimeout(timer);
     if (settled === "expired") return { kind: "time_budget" };
     if (!settled.ok) {
-      wiring.onFailure?.({ entity: entry.entity, requestId, error: settled.error });
-      return { kind: "skip", skip: { entity: entry.entity, reason: "failed" } };
+      wiring.onFailure?.({ entity, requestId, error: settled.error });
+      return { kind: "skip", skip: { entity, reason: "failed" } };
     }
     const r = settled.r;
-    if (r.kind === "not_served")
-      return { kind: "skip", skip: { entity: entry.entity, reason: "not_served" } };
+    if (r.kind === "not_served") return { kind: "skip", skip: { entity, reason: "not_served" } };
     const refusal = refusalOf(r.output);
     if (refusal !== null)
       return {
         kind: "skip",
         skip: {
-          entity: entry.entity,
+          entity,
           reason: "refused",
           code: refusal.code,
           ...(refusal.detail !== null ? { detail: refusal.detail } : {}),
@@ -592,33 +918,107 @@ export function buildRecordSearchRoutes(
     const page = r.output.kind === "json" ? pageOf(r.output.body) : null;
     if (page === null) {
       wiring.onFailure?.({
-        entity: entry.entity,
+        entity,
         requestId,
-        error: new Error(`${entry.entity} list answered a body that is not a page`),
+        error: new Error(`${entity} list answered a body that is not a page`),
       });
-      return { kind: "skip", skip: { entity: entry.entity, reason: "failed" } };
+      return { kind: "skip", skip: { entity, reason: "failed" } };
     }
+    return { kind: "page", data: page.data, page: page.page };
+  };
+
+  const hasNext = (page: Rec | null): boolean =>
+    typeof page?.["nextCursor"] === "string" && page["nextCursor"] !== "";
+
+  const searchOne = async (
+    facts: RecordSearchGatewayFacts,
+    principal: ResolvedPrincipal,
+    entry: RecordQueryEntity,
+    term: string,
+    perEntity: number,
+    match: RecordSearchMatchMode,
+    requestId: string,
+    deadline: number,
+  ): Promise<EntityOutcome> => {
+    const limit = Math.max(1, Math.min(perEntity, entry.listConfig.maxLimit));
+    const pool = Math.max(limit, Math.min(RECORD_SEARCH_BOUNDS.rankPool, entry.listConfig.maxLimit));
     const withheld = withheldOn(facts, principal, entry.entity);
     const readable = new Set(entry.listConfig.fields.filter((f) => f !== "id" && !withheld.has(f)));
-    const searchable = entry.listConfig.searchableFields.filter((f) => readable.has(f));
-    const records: RecordSearchHit[] = [];
-    for (const record of page.data) {
-      const hit = searchHitOf({ entity: entry.entity, record, readable, searchable, term });
-      if (hit !== null) records.push(hit);
-      if (records.length >= limit) break;
+    const allSearchable = entry.listConfig.searchableFields;
+    const searchable = allSearchable.filter((f) => readable.has(f));
+    const hidesASearchableField = searchable.length < allSearchable.length;
+
+    let rows: Rec[];
+    let more: boolean;
+    let narrowed: unknown = undefined;
+    const unmatchedFields: { field: string; reason: RecordSearchUnmatchedReason }[] = [];
+    if (match === "readable" && hidesASearchableField) {
+      // The list's `?q=` would also match the hidden searchable fields. Each readable field the list
+      // can filter by is asked on its own with `[contains]`, which folds as one disjunct of `?q=`
+      // does (`list-sql.ts`), so the union is a subset of `?q=`'s answer: narrower, never wider.
+      const filterable = new Set(entry.listConfig.filterableFields);
+      const usable: string[] = [];
+      for (const f of searchable) {
+        if (!filterable.has(f)) unmatchedFields.push({ field: f, reason: "not_filterable" });
+        else if (usable.length >= RECORD_SEARCH_BOUNDS.maxFieldListsPerEntity)
+          unmatchedFields.push({ field: f, reason: "field_cap" });
+        else usable.push(f);
+      }
+      if (usable.length === 0)
+        return { kind: "skip", skip: { entity: entry.entity, reason: "no_readable_match" } };
+      rows = [];
+      more = false;
+      const seen = new Set<string>();
+      for (const f of usable) {
+        const run = await listOnce(
+          facts,
+          principal,
+          entry.entity,
+          { [`${f}[contains]`]: term, limit: String(pool) },
+          requestId,
+          deadline,
+        );
+        if (run.kind !== "page") return run;
+        if (hasNext(run.page)) more = true;
+        for (const r of run.data) {
+          const id = r["id"];
+          if (typeof id !== "string" || seen.has(id)) continue;
+          seen.add(id);
+          rows.push(r);
+        }
+      }
+    } else {
+      const run = await listOnce(
+        facts,
+        principal,
+        entry.entity,
+        { q: term, limit: String(pool) },
+        requestId,
+        deadline,
+      );
+      if (run.kind !== "page") return run;
+      rows = [...run.data];
+      more = hasNext(run.page);
+      narrowed = run.page?.["searchNarrowedBy"];
     }
-    const narrowed = page.page?.["searchNarrowedBy"];
+
+    const ranked: RankedHit[] = [];
+    rows.forEach((record, position) => {
+      const hit = searchHitOf({ entity: entry.entity, record, readable, searchable, term });
+      if (hit !== null) ranked.push({ entityIndex: 0, position, hit });
+    });
+    ranked.sort(compareRankedHits);
+    const records = ranked.slice(0, limit).map((r) => r.hit);
     return {
       kind: "hits",
       records,
-      hasMore:
-        (typeof page.page?.["nextCursor"] === "string" && page.page["nextCursor"] !== "") ||
-        page.data.length > records.length,
+      hasMore: more || ranked.length > records.length,
       // Field names only, and only ones the caller may read: a narrowed field the caller is not shown
       // is not named, so the answer does not say which hidden field the store could not search.
       searchNarrowedBy: Array.isArray(narrowed)
         ? narrowed.filter((f): f is string => typeof f === "string" && readable.has(f))
         : [],
+      unmatchedFields,
     };
   };
 
@@ -634,7 +1034,7 @@ export function buildRecordSearchRoutes(
       });
     const parsed = parseRecordSearchQuery(input.request.query, facts.recordQuery.catalog);
     if (!parsed.ok) return parsed.output;
-    const { term, perEntity } = parsed;
+    const { term, perEntity, match } = parsed;
     const listable = facts.recordQuery.listableFor(principal);
     const listableNames = new Set(listable.map((e) => e.entity));
     const skipped: RecordSearchSkip[] = [];
@@ -651,16 +1051,91 @@ export function buildRecordSearchRoutes(
       }
     }
     const searchableEntries: RecordQueryEntity[] = [];
+    const notSearchable: RecordQueryEntity[] = [];
     for (const entry of candidates) {
-      if (entry.listConfig.searchableFields.length === 0)
-        skipped.push({ entity: entry.entity, reason: "no_searchable_fields" });
+      if (entry.listConfig.searchableFields.length === 0) notSearchable.push(entry);
       else searchableEntries.push(entry);
     }
-    const toSearch = searchableEntries.slice(0, RECORD_SEARCH_BOUNDS.maxEntities);
+    const binding = cursorBinding(
+      term,
+      searchableEntries.map((e) => e.entity),
+    );
+    let offset = 0;
+    if (parsed.cursor !== null) {
+      if (parsed.cursor.binding !== binding || parsed.cursor.offset >= searchableEntries.length)
+        return json(400, {
+          error: "search_cursor_stale",
+          detail:
+            "this cursor was issued for another term, or the entities you may search have changed since; search again without it",
+        });
+      offset = parsed.cursor.offset;
+    } else {
+      // Entities with no searchable field are named once, on the first page, not on every
+      // continuation of it.
+      for (const entry of notSearchable)
+        skipped.push({ entity: entry.entity, reason: "no_searchable_fields" });
+    }
+
+    // Counted after every refusal that costs nothing, so a malformed request spends no budget.
+    let release: (() => void) | null = null;
+    if (limiter !== null) {
+      const admission = limiter.admit(principal.tenantId, principal.principalId);
+      if (!admission.ok)
+        return json(
+          429,
+          {
+            error: "search_rate_limited",
+            detail:
+              admission.reason === "rate"
+                ? `too many searches in the last ${limiter.limit.windowSeconds.toString()} seconds; wait ${admission.retryAfterSeconds.toString()} seconds`
+                : `at most ${limiter.limit.concurrent.toString()} searches may run at once; wait for one to finish`,
+            retryAfterSeconds: admission.retryAfterSeconds,
+            reason: admission.reason,
+          },
+          { "retry-after": admission.retryAfterSeconds.toString() },
+        );
+      release = admission.release;
+    }
+    try {
+      return json(
+        200,
+        await runSearch(
+          facts,
+          principal,
+          term,
+          perEntity,
+          match,
+          searchableEntries,
+          offset,
+          binding,
+          skipped,
+          input.request.id,
+        ),
+      );
+    } finally {
+      release?.();
+    }
+  };
+
+  const runSearch = async (
+    facts: RecordSearchGatewayFacts,
+    principal: ResolvedPrincipal,
+    term: string,
+    perEntity: number,
+    match: RecordSearchMatchMode,
+    searchableEntries: readonly RecordQueryEntity[],
+    offset: number,
+    binding: string,
+    skipped: RecordSearchSkip[],
+    requestId: string,
+  ): Promise<RecordSearchAnswer> => {
+    const end = offset + maxEntities;
+    const toSearch = searchableEntries.slice(offset, end);
     const notSearched: { entity: string; reason: RecordSearchNotSearchedReason }[] =
       searchableEntries
-        .slice(RECORD_SEARCH_BOUNDS.maxEntities)
+        .slice(end)
         .map((e) => ({ entity: e.entity, reason: "entity_cap" as const }));
+    const continuation = end < searchableEntries.length ? encodeSearchCursor(end, binding) : null;
 
     const deadline = clock() + budgetMs;
     const outcomes: (EntityOutcome | undefined)[] = new Array<EntityOutcome | undefined>(
@@ -682,7 +1157,8 @@ export function buildRecordSearchRoutes(
           entry,
           term,
           perEntity,
-          input.request.id,
+          match,
+          requestId,
           deadline,
         );
       }
@@ -693,9 +1169,9 @@ export function buildRecordSearchRoutes(
       ),
     );
 
-    const groups: RecordSearchGroup[] = [];
-    let total = 0;
-    let truncated = false;
+    // Every hit from every entity, in the one deterministic order; the best `maxTotal` are kept.
+    const all: RankedHit[] = [];
+    const hitsByEntity = new Map<number, Extract<EntityOutcome, { kind: "hits" }>>();
     let searched = 0;
     toSearch.forEach((entry, i) => {
       const outcome = outcomes[i] ?? { kind: "time_budget" as const };
@@ -708,24 +1184,29 @@ export function buildRecordSearchRoutes(
         skipped.push(outcome.skip);
         return;
       }
-      if (outcome.records.length === 0) return;
-      const room = Math.max(0, RECORD_SEARCH_BOUNDS.maxTotal - total);
-      const records = outcome.records.slice(0, room);
+      hitsByEntity.set(i, outcome);
+      outcome.records.forEach((hit, position) => all.push({ entityIndex: i, position, hit }));
+    });
+    all.sort(compareRankedHits);
+    const kept = all.slice(0, RECORD_SEARCH_BOUNDS.maxTotal);
+    const truncated = kept.length < all.length;
+
+    // Groups in the order their best kept hit appears; then groups the total cap emptied, in the
+    // order their best hit would have appeared.
+    const keptByEntity = new Map<number, RecordSearchHit[]>();
+    for (const r of kept) {
+      const list = keptByEntity.get(r.entityIndex) ?? [];
+      list.push(r.hit);
+      keptByEntity.set(r.entityIndex, list);
+    }
+    const order: number[] = [];
+    for (const r of all) if (!order.includes(r.entityIndex)) order.push(r.entityIndex);
+    const groupOf = (i: number): RecordSearchGroup => {
+      const entry = toSearch[i]!;
+      const outcome = hitsByEntity.get(i)!;
+      const records = keptByEntity.get(i) ?? [];
       const cut = records.length < outcome.records.length;
-      if (cut) truncated = true;
-      total += records.length;
-      if (records.length === 0) {
-        // The total cap emptied this group: say so with the entity rather than dropping it.
-        groups.push({
-          entity: entry.entity,
-          slug: entry.slug,
-          records: [],
-          hasMore: true,
-          cutByTotal: true,
-        });
-        return;
-      }
-      groups.push({
+      return {
         entity: entry.entity,
         slug: entry.slug,
         records,
@@ -734,24 +1215,35 @@ export function buildRecordSearchRoutes(
         ...(outcome.searchNarrowedBy.length > 0
           ? { searchNarrowedBy: outcome.searchNarrowedBy }
           : {}),
-      });
-    });
+        ...(outcome.unmatchedFields.length > 0 ? { unmatchedFields: outcome.unmatchedFields } : {}),
+      };
+    };
+    const groups: RecordSearchGroup[] = [
+      ...order.filter((i) => keptByEntity.has(i)).map(groupOf),
+      ...order.filter((i) => !keptByEntity.has(i)).map(groupOf),
+    ];
+    // A group with no hit at all is omitted, unless readable-only matching left a field unmatched:
+    // then "no hit" is not the whole truth, and the group says which readable fields were not asked.
+    for (const [i, outcome] of hitsByEntity) {
+      if (outcome.records.length === 0 && outcome.unmatchedFields.length > 0) groups.push(groupOf(i));
+    }
 
-    const answer: RecordSearchAnswer = {
+    return {
       query: term,
       limitPerEntity: perEntity,
+      match,
       groups,
       searched,
       skipped,
       notSearched,
       truncated,
+      continuation,
     };
-    return json(200, answer);
   };
 
   return [
     {
-      route: route(),
+      route: route(wiring.rateLimitPolicyId ?? null),
       handler,
       refusals: RECORD_SEARCH_ROUTE_REFUSALS,
       description: RECORD_SEARCH_ROUTE_DESCRIPTION,

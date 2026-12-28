@@ -250,6 +250,9 @@ export function routeDescriptionProblem(description: OpenApiRouteDescription): s
  * declaration builds on a route with no `RouteSpec` — the gateway's own 404 is an unmatched path,
  * which belongs to no operation. A declaration on a status the route's `RouteSpec` already
  * describes (a list route's 400, an entity write's 422, a read's 404) is refused as `declared_refusal_conflict`,
+ * The 429 (ADR-0651) is an entry only a declaration builds too, beside the gateway's own rate-limit
+ * problem, and every arm of it sends `retry-after`, so the composed entry declares that header
+ * required.
  * because one entry would then need two descriptions. A further status is a member here and a
  * branch in the emitter, which is the point of the union.
  */
@@ -261,6 +264,7 @@ export const OPENAPI_ROUTE_REFUSAL_STATUSES = [
   "412",
   "422",
   "428",
+  "429",
   "503",
 ] as const;
 export type OpenApiRouteRefusalStatus = (typeof OPENAPI_ROUTE_REFUSAL_STATUSES)[number];
@@ -414,6 +418,9 @@ const routeRefusalArm = (refusal: OpenApiRouteRefusal): ResponseArm => ({
   sentence: `\`${refusal.code}\`: ${refusal.sentence}`,
   problem: [],
   json: [routeRefusalComponent(refusal.code)],
+  // A declared 429 is a rate refusal, and a rate refusal that does not say when to come back is one
+  // a client can only retry blindly (ADR-0651).
+  ...(refusal.status === "429" ? { headers: { "retry-after": RATE_LIMITED_RETRY_AFTER } } : {}),
 });
 
 /**
@@ -638,6 +645,13 @@ interface ArmHeader {
   readonly schema: JsonSchema;
 }
 
+/** The `retry-after` every 429 producer sends, the gateway's and a declared route's (ADR-0651). */
+const RATE_LIMITED_RETRY_AFTER: ArmHeader = {
+  description: "Seconds to wait before trying again.",
+  required: true,
+  schema: { type: "integer" },
+};
+
 /** One producer of one status: its sentence, the bodies it sends, and the headers it sets. */
 interface ResponseArm {
   /** The component-name segment this arm contributes; `""` for an arm every entry carries. */
@@ -676,7 +690,8 @@ const composeResponse = (arms: readonly ResponseArm[]): Readonly<Record<string, 
       a.headers?.[name] !== undefined ? [a.headers[name]] : [],
     );
     headers[name] = {
-      description: declared.map((h) => h.description).join(" "),
+      // Two arms sending one header for one reason (both 429 producers) say it once.
+      description: uniqueInOrder(declared.map((h) => h.description)).join(" "),
       required: declared.length === arms.length && declared.every((h) => h.required),
       schema: declared[0]!.schema,
     };
@@ -982,6 +997,19 @@ const GATEWAY_BAD_REQUEST_ARM: ResponseArm = {
   json: [],
 };
 
+/**
+ * The gateway's own 429 (its rate-limit stage answers every route, `problems.ts`'s
+ * `tooManyRequests`), so a declared 429 entry admits it beside the route's own (ADR-0651).
+ */
+const GATEWAY_RATE_LIMITED_ARM: ResponseArm = {
+  key: "",
+  sentence:
+    "The gateway's rate limiter can also answer a 429 of its own as an RFC 9457 problem, with `retry-after`.",
+  problem: ["Problem"],
+  json: [],
+  headers: { "retry-after": RATE_LIMITED_RETRY_AFTER },
+};
+
 /** The response-component prefix for each status only a declaration builds. */
 const DECLARED_STATUS_RESPONSE_PREFIX = {
   "400": "BadRequest",
@@ -990,6 +1018,7 @@ const DECLARED_STATUS_RESPONSE_PREFIX = {
   "412": "PreconditionFailed",
   "422": "Unprocessable",
   "428": "PreconditionRequired",
+  "429": "TooManyRequests",
 } as const satisfies Readonly<Record<Exclude<OpenApiRouteRefusalStatus, "403" | "503">, string>>;
 
 const ROUTE_OWN_UNAVAILABLE_ARM: ResponseArm = {
@@ -1638,10 +1667,15 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
 
     // The statuses only a declaration builds (ADR-0553). Named after their codes, so two routes
     // declaring the same set share one component.
-    for (const status of ["400", "404", "409", "412", "422", "428"] as const) {
+    for (const status of ["400", "404", "409", "412", "422", "428", "429"] as const) {
       const arms = declaredArms(status);
       if (arms.length === 0) continue;
-      const withGateway = status === "400" ? [...arms, GATEWAY_BAD_REQUEST_ARM] : arms;
+      const withGateway =
+        status === "400"
+          ? [...arms, GATEWAY_BAD_REQUEST_ARM]
+          : status === "429"
+            ? [...arms, GATEWAY_RATE_LIMITED_ARM]
+            : arms;
       responses[status] = useResponse(
         `${DECLARED_STATUS_RESPONSE_PREFIX[status]}${arms.map((a) => a.key).join("")}`,
         withGateway,

@@ -35,4 +35,22 @@ export const recordSearch: TranslationOf<typeof en> = {
   "recordSearch.searchThese": "ابحث فيها أيضًا",
   "recordSearch.notServed": "البحث غير مفعّل لمساحة العمل هذه.",
   "recordSearch.failed": "تعذّر البحث: {reason}",
+  "recordSearch.openSearch": "ابحث في السجلات",
+  "recordSearch.close": "أغلق البحث",
+  "recordSearch.dialogTitle": "البحث في السجلات",
+  "recordSearch.matchReadable": "طابِق الحقول التي أراها فقط",
+  "recordSearch.matchReadableHint": "يُستبعد السجل الذي لا يطابق إلا في حقل مخفي عنك.",
+  "recordSearch.bestFirst": "الأكثر مطابقة أولًا.",
+  "recordSearch.unmatched": "لم يُبحث فيها، للاقتصار على الحقول التي تراها: {fields}",
+  "recordSearch.skipNoReadableMatch":
+    "{entity}: لا يمكن البحث بأي من الحقول التي تراها وحدها، فلم يُبحث فيها.",
+  "recordSearch.searchNext": {
+    zero: "ابحث في أنواع سجلات أخرى",
+    one: "ابحث في نوع سجلات آخر",
+    two: "ابحث في نوعين آخرين من السجلات",
+    few: "ابحث في {count} أنواع أخرى من السجلات",
+    many: "ابحث في {count} نوعًا آخر من السجلات",
+    other: "ابحث في {count} نوع آخر من السجلات",
+  },
+  "recordSearch.rateLimited": "بحثت مرات كثيرة في وقت قصير. حاول مجددًا بعد {seconds} ثانية.",
 };
