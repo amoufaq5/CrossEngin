@@ -164,7 +164,9 @@ export const LOCKED_DOCUMENT_SPECS: readonly LockedDocumentSpec[] = [
     // A completed payment may be linked to the bank statement line it turned out to be (ADR-0507):
     // that says where its money already went. Its line cannot change or be cleared once set, and a
     // refunded payment cannot be linked at all.
-    fillableWhileLocked: { completed: ["bank_statement_line_id"] },
+    // Its gateway payout likewise (ADR-0649): filled once, by the payment-gateway sync, when the card
+    // gateway paid the payment's money out to the bank.
+    fillableWhileLocked: { completed: ["bank_statement_line_id", "payout_reference"] },
   },
   // No lifecycle in any shipped pack, so its state moves by a plain update: `confirmed → draft →
   // confirmed` posted the clearing entry once per arrival. The one move left open is

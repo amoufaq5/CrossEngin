@@ -48,6 +48,7 @@ import { formatSetCredentialReport, runSetCredential } from "../src/set-credenti
 import { billWithholdingBackfillCommand } from "../src/bill-withholding-backfill-command.js";
 import { runStripeCatalogCommand } from "../src/stripe-catalog.js";
 import { fxBackfillCommand, runFxBackfill } from "../src/fx-backfill.js";
+import { cardReferenceSurveyCommand, runCardReferenceSurvey } from "../src/card-reference-survey.js";
 import {
   aiPseudonymLookupHelpText,
   formatAiPseudonymLookupReport,
@@ -344,6 +345,14 @@ async function main(): Promise<number> {
   if (argv[0] === "backfill-bill-withholding") {
     return billWithholdingBackfillCommand(argv.slice(1), {
       run: (options) => runBillWithholdingBackfill(options),
+      stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text),
+    });
+  }
+  // ADR-0649: list payments recorded on a refunded card payment's reference before ADR-0639. Reads only.
+  if (argv[0] === "card-reference-survey") {
+    return cardReferenceSurveyCommand(argv.slice(1), {
+      run: (options) => runCardReferenceSurvey(options),
       stdout: (text) => process.stdout.write(text),
       stderr: (text) => process.stderr.write(text),
     });

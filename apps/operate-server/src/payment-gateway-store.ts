@@ -22,6 +22,7 @@ import {
   type StripeChargeReader,
   type StripeDispute,
   type StripeGatewayEvent,
+  type StripePayout,
   type StripeRefund,
 } from "./payment-gateway.js";
 
@@ -40,6 +41,8 @@ export interface PaymentGatewayConnection {
   readonly refundsSyncedThrough: string | null;
   /** Adyen: the latest settlement batch read in full (ADR-0622). */
   readonly settledBatchThrough: number | null;
+  /** Stripe: where the next payout read starts (ADR-0649); null until a run read payouts. */
+  readonly payoutsSyncedThrough: string | null;
   readonly lastSyncedAt: string | null;
   readonly lastSyncError: string | null;
   readonly createdBy: string | null;
@@ -57,6 +60,7 @@ interface PaymentGatewayRow {
   readonly synced_through: unknown;
   readonly refunds_synced_through: unknown;
   readonly settled_batch_through: unknown;
+  readonly payouts_synced_through: unknown;
   readonly last_synced_at: unknown;
   readonly last_sync_error: unknown;
   readonly created_by: unknown;
@@ -105,6 +109,7 @@ function rowToConnection(row: PaymentGatewayRow): PaymentGatewayConnection {
     syncedThrough: optionalInstant(row.synced_through, "synced_through"),
     refundsSyncedThrough: optionalInstant(row.refunds_synced_through, "refunds_synced_through"),
     settledBatchThrough: optionalBatch(row.settled_batch_through),
+    payoutsSyncedThrough: optionalInstant(row.payouts_synced_through, "payouts_synced_through"),
     lastSyncedAt: optionalInstant(row.last_synced_at, "last_synced_at"),
     lastSyncError: typeof row.last_sync_error === "string" ? row.last_sync_error : null,
     createdBy: typeof row.created_by === "string" ? row.created_by : null,
@@ -114,7 +119,7 @@ function rowToConnection(row: PaymentGatewayRow): PaymentGatewayConnection {
 }
 
 const COLUMNS =
-  "tenant_id, provider, environment, key_sealed, key_hint, status, synced_through, refunds_synced_through, settled_batch_through, last_synced_at, last_sync_error, created_by, created_at, updated_at";
+  "tenant_id, provider, environment, key_sealed, key_hint, status, synced_through, refunds_synced_through, settled_batch_through, payouts_synced_through, last_synced_at, last_sync_error, created_by, created_at, updated_at";
 
 /** What connecting writes. A reconnection replaces the key and keeps the watermark unless one is given. */
 export interface PaymentGatewayUpsert {
@@ -148,6 +153,7 @@ export interface PaymentGatewaySyncRecord {
   readonly syncedThrough?: WatermarkMove<string>;
   readonly refundsSyncedThrough?: WatermarkMove<string>;
   readonly settledBatchThrough?: WatermarkMove<number>;
+  readonly payoutsSyncedThrough?: WatermarkMove<string>;
 }
 
 /**
@@ -253,6 +259,7 @@ export class PostgresPaymentGatewayStore {
     const t = input.syncedThrough;
     const r = input.refundsSyncedThrough;
     const b = input.settledBatchThrough;
+    const po = input.payoutsSyncedThrough;
     await withTenantContext(this.conn, input.tenantId, async (tx) => {
       await tx.query(
         `UPDATE ${this.table}
@@ -262,6 +269,8 @@ export class PostgresPaymentGatewayStore {
                                       THEN GREATEST(refunds_synced_through, $8::timestamptz) ELSE refunds_synced_through END,
                 settled_batch_through = CASE WHEN $10::boolean AND settled_batch_through IS NOT DISTINCT FROM $12::integer
                                       THEN GREATEST(settled_batch_through, $11::integer) ELSE settled_batch_through END,
+                payouts_synced_through = CASE WHEN $13::boolean AND payouts_synced_through IS NOT DISTINCT FROM $15::timestamptz
+                                      THEN GREATEST(payouts_synced_through, $14::timestamptz) ELSE payouts_synced_through END,
                 last_synced_at = now(), last_sync_error = $3, updated_at = now()
           WHERE tenant_id = $1 AND provider = $2`,
         [
@@ -277,6 +286,9 @@ export class PostgresPaymentGatewayStore {
           b !== undefined,
           b?.to ?? null,
           b?.readFrom ?? null,
+          po !== undefined,
+          po?.to ?? null,
+          po?.readFrom ?? null,
         ],
       );
     });
@@ -330,6 +342,8 @@ export interface OpenedPaymentGateway {
   readonly syncedThrough: string | null;
   /** Null on a row connected before ADR-0622; the refund pass then starts at `syncedThrough`. */
   readonly refundsSyncedThrough?: string | null;
+  /** Null until a run read payouts (ADR-0649); the payout pass then starts a window back from now. */
+  readonly payoutsSyncedThrough?: string | null;
 }
 
 /** A company's open Adyen connection (ADR-0622). */
@@ -345,6 +359,7 @@ export interface StripeSyncOutcome {
   readonly lastSyncError: string | null;
   readonly syncedThrough?: WatermarkMove<string>;
   readonly refundsSyncedThrough?: WatermarkMove<string>;
+  readonly payoutsSyncedThrough?: WatermarkMove<string>;
 }
 
 /** The sync job's view of the gateway layer (ADR-0604, ADR-0622), so its tests can hold it in memory. */
@@ -360,6 +375,10 @@ export interface PaymentGatewaySource {
   disputes(key: string, createdGte: number): Promise<readonly StripeDispute[]>;
   /** One charge as it stands now, its dispute expanded; null when Stripe has none (ADR-0630). */
   charge(key: string, chargeId: string): Promise<StripeCharge | null>;
+  /** Payouts created since (ADR-0649), read only for a company keeping a gateway clearing account. */
+  payouts(key: string, createdGte: number): Promise<readonly StripePayout[]>;
+  /** The charges one automatic payout paid out (ADR-0649). */
+  payoutChargeIds(key: string, payoutId: string): Promise<readonly string[]>;
   record(tenantId: string, outcome: StripeSyncOutcome): Promise<void>;
   /** Adyen, or null where the deployment reads Stripe alone. */
   readonly adyen: AdyenGatewaySource | null;
@@ -385,6 +404,17 @@ export interface PaymentDisputeRecord {
   /** The journal entry the dispute's fee was booked in; null until one is made. */
   readonly feeJournalEntryId: string | null;
   /**
+   * The journal entry reversing a fee the gateway returned after it was booked (ADR-0649); null
+   * until one is made.
+   */
+  readonly feeReversalJournalEntryId: string | null;
+  /**
+   * What an Adyen chargeback row took, in ledger thousandths as a decimal string, and its currency
+   * (ADR-0649); null on a Stripe dispute, a reversal, and a row recorded before the columns.
+   */
+  readonly chargebackAmount: string | null;
+  readonly chargebackCurrency: string | null;
+  /**
    * The gateway's own reference for the whole dispute (Adyen's `Dispute Reference`, ADR-0639), shared
    * by every stage of it; null when the gateway did not say.
    */
@@ -408,6 +438,9 @@ export interface PaymentDisputeUpsert {
   /** Kept once known: a later upsert carrying null leaves a stored reference in place. */
   readonly gatewayDisputeRef?: string | null;
   readonly reversesRef?: string | null;
+  /** An Adyen chargeback's amount and currency (ADR-0649); kept once known, like the reference. */
+  readonly chargebackAmount?: string | null;
+  readonly chargebackCurrency?: string | null;
 }
 
 /**
@@ -456,6 +489,16 @@ export interface PaymentDisputeLedger {
     disputeRef: string,
     feeJournalEntryId: string,
   ): Promise<string | null>;
+  /**
+   * Names the journal entry reversing the dispute's returned fee (ADR-0649), only if none is named
+   * yet; the entry named afterwards.
+   */
+  setFeeReversalEntry(
+    tenantId: string,
+    provider: PaymentGatewayProvider,
+    disputeRef: string,
+    journalEntryId: string,
+  ): Promise<string | null>;
 }
 
 interface PaymentDisputeRow {
@@ -467,6 +510,9 @@ interface PaymentDisputeRow {
   readonly fee_journal_entry_id: unknown;
   readonly gateway_dispute_ref: unknown;
   readonly reverses_ref: unknown;
+  readonly fee_reversal_journal_entry_id: unknown;
+  readonly chargeback_amount: unknown;
+  readonly chargeback_currency: unknown;
   readonly created_at: unknown;
 }
 
@@ -482,12 +528,29 @@ function rowToDispute(row: PaymentDisputeRow): PaymentDisputeRecord {
     gatewayDisputeRef:
       typeof row.gateway_dispute_ref === "string" ? row.gateway_dispute_ref : null,
     reversesRef: typeof row.reverses_ref === "string" ? row.reverses_ref : null,
+    feeReversalJournalEntryId:
+      typeof row.fee_reversal_journal_entry_id === "string"
+        ? row.fee_reversal_journal_entry_id
+        : null,
+    chargebackAmount: disputeAmount(row.chargeback_amount),
+    chargebackCurrency: typeof row.chargeback_currency === "string" ? row.chargeback_currency : null,
     createdAt: requireIsoInstant(row.created_at, "created_at"),
   };
 }
 
+/**
+ * A `NUMERIC` amount as node-postgres hands it back (a string), checked to be a plain decimal; null
+ * when absent. A value of another shape refuses the row rather than being read as no amount.
+ */
+function disputeAmount(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const t = typeof value === "number" ? String(value) : value;
+  if (typeof t === "string" && /^\d{1,15}(\.\d{1,3})?$/.test(t)) return t;
+  throw new PaymentGatewayRowUnreadable("chargeback_amount");
+}
+
 const DISPUTE_COLUMNS =
-  "tenant_id, provider, dispute_ref, payment_ref, status, fee_journal_entry_id, gateway_dispute_ref, reverses_ref, created_at";
+  "tenant_id, provider, dispute_ref, payment_ref, status, fee_journal_entry_id, gateway_dispute_ref, reverses_ref, fee_reversal_journal_entry_id, chargeback_amount, chargeback_currency, created_at";
 
 /**
  * `meta.payment_gateway_disputes` (ADR-0630). Every statement runs under the row's own tenant
@@ -527,14 +590,17 @@ export class PostgresPaymentDisputeLedger implements PaymentDisputeLedger {
       // against what is stored rather than against what each read. A known reference is kept.
       const r = await tx.query<PaymentDisputeRow>(
         `INSERT INTO ${this.disputesTable} AS d
-           (tenant_id, provider, dispute_ref, payment_ref, status, gateway_dispute_ref, reverses_ref)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+           (tenant_id, provider, dispute_ref, payment_ref, status, gateway_dispute_ref, reverses_ref,
+            chargeback_amount, chargeback_currency)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::numeric, $9)
          ON CONFLICT (tenant_id, provider, dispute_ref) DO UPDATE SET
            status = CASE WHEN d.status = 'open' THEN EXCLUDED.status
                          WHEN d.status = 'lost' AND EXCLUDED.status = 'won' THEN 'won'
                          ELSE d.status END,
            gateway_dispute_ref = COALESCE(d.gateway_dispute_ref, EXCLUDED.gateway_dispute_ref),
            reverses_ref = COALESCE(d.reverses_ref, EXCLUDED.reverses_ref),
+           chargeback_amount = COALESCE(d.chargeback_amount, EXCLUDED.chargeback_amount),
+           chargeback_currency = COALESCE(d.chargeback_currency, EXCLUDED.chargeback_currency),
            updated_at = now()
          RETURNING ${DISPUTE_COLUMNS}`,
         [
@@ -545,6 +611,8 @@ export class PostgresPaymentDisputeLedger implements PaymentDisputeLedger {
           input.status,
           input.gatewayDisputeRef ?? null,
           input.reversesRef ?? null,
+          input.chargebackAmount ?? null,
+          input.chargebackCurrency ?? null,
         ],
       );
       const row = r.rows[0];
@@ -594,6 +662,29 @@ export class PostgresPaymentDisputeLedger implements PaymentDisputeLedger {
       return row === undefined ? null : rowToDispute(row).feeJournalEntryId;
     });
   }
+
+  async setFeeReversalEntry(
+    tenantId: string,
+    provider: PaymentGatewayProvider,
+    disputeRef: string,
+    feeReversalJournalEntryId: string,
+  ): Promise<string | null> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      await tx.query(
+        `UPDATE ${this.disputesTable} SET fee_reversal_journal_entry_id = $4, updated_at = now()
+          WHERE tenant_id = $1 AND provider = $2 AND dispute_ref = $3
+            AND fee_reversal_journal_entry_id IS NULL`,
+        [tenantId, provider, disputeRef, feeReversalJournalEntryId],
+      );
+      const r = await tx.query<PaymentDisputeRow>(
+        `SELECT ${DISPUTE_COLUMNS} FROM ${this.disputesTable}
+          WHERE tenant_id = $1 AND provider = $2 AND dispute_ref = $3`,
+        [tenantId, provider, disputeRef],
+      );
+      const row = r.rows[0];
+      return row === undefined ? null : rowToDispute(row).feeReversalJournalEntryId;
+    });
+  }
 }
 
 export interface AdyenGatewaySource {
@@ -630,6 +721,7 @@ export function buildPaymentGatewaySource(input: {
         environment: c.environment,
         syncedThrough: c.syncedThrough,
         refundsSyncedThrough: c.refundsSyncedThrough,
+        payoutsSyncedThrough: c.payoutsSyncedThrough,
       };
     },
     charges: (key, createdGte) => input.reader.chargesSince(key, createdGte),
@@ -637,6 +729,8 @@ export function buildPaymentGatewaySource(input: {
     refunds: (key, createdGte) => input.reader.refundsSince(key, createdGte),
     disputes: (key, createdGte) => input.reader.disputesSince(key, createdGte),
     charge: (key, chargeId) => input.reader.charge(key, chargeId),
+    payouts: (key, createdGte) => input.reader.payoutsSince(key, createdGte),
+    payoutChargeIds: (key, payoutId) => input.reader.payoutChargeIds(key, payoutId),
     record: (tenantId, outcome) =>
       input.store.recordSync({ tenantId, provider: "stripe", ...outcome }),
     adyen:

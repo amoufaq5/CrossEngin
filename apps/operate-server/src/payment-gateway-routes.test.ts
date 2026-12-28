@@ -45,6 +45,7 @@ function connection(over: Partial<PaymentGatewayConnection> = {}): PaymentGatewa
     syncedThrough: "2026-12-19T00:00:00.000Z",
     refundsSyncedThrough: "2026-12-19T00:00:00.000Z",
     settledBatchThrough: null,
+    payoutsSyncedThrough: null,
     lastSyncedAt: "2026-12-19T00:15:00.000Z",
     lastSyncError: "1 charge write(s) refused",
     createdBy: "operator:cli",
@@ -335,7 +336,26 @@ describe("PostgresPaymentGatewayStore watermarks (ADR-0622)", () => {
       false,
       null,
       null,
+      // ADR-0649's payout watermark, left as it is.
+      false,
+      null,
+      null,
     ]);
+  });
+
+  it("moves the payout watermark on the same rule (ADR-0649)", async () => {
+    const c = conn();
+    await new PostgresPaymentGatewayStore(c).recordSync({
+      tenantId: TENANT,
+      provider: "stripe",
+      lastSyncError: null,
+      payoutsSyncedThrough: { to: "2026-12-21T00:00:00.000Z", readFrom: null },
+    });
+    const update = c.calls.find((x) => /UPDATE meta\.tenant_payment_gateways/.test(x.sql))!;
+    expect(update.sql).toMatch(
+      /payouts_synced_through = CASE WHEN \$13::boolean AND payouts_synced_through IS NOT DISTINCT FROM \$15::timestamptz/,
+    );
+    expect(update.params.slice(12)).toEqual([true, "2026-12-21T00:00:00.000Z", null]);
   });
 
   it("rewinds Stripe's two watermarks to one instant, and Adyen's cursor to the batch before", async () => {
@@ -401,7 +421,9 @@ describe("PostgresPaymentDisputeLedger (ADR-0630)", () => {
     // A late win is the one move out of a closed status (ADR-0639); nothing reopens.
     expect(insert.sql).toMatch(/WHEN d\.status = 'lost' AND EXCLUDED\.status = 'won' THEN 'won'/);
     expect(insert.sql).toMatch(/ELSE d\.status END/);
-    expect(insert.params).toEqual([TENANT, "stripe", "dp_1", "ch_1", "open", null, null]);
+    expect(insert.params).toEqual([TENANT, "stripe", "dp_1", "ch_1", "open", null, null, null, null]);
+    // ADR-0649: an Adyen chargeback's amount and currency are kept once known.
+    expect(insert.sql).toMatch(/chargeback_amount = COALESCE\(d\.chargeback_amount, EXCLUDED\.chargeback_amount\)/);
   });
 
   it("keeps an Adyen dispute reference and the chargeback a reversal reverses once known", async () => {

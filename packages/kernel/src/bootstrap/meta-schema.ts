@@ -16063,6 +16063,10 @@ export const META_TENANT_PAYMENT_GATEWAYS: TableDefinition = {
       type: "INTEGER",
       check: "settled_batch_through >= 0",
     },
+    // ADR-0649: Stripe's payout watermark — the creation time from which the next run reads the
+    // company's payouts, to move the card payments each one paid out from the gateway clearing
+    // account to cash. Null until the first run that found the clearing account set.
+    { name: "payouts_synced_through", type: "TIMESTAMPTZ" },
     { name: "last_synced_at", type: "TIMESTAMPTZ" },
     {
       name: "last_sync_error",
@@ -16126,6 +16130,20 @@ export const META_PAYMENT_GATEWAY_DISPUTES: TableDefinition = {
       type: "TEXT",
       check: "reverses_ref ~ '^[A-Za-z0-9_~]{1,140}$'",
     },
+    // ADR-0649: the journal entry that reversed a fee the gateway returned after it was booked (a
+    // Stripe dispute won after it was lost), named before its lines are written so the reversal is
+    // booked once, as the fee was.
+    {
+      name: "fee_reversal_journal_entry_id",
+      type: "TEXT",
+      check: "char_length(fee_reversal_journal_entry_id) BETWEEN 1 AND 64",
+    },
+    // ADR-0649: the money an Adyen chargeback row took, in its gross currency, so a
+    // `ChargebackReversed` row from a report without the `Dispute Reference` column is matched to the
+    // one open chargeback of its payment with the same amount and currency — and to none when more
+    // than one fits. Null on a Stripe dispute and on a row recorded before this column.
+    { name: "chargeback_amount", type: "NUMERIC(18, 3)", check: "chargeback_amount > 0" },
+    { name: "chargeback_currency", type: "TEXT", check: "chargeback_currency ~ '^[A-Z]{3}$'" },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],

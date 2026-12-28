@@ -2902,6 +2902,60 @@ employee's work or personal email (an identity provider renamed them through SCI
 `403 payroll_user_link_stale` and payroll staff are unaffected. Update the employee's email, or the
 payroll profile's sign-in, to show it again.
 
+### Upgrading to card payments through the gateway clearing account (ADR-0649)
+
+`finance.paymentGatewayClearingAccountCode` used to be read by one posting, a card dispute's fee
+(ADR-0639). It now also decides where a **card** payment's money goes when the payment completes:
+into that clearing account instead of cash, because a card processor pays out days later and in one
+lump. The money moves from clearing to cash when the gateway says it was paid out — the
+payment-gateway sync records the Stripe payout id (or `adyen-batch-<n>` for an Adyen settlement batch
+that carries its `MerchantPayout` row) in the payment's new `payout_reference` field, and setting that
+field posts a `-BANK` entry moving the payment's cash out of clearing. A refund or lost dispute
+afterwards reverses both entries, so it comes out of cash at once — although the gateway takes it from
+a later payout, so until that payout is recorded cash reads that much low and clearing that much high.
+A company that leaves the setting unset sees no change, and the sync then reads no payouts at all.
+
+What a company that **already set it** (for dispute fees) should know before upgrading:
+
+- Every card payment completed from now on, including one a person records by hand, waits in
+  clearing until its payout is known. For a card payment the sync did not record, a person records
+  the payout by setting `payout_reference` on the completed payment (the one field a completed
+  payment still accepts beside its bank line), or matches it to a bank statement line, which moves
+  the money to that bank account's ledger account (or cash, when the bank account names none).
+- Payments completed before the upgrade stay where they were posted (cash); recording a payout on
+  one moves nothing, because nothing of it is in clearing.
+- Stripe payouts are read only for automatic payouts, which are the ones Stripe ties to the charges
+  they contain. A manual payout is named in the run's output (`payout_manual_not_traced:<po_…>`) and
+  its payments stay in clearing until a person records it. A payout that is `pending` or `in_transit`
+  holds the payout watermark until it is paid. An Adyen batch with no `MerchantPayout` row (its
+  balance carried to the next batch) is named (`adyen_batch_without_payout:<n>`) and its payments stay
+  in clearing.
+- A Stripe dispute won after it was lost now also returns the dispute fee booked at the loss, in its
+  own `[gateway-dispute-fee-return:…]` journal entry, once.
+
+The new columns (`meta.tenant_payment_gateways.payouts_synced_through`, three on
+`meta.payment_gateway_disputes`) are added by `crossengin apply` with no manual SQL; on
+`--store pg-columns` run `column-schema` for `Payment.payout_reference`, as the compose order does.
+
+**Finding payments recorded on a refunded card reference.** Since ADR-0639 a live payment may not
+carry the reference of a refunded card payment (`409 payment_reference_refunded`). Payments written
+that way before then are still there. List them, read-only, as the serving role:
+
+```sh
+docker compose exec api node apps/operate-server/dist/bin/operate-server.js \
+  card-reference-survey --pack "$OPERATE_PACK" --store "$OPERATE_STORE" --all-tenants
+```
+
+It changes nothing; each finding names the payment and the refunded one whose reference it carries,
+for finance to fail, refund or keep. Exit status 1 means something was found or not read.
+
+**Rolling upgrades and the re-sync button.** Since ADR-0639 a re-sync is refused
+`409 payment_gateway_sync_not_running` when no replica's job worker has written a heartbeat recently.
+Replicas still running a binary from before ADR-0639 run the sync but write no heartbeat, so during a
+rolling upgrade a re-sync asked of an upgraded replica that runs no worker of its own can be refused
+even though an older replica is syncing. It clears once every replica runs the new binary; until then,
+ask again later or ask a replica that runs the worker. Nothing is lost: the scheduled sync still runs.
+
 ### Before an upgrade that changes the schema
 
 - **Take a dump, because there is no down-migration.** That is a property of how `migrate` works
