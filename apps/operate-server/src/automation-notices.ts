@@ -1938,6 +1938,13 @@ export interface SubjectAccessDeadlinePlan {
    */
   readonly notifyRoles: readonly string[];
   readonly recipients: ReviewerSource;
+  /**
+   * The tenants holding a request the sweep would read (ADR-0650) — one not yet answered, or answered
+   * after its deadline — from the due-work probe; `null` when the probe could not answer, which sweeps
+   * every tenant whose hour has come. Asked only on a tick where some tenant's hour has come. Absent,
+   * every tenant is swept hourly, as before.
+   */
+  readonly dueTenants?: () => Promise<ReadonlySet<string> | null>;
 }
 
 export interface AutomationNoticeSchedulerOptions {
@@ -2151,12 +2158,30 @@ export class AutomationNoticeScheduler {
       this.opts.onError(err, { tenantId: null, pass: "subject_access_tenants" });
       return;
     }
+    // ADR-0650: the probe is asked once, and only when some tenant's hour has come; a tenant it does not
+    // list holds no request either read would return, so its hour is counted as swept unread.
+    let listed: ReadonlySet<string> | null = null;
+    if (plan.dueTenants !== undefined) {
+      const startMs = this.now().getTime();
+      const anyDue = tenantIds.some((id) => {
+        const last = this.lastDeadlineSweep.get(id);
+        return last === undefined || startMs - last >= plan.everyMs;
+      });
+      if (!anyDue) return;
+      try {
+        listed = await plan.dueTenants();
+      } catch (err) {
+        this.opts.onError(err, { tenantId: null, pass: "subject_access_probe" });
+        listed = null;
+      }
+    }
     for (const tenantId of tenantIds) {
       const now = this.now();
       const last = this.lastDeadlineSweep.get(tenantId);
       if (last !== undefined && now.getTime() - last < plan.everyMs) continue;
       // Marked first, as the scan is: a failing read waits an interval rather than retrying every minute.
       this.lastDeadlineSweep.set(tenantId, now.getTime());
+      if (listed !== null && !listed.has(tenantId)) continue;
       let report: SubjectAccessDeadlineReport;
       try {
         report = await sweepSubjectAccessDeadlines(tenantId, plan.source, {

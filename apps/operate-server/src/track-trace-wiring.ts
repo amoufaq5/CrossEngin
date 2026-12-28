@@ -84,16 +84,35 @@ export class TrackTraceDrainScheduler {
     private readonly service: TrackTraceService,
     private readonly intervalMs: number,
     private readonly log: (line: string) => void,
+    /**
+     * The tenants with an event due (ADR-0650), from the due-work probe; `null` when it could not
+     * answer. Absent, every tenant is visited on every pass, as before. Settable after construction
+     * because the probe's availability is known only once the server has asked the catalog.
+     */
+    public dueTenants: (() => Promise<ReadonlySet<string> | null>) | null = null,
   ) {}
 
   async runOnce(): Promise<readonly DrainReport[]> {
     if (this.running) return [];
     this.running = true;
     try {
-      const reports = await this.service.drainAll((tenantId, err) =>
-        this.log(
-          `[track-trace] drain failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
-        ),
+      let only: ReadonlySet<string> | null = null;
+      if (this.dueTenants !== null) {
+        try {
+          only = await this.dueTenants();
+        } catch (err) {
+          this.log(
+            `[track-trace] due-work probe failed; this pass visits every tenant: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          only = null;
+        }
+      }
+      const reports = await this.service.drainAll(
+        (tenantId, err) =>
+          this.log(
+            `[track-trace] drain failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        only,
       );
       for (const r of reports) {
         console.info(

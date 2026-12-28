@@ -1,4 +1,4 @@
--- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640, ADR-0652). Generated
+-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640, ADR-0650, ADR-0652). Generated
 -- from packages/workflow-runtime-pg/src/due-work-probe.ts, which a test compares this file against
 -- byte for byte: edit the TypeScript and copy its WORK_PROBE_FUNCTIONS_SQL here, never this file
 -- alone. Included from app-role.sql, which runs it as the catalog owner on every `up`.
@@ -131,6 +131,61 @@ BEGIN
             WHERE c.revocation_status = 'pending'
          AND c.revocation_next_at IS NOT NULL
          AND c.revocation_next_at <= GREATEST(p_now, now()))
+       ORDER BY t.id;
+  ELSIF p_kind = 'report_retention' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT d.tenant_id FROM meta.saved_report_deliveries d
+            WHERE d.expires_at < p_now
+           UNION
+           SELECT d.tenant_id FROM meta.declared_report_deliveries d
+            WHERE d.expires_at < p_now
+           UNION
+           SELECT s.tenant_id FROM meta.declared_report_slots s
+            WHERE s.expires_at < p_now AND s.status <> 'running'
+         AND NOT EXISTS (SELECT 1 FROM meta.declared_report_deliveries d
+                          WHERE d.tenant_id = s.tenant_id AND d.slot_id = s.id))
+       ORDER BY t.id;
+  ELSIF p_kind = 'report_run_retention' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT r.tenant_id FROM meta.saved_report_runs r
+            WHERE r.status <> 'running' AND r.started_at < p_now
+         AND NOT EXISTS (SELECT 1 FROM meta.saved_report_deliveries d
+                          WHERE d.tenant_id = r.tenant_id AND d.run_id = r.id))
+       ORDER BY t.id;
+  ELSIF p_kind = 'webhook_retention' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT w.tenant_id FROM meta.webhook_deliveries w
+            WHERE w.status IN ('delivered', 'failed', 'dropped')
+         AND COALESCE(w.delivered_at, w.failed_at, w.created_at) < p_now)
+       ORDER BY t.id;
+  ELSIF p_kind = 'subject_access_deadline' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT s.tenant_id FROM meta.subject_access_requests s
+            WHERE (s.status NOT IN ('complete', 'rejected')
+          OR (s.status = 'complete' AND s.completed_at > s.deadline_at)
+          OR (s.status = 'rejected' AND s.rejected_at > s.deadline_at)))
+       ORDER BY t.id;
+  ELSIF p_kind = 'track_trace' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT e.tenant_id FROM meta.track_trace_events e
+            WHERE e.status = 'pending'
+         AND e.next_attempt_at <= GREATEST(p_now, now())
+         AND (e.claimed_until IS NULL OR e.claimed_until < GREATEST(p_now, now())))
        ORDER BY t.id;
   ELSE
     RAISE EXCEPTION 'unknown due-work kind %', p_kind USING ERRCODE = '22023';

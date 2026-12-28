@@ -10,6 +10,7 @@ import {
   type NoticeRecorder,
 } from "./automation-notices.js";
 import type { ReportBuilderRunner } from "./report-builder-routes.js";
+import { nextRevalidationMs } from "./scheduler.js";
 import type { SavedReport, SavedReportStorePort } from "./report-builder-store.js";
 import {
   REPORT_DELIVERY_MAX_BYTES,
@@ -467,6 +468,14 @@ export interface ReportScheduleSchedulerOptions {
    */
   readonly dueSavedTenants?: () => Promise<ReadonlySet<string> | null>;
   /**
+   * The tenants with something the hourly retention sweep would delete (ADR-0650) — an expired saved or
+   * declared delivery, an expired finished declared slot, or a finished saved run past the retention —
+   * from the due-work probe; `null` when the probe could not answer, which sweeps every tenant whose
+   * hour has come. Asked only on a tick where some tenant's hour has come. Absent, every tenant is
+   * swept hourly, as before.
+   */
+  readonly dueRetentionTenants?: () => Promise<ReadonlySet<string> | null>;
+  /**
    * How long a tenant's declared-schedule answer is trusted with nothing invalidating it (ADR-0640).
    * Absent, the declared runner is asked about every tenant on every tick, as before.
    */
@@ -500,8 +509,12 @@ export const DECLARED_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 interface DeclaredMemo {
   /** The earliest instant something may be owed: a slot's tick, a re-ask, or the next tick (`now`). */
   readonly nextAt: number;
-  /** When the schedules were read, for the revalidation window. */
-  readonly readAt: number;
+  /**
+   * When the schedules are read again with nothing invalidating the memo: a whole window after the
+   * read, or the tenant's phase of the window after its first read here, so revalidations spread
+   * across the window instead of falling on one tick (ADR-0650, `nextRevalidationMs`).
+   */
+  readonly revalidateAt: number;
 }
 
 /**
@@ -549,6 +562,8 @@ export class ReportScheduleScheduler {
   private inFlight = false;
   private readonly lastSweep = new Map<string, number>();
   private readonly declaredMemo = new Map<string, DeclaredMemo>();
+  /** Tenants whose declared schedules this process has memoised at least once (ADR-0650). */
+  private readonly declaredPhased = new Set<string>();
   private readonly declaredSeen = new Map<
     string,
     { readonly slot: number; readonly elsewhereAt: number | null }
@@ -602,9 +617,14 @@ export class ReportScheduleScheduler {
           savedDue = null;
         }
       }
+      const retentionDue = await this.retentionDue(tenantIds);
       for (const tenantId of tenantIds) {
         try {
-          await this.tickTenant(tenantId, savedDue === null || savedDue.has(tenantId));
+          await this.tickTenant(
+            tenantId,
+            savedDue === null || savedDue.has(tenantId),
+            retentionDue === null || retentionDue.has(tenantId),
+          );
         } catch (err) {
           this.opts.onError(err, { tenantId, reportId: null });
         }
@@ -614,16 +634,45 @@ export class ReportScheduleScheduler {
     }
   }
 
-  private async tickTenant(tenantId: string, savedMayBeDue: boolean): Promise<void> {
+  /**
+   * Which tenants the retention sweep may find something for (ADR-0650), or `null` for "any". The probe
+   * is asked only when some listed tenant's hour has come, so a tick on which no sweep is due costs
+   * nothing; a probe that throws is reported and answers `null`, which is the sweep every tenant got.
+   */
+  private async retentionDue(tenantIds: readonly string[]): Promise<ReadonlySet<string> | null> {
+    if (this.opts.dueRetentionTenants === undefined) return null;
+    const nowMs = (this.opts.deps.now ?? ((): Date => new Date()))().getTime();
+    const anyDue = tenantIds.some((id) => {
+      const last = this.lastSweep.get(id);
+      return last === undefined || nowMs - last >= REPORT_SWEEP_EVERY_MS;
+    });
+    if (!anyDue) return new Set();
+    try {
+      return await this.opts.dueRetentionTenants();
+    } catch (err) {
+      this.opts.onError(err, { tenantId: null, reportId: null });
+      return null;
+    }
+  }
+
+  private async tickTenant(
+    tenantId: string,
+    savedMayBeDue: boolean,
+    retentionMayBeDue = true,
+  ): Promise<void> {
     const deps = this.opts.deps;
     const now = (deps.now ?? ((): Date => new Date()))();
     const last = this.lastSweep.get(tenantId);
     if (last === undefined || now.getTime() - last >= REPORT_SWEEP_EVERY_MS) {
       this.lastSweep.set(tenantId, now.getTime());
-      const removed =
-        (await deps.schedules.sweep(tenantId, now.toISOString(), deps.retentionDays)) +
-        ((await this.opts.declared?.sweep?.(tenantId, now.toISOString())) ?? 0);
-      if (removed > 0) this.opts.onSweep?.({ tenantId, removed });
+      // ADR-0650: a tenant the probe does not list holds nothing the two deletes would remove, so the
+      // hour is counted as swept and they are not issued.
+      if (retentionMayBeDue) {
+        const removed =
+          (await deps.schedules.sweep(tenantId, now.toISOString(), deps.retentionDays)) +
+          ((await this.opts.declared?.sweep?.(tenantId, now.toISOString())) ?? 0);
+        if (removed > 0) this.opts.onSweep?.({ tenantId, removed });
+      }
     }
     // ADR-0640: a tenant the due-work probe does not list has no enabled schedule whose time has come,
     // so the read that would answer "none" is not made.
@@ -670,7 +719,7 @@ export class ReportScheduleScheduler {
     }
     const nowMs = now.getTime();
     const memo = this.declaredMemo.get(tenantId);
-    if (memo !== undefined && nowMs < memo.nextAt && nowMs - memo.readAt < revalidateMs) return;
+    if (memo !== undefined && nowMs < memo.nextAt && nowMs < memo.revalidateAt) return;
     const resolved = await this.opts.deps.runnerFor(tenantId);
     if (resolved.kind === "unavailable") {
       // The tenant's gateway could not be built just now, or has no report builder. Either may change
@@ -689,9 +738,11 @@ export class ReportScheduleScheduler {
       runs = await declared.runTenant(tenantId);
       for (const run of runs) this.opts.onDeclaredRun?.(run);
     }
+    const first = !this.declaredPhased.has(tenantId);
+    this.declaredPhased.add(tenantId);
     this.declaredMemo.set(tenantId, {
       nextAt: nextDeclaredVisitMs({ tenantId, schedules, runs, now, seen: this.declaredSeen }),
-      readAt: nowMs,
+      revalidateAt: nextRevalidationMs(tenantId, nowMs, revalidateMs, first),
     });
   }
 

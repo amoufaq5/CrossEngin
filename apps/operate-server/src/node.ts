@@ -5716,10 +5716,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // failed-run notices ride the job worker, so they are named with it.
     const probePasses = [
       ...(options.workflowWorkers ? ["the failed-run notices"] : []),
-      ...(options.reportSchedules ? ["the report scheduler"] : []),
+      ...(options.reportSchedules ? ["the report scheduler and its retention sweep"] : []),
       ...(options.agentRuns ? ["the agent scheduler"] : []),
-      ...(options.integrations ? ["the webhook drain"] : []),
+      ...(options.integrations ? ["the webhook drain and its retention sweep"] : []),
       ...(bankFeeds !== null ? ["the bank-feed revocation sweep"] : []),
+      // ADR-0650: the access-request deadline sweep and the track-and-trace drain.
+      ...(subjectAccessRequests !== null ? ["the access-request deadline sweep"] : []),
+      ...(trackTrace !== null ? ["the track-and-trace drain"] : []),
     ];
     if (
       conn !== undefined &&
@@ -5749,6 +5752,30 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       if (due.ok) return due.ids;
       console.warn(
         "[integrations] due-work probe failed; this drain pass visited every tenant",
+        due.error,
+      );
+      return null;
+    };
+    // ADR-0650: the hourly delivery-log sweep visits only tenants with a finished delivery past the
+    // shortest retention; the scheduler passes the cutoff, since the retention is its own.
+    integrations.scheduler.dueSweepTenants = async (cutoff) => {
+      const due = await dueTenantSet(probeConn, "webhook_retention", cutoff);
+      if (due.ok) return due.ids;
+      console.warn(
+        "[integrations] due-work probe failed; this delivery-log sweep visited every tenant",
+        due.error,
+      );
+      return null;
+    };
+  }
+  // ADR-0650: the track-and-trace drain visits only the tenants with an event due.
+  if (trackTrace !== null && conn !== undefined && workProbe.dueWork === "available") {
+    const probeConn = conn;
+    trackTrace.scheduler.dueTenants = async () => {
+      const due = await dueTenantSet(probeConn, "track_trace", new Date().toISOString());
+      if (due.ok) return due.ids;
+      console.warn(
+        "[track-trace] due-work probe failed; this drain pass visited every tenant",
         due.error,
       );
       return null;
@@ -9145,6 +9172,27 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               );
               return null;
             },
+            // ADR-0650: the hourly retention sweep, only for a tenant holding an expired delivery or
+            // slot, or a finished run past the retention (asked with that cutoff, plus a minute).
+            dueRetentionTenants: async () => {
+              const nowMs = Date.now();
+              const [expired, oldRuns] = await Promise.all([
+                dueTenantSet(conn, "report_retention", new Date(nowMs).toISOString()),
+                dueTenantSet(
+                  conn,
+                  "report_run_retention",
+                  new Date(
+                    nowMs - options.reportRunRetentionDays * 86_400_000 + 60_000,
+                  ).toISOString(),
+                ),
+              ]);
+              if (expired.ok && oldRuns.ok) return new Set([...expired.ids, ...oldRuns.ids]);
+              console.warn(
+                "[report-schedules] due-work probe failed; this tick's retention sweep visited every tenant whose hour had come",
+                expired.ok ? (oldRuns.ok ? null : oldRuns.error) : expired.error,
+              );
+              return null;
+            },
           }
         : {}),
       declaredRevalidateMs: SCHEDULE_REVALIDATE_MS,
@@ -9217,7 +9265,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             `[agents] scheduler pass failed${where.tenantId !== null ? ` for tenant ${where.tenantId}` : ""}`,
             err,
           ),
+        // ADR-0650: with no model the scheduler visits nobody, and says so once.
+        onUnavailable: (e) =>
+          (e.available ? console.info : console.warn)(`[agents] scheduler: ${e.reason}`),
       });
+      // ADR-0650: a change this process makes to an agent ends the back-off a refusal put on it.
+      const scheduler = agentRunScheduler;
+      agentDirectory?.onForget((tenantId, agentId) => scheduler.invalidate(tenantId, agentId));
     }
     const model = agentRunAssist.value;
     const line =
@@ -10062,6 +10116,24 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 source: sarStore,
                 warningDays: DEFAULT_DEADLINE_WARNING_DAYS,
                 everyMs: SUBJECT_ACCESS_SWEEP_EVERY_MS,
+                // ADR-0650: only a company holding an unanswered or late-answered request is swept.
+                ...(workProbe.dueWork === "available"
+                  ? {
+                      dueTenants: async () => {
+                        const due = await dueTenantSet(
+                          probeConn,
+                          "subject_access_deadline",
+                          new Date().toISOString(),
+                        );
+                        if (due.ok) return due.ids;
+                        console.warn(
+                          "[subject-access] due-work probe failed; this sweep visited every company whose hour had come",
+                          due.error,
+                        );
+                        return null;
+                      },
+                    }
+                  : {}),
                 // Told to the people granted the request routes (ADR-0600), once per standing.
                 notifyRoles: options.subjectAccessRoles,
                 recipients: {

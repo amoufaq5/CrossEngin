@@ -29,6 +29,14 @@ import {
   type ReportScheduleRunnerDeps,
 } from "./report-schedule-runner.js";
 import { PostgresReportScheduleStore } from "./report-schedule-store.js";
+import { PostgresDeclaredReportStore } from "./report-declared-store.js";
+import { PostgresSubjectAccessRequestStore } from "./subject-access-request-store.js";
+import { PostgresTrackTraceStore } from "./track-trace-store.js";
+import { TrackTraceDrainScheduler } from "./track-trace-wiring.js";
+import {
+  SUBJECT_ACCESS_STATUSES,
+  UNANSWERED_SUBJECT_ACCESS_STATUSES,
+} from "@crossengin/data-lineage";
 
 const T = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
@@ -272,7 +280,8 @@ describe("the report scheduler skips tenants with nothing owed (ADR-0640)", () =
     expect(runnerFor).toEqual([T(1)]);
     // No declared schedule: the runner is not even asked to run.
     expect(runs).toEqual([]);
-    now = new Date(NOW.getTime() + 5 * 60 * 1000);
+    // The first memo expires at the tenant's phase of the window (ADR-0650): about 114s for T(1).
+    now = new Date(NOW.getTime() + 60 * 1000);
     await scheduler.tick();
     expect(runnerFor).toHaveLength(1);
     scheduler.invalidate(T(1));
@@ -343,7 +352,8 @@ describe("the report scheduler skips tenants with nothing owed (ADR-0640)", () =
     });
     await scheduler.tick();
     expect(runs).toHaveLength(1);
-    now = new Date("2026-12-23T08:30:30Z");
+    // Before T(1)'s phase of the first window (about 11 minutes of 60, ADR-0650).
+    now = new Date("2026-12-23T08:10:30Z");
     await scheduler.tick();
     expect(runs).toHaveLength(1);
     // Past the revalidation window the tenant is asked again, as before the memo.
@@ -437,5 +447,278 @@ describe("nextDeclaredVisitMs", () => {
     expect(
       nextDeclaredVisitMs({ tenantId: T(1), schedules: [], runs: [], now: NOW, seen: new Map() }),
     ).toBe(Number.POSITIVE_INFINITY);
+  });
+});
+
+// ── ADR-0650: the three hourly sweeps and the track-and-trace drain ─────────────────────────────
+
+describe("the ADR-0650 due-work predicates are the sweeps' own deletes and reads", () => {
+  it("report retention: the saved store's delivery delete, the declared store's delivery and slot deletes", async () => {
+    const saved = recording();
+    await new PostgresReportScheduleStore(saved.conn, { onUnreadable: () => undefined }).sweep(
+      T(1),
+      "2026-12-25T00:00:00.000Z",
+      30,
+    );
+    const savedSql = squash(saved.sql.join("\n"));
+    expect(savedSql).toContain(
+      "DELETE FROM meta.saved_report_deliveries WHERE tenant_id = $1::uuid AND expires_at < $2::timestamptz",
+    );
+    expect(DUE_WORK_PREDICATES.report_retention_saved).toBe("d.expires_at < p_now");
+    const declared = recording();
+    await new PostgresDeclaredReportStore(declared.conn, { onUnreadable: () => undefined }).sweep(
+      T(1),
+      "2026-12-25T00:00:00.000Z",
+      null,
+      null,
+    );
+    const declaredSql = squash(declared.sql.join("\n"));
+    // ADR-0647 narrowed the delete (a stored object not yet released, or still named by a live row,
+    // keeps its row); the probe's `d.expires_at < p_now` is still the wider condition.
+    expect(declaredSql).toContain(
+      "DELETE FROM meta.declared_report_deliveries d WHERE d.tenant_id = $1::uuid AND d.expires_at < $2::timestamptz",
+    );
+    expect(declaredSql).toContain("s.expires_at < $2::timestamptz AND s.status <> 'running'");
+    expect(declaredSql).toContain("d.slot_id = s.id");
+    expect(DUE_WORK_PREDICATES.report_retention_declared_delivery).toBe("d.expires_at < p_now");
+    const slot = squash(DUE_WORK_PREDICATES.report_retention_declared_slot);
+    expect(slot).toContain("s.expires_at < p_now AND s.status <> 'running'");
+    expect(slot).toContain("FROM meta.declared_report_deliveries d");
+    expect(slot).toContain("d.slot_id = s.id");
+  });
+
+  it("report run retention: the saved run delete, asked with the cutoff in p_now", async () => {
+    const { conn, sql } = recording();
+    await new PostgresReportScheduleStore(conn, { onUnreadable: () => undefined }).sweep(
+      T(1),
+      "2026-12-25T00:00:00.000Z",
+      30,
+    );
+    expect(squash(sql.join("\n"))).toContain(
+      "r.status <> 'running' AND r.started_at < $2::timestamptz - make_interval(days => $3::int) AND NOT EXISTS (SELECT 1 FROM meta.saved_report_deliveries d WHERE d.tenant_id = r.tenant_id AND d.run_id = r.id)",
+    );
+    expect(squash(DUE_WORK_PREDICATES.report_run_retention)).toBe(
+      "r.status <> 'running' AND r.started_at < p_now AND NOT EXISTS (SELECT 1 FROM meta.saved_report_deliveries d WHERE d.tenant_id = r.tenant_id AND d.run_id = r.id)",
+    );
+  });
+
+  it("webhook retention: sweepFinished's statuses and age", async () => {
+    const { conn, sql } = recording();
+    await new PostgresIntegrationStore(conn).sweepFinished(T(1), "2026-12-01T00:00:00.000Z", 500);
+    const store = squash(sql.join("\n"));
+    expect(store).toContain("d.status IN ('delivered', 'failed', 'dropped')");
+    expect(store).toContain("COALESCE(d.delivered_at, d.failed_at, d.created_at) < $2::timestamptz");
+    expect(squash(DUE_WORK_PREDICATES.webhook_retention)).toBe(
+      "w.status IN ('delivered', 'failed', 'dropped') AND COALESCE(w.delivered_at, w.failed_at, w.created_at) < p_now",
+    );
+  });
+
+  it("subject access deadline: every status but the two answers, and an answer after the deadline", async () => {
+    // The probe spells "not answered" as "not one of the two answers", which must be the derived list.
+    expect([...UNANSWERED_SUBJECT_ACCESS_STATUSES].sort()).toEqual(
+      SUBJECT_ACCESS_STATUSES.filter((x) => x !== "complete" && x !== "rejected").sort(),
+    );
+    const { conn, sql } = recording();
+    await new PostgresSubjectAccessRequestStore(conn).answeredLate(T(1), 10);
+    const store = squash(sql.join("\n"));
+    expect(store).toContain("(status = 'complete' AND completed_at > deadline_at)");
+    expect(store).toContain("(status = 'rejected' AND rejected_at > deadline_at)");
+    const p = squash(DUE_WORK_PREDICATES.subject_access_deadline);
+    expect(p).toContain("s.status NOT IN ('complete', 'rejected')");
+    expect(p).toContain("(s.status = 'complete' AND s.completed_at > s.deadline_at)");
+    expect(p).toContain("(s.status = 'rejected' AND s.rejected_at > s.deadline_at)");
+  });
+
+  it("track and trace: claimDue's pending, due and lapsed-claim test, against the later of both clocks", async () => {
+    const { conn, sql } = recording();
+    await new PostgresTrackTraceStore(conn, { onUnreadable: () => undefined }).claimDue(
+      T(1),
+      10,
+      30_000,
+    );
+    const store = squash(sql.join("\n"));
+    expect(store).toContain("e.status = 'pending' AND e.next_attempt_at <= now()");
+    expect(store).toContain("(e.claimed_until IS NULL OR e.claimed_until < now())");
+    const p = squash(DUE_WORK_PREDICATES.track_trace);
+    expect(p).toContain("e.status = 'pending' AND e.next_attempt_at <= GREATEST(p_now, now())");
+    expect(p).toContain("(e.claimed_until IS NULL OR e.claimed_until < GREATEST(p_now, now()))");
+  });
+});
+
+describe("the report scheduler's retention sweep visits only tenants with something to delete", () => {
+  it("sweeps a listed tenant, counts the others' hour as swept, and asks again only when an hour comes", async () => {
+    const swept: string[] = [];
+    let now = NOW;
+    let asked = 0;
+    let answer: ReadonlySet<string> | null = new Set([T(2)]);
+    const deps = {
+      ...reportDeps({ due: [], runnerFor: [], schedules: [], now: () => now }),
+      schedules: {
+        sweep: (tenantId: string) => (swept.push(tenantId), Promise.resolve(0)),
+        due: () => Promise.resolve([]),
+      },
+    } as unknown as ReportScheduleRunnerDeps;
+    const scheduler = new ReportScheduleScheduler({
+      deps,
+      tenants: { activeTenantIds: () => Promise.resolve([T(1), T(2), T(3)]) },
+      dueRetentionTenants: () => (asked++, Promise.resolve(answer)),
+      onError: () => undefined,
+    });
+    await scheduler.tick();
+    expect(swept).toEqual([T(2)]);
+    expect(asked).toBe(1);
+    // Within the hour no tenant's sweep is due, so the probe is not asked at all.
+    now = new Date(NOW.getTime() + 30 * 60 * 1000);
+    await scheduler.tick();
+    expect(asked).toBe(1);
+    // An hour on, a probe that cannot answer sweeps every tenant, as before.
+    answer = null;
+    now = new Date(NOW.getTime() + 61 * 60 * 1000);
+    await scheduler.tick();
+    expect(asked).toBe(2);
+    expect(swept).toEqual([T(2), T(1), T(2), T(3)]);
+  });
+
+  it("a probe that throws is reported and sweeps every tenant whose hour has come", async () => {
+    const swept: string[] = [];
+    const errors: unknown[] = [];
+    const deps = {
+      ...reportDeps({ due: [], runnerFor: [], schedules: [], now: () => NOW }),
+      schedules: {
+        sweep: (tenantId: string) => (swept.push(tenantId), Promise.resolve(0)),
+        due: () => Promise.resolve([]),
+      },
+    } as unknown as ReportScheduleRunnerDeps;
+    const scheduler = new ReportScheduleScheduler({
+      deps,
+      tenants: { activeTenantIds: () => Promise.resolve([T(1), T(2)]) },
+      dueRetentionTenants: () => Promise.reject(new Error("down")),
+      onError: (e) => errors.push(e),
+    });
+    await scheduler.tick();
+    expect(swept).toEqual([T(1), T(2)]);
+    expect(errors).toHaveLength(1);
+  });
+});
+
+describe("the access-request deadline sweep visits only companies holding a request", () => {
+  function plan(asked: string[], dueTenants: () => Promise<ReadonlySet<string> | null>) {
+    return {
+      tenants: { activeTenantIds: () => [T(1), T(2), T(3)] },
+      source: {
+        unanswered: (tenantId: string) => (
+          asked.push(tenantId),
+          Promise.resolve({ records: [], unreadable: [] })
+        ),
+        answeredLate: () => Promise.resolve({ records: [], unreadable: [] }),
+      },
+      warningDays: 7,
+      everyMs: 60 * 60 * 1000,
+      onReport: () => undefined,
+      notifyRoles: [],
+      recipients: { usersHolding: () => Promise.resolve([]) },
+      dueTenants,
+    };
+  }
+
+  it("reads a listed company, counts the others' hour as swept, and asks the probe only when an hour comes", async () => {
+    const asked: string[] = [];
+    let probes = 0;
+    let now = NOW;
+    const scheduler = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [] },
+      notices: { record: () => Promise.resolve(true) },
+      failures: null,
+      scan: null,
+      subjectAccessDeadlines: plan(asked, () => (probes++, Promise.resolve(new Set([T(3)])))),
+      now: () => now,
+      onError: () => undefined,
+    });
+    await scheduler.tick();
+    expect(asked).toEqual([T(3)]);
+    expect(probes).toBe(1);
+    now = new Date(NOW.getTime() + 10 * 60 * 1000);
+    await scheduler.tick();
+    expect(probes).toBe(1);
+    expect(asked).toEqual([T(3)]);
+  });
+
+  it("sweeps every company whose hour has come when the probe cannot answer", async () => {
+    const asked: string[] = [];
+    const scheduler = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [] },
+      notices: { record: () => Promise.resolve(true) },
+      failures: null,
+      scan: null,
+      subjectAccessDeadlines: plan(asked, () => Promise.resolve(null)),
+      now: () => NOW,
+      onError: () => undefined,
+    });
+    await scheduler.tick();
+    expect(asked).toEqual([T(1), T(2), T(3)]);
+  });
+});
+
+describe("the webhook delivery-log sweep visits only tenants with a finished delivery past the shortest retention", () => {
+  it("asks with now minus the shortest retention plus a minute, and passes the set to sweepAll", async () => {
+    const seen: (ReadonlySet<string> | null)[] = [];
+    const cutoffs: string[] = [];
+    const service = {
+      sweepAll: (
+        _days: unknown,
+        _onError: unknown,
+        _events: unknown,
+        only: ReadonlySet<string> | null = null,
+      ) => {
+        seen.push(only);
+        return Promise.resolve([]);
+      },
+    } as unknown as ConstructorParameters<typeof IntegrationsDrainScheduler>[0];
+    const at = Date.parse("2026-12-28T00:00:00.000Z");
+    const logs: string[] = [];
+    const drain = new IntegrationsDrainScheduler(
+      service,
+      5000,
+      (l) => logs.push(l),
+      30,
+      { "invoice.paid": 7, "invoice.created": 45 },
+      null,
+      null,
+      () => at,
+    );
+    expect(drain.sweepProbeCutoff()).toBe(
+      new Date(at - 7 * 86_400_000 + 60_000).toISOString(),
+    );
+    drain.dueSweepTenants = (cutoff) => (cutoffs.push(cutoff), Promise.resolve(new Set([T(2)])));
+    await drain.sweepOnce();
+    drain.dueSweepTenants = () => Promise.reject(new Error("down"));
+    await drain.sweepOnce();
+    drain.dueSweepTenants = null;
+    await drain.sweepOnce();
+    expect(seen.map((x) => (x === null ? null : [...x]))).toEqual([[T(2)], null, null]);
+    expect(cutoffs).toEqual([drain.sweepProbeCutoff()]);
+    expect(logs.some((l) => l.includes("due-work probe failed"))).toBe(true);
+  });
+});
+
+describe("the track-and-trace drain visits only tenants with an event due", () => {
+  it("passes the probe's set to drainAll, and null when the probe throws", async () => {
+    const seen: (ReadonlySet<string> | null)[] = [];
+    const service = {
+      drainAll: (_onError: unknown, only: ReadonlySet<string> | null = null) => {
+        seen.push(only);
+        return Promise.resolve([]);
+      },
+    } as unknown as ConstructorParameters<typeof TrackTraceDrainScheduler>[0];
+    const logs: string[] = [];
+    const drain = new TrackTraceDrainScheduler(service, 5000, (l) => logs.push(l));
+    drain.dueTenants = () => Promise.resolve(new Set([T(1)]));
+    await drain.runOnce();
+    drain.dueTenants = () => Promise.reject(new Error("down"));
+    await drain.runOnce();
+    drain.dueTenants = null;
+    await drain.runOnce();
+    expect(seen.map((x) => (x === null ? null : [...x]))).toEqual([[T(1)], null, null]);
+    expect(logs.some((l) => l.includes("due-work probe failed"))).toBe(true);
   });
 });

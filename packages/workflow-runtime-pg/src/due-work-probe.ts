@@ -65,6 +65,11 @@ export const DUE_WORK_KINDS = [
   "agent_run",
   "webhook_delivery",
   "bank_feed_revocation",
+  "report_retention",
+  "report_run_retention",
+  "webhook_retention",
+  "subject_access_deadline",
+  "track_trace",
 ] as const;
 export type DueWorkKind = (typeof DUE_WORK_KINDS)[number];
 
@@ -182,11 +187,61 @@ const BANK_FEED_REVOCATION_PREDICATE = `c.revocation_status = 'pending'
          AND c.revocation_next_at IS NOT NULL
          AND c.revocation_next_at <= GREATEST(p_now, now())`;
 
+/**
+ * The three hourly sweeps and the track-and-trace drain of ADR-0650, each the predicate of the
+ * statements its pass issues per tenant, restated so a tenant the probe does not list is one the pass
+ * would have found nothing for. As with ADR-0640's four, `apps/operate-server/src/background-due-work.test.ts`
+ * pins each against the store's own SQL.
+ *
+ * Two of them are asked with a **cutoff** in `p_now` rather than the current time, because their
+ * pass deletes rows older than a configured retention that this function cannot know: the caller
+ * passes `now - retention` and the predicate compares against it. Each kind's comment says which.
+ *
+ * - **Report retention** (`p_now` = now): `PostgresReportScheduleStore.sweep`'s delivery delete and
+ *   `PostgresDeclaredReportStore.sweep`'s delivery and slot deletes — an expired saved delivery, an
+ *   expired declared delivery (the storage-delivery exception the delete adds is left out, which only
+ *   widens it: such a row is listed so the sweep can try its object again), or an expired, finished
+ *   declared slot with no delivery left.
+ * - **Report run retention** (`p_now` = now minus the run retention): the saved-run delete — a finished
+ *   run started before the cutoff with no delivery left.
+ * - **Webhook retention** (`p_now` = now minus the **shortest** retention any event is kept for):
+ *   `PostgresIntegrationStore.sweepFinished` — a finished delivery older than the cutoff. A per-event
+ *   retention longer than the shortest is not expressible here, so a tenant whose only old rows are of
+ *   an event kept longer is listed and visited for nothing; never the other way round.
+ * - **Subject access deadline** (`p_now` unused): the sweep's two reads — a request not yet answered
+ *   (any status other than the two answers, a superset of `UNANSWERED_SUBJECT_ACCESS_STATUSES`), or one
+ *   answered after its deadline. Whether an unanswered request is approaching its deadline depends on
+ *   the warning days and the clock, so every unanswered request lists its tenant.
+ * - **Track and trace** (`p_now` = now): `PostgresTrackTraceStore.claimDue` — a pending event whose
+ *   attempt time has come and whose claim, if any, lapsed; the per-authority ordering guard is left
+ *   out, which only widens it. Compared against the later of the caller's clock and the database's,
+ *   for the webhook drain's reason.
+ */
+const REPORT_RETENTION_SAVED_PREDICATE = `d.expires_at < p_now`;
+const REPORT_RETENTION_DECLARED_DELIVERY_PREDICATE = `d.expires_at < p_now`;
+const REPORT_RETENTION_DECLARED_SLOT_PREDICATE = `s.expires_at < p_now AND s.status <> 'running'
+         AND NOT EXISTS (SELECT 1 FROM meta.declared_report_deliveries d
+                          WHERE d.tenant_id = s.tenant_id AND d.slot_id = s.id)`;
+const REPORT_RUN_RETENTION_PREDICATE = `r.status <> 'running' AND r.started_at < p_now
+         AND NOT EXISTS (SELECT 1 FROM meta.saved_report_deliveries d
+                          WHERE d.tenant_id = r.tenant_id AND d.run_id = r.id)`;
+const WEBHOOK_RETENTION_PREDICATE = `w.status IN ('delivered', 'failed', 'dropped')
+         AND COALESCE(w.delivered_at, w.failed_at, w.created_at) < p_now`;
+const SUBJECT_ACCESS_DEADLINE_PREDICATE = `(s.status NOT IN ('complete', 'rejected')
+          OR (s.status = 'complete' AND s.completed_at > s.deadline_at)
+          OR (s.status = 'rejected' AND s.rejected_at > s.deadline_at))`;
+const TRACK_TRACE_PREDICATE = `e.status = 'pending'
+         AND e.next_attempt_at <= GREATEST(p_now, now())
+         AND (e.claimed_until IS NULL OR e.claimed_until < GREATEST(p_now, now()))`;
+
 /** The predicates, exported for the tests that pin them against the claim and store SQL. */
 export const DUE_WORK_PREDICATES: Readonly<
   Record<
-    | Exclude<DueWorkKind, "notification">
+    | Exclude<DueWorkKind, "notification" | "report_retention">
     | "job_reap"
+    | "report_retention_saved"
+    | "report_retention_declared_delivery"
+    | "report_retention_declared_slot"
     | "notification_dispatch"
     | "notification_retry"
     | "notification_unsettled"
@@ -207,6 +262,13 @@ export const DUE_WORK_PREDICATES: Readonly<
   agent_run: AGENT_RUN_PREDICATE,
   webhook_delivery: WEBHOOK_DELIVERY_PREDICATE,
   bank_feed_revocation: BANK_FEED_REVOCATION_PREDICATE,
+  report_retention_saved: REPORT_RETENTION_SAVED_PREDICATE,
+  report_retention_declared_delivery: REPORT_RETENTION_DECLARED_DELIVERY_PREDICATE,
+  report_retention_declared_slot: REPORT_RETENTION_DECLARED_SLOT_PREDICATE,
+  report_run_retention: REPORT_RUN_RETENTION_PREDICATE,
+  webhook_retention: WEBHOOK_RETENTION_PREDICATE,
+  subject_access_deadline: SUBJECT_ACCESS_DEADLINE_PREDICATE,
+  track_trace: TRACK_TRACE_PREDICATE,
 };
 
 const DUE_WORK_BODY = `
@@ -296,6 +358,52 @@ BEGIN
            SELECT c.tenant_id FROM meta.bank_feed_connections c
             WHERE ${BANK_FEED_REVOCATION_PREDICATE})
        ORDER BY t.id;
+  ELSIF p_kind = 'report_retention' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT d.tenant_id FROM meta.saved_report_deliveries d
+            WHERE ${REPORT_RETENTION_SAVED_PREDICATE}
+           UNION
+           SELECT d.tenant_id FROM meta.declared_report_deliveries d
+            WHERE ${REPORT_RETENTION_DECLARED_DELIVERY_PREDICATE}
+           UNION
+           SELECT s.tenant_id FROM meta.declared_report_slots s
+            WHERE ${REPORT_RETENTION_DECLARED_SLOT_PREDICATE})
+       ORDER BY t.id;
+  ELSIF p_kind = 'report_run_retention' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT r.tenant_id FROM meta.saved_report_runs r
+            WHERE ${REPORT_RUN_RETENTION_PREDICATE})
+       ORDER BY t.id;
+  ELSIF p_kind = 'webhook_retention' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT w.tenant_id FROM meta.webhook_deliveries w
+            WHERE ${WEBHOOK_RETENTION_PREDICATE})
+       ORDER BY t.id;
+  ELSIF p_kind = 'subject_access_deadline' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT s.tenant_id FROM meta.subject_access_requests s
+            WHERE ${SUBJECT_ACCESS_DEADLINE_PREDICATE})
+       ORDER BY t.id;
+  ELSIF p_kind = 'track_trace' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT e.tenant_id FROM meta.track_trace_events e
+            WHERE ${TRACK_TRACE_PREDICATE})
+       ORDER BY t.id;
   ELSE
     RAISE EXCEPTION 'unknown due-work kind %', p_kind USING ERRCODE = '22023';
   END IF;
@@ -324,7 +432,7 @@ const FINGERPRINT_BODY = `
  * is safe here (nothing is built from a function's output, unlike `ce_unaccent`'s indexes), and it is
  * what keeps a deployment's function in step with the binary on the next `up`.
  */
-export const WORK_PROBE_FUNCTIONS_SQL = `-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640, ADR-0652). Generated
+export const WORK_PROBE_FUNCTIONS_SQL = `-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640, ADR-0650, ADR-0652). Generated
 -- from packages/workflow-runtime-pg/src/due-work-probe.ts, which a test compares this file against
 -- byte for byte: edit the TypeScript and copy its WORK_PROBE_FUNCTIONS_SQL here, never this file
 -- alone. Included from app-role.sql, which runs it as the catalog owner on every \`up\`.

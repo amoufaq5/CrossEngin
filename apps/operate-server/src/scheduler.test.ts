@@ -6,8 +6,11 @@ import { describe, expect, it } from "vitest";
 import type { IntervalScheduler } from "./jwks.js";
 import {
   JobScheduler,
+  nextRevalidationMs,
   nextScheduledFireMs,
   PostgresTenantSource,
+  revalidationPhase,
+  scheduledJobsKey,
   StaticTenantSource,
 } from "./scheduler.js";
 
@@ -448,5 +451,81 @@ describe("JobScheduler next-fire memo (ADR-0632)", () => {
       ).toISOString(),
     ).toBe("2026-05-17T15:00:00.000Z");
     expect(nextScheduledFireMs([], now)).toBe(Number.POSITIVE_INFINITY);
+  });
+});
+
+describe("JobScheduler revalidation (ADR-0650)", () => {
+  function clock(start: string): { now: () => Date; set: (iso: string) => void } {
+    let at = new Date(start);
+    return { now: () => at, set: (iso) => (at = new Date(iso)) };
+  }
+
+  it("spreads first revalidations across the window, and every later one a whole window apart", () => {
+    const window = 600_000;
+    const ids = Array.from(
+      { length: 1000 },
+      (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+    );
+    // Ten one-minute buckets: none holds more than a fifth of the tenants (an even spread holds a tenth).
+    const buckets = new Array<number>(10).fill(0);
+    for (const id of ids) {
+      const phase = revalidationPhase(id);
+      expect(phase).toBeGreaterThanOrEqual(0);
+      expect(phase).toBeLessThan(1);
+      const at = nextRevalidationMs(id, 0, window, true);
+      expect(at).toBeGreaterThan(0);
+      expect(at).toBeLessThanOrEqual(window);
+      buckets[Math.min(9, Math.floor((at - 1) / 60_000))]! += 1;
+    }
+    for (const b of buckets) expect(b).toBeLessThan(200);
+    expect(nextRevalidationMs(ids[0]!, 5, window, false)).toBe(5 + window);
+  });
+
+  it("re-reads declarations at the tenant's phase and skips the re-insert when nothing changed", async () => {
+    const calls: Call[] = [];
+    const c = clock("2026-05-17T14:23:00.000Z");
+    const asked: string[] = [];
+    let jobs = [scheduledJob("nightly", "0 0 * * *")];
+    const s = new JobScheduler({
+      conn: mockConn(calls),
+      jobs: async (tenantId) => {
+        asked.push(tenantId);
+        return jobs;
+      },
+      tenants: new StaticTenantSource([T1]),
+      intervalMs: 60_000,
+      now: c.now,
+      revalidateMs: 600_000,
+      runOnStart: false,
+    });
+    await s.tick();
+    expect(inserts(calls)).toHaveLength(1);
+    const firstRevalidation = nextRevalidationMs(T1, c.now().getTime(), 600_000, true);
+    // Past T1's phase: its declarations are read again, and since they are the same and the nightly
+    // tick has not come, nothing is inserted and no transaction is opened.
+    c.set(new Date(firstRevalidation).toISOString());
+    await s.tick();
+    expect(asked).toEqual([T1, T1]);
+    expect(inserts(calls)).toHaveLength(1);
+    expect(contexts(calls)).toHaveLength(1);
+    // The next revalidation is a whole window later, not the phase again.
+    c.set(new Date(firstRevalidation + 599_000).toISOString());
+    await s.tick();
+    expect(asked).toHaveLength(2);
+    c.set(new Date(firstRevalidation + 600_000).toISOString());
+    // Changed declarations are enqueued at the revalidation.
+    jobs = [scheduledJob("nightly", "0 0 * * *"), scheduledJob("hourly", "0 * * * *")];
+    await s.tick();
+    expect(asked).toHaveLength(3);
+    // One insert per job: the earlier nightly row, then the nightly and hourly rows again.
+    expect(inserts(calls)).toHaveLength(3);
+  });
+
+  it("scheduledJobsKey reads only scheduled, non-deprecated declarations, in id order", () => {
+    const a = scheduledJob("a", "0 0 * * *");
+    const b = scheduledJob("b", "0 1 * * *");
+    const old = { ...scheduledJob("c", "* * * * *"), deprecated: true } as JobDeclaration;
+    expect(scheduledJobsKey([b, a, old])).toBe(scheduledJobsKey([a, b]));
+    expect(scheduledJobsKey([a])).not.toBe(scheduledJobsKey([scheduledJob("a", "0 2 * * *")]));
   });
 });

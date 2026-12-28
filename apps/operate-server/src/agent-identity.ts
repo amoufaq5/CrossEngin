@@ -532,6 +532,17 @@ export class AgentDirectory {
 
   forget(tenantId: string, agentId: string): void {
     this.cache.delete(`${tenantId}/${agentId}`);
+    for (const listener of this.forgetListeners) listener(tenantId, agentId);
+  }
+
+  private readonly forgetListeners: ((tenantId: string, agentId: string) => void)[] = [];
+
+  /**
+   * Told whenever this process changed an agent (ADR-0650) — every management and task route calls
+   * `forget` — so a cache elsewhere keyed on the agent (the run scheduler's back-off) can drop it too.
+   */
+  onForget(listener: (tenantId: string, agentId: string) => void): void {
+    this.forgetListeners.push(listener);
   }
 }
 

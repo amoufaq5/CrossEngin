@@ -22,11 +22,14 @@ import {
   logServerError,
 } from "./server.js";
 import { finalizeOuterResponse, pathOfUrl, payloadTooLargeResponse } from "./outer-response.js";
+import { OtlpHttpSpanExporter, resolveOtlpTracesUrl } from "./otlp-exporter.js";
 import {
   RequestTracing,
   TRACEPARENT_HEADER,
   TRACERESPONSE_HEADER,
+  installTraceFetchPropagation,
   type IncomingTraceparentPolicy,
+  type OutboundTraceparentPolicy,
   type RequestSpan,
 } from "./trace-context.js";
 
@@ -104,7 +107,17 @@ export function rawToFetchResponse(response: RawHttpResponse): Response {
   return new Response(response.body, { status: response.status, headers: response.headers });
 }
 
-export type FetchHandler = (request: Request) => Promise<Response>;
+/**
+ * The part of an edge runtime's execution context this adapter uses: `waitUntil`, which keeps the
+ * isolate alive for a promise after the response has been returned (Cloudflare's `ExecutionContext`,
+ * and the same method on Vercel's and Deno's). Optional, because a plain `fetch(request)` caller has
+ * none.
+ */
+export interface EdgeExecutionContext {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+export type FetchHandler = (request: Request, ctx?: EdgeExecutionContext) => Promise<Response>;
 
 /**
  * Wraps an `OperateHttpServer` as a Fetch-style handler — the edge counterpart
@@ -121,6 +134,13 @@ export function createFetchHandler(
   maxRequestBodyBytes?: number | null,
   routeBodyLimits: readonly RouteBodyLimit[] = [],
   tracing: RequestTracing | null = null,
+  /**
+   * Sends the spans this request recorded (ADR-0650). Called once the response is built — never
+   * before, so the export is not on the request's path — and handed to `ctx.waitUntil` when the runtime
+   * gave one, so the isolate is kept alive for it; without one it is started and not awaited, and a
+   * frozen isolate loses it.
+   */
+  flushSpans: (() => Promise<void>) | null = null,
 ): FetchHandler {
   // Resolved once, so a misconfigured cap fails here rather than on the first large request. Each
   // override is range-checked the same way, for the same reason.
@@ -129,11 +149,16 @@ export function createFetchHandler(
     prefix: o.prefix,
     bytes: resolveMaxRequestBodyBytes(o.bytes),
   }));
-  return async (request: Request): Promise<Response> => {
+  return async (request: Request, ctx?: EdgeExecutionContext): Promise<Response> => {
     const span =
       tracing?.beginRequest(request.headers.get(TRACEPARENT_HEADER) ?? undefined) ?? null;
     if (span === null) return handle(request, null);
-    return span.within(() => handle(request, span));
+    const response = await span.within(() => handle(request, span));
+    if (flushSpans !== null) {
+      const sent = flushSpans().catch(() => undefined);
+      if (ctx !== undefined) ctx.waitUntil(sent);
+    }
+    return response;
   };
   async function handle(request: Request, span: RequestSpan | null): Promise<Response> {
     // Every exit goes through one finalizer (ADR-0473): the 413 and the read-failure 500 below are
@@ -210,29 +235,61 @@ export interface BuildEdgeFetchHandlerOptions {
    * (ADR-0623, ADR-0632). Default `restart`: a fresh trace with the caller's kept as a link.
    */
   readonly incomingTraceparent?: IncomingTraceparentPolicy;
+  /**
+   * Whether `tracedFetch` puts a `traceparent` on outbound calls, as `--outbound-traceparent` is for
+   * the Node listener (ADR-0623). Default `send`; `omit` still records the client span.
+   */
+  readonly outboundTraceparent?: OutboundTraceparentPolicy;
+  /**
+   * Where spans are exported (ADR-0650), as `--otlp-endpoint` and `OTEL_EXPORTER_OTLP_HEADERS` are for
+   * the Node listener — an OTLP/HTTP JSON collector. Passed as values rather than read from the
+   * environment, because an edge runtime hands its configuration to the entry as bindings. Absent, no
+   * span is exported and new traces are not sampled, as before.
+   */
+  readonly otlp?: {
+    readonly endpoint: string;
+    readonly headers?: Readonly<Record<string, string>>;
+    readonly serviceVersion?: string;
+  };
+  /**
+   * The runtime's `fetch`, used to export spans and wrapped by `tracedFetch`. Defaults to the global
+   * one, read when the handler is built. Never patched: a library entry must not change the host's
+   * globals.
+   */
+  readonly fetch?: typeof globalThis.fetch;
 }
 
 export interface EdgeFetchHandler {
   readonly fetch: FetchHandler;
   readonly gateway: OperateServer;
-  /** What this adapter collects for operators: nothing (ADR-0603). Said so callers need not guess. */
-  readonly observability: typeof EDGE_OBSERVABILITY;
+  /**
+   * A `fetch` that carries the current request's trace (ADR-0650): inside a request it sends a
+   * `traceparent` naming a child of the request's span (unless `outboundTraceparent` is `omit`) and,
+   * when spans are exported, records a client span. The Node listener gets this by wrapping the global
+   * `fetch`; a library entry hands it to its caller instead, to pass to whatever it injects that calls
+   * out (a JWKS provider, a webhook sender).
+   */
+  readonly tracedFetch: typeof globalThis.fetch;
+  /** What this adapter collects for operators (ADR-0603, ADR-0650). Said so callers need not guess. */
+  readonly observability: EdgeObservability;
 }
 
 /**
- * The edge adapter feeds no metrics registry and exports no spans (ADR-0603), and that is a decision.
+ * The edge adapter feeds no metrics registry (ADR-0603), and exports spans only when given a collector
+ * (ADR-0650). Both are decisions.
  *
  * - **Metrics:** a Prometheus registry is an in-memory counter set read by a scraper. An edge
  *   isolate has no listener of its own to scrape, lives for as long as the platform keeps it warm,
  *   and runs as many copies as the platform chooses, so its counters would reset invisibly and never
  *   sum to anything. The platform's own request analytics are the honest source there.
- * - **Tracing:** an isolate cannot hold the exporter's batching timer across requests either, and an
- *   export per request would put a collector round trip on the request path, which this binary's
- *   exporter exists to avoid. What the Node listener does on the wire it does here too (ADR-0632):
- *   an incoming `traceparent` is honoured or kept as a link under the same policy, and every response
- *   answers `traceresponse`, so a caller can find the request in its own trace. It does not patch the
- *   isolate's global `fetch` or `console` as `serve()` does — a library entry must not change the
- *   host's globals — so outbound calls carry no `traceparent` from this adapter.
+ * - **Tracing:** an isolate cannot hold the exporter's batching timer across requests, so with
+ *   `otlp` the spans a request recorded are sent when it ends, through the runtime's `waitUntil` so
+ *   the collector round trip is after the response rather than on its path. Without `otlp` nothing is
+ *   exported. Either way, what the Node listener does on the wire it does here too (ADR-0632): an
+ *   incoming `traceparent` is honoured or kept as a link under the same policy, and every response
+ *   answers `traceresponse`. It does not patch the isolate's global `fetch` or `console` as `serve()`
+ *   does — a library entry must not change the host's globals — so outbound propagation is
+ *   `tracedFetch`, which the caller passes to whatever it injects.
  *
  * The Node listener (`serve()`) is the deployment that ships; the edge adapter is a library entry.
  */
@@ -240,8 +297,18 @@ export const EDGE_OBSERVABILITY = {
   metrics: "not_collected",
   tracing: "propagated_not_exported",
   reason:
-    "an edge isolate has no long-running process to scrape or to batch spans in; traceparent is honoured and traceresponse answered, spans are not exported; use the platform's request analytics",
+    "an edge isolate has no long-running process to scrape; traceparent is honoured and traceresponse answered, and tracedFetch propagates it; spans are not exported (pass otlp to export them); use the platform's request analytics for metrics",
 } as const;
+
+/** The same, when a collector is configured (ADR-0650). */
+export const EDGE_OBSERVABILITY_EXPORTING = {
+  metrics: "not_collected",
+  tracing: "exported_per_request",
+  reason:
+    "an edge isolate has no long-running process to scrape or to batch spans in; each request's spans are sent to the collector when it ends, through waitUntil where the runtime offers it; use the platform's request analytics for metrics",
+} as const;
+
+export type EdgeObservability = typeof EDGE_OBSERVABILITY | typeof EDGE_OBSERVABILITY_EXPORTING;
 
 /**
  * Composes a resolved manifest + store + API keys into a ready Fetch handler.
@@ -260,31 +327,63 @@ export function buildEdgeFetchHandler(options: BuildEdgeFetchHandlerOptions): Ed
       ...(options.jwt !== undefined ? { jwt: options.jwt } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
     });
+  const hostFetch: typeof globalThis.fetch =
+    options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const exporter =
+    options.otlp === undefined
+      ? null
+      : new OtlpHttpSpanExporter({
+          url: resolveOtlpTracesUrl(options.otlp.endpoint),
+          headers: options.otlp.headers ?? {},
+          resource: {
+            serviceName: "crossengin-operate-server-edge",
+            serviceVersion: options.otlp.serviceVersion ?? "0.0.0",
+          },
+          // The host's own fetch, never the traced one, or each export would be traced and exported.
+          fetch: (u, init) => hostFetch(u, init),
+          onError: (message) => console.warn(`[edge] span export failed: ${message}`),
+        });
+  const observability: EdgeObservability =
+    exporter === null ? EDGE_OBSERVABILITY : EDGE_OBSERVABILITY_EXPORTING;
+  const tracing = new RequestTracing({
+    sink: exporter,
+    incoming: options.incomingTraceparent ?? "restart",
+    outbound: options.outboundTraceparent ?? "send",
+  });
+  // Installed on a private holder, so the host's global `fetch` is untouched.
+  const holder: { fetch: typeof globalThis.fetch } = { fetch: hostFetch };
+  installTraceFetchPropagation(tracing, holder);
+  const tracedFetch = holder.fetch;
   console.info(
-    `[edge] metrics ${EDGE_OBSERVABILITY.metrics}, spans ${EDGE_OBSERVABILITY.tracing}: ${EDGE_OBSERVABILITY.reason}`,
+    `[edge] metrics ${observability.metrics}, spans ${observability.tracing}: ${observability.reason}`,
   );
   return {
     fetch: createFetchHandler(
       httpServer,
       options.maxRequestBodyBytes ?? null,
       options.maxRequestBodyRoutes ?? [],
-      new RequestTracing({ sink: null, incoming: options.incomingTraceparent ?? "restart" }),
+      tracing,
+      exporter === null ? null : () => exporter.flush(),
     ),
     gateway,
-    observability: EDGE_OBSERVABILITY,
+    tracedFetch,
+    observability,
   };
 }
 
-/** The Cloudflare Workers / module-worker entry shape: `{ fetch }`. */
+/** The Cloudflare Workers / module-worker entry shape: `{ fetch(request, env, ctx) }`. */
 export interface ModuleWorker {
-  fetch(request: Request): Promise<Response>;
+  fetch(request: Request, env?: unknown, ctx?: EdgeExecutionContext): Promise<Response>;
 }
 
-/** Adapts a `FetchHandler` to the module-worker default-export shape. */
+/**
+ * Adapts a `FetchHandler` to the module-worker default-export shape. The execution context is passed
+ * through (ADR-0650), so a span export can be kept alive past the response with `waitUntil`.
+ */
 export function asModuleWorker(handler: FetchHandler): ModuleWorker {
   return {
-    fetch(request: Request): Promise<Response> {
-      return handler(request);
+    fetch(request: Request, _env?: unknown, ctx?: EdgeExecutionContext): Promise<Response> {
+      return handler(request, ctx);
     },
   };
 }

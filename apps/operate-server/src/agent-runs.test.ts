@@ -511,3 +511,89 @@ describe("the scheduler", () => {
     expect(ran[0]?.trigger).toBe("schedule");
   });
 });
+
+describe("the scheduler backs off what a minute will not change (ADR-0650)", () => {
+  it("visits no tenant with no model, says so once, and resumes when a model is present", async () => {
+    const s = await setup(['{"action":"finish","summary":"x"}']);
+    let model: typeof s.deps.assist = null;
+    const deps = {
+      ...s.deps,
+      get assist() {
+        return model;
+      },
+    };
+    let listed = 0;
+    const said: { available: boolean; reason: string }[] = [];
+    const ran: AgentRun[] = [];
+    const scheduler = new AgentRunScheduler({
+      runner: deps,
+      tenants: { activeTenantIds: async () => (listed++, [TENANT]) },
+      agentsOf: async () => [s.agent.record],
+      onRun: (r) => ran.push(r),
+      onUnavailable: (e) => said.push(e),
+      onError: (err) => {
+        throw err;
+      },
+    });
+    await scheduler.tick();
+    await scheduler.tick();
+    expect(listed).toBe(0);
+    expect(said.map((e) => e.available)).toEqual([false]);
+    model = s.deps.assist;
+    await scheduler.tick();
+    expect(listed).toBe(1);
+    expect(ran).toHaveLength(1);
+    expect(said.map((e) => e.available)).toEqual([false, true]);
+  });
+
+  it("leaves a tenant alone after a daily-limit refusal until the back-off ends or the agent changes", async () => {
+    const s = await setup([]);
+    (s.deps.runs as { start: unknown }).start = async () => ({
+      kind: "daily_limit" as const,
+      runsToday: 96,
+    });
+    const deps = s.deps;
+    let read = 0;
+    const skips: string[] = [];
+    const scheduler = new AgentRunScheduler({
+      runner: deps,
+      tenants: { activeTenantIds: async () => [TENANT] },
+      agentsOf: async () => (read++, [s.agent.record]),
+      onSkip: (e) => skips.push(e.refusal),
+      onError: (err) => {
+        throw err;
+      },
+    });
+    await scheduler.tick();
+    expect(skips).toEqual(["agent_run_daily_limit"]);
+    expect(scheduler.backoffOf(TENANT, AGENT)).toBe("agent_run_daily_limit");
+    await scheduler.tick();
+    await scheduler.tick();
+    // Not visited at all while backed off: not even its agents are read.
+    expect(read).toBe(1);
+    scheduler.invalidate(TENANT, AGENT);
+    await scheduler.tick();
+    expect(read).toBe(2);
+    expect(skips).toEqual(["agent_run_daily_limit", "agent_run_daily_limit"]);
+  });
+
+  it("does not back off for a refusal the next tick should meet afresh", async () => {
+    const s = await setup([]);
+    (s.deps.runs as { start: unknown }).start = async () => ({ kind: "already_running" as const });
+    const deps = s.deps;
+    let read = 0;
+    const scheduler = new AgentRunScheduler({
+      runner: deps,
+      tenants: { activeTenantIds: async () => [TENANT] },
+      agentsOf: async () => (read++, [s.agent.record]),
+      onError: (err) => {
+        throw err;
+      },
+    });
+    await scheduler.tick();
+    await scheduler.tick();
+    expect(read).toBe(2);
+    expect(scheduler.backoffOf(TENANT, AGENT)).toBeNull();
+  });
+});
+

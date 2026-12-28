@@ -297,11 +297,18 @@ export class TrackTraceService {
   }
 
   /** One pass over every tenant. A tenant whose pass throws is reported and does not stop the rest. */
+  /**
+   * `only` (ADR-0650) narrows the pass to the tenants the due-work probe lists — one with a pending
+   * event whose attempt time has come — so an idle tenant costs the drain nothing; `null` or absent
+   * visits every tenant, which is what a probe that could not answer gets.
+   */
   async drainAll(
     onTenantError: (tenantId: string, err: unknown) => void,
+    only: ReadonlySet<string> | null = null,
   ): Promise<readonly DrainReport[]> {
     const out: DrainReport[] = [];
     for (const tenantId of await this.deps.store.tenantIds()) {
+      if (only !== null && !only.has(tenantId)) continue;
       try {
         const r = await this.drainTenant(tenantId);
         if (r.claimed > 0) out.push(r);
