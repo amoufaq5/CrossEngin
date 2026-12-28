@@ -47,6 +47,14 @@ import { listClaimTenants, type ClaimTenantSource } from "./per-tenant-claim.js"
  * saved-report schedule read, the agent scheduler's task read and the outbound-webhook drain's claim —
  * in the same function for the same reason: one grant, one boot check, one generated file.
  */
+/**
+ * `bank_feed_revocation` (ADR-0652) is a bank-feed revocation that failed at disconnect and whose next
+ * attempt is due (ADR-0631). ADR-0641 retried it from an in-process timer armed on the replica that
+ * disconnected it (or that last retried it, or that booted), with the hourly job as the backstop; a
+ * replica that did not arm the timer waited for the job. With this kind any replica's sweep finds it
+ * within one sweep interval. The timers stay: they fire at the attempt's own time on the replica that
+ * holds one, and the sweep is the cross-replica net under them.
+ */
 export const DUE_WORK_KINDS = [
   "job",
   "timer",
@@ -56,6 +64,7 @@ export const DUE_WORK_KINDS = [
   "report_schedule",
   "agent_run",
   "webhook_delivery",
+  "bank_feed_revocation",
 ] as const;
 export type DueWorkKind = (typeof DUE_WORK_KINDS)[number];
 
@@ -163,6 +172,16 @@ const WEBHOOK_DELIVERY_PREDICATE = `(w.status IN ('pending', 'retrying')
               AND (w.next_retry_at IS NULL OR w.next_retry_at <= GREATEST(p_now, now())))
           OR (w.status = 'delivering' AND w.claimed_until < GREATEST(p_now, now()))`;
 
+/**
+ * `PostgresBankFeedStore.claimRevocation`'s predicate (ADR-0652, in
+ * `apps/operate-server/src/bank-feed-store.ts`; `bank-feed-revocation-sweep.test.ts` pins it). The
+ * claim compares against the database's `now()`; the probe against the later of that and the caller's
+ * clock, so a skewed caller widens the list and never narrows it, as for webhook deliveries.
+ */
+const BANK_FEED_REVOCATION_PREDICATE = `c.revocation_status = 'pending'
+         AND c.revocation_next_at IS NOT NULL
+         AND c.revocation_next_at <= GREATEST(p_now, now())`;
+
 /** The predicates, exported for the tests that pin them against the claim and store SQL. */
 export const DUE_WORK_PREDICATES: Readonly<
   Record<
@@ -187,6 +206,7 @@ export const DUE_WORK_PREDICATES: Readonly<
   report_schedule: REPORT_SCHEDULE_PREDICATE,
   agent_run: AGENT_RUN_PREDICATE,
   webhook_delivery: WEBHOOK_DELIVERY_PREDICATE,
+  bank_feed_revocation: BANK_FEED_REVOCATION_PREDICATE,
 };
 
 const DUE_WORK_BODY = `
@@ -268,6 +288,14 @@ BEGIN
            SELECT w.tenant_id FROM meta.webhook_deliveries w
             WHERE ${WEBHOOK_DELIVERY_PREDICATE})
        ORDER BY t.id;
+  ELSIF p_kind = 'bank_feed_revocation' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT c.tenant_id FROM meta.bank_feed_connections c
+            WHERE ${BANK_FEED_REVOCATION_PREDICATE})
+       ORDER BY t.id;
   ELSE
     RAISE EXCEPTION 'unknown due-work kind %', p_kind USING ERRCODE = '22023';
   END IF;
@@ -296,7 +324,7 @@ const FINGERPRINT_BODY = `
  * is safe here (nothing is built from a function's output, unlike `ce_unaccent`'s indexes), and it is
  * what keeps a deployment's function in step with the binary on the next `up`.
  */
-export const WORK_PROBE_FUNCTIONS_SQL = `-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640). Generated
+export const WORK_PROBE_FUNCTIONS_SQL = `-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640, ADR-0652). Generated
 -- from packages/workflow-runtime-pg/src/due-work-probe.ts, which a test compares this file against
 -- byte for byte: edit the TypeScript and copy its WORK_PROBE_FUNCTIONS_SQL here, never this file
 -- alone. Included from app-role.sql, which runs it as the catalog owner on every \`up\`.

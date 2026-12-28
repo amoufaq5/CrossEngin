@@ -31,6 +31,7 @@ export const BANK_FEED_OPERATIONS = {
   reconnect: "bankFeeds.reconnect",
   disconnect: "bankFeeds.disconnect",
   stopRevocation: "bankFeeds.stopRevocation",
+  refreshConsent: "bankFeeds.refreshConsent",
   link: "bankFeeds.link",
   unlink: "bankFeeds.unlink",
   sync: "bankFeeds.sync",
@@ -200,6 +201,13 @@ export function buildBankFeedRoutes(ctx: BankFeedRoutesContext): readonly ExtraG
     }),
   );
 
+  // Asks the provider for the consent's dates now, for a date the console calls unconfirmed (ADR-0652).
+  const refreshConsent = handle(async (input, who) =>
+    json(200, {
+      connection: await ctx.service.refreshConsent(who.tenantId, param(input, "connectionId")),
+    }),
+  );
+
   const interval = handle(async (input, who) => {
     const body = IntervalBody.safeParse(input.parsedBody ?? {});
     if (!body.success)
@@ -271,6 +279,16 @@ export function buildBankFeedRoutes(ctx: BankFeedRoutesContext): readonly ExtraG
         "stop-revocation",
       ]),
       handler: stopRevocation,
+    },
+    {
+      route: route(O.refreshConsent, "POST", [
+        "v1",
+        "bank-feeds",
+        "connections",
+        conn,
+        "refresh-consent",
+      ]),
+      handler: refreshConsent,
     },
     { route: route(O.link, "POST", ["v1", "bank-feeds", "links"]), handler: link },
     {

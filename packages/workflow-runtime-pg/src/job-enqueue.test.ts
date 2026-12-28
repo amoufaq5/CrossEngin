@@ -7,7 +7,9 @@ import type { UserInvocation } from "@crossengin/jobs";
 import {
   deterministicRunId,
   enqueueJobRunNow,
+  EnqueueTenantMismatch,
   enqueueJobsForEvent,
+  enqueueJobsForEventWithin,
   enqueueScheduledJobs,
   enqueueUserInvokedJob,
   storableTraceparent,
@@ -502,7 +504,13 @@ describe("the origin traceparent each producer stores (ADR-0640)", () => {
   });
 
   it("stores NULL for an absent or malformed value, never handing it to the CHECK", async () => {
-    for (const value of [undefined, null, "", "01-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", "x"]) {
+    for (const value of [
+      undefined,
+      null,
+      "",
+      "01-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+      "x",
+    ]) {
       const calls: Call[] = [];
       await enqueueJobsForEvent(mockConn({ calls }), {
         event: EVENT,
@@ -513,5 +521,64 @@ describe("the origin traceparent each producer stores (ADR-0640)", () => {
       expect(lastParam(calls)).toBeNull();
     }
     expect(storableTraceparent(ORIGIN)).toBe(ORIGIN);
+  });
+});
+
+describe("enqueueJobsForEventWithin (ADR-0652)", () => {
+  /** A held transaction scoped to `scope`: answers the scope read, records every statement. */
+  function heldTx(scope: string | null, calls: Call[]): PgConnection {
+    const tx: PgConnection = {
+      query: (async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
+        calls.push({ sql, params });
+        if (sql.includes("current_setting('app.current_tenant_id'"))
+          return { rows: [{ tenant: scope }], rowCount: 1 };
+        return { rows: [{ run_id: params?.[3] }], rowCount: 1 };
+      }) as PgConnection["query"],
+      transaction: (async () => {
+        throw new Error("the held transaction must not open another");
+      }) as PgConnection["transaction"],
+      withAdvisoryLock: (async () => {
+        throw new Error("no advisory lock");
+      }) as unknown as PgConnection["withAdvisoryLock"],
+      close: (async () => undefined) as PgConnection["close"],
+    };
+    return tx;
+  }
+
+  it("inserts on the held transaction, opening none and setting no tenant context", async () => {
+    const calls: Call[] = [];
+    const out = await enqueueJobsForEventWithin(heldTx(TENANT, calls), {
+      event: EVENT,
+      jobs: [job("a"), job("b")],
+      now: NOW,
+    });
+    expect(out.map((r) => r.jobId)).toEqual(["a", "b"]);
+    expect(calls.filter((c) => /INSERT INTO meta\.job_runs/.test(c.sql))).toHaveLength(2);
+    expect(calls.some((c) => /set_config/.test(c.sql))).toBe(false);
+  });
+
+  it("refuses a transaction scoped to another tenant, or to none, and inserts nothing", async () => {
+    for (const scope of ["00000000-0000-4000-8000-000000000999", "", null]) {
+      const calls: Call[] = [];
+      await expect(
+        enqueueJobsForEventWithin(heldTx(scope, calls), {
+          event: EVENT,
+          jobs: [job("a")],
+          now: NOW,
+        }),
+      ).rejects.toBeInstanceOf(EnqueueTenantMismatch);
+      expect(calls.some((c) => /INSERT/.test(c.sql))).toBe(false);
+    }
+  });
+
+  it("asks nothing when no job matches the event", async () => {
+    const calls: Call[] = [];
+    const out = await enqueueJobsForEventWithin(heldTx(TENANT, calls), {
+      event: { ...EVENT, name: "other.event" },
+      jobs: [job("a")],
+      now: NOW,
+    });
+    expect(out).toEqual([]);
+    expect(calls).toEqual([]);
   });
 });

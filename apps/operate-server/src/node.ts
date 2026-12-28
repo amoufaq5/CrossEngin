@@ -664,6 +664,7 @@ import {
   probeWorkProbeFunctions,
   formatWorkProbeAvailability,
   dueWorkTenantSource,
+  listTenantsWithDueWork,
   WorkflowDefinitionReloader,
   type WorkProbeAvailability,
   probeJobQueueVisibility,
@@ -785,7 +786,12 @@ import { buildTrackTrace, formatTrackTrace } from "./track-trace-wiring.js"; // 
 import { buildTrackTraceRoutes, TRACK_TRACE_REQUEUED_OPERATION } from "./track-trace-routes.js"; // Drug track-and-trace (ADR-0543)
 import { buildBankFeedRoutes } from "./bank-feed-routes.js"; // Bank feeds (ADR-0616)
 import { BankFeedService } from "./bank-feed-service.js"; // Bank feeds (ADR-0616)
-import { BankFeedRevocationTimers, armPendingRevocations } from "./bank-feed-revocation-timers.js"; // ADR-0641
+import {
+  BankFeedRevocationSweep,
+  BankFeedRevocationTimers,
+  REVOCATION_SWEEP_INTERVAL_MS,
+  armPendingRevocations,
+} from "./bank-feed-revocation-timers.js"; // ADR-0641, ADR-0652
 import { PostgresBankFeedStore, PostgresBankFeedWebhookDeliveries } from "./bank-feed-store.js"; // Bank feeds (ADR-0616, ADR-0619)
 import { BANK_FEED_WEBHOOK_PREFIX, buildBankFeedWebhookInterceptor } from "./bank-feed-webhooks.js"; // Bank feeds (ADR-0616)
 import { resolveBankFeedWiring } from "./bank-feed-wiring.js"; // Bank feeds (ADR-0616)
@@ -3430,20 +3436,26 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   if (options.emitEntityEvents && conn !== undefined) {
     const sink = new PostgresEntityEventSink(conn, jobsRunningFor, {
       ...schemaOpt,
+      // In the write's own transaction (ADR-0652): a run exists iff the write committed, and no
+      // second pooled connection is taken while the write holds one (ADR-0422).
+      currentTransaction: () => ambient?.current(),
       originTraceparent: () => serveTracing.tracing.currentTraceparent(), // ADR-0640
       // The same omission as the scheduler's, one file over and with a worse consequence, because
       // this one is on the request path: `emit` swallows every failure by contract so that a
       // failed enqueue never fails the user's write, and with no `onError` the swallow was total.
       // Measured as a non-owner: `POST /v1/leads` answered **201**, the record landed, and no job
       // run was enqueued and nothing was logged — so an event-triggered job silently never fired,
-      // which is indistinguishable from the pack declaring none. The enqueue sets the row's own
+      // which is indistinguishable from the pack declaring none. Since ADR-0652 an enqueue inside a
+      // write is in that write's transaction, behind a savepoint, so a failure here rolls back only
+      // the enqueue. Outside a write the enqueue still sets the row's own
       // tenant context now; the remedy this message used to name is withdrawn for the same reason
       // as the scheduler's one file over, and for the same reason it is not merely reworded.
       onError: (err) =>
         console.error(
-          "[entity-events] enqueue failed — the enqueue sets app.current_tenant_id from the" +
-            " event's own tenant, so this is not the RLS isolation policy refusing it; a 42501" +
-            " here means the serving role lacks INSERT on meta.job_runs (a GRANT, not ownership)",
+          "[entity-events] enqueue failed — the enqueue runs under the event's own tenant" +
+            " (inside a write, the write's transaction, whose tenant it checks first), so this" +
+            " is not the RLS isolation policy refusing it; a 42501 here means the serving role" +
+            " lacks INSERT on meta.job_runs (a GRANT, not ownership). The write itself went on.",
           err,
         ),
     });
@@ -4629,8 +4641,35 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // The jobs each company runs (ADR-0541), read by the three producers and by every handler before
   // it does any work. One answer per company per 30 s; a pack change on this process forgets it at
   // once, and one made on another replica is seen through the activation poller or the TTL.
+  // Asked from inside a write by the entity-event sink (ADR-0652): a cache miss there reads the
+  // company's pack and design on the write's own transaction, in a step rolled back afterwards, rather
+  // than on a second pooled connection while the write holds one (ADR-0422). Outside a write both
+  // resolvers read the pool, so the choice changes nothing there.
+  const tenantServingInWrite: TenantServingResolver | null =
+    ambient !== undefined && conn !== undefined
+      ? buildTenantServingResolver({
+          deploymentManifest: manifest,
+          deploymentLineage: tenantLineage,
+          catalog: industryPackCatalog,
+          assignments:
+            industryPackStore !== null
+              ? new PostgresIndustryPackStore(ambient.joiningForReads(conn), schemaOpt)
+              : null,
+          designs:
+            options.perTenantManifests && manifestStore !== null
+              ? new PostgresTenantManifestStore(ambient.joiningForReads(conn), schemaOpt)
+              : null,
+          runnableJobsOf,
+        })
+      : null;
+  const servedManifestForJobs = (
+    tenantId: string,
+  ): ReturnType<TenantServingResolver["servedManifestFor"]> =>
+    tenantServingInWrite !== null && ambient?.current() !== undefined
+      ? tenantServingInWrite.servedManifestFor(tenantId)
+      : tenantServing.servedManifestFor(tenantId);
   tenantJobs = buildTenantJobSource({
-    served: (tenantId) => tenantServing.servedManifestFor(tenantId),
+    served: servedManifestForJobs,
     deploymentManifest: manifest,
     catalog: industryPackCatalog,
     handledFor: (m) => new Set(erpJobCoverageOf(m).handled),
@@ -5659,6 +5698,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ...(options.reportSchedules ? ["the report scheduler"] : []),
       ...(options.agentRuns ? ["the agent scheduler"] : []),
       ...(options.integrations ? ["the webhook drain"] : []),
+      ...(bankFeeds !== null ? ["the bank-feed revocation sweep"] : []),
     ];
     if (
       conn !== undefined &&
@@ -5692,6 +5732,34 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       );
       return null;
     };
+  }
+  // ADR-0652: any replica picks up a due bank-feed revocation within a minute, not only the replica
+  // whose timer was armed for it. Only with the probe: without it the timers and the hourly job remain.
+  let bankFeedRevocationSweep: BankFeedRevocationSweep | null = null;
+  if (bankFeeds !== null && conn !== undefined) {
+    if (workProbe.dueWork === "available") {
+      const probeConn = conn;
+      const service = bankFeeds.service;
+      bankFeedRevocationSweep = new BankFeedRevocationSweep({
+        dueTenants: () =>
+          listTenantsWithDueWork(probeConn, "bank_feed_revocation", new Date().toISOString()),
+        retry: (tenantId) => service.retryRevocations(tenantId),
+        onError: (tenantId, err) =>
+          console.error(
+            tenantId === null
+              ? `[bank-feeds] the revocation sweep's due-work probe failed; this sweep was skipped (timers and the hourly job remain): ${err instanceof Error ? err.name : "error"}`
+              : `[bank-feeds] a swept revocation retry for tenant ${tenantId} failed (the hourly job retries it): ${err instanceof Error ? err.name : "error"}`,
+          ),
+      });
+      bankFeedRevocationSweep.start();
+      console.info(
+        `[bank-feeds] revocation sweep: every ${String(REVOCATION_SWEEP_INTERVAL_MS / 1000)}s, the companies with a revocation due on any replica`,
+      );
+    } else {
+      console.warn(
+        "[bank-feeds] revocation sweep off: the due-work probe is not available, so a revocation is retried by the timer of the replica that armed it, or by the hourly job",
+      );
+    }
   }
   if (options.workflowCancelRoles.length > 0 || options.workflowWorkers) {
     if (conn === undefined) {
@@ -6694,7 +6762,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             liveElsewhere: () =>
               liveJobWorker(resyncConn, "erp-core-payment-gateway-sync", schemaOpt),
             onError: (err) =>
-              console.error("[payment-gateway] could not read whether a worker serves the sync", err),
+              console.error(
+                "[payment-gateway] could not read whether a worker serves the sync",
+                err,
+              ),
           }),
         enqueueRun: async (tenantId, requestId, claimant) => {
           const job = (await jobsRunningFor(tenantId)).find(
@@ -8975,7 +9046,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     for (const d of declaredSchedules) {
       if (d.schedule.storage.length > 0) {
         const storage = declaredReportStorage;
-        const unserved = d.schedule.storage.filter((x) => storage === null || x.bucket !== storage.bucket);
+        const unserved = d.schedule.storage.filter(
+          (x) => storage === null || x.bucket !== storage.bucket,
+        );
         if (unserved.length > 0)
           console.warn(
             `[report-schedules] declared report ${d.reportId} stores to ${unserved.map((x) => x.bucket).join(", ")}, ` +
@@ -9007,8 +9080,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         onObjectSweep: (e) =>
           (e.failed + e.notReachable > 0 ? console.warn : console.log)(
             `[report-schedules] tenant ${e.tenantId}: ${e.removed.toString()} expired report object(s) deleted from storage` +
-              (e.failed > 0 ? `, ${e.failed.toString()} delete(s) failed and are tried again next sweep` : "") +
-              (e.outsidePrefix > 0 ? `, ${e.outsidePrefix.toString()} key(s) outside the company's prefix left alone` : "") +
+              (e.failed > 0
+                ? `, ${e.failed.toString()} delete(s) failed and are tried again next sweep`
+                : "") +
+              (e.outsidePrefix > 0
+                ? `, ${e.outsidePrefix.toString()} key(s) outside the company's prefix left alone`
+                : "") +
               (e.notReachable > 0
                 ? `, ${e.notReachable.toString()} left in storage because this deployment has no object storage now (the bucket's lifecycle rule governs them)`
                 : ""),
@@ -12291,6 +12368,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         trackTrace?.scheduler.stop(); // Drug track-and-trace (ADR-0543)
         integrations?.scheduler.stop(); // Outbound integrations (ADR-0567)
         bankFeeds?.revocationTimers.stop(); // Bank-feed revocation retries (ADR-0641)
+        bankFeedRevocationSweep?.stop(); // ...and their cross-replica sweep (ADR-0652)
         idempotencyPrune?.stop();
         operationalRetention?.stop();
         // The aggregate, once, at the one moment it is actionable. Every swallowed write is already

@@ -21,6 +21,11 @@ export interface BankFeedConnection {
   readonly consentReconfirmBy?: string | null;
   /** The reconfirmation date has passed on an active connection; the sync still runs (ADR-0631). */
   readonly needsReconfirm?: boolean;
+  /**
+   * The stored expiry was never confirmed by the provider and may be a reconfirmation date (ADR-0652);
+   * the page offers a check rather than saying the access has expired.
+   */
+  readonly consentExpiryUnconfirmed?: boolean;
   /** A revocation at the provider owed after a disconnect, and where it stands (ADR-0631). */
   readonly revocation?: BankFeedRevocationState | null;
   readonly createdAt: string;
@@ -147,6 +152,17 @@ export function disconnectBankFeed(
   connectionId: string,
 ): Promise<{ readonly connection: BankFeedConnection; readonly revocation: BankFeedRevocation }> {
   return call("POST", `${BASE}/connections/${encodeURIComponent(connectionId)}/disconnect`, {});
+}
+
+/** Asks the provider for the consent's dates now (ADR-0652). */
+export function refreshBankFeedConsent(
+  connectionId: string,
+): Promise<{ readonly connection: BankFeedConnection }> {
+  return call(
+    "POST",
+    `${BASE}/connections/${encodeURIComponent(connectionId)}/refresh-consent`,
+    {},
+  );
 }
 
 /** Stops retrying a revocation that failed at disconnect, forgetting what was kept for it (ADR-0631). */

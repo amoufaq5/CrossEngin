@@ -187,11 +187,15 @@ export class YapilyProvider implements BankFeedProvider {
       { current: () => held, replace: (next) => Promise.resolve(void (held = next)) },
       ctx.connectionId,
     );
+    // Both dates only when the consent resource was read: `consentReconfirmBy` present is what tells
+    // the service they were stated (ADR-0652), so an unreadable resource must not read as "none".
     return {
       credentials: held,
       lookupHandle: null,
       consentExpiresAt: stated?.expiresAt ?? null,
-      consentReconfirmBy: stated?.reconfirmBy ?? null,
+      ...(stated !== undefined && stated !== null
+        ? { consentReconfirmBy: stated.reconfirmBy }
+        : {}),
     };
   }
 

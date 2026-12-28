@@ -94,6 +94,11 @@ export const bankFeeds: TranslationOf<typeof en> = {
   "bankFeeds.confirmStopRevocation":
     "أتوقف مطالبة المزوّد بإلغاء الإذن وتنسى بيانات الاعتماد المحفوظة لذلك؟ سيلزمك إلغاء الإذن لدى مصرفك.",
   "bankFeeds.reconfirmBy": "يجب التأكيد قبل {date}",
+  "bankFeeds.consentDateUnconfirmed":
+    "ذكر المصرف {date} موعدًا لانتهاء هذا الإذن أو لتأكيده؛ استعلم من المصرف لمعرفة أيّهما",
+  "bankFeeds.consentDatePassedUnconfirmed":
+    "مضى الموعد الذي ذكره المصرف ({date})؛ قد يكون موعد تأكيد لا موعد انتهاء الإذن — استعلم من المصرف",
+  "bankFeeds.checkConsent": "استعلم من المصرف",
   "bankFeeds.reconfirmOverdue": "طلب المصرف تأكيد هذا الإذن قبل {date} — أعد الربط للإبقاء عليه",
   "bankFeeds.interval": "زامن كل",
   "bankFeeds.intervalEvery": "مع كل تشغيل مجدول",

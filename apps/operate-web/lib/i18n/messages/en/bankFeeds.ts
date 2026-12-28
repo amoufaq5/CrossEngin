@@ -89,6 +89,11 @@ export const bankFeeds = {
   "bankFeeds.confirmStopRevocation":
     "Stop asking the provider to revoke access and forget the credentials kept for it? You will need to revoke the access with your bank.",
   "bankFeeds.reconfirmBy": "Reconfirm by {date}",
+  "bankFeeds.consentDateUnconfirmed":
+    "The bank gave {date} as this access's expiry or reconfirmation date; check with the bank to tell which",
+  "bankFeeds.consentDatePassedUnconfirmed":
+    "The date the bank gave ({date}) has passed; it may be a reconfirmation date rather than the end of access — check with the bank",
+  "bankFeeds.checkConsent": "Check with the bank",
   "bankFeeds.reconfirmOverdue":
     "The bank asked for this access to be reconfirmed by {date} — reconnect to keep it",
   "bankFeeds.interval": "Sync at most",

@@ -13,6 +13,7 @@ import {
   loadWidget,
   PLAID_SESSION_KEY,
   reconnectBankFeed,
+  refreshBankFeedConsent,
   resultSentence,
   setBankFeedInterval,
   stopBankFeedRevocation,
@@ -431,11 +432,26 @@ export default function BankFeedsPage() {
                   <div className="flex flex-wrap items-center gap-3 text-sm">
                     <span className="font-semibold text-ink">{PROVIDER_LABEL[c.provider]}</span>
                     <span className="text-ink-muted">{STATUS_LABEL[c.status]}</span>
-                    {c.consentExpiresAt !== null && c.status === "active" && !c.needsReconsent && (
-                      <span className="text-xs text-ink-muted">
-                        {tr("bankFeeds.consentUntil", { date: when(c.consentExpiresAt) })}
-                      </span>
-                    )}
+                    {c.consentExpiresAt !== null &&
+                      c.status === "active" &&
+                      c.consentExpiryUnconfirmed === true && (
+                        <span className="text-xs font-semibold text-ink">
+                          {tr(
+                            Date.parse(c.consentExpiresAt) <= Date.now()
+                              ? "bankFeeds.consentDatePassedUnconfirmed"
+                              : "bankFeeds.consentDateUnconfirmed",
+                            { date: when(c.consentExpiresAt) },
+                          )}
+                        </span>
+                      )}
+                    {c.consentExpiresAt !== null &&
+                      c.status === "active" &&
+                      !c.needsReconsent &&
+                      c.consentExpiryUnconfirmed !== true && (
+                        <span className="text-xs text-ink-muted">
+                          {tr("bankFeeds.consentUntil", { date: when(c.consentExpiresAt) })}
+                        </span>
+                      )}
                     {c.consentReconfirmBy != null &&
                       c.status === "active" &&
                       !c.needsReconsent &&
@@ -478,6 +494,16 @@ export default function BankFeedsPage() {
                         onClick={() => void run(() => completeBankFeed(c.connectionId, {}))}
                       >
                         {tr("bankFeeds.finishConnecting")}
+                      </button>
+                    )}
+                    {c.status === "active" && c.consentExpiryUnconfirmed === true && (
+                      <button
+                        type="button"
+                        className={quiet}
+                        disabled={busy}
+                        onClick={() => void run(() => refreshBankFeedConsent(c.connectionId))}
+                      >
+                        {tr("bankFeeds.checkConsent")}
                       </button>
                     )}
                     {(c.needsReconsent || c.needsReconfirm === true) && c.provider !== "sftp" && (
