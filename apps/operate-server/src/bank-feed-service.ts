@@ -28,6 +28,7 @@ import {
   type CredentialHolder,
   type FeedAccount,
   type FeedBalance,
+  type FeedConsentState,
   type ProviderCredentials,
 } from "./bank-feed-model.js";
 import {
@@ -74,6 +75,7 @@ export const BANK_FEED_REFUSAL_CODES = [
   "bank_feed_account_linked",
   "bank_feed_link_unknown",
   "bank_feed_sync_in_progress",
+  "bank_feed_consent_not_readable",
 ] as const;
 export type BankFeedRefusalCode = (typeof BANK_FEED_REFUSAL_CODES)[number];
 
@@ -159,6 +161,12 @@ export interface BankFeedConnectionView {
   readonly consentReconfirmBy: string | null;
   /** The reconfirmation date has passed on a connection that is still active (ADR-0631). */
   readonly needsReconfirm: boolean;
+  /**
+   * The stored expiry was never stated under the two-date model, so it may be the reconfirm-by date
+   * (a Yapily row stored before ADR-0631, ADR-0652). The console says the date is unconfirmed and
+   * offers a check; `needsReconsent` does not claim the consent ended on that date alone.
+   */
+  readonly consentExpiryUnconfirmed: boolean;
   /** A revocation at the provider owed after a disconnect, and where it stands (ADR-0631). */
   readonly revocation: BankFeedRevocationState | null;
   readonly createdAt: string;
@@ -543,6 +551,8 @@ export class BankFeedService {
       }),
       consentExpiresAt: done.consentExpiresAt,
       consentReconfirmBy: done.consentReconfirmBy ?? null,
+      // Both dates as the provider stated them on connecting (ADR-0652); absent when it did not.
+      ...(done.consentReconfirmBy !== undefined ? { consentStated: true as const } : {}),
       ...(done.lookupHandle !== null
         ? { lookupDigest: this.digestOf(c.provider, done.lookupHandle) }
         : {}),
@@ -848,13 +858,16 @@ export class BankFeedService {
   private view(c: BankFeedConnection): BankFeedConnectionView {
     const expired =
       c.consentExpiresAt !== null && Date.parse(c.consentExpiresAt) <= this.now().getTime();
+    const unconfirmed = this.expiryUnconfirmed(c);
     return {
       connectionId: c.connectionId,
       provider: c.provider,
       status: c.status,
       statusReason: c.statusReason,
       consentExpiresAt: c.consentExpiresAt,
-      needsReconsent: c.status === "consent_ended" || (c.status === "active" && expired),
+      needsReconsent:
+        c.status === "consent_ended" || (c.status === "active" && expired && !unconfirmed),
+      consentExpiryUnconfirmed: unconfirmed,
       consentReconfirmBy: c.consentReconfirmBy,
       needsReconfirm:
         c.status === "active" &&
@@ -872,6 +885,78 @@ export class BankFeedService {
             },
       createdAt: c.createdAt,
     };
+  }
+
+  /**
+   * Whether the stored expiry may be another date (ADR-0652): the provider keeps two consent dates and
+   * can be asked for them (`readConsentState`), and it has never stated them on this row. A provider
+   * with one date, or one this deployment no longer configures, is answered from its stored date.
+   */
+  private expiryUnconfirmed(c: BankFeedConnection): boolean {
+    return (
+      c.status === "active" &&
+      c.consentExpiresAt !== null &&
+      c.consentStatedAt === null &&
+      this.o.providers.get(c.provider)?.readConsentState !== undefined
+    );
+  }
+
+  /**
+   * Asks the provider for the consent's dates now (ADR-0652), for a person who wants to know rather
+   * than wait for the next sync. A live consent's two dates are stored as stated; a consent the
+   * provider reports ended, cannot find, or states expired is ended exactly as a sync would end it,
+   * and the view says so. A read that fails for any other reason is refused and changes nothing.
+   */
+  async refreshConsent(tenantId: string, connectionId: string): Promise<BankFeedConnectionView> {
+    const c = await this.connectionOrRefuse(tenantId, connectionId);
+    const creds = this.activeCredentials(c);
+    const provider = this.provider(c.provider);
+    if (provider.readConsentState === undefined) {
+      throw new BankFeedRefusal(
+        409,
+        "bank_feed_consent_not_readable",
+        `${c.provider} does not state a consent's dates on request; its expiry is the one it gave when connected`,
+      );
+    }
+    let stated: FeedConsentState | null;
+    try {
+      stated = await provider.readConsentState(this.holder(c, creds), {
+        connectionId: c.connectionId,
+      });
+    } catch (err) {
+      if (err instanceof BankFeedError) {
+        if (err.kind === "consent_ended") {
+          await this.endConsent(c, err);
+          return this.view((await this.o.store.connection(tenantId, connectionId)) ?? c);
+        }
+        throw refusalOfProviderError(err, `reading the ${c.provider} consent`);
+      }
+      throw err;
+    }
+    const at = this.now().getTime();
+    if (stated === null || (stated.expiresAt !== null && Date.parse(stated.expiresAt) <= at)) {
+      await this.endConsent(
+        c,
+        stated === null
+          ? new BankFeedError(
+              "consent_ended",
+              "consent_not_found",
+              "the provider holds no consent for this connection",
+            )
+          : new BankFeedError(
+              "consent_ended",
+              "consent_expired",
+              `the bank consent expired at ${stated.expiresAt ?? ""}`,
+            ),
+      );
+      return this.view((await this.o.store.connection(tenantId, connectionId)) ?? c);
+    }
+    const next = await this.o.store.updateConnection(tenantId, connectionId, {
+      consentExpiresAt: stated.expiresAt,
+      consentReconfirmBy: stated.reconfirmBy,
+      consentStated: true,
+    });
+    return this.view(next ?? c);
   }
 
   private activeCredentials(c: BankFeedConnection): ProviderCredentials {
@@ -1324,12 +1409,14 @@ export class BankFeedService {
         if (p.consentState !== undefined) {
           // The provider read its consent resource: both instants are what it states, nulls included.
           if (
+            c.consentStatedAt === null ||
             !sameInstant(p.consentState.expiresAt, c.consentExpiresAt) ||
             !sameInstant(p.consentState.reconfirmBy, c.consentReconfirmBy)
           ) {
             await this.o.store.updateConnection(tenantId, c.connectionId, {
               consentExpiresAt: p.consentState.expiresAt,
               consentReconfirmBy: p.consentState.reconfirmBy,
+              consentStated: true,
             });
           }
         } else if (
@@ -1439,6 +1526,7 @@ export class BankFeedService {
     const next = await this.o.store.updateConnection(c.tenantId, c.connectionId, {
       consentExpiresAt: stated.expiresAt,
       consentReconfirmBy: stated.reconfirmBy,
+      consentStated: true,
     });
     result["consentRestated"] = {
       storedExpiry: c.consentExpiresAt,
@@ -1449,7 +1537,12 @@ export class BankFeedService {
       `[bank-feeds] ${c.provider} connection ${c.connectionId}: the stored consent expiry had passed and the provider states the consent live; both dates restated`,
     );
     return (
-      next ?? { ...c, consentExpiresAt: stated.expiresAt, consentReconfirmBy: stated.reconfirmBy }
+      next ?? {
+        ...c,
+        consentExpiresAt: stated.expiresAt,
+        consentReconfirmBy: stated.reconfirmBy,
+        consentStatedAt: this.now().toISOString(),
+      }
     );
   }
 

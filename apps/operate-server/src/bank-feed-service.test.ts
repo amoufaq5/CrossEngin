@@ -47,6 +47,7 @@ class MemoryStore implements BankFeedStorePort {
       createdAt: NOW.toISOString(),
       updatedAt: NOW.toISOString(),
       consentReconfirmBy: null,
+      consentStatedAt: null,
       revocationStatus: null,
       revocationAttempts: 0,
       revocationNextAt: null,
@@ -80,11 +81,12 @@ class MemoryStore implements BankFeedStorePort {
     const c = this.conns.get(id);
     if (c === undefined) return null;
     if (p.onlyWhileRevocationPending === true && c.revocationStatus !== "pending") return null;
-    const { onlyWhileRevocationPending: _only, ...patch } = p;
+    const { onlyWhileRevocationPending: _only, consentStated, ...patch } = p;
     const next: BankFeedConnection = {
       ...c,
       ...patch,
       ...(p.status !== undefined ? { statusChangedAt: NOW.toISOString() } : {}),
+      ...(consentStated === true ? { consentStatedAt: this.clock().toISOString() } : {}),
     } as BankFeedConnection;
     this.conns.set(id, next);
     return next;
@@ -1231,5 +1233,119 @@ describe("ADR-0641 follow-ups", () => {
       expect(await s.service.retryRevocations(TENANT)).toMatchObject({ completed: 1 });
       expect(t.armed.has(c.connectionId)).toBe(false);
     });
+  });
+});
+
+describe("ADR-0652: an expiry never stated under the two-date model is unconfirmed, and can be checked", () => {
+  /** A connection whose provider reads its consent, holding a stored expiry it never stated. */
+  async function legacy(read: () => Promise<unknown>, expiry = "2026-12-01T00:00:00Z") {
+    const s = setup();
+    Object.assign(s.provider, { readConsentState: read });
+    await connectedLink(s);
+    const c = [...s.store.conns.values()][0]!;
+    await s.store.updateConnection(TENANT, c.connectionId, { consentExpiresAt: expiry });
+    return { s, connectionId: c.connectionId };
+  }
+
+  it("says the passed date is unconfirmed rather than that access has expired", async () => {
+    const { s } = await legacy(async () => null);
+    const view = (await s.service.overview(TENANT)).connections[0]!;
+    expect(view).toMatchObject({ consentExpiryUnconfirmed: true, needsReconsent: false });
+  });
+
+  it("is answered from the stored date for a provider that keeps one date", async () => {
+    const s = setup();
+    await connectedLink(s);
+    const c = [...s.store.conns.values()][0]!;
+    await s.store.updateConnection(TENANT, c.connectionId, {
+      consentExpiresAt: "2026-12-01T00:00:00Z",
+    });
+    const view = (await s.service.overview(TENANT)).connections[0]!;
+    expect(view).toMatchObject({ consentExpiryUnconfirmed: false, needsReconsent: true });
+  });
+
+  it("a check stores both dates the provider states and clears the flag", async () => {
+    const { s, connectionId } = await legacy(async () => ({
+      expiresAt: "2027-06-01T00:00:00.000Z",
+      reconfirmBy: "2026-12-01T00:00:00.000Z",
+    }));
+    const view = await s.service.refreshConsent(TENANT, connectionId);
+    expect(view).toMatchObject({
+      status: "active",
+      consentExpiresAt: "2027-06-01T00:00:00.000Z",
+      consentReconfirmBy: "2026-12-01T00:00:00.000Z",
+      consentExpiryUnconfirmed: false,
+      needsReconsent: false,
+      needsReconfirm: true,
+    });
+    expect(s.store.conns.get(connectionId)?.consentStatedAt).toBe(NOW.toISOString());
+  });
+
+  it("a check that finds the consent ended, gone or expired ends the feed as a sync would", async () => {
+    for (const read of [
+      async () => null,
+      async () => ({ expiresAt: "2026-12-10T00:00:00.000Z", reconfirmBy: null }),
+      async () => {
+        throw new BankFeedError("consent_ended", "provider_consent_gone", "gone");
+      },
+    ]) {
+      const { s, connectionId } = await legacy(read);
+      const view = await s.service.refreshConsent(TENANT, connectionId);
+      expect(view).toMatchObject({ status: "consent_ended", needsReconsent: true });
+      expect(s.notices).toHaveLength(1);
+    }
+  });
+
+  it("a check whose read fails is refused and changes nothing", async () => {
+    const { s, connectionId } = await legacy(async () => {
+      throw new BankFeedError("retryable", "provider_unreachable", "down");
+    });
+    await expect(s.service.refreshConsent(TENANT, connectionId)).rejects.toMatchObject({
+      status: 503,
+      code: "bank_feed_provider_unavailable",
+    });
+    expect(s.store.conns.get(connectionId)).toMatchObject({
+      status: "active",
+      consentStatedAt: null,
+    });
+  });
+
+  it("refuses a check on a provider that cannot state its dates", async () => {
+    const s = setup();
+    await connectedLink(s);
+    const c = [...s.store.conns.values()][0]!;
+    await expect(s.service.refreshConsent(TENANT, c.connectionId)).rejects.toMatchObject({
+      status: 409,
+      code: "bank_feed_consent_not_readable",
+    });
+  });
+
+  it("a sync that reads the consent stamps it even when the dates did not change", async () => {
+    const s = setup();
+    const linkId = await connectedLink(s);
+    const c = [...s.store.conns.values()][0]!;
+    await s.store.updateConnection(TENANT, c.connectionId, {
+      consentExpiresAt: "2027-06-01T00:00:00.000Z",
+    });
+    s.provider.next = () => ({
+      transactions: [],
+      balances: [],
+      state: null,
+      more: false,
+      consentState: { expiresAt: "2027-06-01T00:00:00.000Z", reconfirmBy: null },
+    });
+    await s.service.syncNow(TENANT, linkId);
+    expect(s.store.conns.get(c.connectionId)?.consentStatedAt).toBe(NOW.toISOString());
+  });
+
+  it("connecting stamps the dates only when the provider stated them", async () => {
+    const s = setup();
+    await connectedLink(s);
+    expect([...s.store.conns.values()][0]?.consentStatedAt).toBeNull();
+    const t = setup();
+    const original = t.provider.complete.bind(t.provider);
+    t.provider.complete = async (p, r) => ({ ...(await original(p, r)), consentReconfirmBy: null });
+    await connectedLink(t);
+    expect([...t.store.conns.values()][0]?.consentStatedAt).toBe(NOW.toISOString());
   });
 });

@@ -178,3 +178,91 @@ export async function armPendingRevocations(
   }
   return armed;
 }
+
+/**
+ * The cross-replica net under the timers (ADR-0652). A timer lives in the process that armed it, so a
+ * revocation another replica disconnected or last retried waited for the hourly job here. This sweep
+ * asks the due-work probe (`bank_feed_revocation`, one statement for the deployment) every
+ * `intervalMs` which companies have a revocation due, and retries those through the same conditional
+ * claim — so whichever replica gets there first calls the provider, once, and the others' claims find
+ * nothing. `retryRevocations` then arms this process's timers for whatever is still pending.
+ *
+ * A probe that fails skips that sweep and is reported; it does **not** fall back to visiting every
+ * company, because the hourly job is that fallback already and a minute-by-minute visit of every
+ * company is the cost the probe exists to avoid. One pass at a time: a tick that finds the previous
+ * pass still running does nothing.
+ */
+export interface RevocationSweepOptions {
+  /** The companies with a revocation due now, from the probe. Throws when it cannot say. */
+  readonly dueTenants: () => Promise<readonly string[]>;
+  /** `BankFeedService.retryRevocations`. */
+  readonly retry: (tenantId: string) => Promise<unknown>;
+  /** Told when the probe fails (`tenantId` null) or one company's retry throws. */
+  readonly onError: (tenantId: string | null, error: unknown) => void;
+  readonly intervalMs?: number;
+  readonly setInterval?: (fn: () => void, ms: number) => unknown;
+  readonly clearInterval?: (handle: unknown) => void;
+}
+
+/** Matches the timers' floor: a due attempt is picked up within about a minute on any replica. */
+export const REVOCATION_SWEEP_INTERVAL_MS = 60_000;
+
+export class BankFeedRevocationSweep {
+  private handle: unknown = null;
+  private running: Promise<number> | null = null;
+  private readonly intervalMs: number;
+  private readonly setIntervalFn: (fn: () => void, ms: number) => unknown;
+  private readonly clearIntervalFn: (handle: unknown) => void;
+
+  constructor(private readonly o: RevocationSweepOptions) {
+    this.intervalMs = o.intervalMs ?? REVOCATION_SWEEP_INTERVAL_MS;
+    this.setIntervalFn =
+      o.setInterval ??
+      ((fn, ms) => {
+        const t = setInterval(fn, ms);
+        t.unref();
+        return t;
+      });
+    this.clearIntervalFn =
+      o.clearInterval ?? ((h) => clearInterval(h as ReturnType<typeof setInterval>));
+  }
+
+  start(): void {
+    if (this.handle !== null) return;
+    this.handle = this.setIntervalFn(() => void this.runOnce(), this.intervalMs);
+  }
+
+  stop(): void {
+    if (this.handle !== null) this.clearIntervalFn(this.handle);
+    this.handle = null;
+  }
+
+  /** One sweep: the companies retried, or 0 when the probe failed or a pass was already running. */
+  runOnce(): Promise<number> {
+    if (this.running !== null) return Promise.resolve(0);
+    this.running = this.pass().finally(() => {
+      this.running = null;
+    });
+    return this.running;
+  }
+
+  private async pass(): Promise<number> {
+    let tenants: readonly string[];
+    try {
+      tenants = await this.o.dueTenants();
+    } catch (err) {
+      this.o.onError(null, err);
+      return 0;
+    }
+    let retried = 0;
+    for (const tenantId of tenants) {
+      try {
+        await this.o.retry(tenantId);
+        retried += 1;
+      } catch (err) {
+        this.o.onError(tenantId, err);
+      }
+    }
+    return retried;
+  }
+}

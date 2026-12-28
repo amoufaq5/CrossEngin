@@ -228,7 +228,11 @@ export interface BankFeedConnectComplete {
   readonly credentials: ProviderCredentials;
   readonly lookupHandle: string | null;
   readonly consentExpiresAt: string | null;
-  /** When the bank asks for the consent to be reconfirmed, where the provider states it (ADR-0631). */
+  /**
+   * When the bank asks for the consent to be reconfirmed, where the provider states it (ADR-0631).
+   * Present (a null included) only when the provider read both consent dates; absent says it did not,
+   * and the service records the dates as unconfirmed (ADR-0652).
+   */
   readonly consentReconfirmBy?: string | null;
 }
 

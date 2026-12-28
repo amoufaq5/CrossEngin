@@ -34,7 +34,7 @@ const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 
 const CONNECTION_COLUMNS =
   "tenant_id, connection_id, provider, status, credentials_sealed, lookup_digest, consent_expires_at, status_reason," +
-  " status_changed_at, created_by, created_at, updated_at, consent_reconfirm_by, revocation_status," +
+  " status_changed_at, created_by, created_at, updated_at, consent_reconfirm_by, consent_stated_at, revocation_status," +
   " revocation_attempts, revocation_next_at, revocation_last_error";
 
 const LINK_COLUMNS =
@@ -56,6 +56,7 @@ interface BankFeedConnectionRow {
   readonly created_at: unknown;
   readonly updated_at: unknown;
   readonly consent_reconfirm_by: unknown;
+  readonly consent_stated_at: unknown;
   readonly revocation_status: unknown;
   readonly revocation_attempts: unknown;
   readonly revocation_next_at: unknown;
@@ -97,6 +98,11 @@ export interface BankFeedConnection {
   readonly updatedAt: string;
   /** When the bank asks for the consent to be reconfirmed (ADR-0631); null when none is stated. */
   readonly consentReconfirmBy: string | null;
+  /**
+   * When the provider last stated both consent dates (ADR-0652); null when it never has on this row —
+   * a Yapily row stored before ADR-0631, whose expiry column may hold the reconfirm-by date.
+   */
+  readonly consentStatedAt: string | null;
   /** A revocation owed at the provider after a disconnect (ADR-0631); null when none is. */
   readonly revocationStatus: BankFeedRevocationStatus | null;
   readonly revocationAttempts: number;
@@ -187,6 +193,7 @@ function rowToConnection(row: BankFeedConnectionRow): BankFeedConnection {
     createdAt: requireIsoInstant(row.created_at, "created_at"),
     updatedAt: requireIsoInstant(row.updated_at, "updated_at"),
     consentReconfirmBy: optionalInstant(row.consent_reconfirm_by, "consent_reconfirm_by"),
+    consentStatedAt: optionalInstant(row.consent_stated_at, "consent_stated_at"),
     revocationStatus:
       row.revocation_status === null || row.revocation_status === undefined
         ? null
@@ -261,6 +268,8 @@ export interface BankFeedConnectionPatch {
   /** Set with a status change; null clears it. */
   readonly statusReason?: string | null;
   readonly consentReconfirmBy?: string | null;
+  /** The provider has just stated both consent dates: stamps `consent_stated_at` (ADR-0652). */
+  readonly consentStated?: true;
   readonly revocationStatus?: BankFeedRevocationStatus | null;
   readonly revocationAttempts?: number;
   readonly revocationNextAt?: string | null;
@@ -463,6 +472,7 @@ export class PostgresBankFeedStore implements BankFeedStorePort {
       given(patch.revocationLastError),
       patch.revocationLastError ?? null,
       patch.onlyWhileRevocationPending === true,
+      patch.consentStated === true,
     ];
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const r = await tx.query<BankFeedConnectionRow>(
@@ -478,6 +488,7 @@ export class PostgresBankFeedStore implements BankFeedStorePort {
            revocation_attempts = CASE WHEN $17::boolean THEN $18::integer ELSE revocation_attempts END,
            revocation_next_at = CASE WHEN $19::boolean THEN $20::timestamptz ELSE revocation_next_at END,
            revocation_last_error = CASE WHEN $21::boolean THEN $22 ELSE revocation_last_error END,
+           consent_stated_at = CASE WHEN $24::boolean THEN now() ELSE consent_stated_at END,
            updated_at = now()
          WHERE tenant_id = $1 AND connection_id = $2
            AND (NOT $23::boolean OR revocation_status = 'pending')

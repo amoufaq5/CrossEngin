@@ -1,4 +1,4 @@
--- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640). Generated
+-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640, ADR-0652). Generated
 -- from packages/workflow-runtime-pg/src/due-work-probe.ts, which a test compares this file against
 -- byte for byte: edit the TypeScript and copy its WORK_PROBE_FUNCTIONS_SQL here, never this file
 -- alone. Included from app-role.sql, which runs it as the catalog owner on every `up`.
@@ -121,6 +121,16 @@ BEGIN
             WHERE (w.status IN ('pending', 'retrying')
               AND (w.next_retry_at IS NULL OR w.next_retry_at <= GREATEST(p_now, now())))
           OR (w.status = 'delivering' AND w.claimed_until < GREATEST(p_now, now())))
+       ORDER BY t.id;
+  ELSIF p_kind = 'bank_feed_revocation' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT c.tenant_id FROM meta.bank_feed_connections c
+            WHERE c.revocation_status = 'pending'
+         AND c.revocation_next_at IS NOT NULL
+         AND c.revocation_next_at <= GREATEST(p_now, now()))
        ORDER BY t.id;
   ELSE
     RAISE EXCEPTION 'unknown due-work kind %', p_kind USING ERRCODE = '22023';

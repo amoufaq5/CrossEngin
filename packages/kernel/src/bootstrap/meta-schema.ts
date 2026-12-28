@@ -16139,7 +16139,9 @@ export const META_PAYMENT_GATEWAY_DISPUTES: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [{ name: "payment_gateway_disputes_tenant_isolation", using: TENANT_ISOLATION_USING }],
+    policies: [
+      { name: "payment_gateway_disputes_tenant_isolation", using: TENANT_ISOLATION_USING },
+    ],
   },
 };
 
@@ -16231,6 +16233,11 @@ export const META_BANK_FEED_CONNECTIONS: TableDefinition = {
     // kept apart from `consent_expires_at`, because a regulated provider may keep reading past it,
     // while past the expiry nothing is read.
     { name: "consent_reconfirm_by", type: "TIMESTAMPTZ" },
+    // When the provider last stated the consent's dates under the two-date model (ADR-0652): set on a
+    // connect, a sync or a consent check that read the consent resource. Null on a row stored before
+    // ADR-0631, whose `consent_expires_at` may hold the reconfirm-by date instead — so the console says
+    // the date is unconfirmed rather than that the consent has ended.
+    { name: "consent_stated_at", type: "TIMESTAMPTZ" },
     // A revocation at the provider that failed when the connection was disconnected and is retried
     // (ADR-0631): `pending` while it is, `given_up` after the last attempt failed, `abandoned` when a
     // person stopped the retries. Null when no revocation is owed. While `pending`, the credentials

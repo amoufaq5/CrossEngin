@@ -24,6 +24,11 @@ import type { PgConnection } from "@crossengin/kernel-pg";
  */
 export class AmbientTransactions {
   private readonly storage = new AsyncLocalStorage<PgConnection>();
+  /** The held transaction a `joiningForReads` step is running on, so a nested call joins it. */
+  private readonly readStep = new AsyncLocalStorage<PgConnection>();
+  /** The last read step queued on each held transaction, so steps on one connection run in turn. */
+  private readonly readSteps = new WeakMap<PgConnection, Promise<void>>();
+  private readSeq = 0;
 
   wrap(conn: PgConnection): PgConnection {
     const storage = this.storage;
@@ -89,6 +94,65 @@ export class AmbientTransactions {
         }
         // A joined body cannot have a snapshot of its own: it is one step of the write's transaction.
         return inSavepoint(tx, () => fn(tx));
+      },
+      withAdvisoryLock: (key, fn) => conn.withAdvisoryLock(key, fn),
+      close: () => conn.close(),
+    };
+  }
+
+  /**
+   * A connection for **reads** made from inside a write (ADR-0652): it joins the transaction the caller
+   * is in, as `joining` does, and then **rolls the step back** whether it succeeded or not, so it
+   * leaves the held transaction exactly as it found it — including any `set_config(…, true)` the read
+   * issued (a tenant context for another tenant, a platform-read grant), which `joining`'s `RELEASE`
+   * would keep for the rest of the write. A read loses nothing by being rolled back.
+   *
+   * Steps on one held transaction run **one at a time**: two concurrent reads (a `Promise.all` over two
+   * stores) would otherwise interleave their `SAVEPOINT`/`ROLLBACK TO` on one connection, and rolling
+   * back the outer savepoint destroys the inner one mid-read. A call made from inside a step (a store
+   * method that calls another through the same connection) runs within that step's savepoint rather
+   * than queueing behind itself.
+   *
+   * Outside every transaction it is `conn` itself. Never use it for a write: the write is rolled back.
+   */
+  joiningForReads(conn: PgConnection): PgConnection {
+    const step = async <T>(tx: PgConnection, fn: () => Promise<T>): Promise<T> => {
+      if (this.readStep.getStore() === tx) return fn();
+      const prior = this.readSteps.get(tx) ?? Promise.resolve();
+      let done!: () => void;
+      const mine = new Promise<void>((resolve) => {
+        done = resolve;
+      });
+      this.readSteps.set(
+        tx,
+        prior.then(() => mine),
+      );
+      await prior;
+      this.readSeq += 1;
+      const name = `ce_read_${this.readSeq.toString()}`;
+      try {
+        await tx.query(`SAVEPOINT ${name}`);
+        try {
+          return await this.readStep.run(tx, fn);
+        } finally {
+          await tx.query(`ROLLBACK TO SAVEPOINT ${name}`);
+          await tx.query(`RELEASE SAVEPOINT ${name}`);
+        }
+      } finally {
+        done();
+      }
+    };
+    return {
+      query: (sql, params) => {
+        const tx = this.current();
+        return tx === undefined ? conn.query(sql, params) : step(tx, () => tx.query(sql, params));
+      },
+      transaction: (fn, options) => {
+        const tx = this.current();
+        if (tx === undefined) {
+          return options === undefined ? conn.transaction(fn) : conn.transaction(fn, options);
+        }
+        return step(tx, () => fn(tx));
       },
       withAdvisoryLock: (key, fn) => conn.withAdvisoryLock(key, fn),
       close: () => conn.close(),

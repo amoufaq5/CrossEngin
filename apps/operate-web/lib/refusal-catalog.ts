@@ -1722,6 +1722,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "That bank connection is not connected right now.",
     "Reconnect the bank from Bank feeds, then try again.",
   ),
+  bank_feed_consent_not_readable: e(
+    "This provider does not state its consent dates on request.",
+    "The date shown is the one the provider gave when the bank was connected.",
+  ),
   bank_feed_consent_failed: e(
     "The bank or provider did not accept the connection.",
     "Connect the bank again and complete every step the bank asks for.",

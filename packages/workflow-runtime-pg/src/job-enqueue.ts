@@ -114,6 +114,52 @@ export async function enqueueJobsForEvent(
   );
 }
 
+/** The held transaction is not scoped to the tenant the event names (ADR-0652). */
+export class EnqueueTenantMismatch extends Error {
+  constructor(readonly eventTenantId: string) {
+    super(
+      "the transaction the event was raised in is not scoped to the event's tenant, so its job runs were not enqueued on it",
+    );
+    this.name = "EnqueueTenantMismatch";
+  }
+}
+
+/**
+ * `enqueueJobsForEvent` inside a transaction the caller already holds (ADR-0652): the write that raised
+ * the event, so a run is queued exactly when that write commits and a write that rolls back leaves no
+ * run for a record that does not exist. It opens no transaction and takes no second connection, which
+ * is the point — the sink calling it runs as a write effect, and a pool read there while the write
+ * holds its connection is ADR-0422's deadlock shape.
+ *
+ * It sets no tenant context. It **asks** the held transaction which tenant it is scoped to and refuses
+ * (`EnqueueTenantMismatch`) unless it is the event's own: setting it instead would re-scope the rest of
+ * the caller's write, so a caller in some other tenant's transaction is a bug to refuse, not to adopt.
+ */
+export async function enqueueJobsForEventWithin(
+  tx: PgConnection,
+  options: EnqueueJobsForEventOptions,
+): Promise<readonly EnqueuedJobRun[]> {
+  const schema = options.schema ?? DEFAULT_SCHEMA;
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  const planned = planJobRunsForEvent(options.event, options.jobs);
+  if (planned.length === 0) return [];
+  const scope = await tx.query<{ tenant: unknown }>(
+    "SELECT current_setting('app.current_tenant_id', true) AS tenant",
+  );
+  const held = scope.rows[0]?.tenant;
+  if (typeof held !== "string" || held.toLowerCase() !== options.event.tenantId.toLowerCase())
+    throw new EnqueueTenantMismatch(options.event.tenantId);
+  return insertPlannedRunsWithin(
+    tx,
+    schema,
+    options.event.tenantId,
+    options.now,
+    planned,
+    storableTraceparent(options.originTraceparent),
+  );
+}
+
 /**
  * Inserts a `pending` `job_runs` row per planned run (shared by the event / delayed / userInvoked
  * producers). The `run_id` is deterministic from the plan's `runKey`, so the insert is
