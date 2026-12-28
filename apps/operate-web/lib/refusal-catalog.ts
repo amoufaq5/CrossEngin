@@ -2865,6 +2865,38 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "A payslip in this run was calculated without the details the filing or transfer file reads.",
     "Calculate the run again (reverse a posted run first), then ask for the file again.",
   ),
+  payroll_former_directorship_earnings_unsupported: e(
+    "This payment carries earnings for a directorship that ended before this tax year, whose National Insurance is worked out separately on an annual basis, which this payroll does not do.",
+    "Pay those earnings outside this run and work out their National Insurance by CA44 paragraph 35, then calculate the run again without them.",
+  ),
+  payroll_opening_absent: e(
+    "This payroll profile has no single-form opening figures to convert.",
+    "Nothing to convert: enter the opening figures per employment if the employee has any.",
+  ),
+  payroll_opening_already_per_employment: e(
+    "This payroll profile's opening figures are already given per employment.",
+    "Nothing to convert: edit the per-employment entries directly.",
+  ),
+  payroll_opening_conversion_ambiguous: e(
+    "An earlier employment of this employee in that tax year is already paid here, so the single-form opening figures cannot say which employment they belong to.",
+    "Enter the opening figures per employment by hand, under the start date of the employment they belong to.",
+  ),
+  payroll_opening_hire_date_missing: e(
+    "This payroll profile has no hire date, which the per-employment form keys each employment by.",
+    "Set the profile's hire date, then convert again.",
+  ),
+  payroll_opening_single_set: e(
+    "This payroll country carries one set of figures through the tax year, so its opening figures stay in one set.",
+    "Nothing to convert for this country.",
+  ),
+  payroll_profile_needs_full_read: e(
+    "Converting opening figures moves pay figures, and your role may not read all of this profile's.",
+    ASK_ROLE,
+  ),
+  payroll_profile_update_unavailable: e(
+    "This deployment serves no payroll profile update to write the conversion through.",
+    "Ask your administrator to check the deployment's payroll configuration.",
+  ),
   payroll_file_format_unknown: e(
     "This payroll country has no document by that name.",
     "Choose one of the documents the response lists, or ask for the payment file without a format.",

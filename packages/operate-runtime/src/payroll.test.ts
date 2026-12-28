@@ -4,6 +4,7 @@ import { buildErpCorePack } from "@crossengin/pack-erp-core";
 import { describe, expect, it } from "vitest";
 
 import { compileOperateServer } from "./compile.js";
+import type { EntityWriteAuditEvent, EntityWriteAuditor } from "./entity-audit.js";
 import { routeFromSpec } from "./operations.js";
 import {
   PAYROLL_EFFECT_STAMPS,
@@ -11,10 +12,12 @@ import {
   endOfServiceEntryNumber,
   payrollPeriodFor,
   payrollWired,
+  SINGLE_FORM_OPENING_NOT_READ_WARNING,
   type PayrollSignIn,
   type PayrollSignInDirectory,
 } from "./payroll.js";
 import {
+  PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID,
   PAYROLL_PAYMENT_FILE_OPERATION_ID,
   PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
 } from "./payroll-handler.js";
@@ -87,7 +90,11 @@ type Opts = {
 
 async function harness(
   functional: "GBP" | "SAR",
-  options: { signIns?: PayrollSignInDirectory | null; store?: InMemoryEntityStore } = {},
+  options: {
+    signIns?: PayrollSignInDirectory | null;
+    store?: InMemoryEntityStore;
+    entityAudit?: EntityWriteAuditor;
+  } = {},
 ) {
   const store = options.store ?? new InMemoryEntityStore();
   const settingsStore = new InMemorySettingsStore();
@@ -102,6 +109,7 @@ async function harness(
     clock: { now: () => new Date(NOW) },
     settingsStore,
     principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" }),
+    ...(options.entityAudit !== undefined ? { entityAudit: options.entityAudit } : {}),
     ...(options.signIns === null
       ? {}
       : {
@@ -1005,6 +1013,196 @@ describe("a GB run: calculate, approve by a second person, post, pay", () => {
     const figures = (slip!["year_to_date"] as { figures: Record<string, number> }).figures;
     expect(figures["taxable_pay"]).toBe(1800000);
     expect(figures["employment_payments"]).toBe(6);
+  });
+
+  /** A GB profile hired in 2024 whose opening figures for 2026-27 are in the single form. */
+  async function singleFormProfile(
+    h: Awaited<ReturnType<typeof harness>>,
+    facts: Record<string, unknown> = GB_FACTS,
+  ): Promise<string> {
+    const emp = await h.employee(1);
+    const profile = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "GB",
+        nationality: "GB",
+        hire_date: "2024-01-15",
+        jurisdiction_facts: facts,
+        user_id: EMPLOYEE_USER,
+        opening_year_to_date: {
+          taxYear: "2026-27",
+          figures: {
+            gross_pay: 1500000,
+            taxable_pay: 1500000,
+            tax_paid: 174600,
+            employment_payments: 5,
+          },
+        },
+      },
+    });
+    const profileId = String(profile["id"]);
+    const basic = await h.component("basic", "earning", {
+      taxable: true,
+      insurable: true,
+      pensionable: true,
+      basic: true,
+    });
+    await h.ok("employeePayComponent.create", {
+      body: {
+        profile_id: profileId,
+        component_id: basic,
+        amount: "3000.000",
+        currency: "GBP",
+        effective_from: "2026-01-01",
+      },
+    });
+    return profileId;
+  }
+
+  it("ADR-0644: converts single-form opening figures to the per-employment form, through the audited profile update, reading the same", async () => {
+    const recorded: EntityWriteAuditEvent[] = [];
+    const h = await harness("GBP", {
+      entityAudit: {
+        record: async (event) => {
+          recorded.push(event);
+        },
+      },
+    });
+    const profileId = await singleFormProfile(h, { ...GB_FACTS, payrollId: "NEW-7" });
+    const run = await nextRun(h, ["2026-09-06", "2026-10-05", "2026-09-25"]);
+    await h.ok("payrollRun.calculate", { params: { id: run } });
+    const before = (await h.list("Payslip")).find((p) => p["run_id"] === run)!;
+    expect(before["status"]).toBe("calculated");
+
+    const converted = await h.ok(PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID, {
+      params: { id: profileId },
+      body: {},
+    });
+    expect(converted["opening_year_to_date"]).toEqual({
+      taxYear: "2026-27",
+      employments: [
+        {
+          hireDate: "2024-01-15",
+          figures: {
+            gross_pay: 1500000,
+            taxable_pay: 1500000,
+            tax_paid: 174600,
+            employment_payments: 5,
+          },
+        },
+      ],
+    });
+    // The write was the profile's own update, so it left that update's audit row.
+    expect(
+      recorded.some(
+        (e) =>
+          e.entity === "PayrollProfile" &&
+          e.operationId === "payrollProfile.update" &&
+          e.recordId === profileId,
+      ),
+    ).toBe(true);
+    // The same employment is opened by the same figures: the recalculation reads the same.
+    await h.ok("payrollRun.calculate", { params: { id: run } });
+    const after = (await h.list("Payslip")).find((p) => p["run_id"] === run)!;
+    expect(after["year_to_date"]).toEqual(before["year_to_date"]);
+    expect(after["filing_facts"]).toEqual(before["filing_facts"]);
+    // A second conversion has nothing to do.
+    expect(
+      await h.refused(PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID, { params: { id: profileId } }),
+    ).toMatchObject({ status: 409, error: "payroll_opening_already_per_employment" });
+  });
+
+  it("ADR-0644: a conversion may name the payroll ID the employment was last reported under, reported then as changed", async () => {
+    const h = await harness("GBP");
+    const profileId = await singleFormProfile(h, { ...GB_FACTS, payrollId: "NEW-7" });
+    expect(
+      await h.refused(PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID, {
+        params: { id: profileId },
+        body: { payrollId: "x".repeat(36) },
+      }),
+    ).toMatchObject({ status: 400, error: "invalid_request" });
+    await h.ok(PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID, {
+      params: { id: profileId },
+      body: { payrollId: "OLD-7" },
+    });
+    const run = await nextRun(h, ["2026-09-06", "2026-10-05", "2026-09-25"]);
+    await h.ok("payrollRun.calculate", { params: { id: run } });
+    const slip = (await h.list("Payslip")).find((p) => p["run_id"] === run)!;
+    expect(slip["filing_facts"]).toMatchObject({
+      payrollId: "NEW-7",
+      payrollIdChangedFrom: "OLD-7",
+    });
+  });
+
+  it("ADR-0644: refuses converting where the forms would read differently, and warns the re-hire's calculation", async () => {
+    const h = await harness("GBP");
+    const { runId, profileId } = await gbRun(h);
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    await h.ok("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
+    await h.ok("payrollRun.post", { params: { id: runId }, as: OFFICER_B });
+    // Re-hired in September, with the single form still on the profile.
+    await h.store.update(TENANT, "PayrollProfile", profileId, {
+      hire_date: "2026-09-01",
+      jurisdiction_facts: { ...GB_FACTS, payrollId: "NEW-2" },
+      opening_year_to_date: { taxYear: "2026-27", figures: { taxable_pay: 100, tax_paid: 0 } },
+    });
+    const run = await nextRun(h, ["2026-09-06", "2026-10-05", "2026-09-25"]);
+    await h.ok("payrollRun.calculate", { params: { id: run } });
+    const slip = (await h.list("Payslip")).find((p) => p["run_id"] === run)!;
+    expect(slip["status"]).toBe("calculated");
+    expect(slip["warnings"] as string[]).toContain(SINGLE_FORM_OPENING_NOT_READ_WARNING);
+    expect(
+      await h.refused(PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID, { params: { id: profileId } }),
+    ).toMatchObject({ status: 409, error: "payroll_opening_conversion_ambiguous" });
+    // The profile was not touched.
+    expect((await h.get("PayrollProfile", profileId))["opening_year_to_date"]).toEqual({
+      taxYear: "2026-27",
+      figures: { taxable_pay: 100, tax_paid: 0 },
+    });
+  });
+
+  it("ADR-0644: no warning while the single form is read, and the conversion's other refusals", async () => {
+    const h = await harness("GBP");
+    const profileId = await singleFormProfile(h);
+    const run = await nextRun(h, ["2026-09-06", "2026-10-05", "2026-09-25"]);
+    await h.ok("payrollRun.calculate", { params: { id: run } });
+    const slip = (await h.list("Payslip")).find((p) => p["run_id"] === run)!;
+    expect(slip["warnings"] as string[]).not.toContain(SINGLE_FORM_OPENING_NOT_READ_WARNING);
+    // A role that may not read the profile is told nothing about it.
+    expect(
+      await h.refused(PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID, {
+        params: { id: profileId },
+        role: "erp_viewer",
+      }),
+    ).toMatchObject({ status: 404 });
+    expect(
+      await h.refused(PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID, { params: { id: "nope" } }),
+    ).toMatchObject({ status: 404 });
+    await h.store.update(TENANT, "PayrollProfile", profileId, { opening_year_to_date: null });
+    expect(
+      await h.refused(PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID, { params: { id: profileId } }),
+    ).toMatchObject({ status: 409, error: "payroll_opening_absent" });
+    const emp = await h.employee(2);
+    const sa = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "SA",
+        nationality: "SA",
+        hire_date: "2026-04-06",
+        jurisdiction_facts: {
+          gosiNumber: "123456789",
+          gosiRegistrationDate: "2026-04-06",
+          housingAllowanceInContributoryWage: true,
+          iqamaOrNationalId: "1012345678",
+        },
+        opening_year_to_date: { taxYear: "2026", figures: { gross_pay: 1 } },
+      },
+    });
+    expect(
+      await h.refused(PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID, {
+        params: { id: String(sa["id"]) },
+      }),
+    ).toMatchObject({ status: 422, error: "payroll_opening_single_set" });
   });
 
   it("ADR-0634: opening figures per employment are refused where the figures run through the year", async () => {

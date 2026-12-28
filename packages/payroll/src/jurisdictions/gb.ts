@@ -12,7 +12,7 @@ import {
   type PayrollCalculationResult,
 } from "../contract.js";
 import { gbBacsStandard18File } from "./gb-bacs.js";
-import { directorEarningsPeriod } from "./gb-director.js";
+import { directorEarningsPeriod, directorshipYear, type DirectorshipSpan } from "./gb-director.js";
 import { formatBp, formatGbp } from "./gb-format.js";
 import { calculateNic, fpsNicBands, nicBands, type FpsNicBands } from "./gb-nic.js";
 import {
@@ -76,7 +76,17 @@ import { formatTaxCode, parseTaxCode } from "./gb-tax-code.js";
  * the FPS reads them for its in-period figures.
  */
 
+/**
+ * The pay line code that marks earnings for a directorship as such (ADR-0644). Under CA44 2026-27
+ * paragraph 34 such earnings paid in the tax year the directorship ended are a director's earnings
+ * like any other; paid in a later tax year (paragraph 35) they have NICs of their own on an annual
+ * earnings period, which this payroll refuses by name (`former_directorship_earnings_unsupported`)
+ * rather than add to the year's other pay.
+ */
+export const GB_FORMER_DIRECTORSHIP_EARNINGS_CODE = "former_directorship_earnings";
+
 const TAX_CODE_PATTERN = /^[A-Za-z0-9 ]{2,12}$/;
+const ISO_DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 export const GbPayrollFactsSchema = z
   .object({
@@ -112,10 +122,7 @@ export const GbPayrollFactsSchema = z
     /** Company director: Class 1 NICs on an annual (or pro-rata annual) earnings period. */
     director: z.boolean().default(false),
     /** Date of appointment as director; one in the tax year gives a pro-rata earnings period. */
-    directorSince: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
+    directorSince: ISO_DAY.optional(),
     /**
      * The last day of the directorship, when it ends and the person stays an employee (ADR-0634).
      * It is not a leaving date: the employment goes on. HMRC CA44 2026-27: the earnings period does
@@ -125,10 +132,7 @@ export const GbPayrollFactsSchema = z
      * payment of the directorship, which is reassessed on the annual basis (paragraph 7). A date
      * before the tax year means the person is not a director in it.
      */
-    directorUntil: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
+    directorUntil: ISO_DAY.optional(),
     /**
      * How a director's NICs are paid in the year (ADR-0625). `standard`: on the annual (or pro-rata
      * annual) earnings period at every payment. `alternative`: the arrangement of regulation 8(6)
@@ -141,6 +145,41 @@ export const GbPayrollFactsSchema = z
      * year", which is the standard method, and the FPS still reports `AL` for the year (ADR-0634).
      */
     directorNicMethod: z.enum(["standard", "alternative"]).default("standard"),
+    /**
+     * Every directorship with the company, in order, when there is more than one: a director who
+     * resigns and is reappointed (ADR-0644). Each span has the day it began (`since`, absent only on
+     * the first, for one that began before anything here records) and its last day (`until`, absent
+     * only on the last, while it goes on). It replaces `directorSince` and `directorUntil`, which stay
+     * readable as the one-span form and may not be given beside it. The first appointment that
+     * reaches a tax year decides that year's earnings period, a reappointment in the same year
+     * included (CA44 2026-27, paragraph 27); a directorship ending under the alternative arrangement
+     * is reassessed at its last payment (paragraph 7), and the annual (or pro-rata annual) basis then
+     * holds for the rest of the year, through a reappointment (paragraph 34).
+     */
+    directorships: z
+      .array(
+        z
+          .object({ since: ISO_DAY.optional(), until: ISO_DAY.optional() })
+          .strict()
+          .refine((s) => s.since === undefined || s.until === undefined || s.until >= s.since, {
+            message: "a directorship ends before it begins",
+            path: ["until"],
+          }),
+      )
+      .min(1)
+      .max(8)
+      .optional(),
+    /**
+     * The tax year (as `2026-27`) in which an alternative director's NICs were reassessed early
+     * (CA44 2026-27, paragraph 8; ADR-0644). From the next payment of that year to its end the annual
+     * (or pro-rata annual) earnings period applies, which is what switching to `standard` did; the
+     * method stays `alternative`, so a later tax year goes back to paying on account as the director
+     * agreed, unless the officer changes it. A year later than the payment's is refused.
+     */
+    directorEarlyReassessment: z
+      .string()
+      .regex(/^\d{4}-\d{2}$/)
+      .optional(),
     /** Facts the RTI Full Payment Submission carries; see {@link GbRtiFactsSchema}. */
     rti: GbRtiFactsSchema.optional(),
   })
@@ -163,7 +202,68 @@ export const GbPayrollFactsSchema = z
       f.directorSince === undefined ||
       f.directorUntil >= f.directorSince,
     { message: "directorUntil is before directorSince", path: ["directorUntil"] },
+  )
+  .refine((f) => f.directorships === undefined || f.director, {
+    message: "directorships is set but director is not",
+    path: ["directorships"],
+  })
+  .refine(
+    (f) =>
+      f.directorships === undefined ||
+      (f.directorSince === undefined && f.directorUntil === undefined),
+    {
+      message:
+        "give either directorships or directorSince and directorUntil, not both: directorships replaces them",
+      path: ["directorships"],
+    },
+  )
+  .refine((f) => f.directorships === undefined || spansInOrder(f.directorships), {
+    message:
+      "directorships must be in order and not overlap: every one after the first begins (since) after the one before it ended (until)",
+    path: ["directorships"],
+  })
+  .refine(
+    (f) =>
+      f.directorEarlyReassessment === undefined ||
+      (f.director && f.directorNicMethod === "alternative"),
+    {
+      message:
+        "directorEarlyReassessment is for a director on the alternative arrangement (directorNicMethod alternative)",
+      path: ["directorEarlyReassessment"],
+    },
   );
+
+function spansInOrder(spans: readonly DirectorshipSpan[]): boolean {
+  for (let i = 1; i < spans.length; i += 1) {
+    const before = spans[i - 1]!.until;
+    const since = spans[i]!.since;
+    if (before === undefined || since === undefined || since <= before) return false;
+  }
+  return true;
+}
+
+/** A person's directorships as spans: the `directorships` list, or the one span the two dates give. */
+export function gbDirectorshipSpans(facts: GbPayrollFacts): readonly DirectorshipSpan[] {
+  if (!facts.director) return [];
+  return facts.directorships ?? [{ since: facts.directorSince, until: facts.directorUntil }];
+}
+
+/**
+ * The NIC method a director's facts give for one tax year (ADR-0644): `alternative` pays on account
+ * until it is reassessed, `standard` (or an alternative reassessed early in that year) uses the
+ * annual earnings period. `reassessedEarly` is true only in the year `directorEarlyReassessment`
+ * names, so a later year goes back to paying on account.
+ */
+export function gbDirectorNicMethodFor(
+  facts: Pick<GbPayrollFacts, "directorNicMethod" | "directorEarlyReassessment">,
+  taxYear: string,
+): { readonly method: "standard" | "alternative"; readonly reassessedEarly: boolean } {
+  return {
+    method: facts.directorNicMethod,
+    reassessedEarly:
+      facts.directorNicMethod === "alternative" && facts.directorEarlyReassessment === taxYear,
+  };
+}
 export type GbPayrollFacts = z.infer<typeof GbPayrollFactsSchema>;
 
 function refuse(code: ConstructorParameters<typeof PayrollRefusal>[0], message: string): never {
@@ -354,17 +454,43 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
       "NI figures to date carry no split by category letter (earlier pay this year was calculated before letters were kept); this year's RTI Full Payment Submission can report them under one letter only",
     );
   }
-  // A directorship that ended before this tax year leaves an ordinary employee in it.
-  const directorshipBeforeYear =
-    facts.directorUntil !== undefined && facts.directorUntil < GB_TAX_YEAR_2026_27.start;
+  // A directorship that ended before this tax year leaves an ordinary employee in it. The first
+  // appointment that reaches the year decides its earnings period, a reappointment included (CA44
+  // 2026-27, paragraph 27; ADR-0644).
+  const spans = gbDirectorshipSpans(facts);
+  const dyear = directorshipYear(spans, GB_TAX_YEAR_2026_27.start, GB_TAX_YEAR_2026_27.end);
+  const directorshipBeforeYear = dyear.endedBeforeYear;
   const directorPeriod =
-    facts.director && !directorshipBeforeYear
-      ? directorEarningsPeriod(facts.directorSince, period.payDate, GB_TAX_YEAR_2026_27.start)
+    facts.director && dyear.inYear
+      ? directorEarningsPeriod(dyear.firstSince, period.payDate, GB_TAX_YEAR_2026_27.start)
       : null;
   if (facts.director && directorshipBeforeYear) {
     warnings.push(
-      "directorUntil is before this tax year, so this person is paid as an ordinary employee in it",
+      "the directorship ended before this tax year, so this person is paid as an ordinary employee in it; earnings for that directorship paid in this tax year need their NICs worked out separately on an annual earnings period (CA44 2026-27, paragraph 35), which this payroll does not do: enter any such earnings under the code former_directorship_earnings so the payment is refused rather than miscalculated",
     );
+  }
+  // CA44 2026-27, paragraph 35: earnings for a directorship that ended before this tax year are not
+  // added to anything else and have NICs of their own on an annual earnings period, worked out
+  // separately from any pay as an employee. One payslip cannot carry two NIC calculations here, and
+  // the RTI FPS reports one set of NI figures per letter, so such a payment is refused by name
+  // (ADR-0644). A line cannot say which directorship it is for, so while any directorship ended
+  // before the year the earnings may be for it, and the payment is refused too.
+  const formerDirectorshipLines = lines.filter(
+    (l) => l.kind === "earning" && l.code === GB_FORMER_DIRECTORSHIP_EARNINGS_CODE,
+  );
+  if (formerDirectorshipLines.length > 0) {
+    if (spans.length === 0) {
+      refuse(
+        "facts_invalid",
+        `a line is entered as earnings for a former directorship (${GB_FORMER_DIRECTORSHIP_EARNINGS_CODE}), but this employee's facts record no directorship`,
+      );
+    }
+    if (directorPeriod === null || dyear.someEndedBeforeYear) {
+      refuse(
+        "former_directorship_earnings_unsupported",
+        "this payment carries earnings for a directorship that may have ended before this tax year; CA44 2026-27 paragraph 35 says their NICs are worked out on an annual earnings period separately from all other pay, which this payroll does not calculate or report: pay those earnings outside this run and work out their NICs by that rule, or, if they are for a directorship that reached this tax year, enter them under an ordinary earning code",
+      );
+    }
   }
   if (
     (!facts.director || directorshipBeforeYear) &&
@@ -374,18 +500,32 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
     // resigns, and the rest of the year's earnings, as an employee too, stay on it.
     refuse(
       "facts_invalid",
-      "this employment's NICs were worked out as a director's this tax year, and a director who stops being one stays on the director's earnings period for the rest of the tax year: keep director set and give directorUntil, the last day of the directorship, in this tax year",
+      "this employment's NICs were worked out as a director's this tax year, and a director who stops being one stays on the director's earnings period for the rest of the tax year: keep director set and give the last day of the directorship, in this tax year, as directorUntil (or as the last directorships entry's until)",
+    );
+  }
+  if (
+    facts.directorEarlyReassessment !== undefined &&
+    facts.directorEarlyReassessment > period.taxYear
+  ) {
+    refuse(
+      "facts_invalid",
+      `directorEarlyReassessment names tax year ${facts.directorEarlyReassessment}, after this payment's ${period.taxYear}: an early reassessment is recorded in the year it is made`,
     );
   }
 
   // A director on the alternative arrangement pays NICs on account at the ordinary period
   // thresholds until the last payment of the tax year or of the directorship, which reassesses on
-  // the annual basis; from then on, and after an early switch to the standard method, the annual
-  // earnings period applies (CA44 2026-27, paragraphs 6 to 8).
+  // the annual basis; from then on, and after an early reassessment, the annual earnings period
+  // applies (CA44 2026-27, paragraphs 6 to 8). An early reassessment is recorded either as
+  // `directorEarlyReassessment` for this year, which keeps the agreed method for later years
+  // (ADR-0644), or by switching to `standard` (ADR-0625), which does not.
+  const { method: directorNicMethod, reassessedEarly } = gbDirectorNicMethodFor(
+    facts,
+    period.taxYear,
+  );
   const alternativeOnFile = prev("director_nic_alternative") === 1;
   const reassessed = prev("director_al_reassessed") === 1;
-  const directorshipEnds =
-    facts.directorUntil !== undefined && facts.directorUntil <= period.periodEnd;
+  const directorshipEnds = dyear.endsInYear.some((u) => u <= period.periodEnd);
   const leaves = employee.terminationDate !== null && employee.terminationDate <= period.periodEnd;
   const lastPayment =
     isLastRegularPaymentOfYear(period.frequency, period.payDate, table) ||
@@ -393,7 +533,7 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
     directorshipEnds;
   if (
     directorPeriod !== null &&
-    facts.directorNicMethod === "alternative" &&
+    directorNicMethod === "alternative" &&
     !alternativeOnFile &&
     !reassessed &&
     prev("director_ni_earnings") > 0
@@ -405,15 +545,22 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   }
   const onAccount =
     directorPeriod !== null &&
-    facts.directorNicMethod === "alternative" &&
+    directorNicMethod === "alternative" &&
     !reassessed &&
+    !reassessedEarly &&
     !lastPayment;
   // A director on the alternative arrangement at any point this year reports it as `AL`; a payment
   // on the annual basis after being on it is the reassessment, after which the annual basis stays.
-  const onAlternative = facts.directorNicMethod === "alternative" || alternativeOnFile;
+  const onAlternative = directorNicMethod === "alternative" || alternativeOnFile;
   const reassessingNow = directorPeriod !== null && !onAccount && onAlternative && !reassessed;
   const directorsNic: "AN" | "AL" | null =
     directorPeriod === null ? null : onAlternative ? "AL" : "AN";
+  if (directorPeriod !== null && directorNicMethod === "standard" && alternativeOnFile) {
+    warnings.push(
+      "this director was on the alternative arrangement this tax year and the facts now say standard: that is an early reassessment (CA44 2026-27, paragraph 8), but it also moves next tax year to the standard method; to keep the agreed arrangement for later years, set directorNicMethod back to alternative with directorEarlyReassessment " +
+        period.taxYear,
+    );
+  }
 
   const nicThresholds =
     directorPeriod === null || onAccount ? periodThresholds : directorPeriod.thresholds;
@@ -423,12 +570,11 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   let nicEmployer: number;
   let dueEmployee = 0;
   let dueEmployer = 0;
-  let directorEarningsBefore = 0;
   let directorEarningsAfter = 0;
   let directorKnown = true;
-  let mainSpan = 0;
-  let aboveUelSpan = 0;
-  let stSpan = 0;
+  let mainSpan: number;
+  let aboveUelSpan: number;
+  let stSpan: number;
   if (directorPeriod === null || onAccount) {
     const nic = calculateNic(niEarnings, periodThresholds, nicRates);
     nicEmployee = nic.employeePence;
@@ -444,8 +590,7 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
       ...bands,
     });
     if (onAccount) {
-      directorEarningsBefore = prev("director_ni_earnings");
-      directorEarningsAfter = sumMinor([directorEarningsBefore, niEarnings]);
+      directorEarningsAfter = sumMinor([prev("director_ni_earnings"), niEarnings]);
       directorKnown = letterSplitKnown(ytd, "director_ni_letter_", DIRECTOR_TOTALS);
     }
   } else {
@@ -460,7 +605,7 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
         "a director's NICs need director_ni_earnings, director_ni_employee and director_ni_employer to date after their first payment of the year",
       );
     }
-    directorEarningsBefore = prev("director_ni_earnings");
+    const directorEarningsBefore = prev("director_ni_earnings");
     directorEarningsAfter = sumMinor([directorEarningsBefore, niEarnings]);
     directorKnown = letterSplitKnown(ytd, "director_ni_letter_", DIRECTOR_TOTALS);
     const segments: StackSegment[] = directorKnown
@@ -732,7 +877,7 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
     add("director_ni_employee", nicEmployee);
     add("director_ni_employer", nicEmployer);
     add("director_payments", 1);
-    if (facts.directorNicMethod === "alternative" || alternativeOnFile)
+    if (directorNicMethod === "alternative" || alternativeOnFile)
       figures["director_nic_alternative"] = 1;
     if (reassessingNow) figures["director_al_reassessed"] = 1;
   }

@@ -429,6 +429,7 @@ export const PAYROLL_REFUSAL_CODES = [
   "bank_holidays_unknown",
   "bank_account_invalid",
   "filing_facts_missing",
+  "former_directorship_earnings_unsupported",
 ] as const;
 export type PayrollRefusalCode = (typeof PAYROLL_REFUSAL_CODES)[number];
 
