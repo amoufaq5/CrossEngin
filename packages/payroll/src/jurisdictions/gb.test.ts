@@ -79,7 +79,7 @@ describe("gbPayroll module", () => {
     expect(gbPayroll.ruleSets.map((r) => r.id)).toEqual(["GB-2026-27"]);
     expect(gbPayroll.ruleSets[0]!.sources.every((s) => s.url.startsWith("https://"))).toBe(true);
     expect(gbPayroll.paymentFile).toBeDefined();
-    expect(Object.keys(gbPayroll.filings ?? {})).toEqual(["rti_fps"]);
+    expect(Object.keys(gbPayroll.filings ?? {})).toEqual(["rti_fps", "rti_fps_govtalk"]);
   });
 
   it("pays a £3,000 month on 1257L, category A", () => {

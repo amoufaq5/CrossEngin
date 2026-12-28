@@ -1613,6 +1613,18 @@ export const UNREACHABLE_STORES: readonly UnreachableDeclaration[] = Object.free
    * verification surface; ADR-0611 gave it the runner (`operate-server replay`, per tenant), so the
    * declaration went `overtaken` and is deleted rather than kept. */
 
+  /* ----------------------------------------------------------------- payroll (1) */
+  {
+    scope: "symbol",
+    pkg: "packages/payroll",
+    symbol: "LocalGovTalkTransport",
+    reason: "offline_implementation",
+    tables: [],
+    consequence:
+      "Nothing is lost by this class having no caller, and its absence of a production counterpart is deliberate: no GovTalk transport to HMRC exists in the workspace, so no FPS is ever submitted and no Government Gateway credential is held (ADR-0653). The enveloped FPS is a download.",
+    note: "The local fake of the `GovTalkTransport` seam (ADR-0653): it records a redacted copy of what it was sent and answers a GovTalk acknowledgement or error, so `submitGovTalkMessage`'s refusals can be exercised without contacting HMRC. Constructed only by its own package's tests.",
+  },
+
   /* ----------------------------------------------------- workflow-signal-bridge (3) */
   {
     scope: "member",

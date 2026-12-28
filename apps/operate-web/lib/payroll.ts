@@ -2,6 +2,7 @@
 // salary transfer file and a payslip's printable document. Every figure on screen comes from the
 // server's answer, after the server's own access checks.
 
+import type { MessageKey } from "@/lib/i18n";
 import { ApiError } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
 
@@ -32,6 +33,52 @@ export const RUN_ACTION_FROM: Readonly<Record<RunAction, readonly string[]>> = {
 
 /** A salary transfer file is produced for a run that is approved or later. */
 export const PAYMENT_FILE_STATES: readonly string[] = ["approved", "posted", "paid"];
+
+/**
+ * A run's other documents by country (ADR-0618, ADR-0653): the UK FPS bare and in its GovTalk
+ * envelope, and the internal contribution schedules — none of them sent anywhere, and the schedules
+ * not an authority's upload format.
+ */
+export const RUN_DOCUMENTS: Readonly<
+  Record<
+    string,
+    readonly {
+      readonly format: string;
+      readonly labelKey: MessageKey;
+      readonly notice: MessageKey;
+    }[]
+  >
+> = {
+  GB: [
+    { format: "rti_fps", labelKey: "payroll.downloadFps", notice: "payroll.fpsDownloaded" },
+    {
+      format: "rti_fps_govtalk",
+      labelKey: "payroll.downloadFpsGovTalk",
+      notice: "payroll.fpsGovTalkDownloaded",
+    },
+  ],
+  SA: [
+    {
+      format: "gosi_contribution_schedule",
+      labelKey: "payroll.downloadGosiSchedule",
+      notice: "payroll.scheduleDownloaded",
+    },
+  ],
+  AE: [
+    {
+      format: "gpssa_contribution_schedule",
+      labelKey: "payroll.downloadGpssaSchedule",
+      notice: "payroll.scheduleDownloaded",
+    },
+  ],
+  EG: [
+    {
+      format: "nosi_contribution_schedule",
+      labelKey: "payroll.downloadNosiSchedule",
+      notice: "payroll.scheduleDownloaded",
+    },
+  ],
+};
 
 export interface PayslipLineView {
   readonly line_number?: number;

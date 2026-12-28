@@ -267,9 +267,10 @@ describe("entitySchemas over the real erp-core pack", () => {
     // 691 and 963 with ADR-0630's `Shipment.tracking_status_local_time`; 692 and 964 with
     // ADR-0635's `GratuitySettlement.reversal_recovery`; 693 and 965 with ADR-0649's
     // `Payment.payout_reference`; 707 and 983 with ADR-0645's GratuityRepayment (+13 own, four
-    // auditable) and `GratuitySettlement.receivable_outstanding`.
-    expect(own).toBe(707);
-    expect(resolved).toBe(983);
+    // auditable) and `GratuitySettlement.receivable_outstanding`; 708 and 984 with ADR-0653's
+    // `GratuitySettlement.calculation_facts`.
+    expect(own).toBe(708);
+    expect(resolved).toBe(984);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });

@@ -221,9 +221,11 @@ import {
   type PayrollSignInDirectory,
 } from "./payroll.js";
 import {
+  buildEndOfServicePaymentFileHandler,
   buildOpeningPerEmploymentHandler,
   buildPayrollPaymentFileHandler,
   buildPayrollStaleSignInLinksHandler,
+  PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID,
   buildPayslipDocumentHandler,
   findStalePayrollSignInLinks,
   PAYROLL_PAYMENT_FILE_OPERATION_ID,
@@ -1975,6 +1977,7 @@ export function manifestDerivedOperationIds(manifest: Manifest): readonly string
           PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
           PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID,
           PAYROLL_STALE_SIGN_IN_LINKS_OPERATION_ID,
+          PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID,
         ]
       : []),
   ];
@@ -2791,6 +2794,20 @@ export function compileOperateServer(
     if (signIns !== undefined) {
       payrollStaleLinkScan = (tenantId) => findStalePayrollSignInLinks(store, tenantId, signIns);
     }
+    routes.register({
+      ...literalRoute(PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID, "GET", []),
+      pathSegments: [
+        lit("v1"),
+        lit("payroll"),
+        lit("end-of-service"),
+        { kind: "parameter", name: "id", pattern: null },
+        lit("payment-file"),
+      ],
+    });
+    handlers.register(
+      PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID,
+      gate(buildEndOfServicePaymentFileHandler(payrollCtx), "read"),
+    );
   }
   // ── end payroll ──
 

@@ -83,11 +83,15 @@ export const GbBacsEmployerFactsSchema = z
   })
   .strict();
 
-/** `payroll.employerFacts.GB`: the Bacs facts for the payment file, the RTI facts for the FPS. */
+/**
+ * `payroll.employerFacts.GB`: the Bacs facts for the payment file, the RTI facts for the FPS, and
+ * the GovTalk facts for the FPS envelope (ADR-0653), each judged by the document that reads it.
+ */
 export const GbEmployerFactsSchema = z
   .object({
     bacs: GbBacsEmployerFactsSchema.optional(),
     rti: z.record(z.unknown()).optional(),
+    govTalk: z.record(z.unknown()).optional(),
   })
   .strict();
 

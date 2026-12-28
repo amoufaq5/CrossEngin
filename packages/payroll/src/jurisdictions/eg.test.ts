@@ -220,7 +220,18 @@ describe("refusals", () => {
     ["insurable not a boolean", { insurable: "yes", insuranceNumber: "123" }],
     ["insurance number with spaces", { insurable: true, insuranceNumber: "12 34" }],
     ["exemption reason too short", { insurable: false, taxExemptReason: "x" }],
-    ["unknown fact", { insurable: false, nationalId: "29001011234567" }],
+    ["unknown fact", { insurable: false, passportNumber: "A1234567" }],
+    ["national ID of the wrong length", { insurable: false, nationalId: "2900101123456" }],
+    [
+      "national ID with an impossible birth date",
+      { insurable: false, nationalId: "29002301234567" },
+    ],
+    ["national ID with an unknown governorate", { insurable: false, nationalId: "29001014034567" }],
+    ["national ID with a century digit of 1", { insurable: false, nationalId: "19001010134567" }],
+    [
+      "tax registration number of eight digits",
+      { insurable: false, taxRegistrationNumber: "12345678" },
+    ],
   ];
   for (const [name, facts] of malformed) {
     it(`refuses facts: ${name}`, () => {

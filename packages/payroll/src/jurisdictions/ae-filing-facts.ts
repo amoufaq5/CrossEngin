@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { PayrollCalculationInput } from "../contract.js";
+import { PayrollRefusal, type PayrollEmployeeFacts } from "../contract.js";
 import { AE_EMIRATES, AE_PENSION_SCHEMES, type AeFacts } from "./ae-facts.js";
 import type { AeRuleSet } from "./ae-rules.js";
 
@@ -46,6 +46,13 @@ export const AeFilingFactsSchema = z
     molPersonCode: z.string().regex(/^\d{14,35}$/),
     hireDate: ISO_DATE,
     terminationDate: ISO_DATE.nullable(),
+    /**
+     * The salary pension contributions were charged on, in fils (ADR-0653): the GPSSA
+     * contribution-account salary after its floor and ceiling, or the GCC extension's contribution
+     * salary; `0` for a member with no insurable earnings, `null` without a scheme. Absent on a
+     * snapshot stored before it was kept, and on an end-of-service settlement's snapshot.
+     */
+    contributionBaseMinor: z.number().int().safe().nonnegative().nullable().optional(),
   })
   .strict()
   .superRefine((f, ctx) => {
@@ -77,18 +84,30 @@ export const AeFilingFactsSchema = z
         message: "disagrees with the scheme",
       });
     }
+    if (
+      f.contributionBaseMinor !== undefined &&
+      (f.contributionBaseMinor === null) !== (f.pensionScheme === "none")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["contributionBaseMinor"],
+        message: "disagrees with the scheme",
+      });
+    }
   });
 export type AeFilingFacts = z.infer<typeof AeFilingFactsSchema>;
 
 /**
- * The snapshot for one calculation. Called after the pension contributions were worked out, so the
- * facts it reads have passed the same scheme checks (`checkAeScheme`), and the law is decided by the
- * same comparison the contribution lines were charged under.
+ * The snapshot for one calculation, or for an end-of-service settlement whose payment file reports
+ * the same identity (ADR-0653). Called after the facts passed the same scheme checks
+ * (`checkAeScheme`), and the law is decided by the same comparison the contribution lines were
+ * charged under. A snapshot that still does not cohere is refused as `facts_invalid`, naming paths.
  */
 export function aeFilingFacts(
-  input: PayrollCalculationInput,
+  employee: PayrollEmployeeFacts,
   facts: AeFacts,
   rules: AeRuleSet,
+  contributionBaseMinor?: number | null,
 ): AeFilingFacts {
   const scheme = facts.pensionScheme;
   const registration = facts.pensionRegistrationDate;
@@ -99,9 +118,9 @@ export function aeFilingFacts(
         : "federal_law_7_1999"
       : null;
   const declared = facts.contributionAccountSalaryMinor;
-  return AeFilingFactsSchema.parse({
+  const parsed = AeFilingFactsSchema.safeParse({
     v: AE_FILING_FACTS_VERSION,
-    nationality: input.employee.nationality,
+    nationality: employee.nationality,
     emirate: facts.emirate,
     pensionScheme: scheme,
     pensionRegistrationDate: registration,
@@ -112,7 +131,15 @@ export function aeFilingFacts(
     gccEmployeeRate: scheme === "gcc_extension" ? (facts.gccEmployeeRate ?? null) : null,
     gccEmployerRate: scheme === "gcc_extension" ? (facts.gccEmployerRate ?? null) : null,
     molPersonCode: facts.molPersonCode,
-    hireDate: input.employee.hireDate,
-    terminationDate: input.employee.terminationDate,
+    hireDate: employee.hireDate,
+    terminationDate: employee.terminationDate,
+    ...(contributionBaseMinor !== undefined ? { contributionBaseMinor } : {}),
   });
+  if (!parsed.success) {
+    throw new PayrollRefusal(
+      "facts_invalid",
+      `AE filing facts do not cohere at: ${parsed.error.issues.map((i) => i.path.join(".") || "(root)").join(", ")}`,
+    );
+  }
+  return parsed.data;
 }

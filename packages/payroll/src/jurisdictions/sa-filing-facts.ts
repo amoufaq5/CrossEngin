@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { PayrollCalculationInput } from "../contract.js";
+import { PayrollRefusal, type PayrollEmployeeFacts } from "../contract.js";
 import type { SaFacts } from "./sa-facts.js";
 import { saAnnuityRates, type SaRuleSet } from "./sa-rules.js";
 
@@ -41,6 +41,13 @@ export const SaFilingFactsSchema = z
     housingAllowanceInContributoryWage: z.boolean(),
     hireDate: ISO_DATE,
     terminationDate: ISO_DATE.nullable(),
+    /**
+     * The contributory wage GOSI contributions were charged on, after the floor and ceiling, in
+     * halalas; `0` when no insurable earnings were entered (ADR-0653). Absent on a snapshot stored
+     * before it was kept, and on an end-of-service settlement's snapshot, which charges no
+     * contribution.
+     */
+    contributionBaseMinor: z.number().int().safe().nonnegative().optional(),
   })
   .strict()
   .superRefine((f, ctx) => {
@@ -69,33 +76,44 @@ export type SaFilingFacts = z.infer<typeof SaFilingFactsSchema>;
 const GCC_OTHER_THAN_SA: ReadonlySet<string> = new Set(["AE", "BH", "KW", "OM", "QA"]);
 
 /**
- * The snapshot for one calculation. Called after the GOSI contributions were worked out, so the facts
- * it reads have passed the same checks: a Saudi worker has a registration date, and the ID agrees
- * with the nationality. The annuity scheme comes from the same `saAnnuityRates` the contribution
- * lines were charged at, so the two cannot disagree.
+ * The snapshot for one calculation, or for an end-of-service settlement (ADR-0653) whose payment file
+ * reports the same identity; `asOf` is the date the annuity scheme is decided at (the period end, or
+ * the termination date). Called after the facts passed the module's checks; a snapshot that still
+ * does not cohere (a Saudi worker with no GOSI registration date, an ID that disagrees with the
+ * nationality) is refused as `facts_invalid`, naming the paths and never a value. The annuity scheme
+ * comes from the same `saAnnuityRates` the contribution lines were charged at, so the two cannot
+ * disagree.
  */
 export function saFilingFacts(
-  input: PayrollCalculationInput,
+  employee: PayrollEmployeeFacts,
+  asOf: string,
   facts: SaFacts,
   rules: SaRuleSet,
+  contributionBaseMinor?: number,
 ): SaFilingFacts {
-  const saudi = input.employee.nationality === "SA";
+  const saudi = employee.nationality === "SA";
   const registration = facts.gosiRegistrationDate;
   const annuityScheme =
-    saudi && registration !== null
-      ? saAnnuityRates(rules, registration, input.period.periodEnd).scheme
-      : null;
-  return SaFilingFactsSchema.parse({
+    saudi && registration !== null ? saAnnuityRates(rules, registration, asOf).scheme : null;
+  const parsed = SaFilingFactsSchema.safeParse({
     v: SA_FILING_FACTS_VERSION,
-    nationality: input.employee.nationality,
+    nationality: employee.nationality,
     iqamaOrNationalId: facts.iqamaOrNationalId,
     gosiNumber: facts.gosiNumber,
     gosiRegistrationDate: registration,
     gosiCoverage: saudi ? "annuities_saned_hazards" : "occupational_hazards_only",
     annuityScheme,
-    gccExtension: GCC_OTHER_THAN_SA.has(input.employee.nationality),
+    gccExtension: GCC_OTHER_THAN_SA.has(employee.nationality),
     housingAllowanceInContributoryWage: facts.housingAllowanceInContributoryWage,
-    hireDate: input.employee.hireDate,
-    terminationDate: input.employee.terminationDate,
+    hireDate: employee.hireDate,
+    terminationDate: employee.terminationDate,
+    ...(contributionBaseMinor !== undefined ? { contributionBaseMinor } : {}),
   });
+  if (!parsed.success) {
+    throw new PayrollRefusal(
+      "facts_invalid",
+      `SA filing facts do not cohere at: ${parsed.error.issues.map((i) => i.path.join(".") || "(root)").join(", ")}`,
+    );
+  }
+  return parsed.data;
 }

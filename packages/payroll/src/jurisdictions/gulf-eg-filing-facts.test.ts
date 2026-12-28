@@ -63,6 +63,8 @@ function input(
   };
 }
 
+// The GPSSA salary the AE fixture's lines are charged on: basic 15,000 + housing 10,000 AED, inside the bounds.
+const AE_BASE = 2_500_000;
 const SA_LINES = [pay("basic", 1_000_000), pay("housing_allowance", 250_000)];
 
 describe("Saudi filing facts", () => {
@@ -87,6 +89,7 @@ describe("Saudi filing facts", () => {
       housingAllowanceInContributoryWage: true,
       hireDate: "2020-01-01",
       terminationDate: null,
+      contributionBaseMinor: 1_250_000,
     });
     // The scheme frozen is the one the annuity lines were charged under.
     expect(r.lines.find((l) => l.code === "gosi_annuities_employee")?.basis).toContain(
@@ -171,6 +174,7 @@ describe("Emirati filing facts", () => {
       molPersonCode: "00915012345663",
       hireDate: "2020-01-01",
       terminationDate: null,
+      contributionBaseMinor: AE_BASE,
     });
     expect(legacy.lines.find((l) => l.code === "gpssa_pension_employee")?.basis).toContain(
       "Federal Law 7 of 1999",
@@ -287,6 +291,9 @@ describe("Egyptian filing facts", () => {
       irregularPayTaxedBy: null,
       hireDate: "2020-01-01",
       terminationDate: null,
+      nationalId: null,
+      taxRegistrationNumber: null,
+      contributionBaseMinor: 1_000_000,
     });
   });
 

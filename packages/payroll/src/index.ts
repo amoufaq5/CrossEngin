@@ -47,3 +47,32 @@ export {
   type GbBankHolidayEntry,
   type GbBankHolidaySource,
 } from "./jurisdictions/gb-bank-holidays.js";
+export {
+  EG_NATIONAL_ID_GOVERNORATES,
+  normaliseEgTaxRegistrationNumber,
+  parseEgNationalId,
+  type EgNationalIdParts,
+} from "./jurisdictions/eg-national-id.js";
+export { EG_NOSI_SCHEDULE_FORMAT } from "./jurisdictions/eg.js";
+export { SA_GOSI_SCHEDULE_FORMAT } from "./jurisdictions/sa.js";
+export { AE_GPSSA_SCHEDULE_FORMAT } from "./jurisdictions/ae.js";
+export {
+  GB_RTI_FPS_GOVTALK_FORMAT,
+  GB_RTI_FPS_MESSAGE_CLASS,
+  GOVTALK_ENVELOPE_NAMESPACE,
+  GbGovTalkFactsSchema,
+  LocalGovTalkTransport,
+  base32,
+  buildGovTalkFps,
+  checkIrmarkOfText,
+  computeIrmark,
+  irmarkPayload,
+  statedIrmark,
+  submitGovTalkMessage,
+  withSenderDetails,
+  type GbGovTalkFacts,
+  type GovTalkCredentials,
+  type GovTalkReply,
+  type GovTalkTransport,
+  type Irmark,
+} from "./jurisdictions/gb-govtalk.js";

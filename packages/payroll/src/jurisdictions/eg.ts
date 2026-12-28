@@ -18,7 +18,16 @@ import {
   EG_PERSONAL_EXEMPTION_POUNDS,
   EG_TAX_YEAR_2026,
 } from "./eg-rules.js";
-import { egFilingFacts } from "./eg-filing-facts.js";
+import {
+  buildContributionSchedule,
+  type ContributionScheduleSpec,
+} from "./contribution-schedule.js";
+import { egFilingFacts, EgFilingFactsSchema, type EgFilingFacts } from "./eg-filing-facts.js";
+import {
+  EG_TAX_REGISTRATION_INPUT,
+  normaliseEgTaxRegistrationNumber,
+  parseEgNationalId,
+} from "./eg-national-id.js";
 import { irregularPayTax, monthlySalaryTax } from "./eg-tax.js";
 
 /**
@@ -63,6 +72,24 @@ export const EgPayrollFactsSchema = z
      * annual tax with it once less the annual tax without it, withheld in full this month).
      */
     irregularPayMethod: z.enum(["annualise", "difference"]).default("annualise"),
+    /**
+     * The 14-digit national ID (ADR-0653), validated against its published layout (century, date of
+     * birth, governorate; see `eg-national-id.ts`). Optional: a foreign national holds none, and a
+     * profile written before it was asked for has none.
+     */
+    nationalId: z
+      .string()
+      .superRefine((v, ctx) => {
+        const r = parseEgNationalId(v);
+        if (!r.ok) ctx.addIssue({ code: "custom", message: r.reason });
+      })
+      .optional(),
+    /** The Egyptian Tax Authority's nine-digit tax registration number, stored as nine digits. */
+    taxRegistrationNumber: z
+      .string()
+      .regex(EG_TAX_REGISTRATION_INPUT, "must be nine digits, optionally written 123-456-789")
+      .transform(normaliseEgTaxRegistrationNumber)
+      .optional(),
   })
   .strict()
   .refine((f) => !f.insurable || f.insuranceNumber !== undefined, {
@@ -128,10 +155,25 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
     );
   }
   const facts = parsed.data;
+  const warnings: string[] = [];
+  if (facts.nationalId !== undefined && employee.birthDate !== null) {
+    const id = parseEgNationalId(facts.nationalId);
+    // The schema already refused a malformed number, so `id.ok` holds here.
+    if (id.ok && id.parts.birthDate !== employee.birthDate) {
+      refuse(
+        "facts_invalid",
+        "EG facts: nationalId: encodes a date of birth that is not the profile's birth date",
+      );
+    }
+  }
+  if (employee.nationality === "EG" && facts.nationalId === undefined) {
+    warnings.push(
+      "no national ID is recorded for this Egyptian employee; an ETA salary-tax return and the NOSI schedule report one",
+    );
+  }
 
   const earnings = lines.filter((l) => l.kind === "earning");
   const gross = sumMinor(earnings.map((l) => l.amountMinor));
-  const warnings: string[] = [];
 
   const si = EG_2026_SOCIAL_INSURANCE;
   // The contract's spellings of a flagged base (ADR-0626): the insurable wage floored at zero,
@@ -293,15 +335,34 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
     employerCostMinor: sumMinor([gross, employerTotal]),
     yearToDate: { taxYear: period.taxYear, figures },
     warnings,
-    // What this calculation used, as it was then (ADR-0643); no Egyptian output reads it yet.
+    // What this calculation used, as it was then (ADR-0643); the NOSI schedule reads it (ADR-0653).
     filingFacts: egFilingFacts({
       employee,
       facts,
       irregularPayTaxedBy:
         tax === null || irregularTaxable === 0 ? null : useDifference ? "difference" : "annualise",
+      contributionBaseMinor: facts.insurable ? insurableWage : null,
     }),
   };
 }
+
+/** The internal NOSI contribution schedule's format name (ADR-0653); not a NOSI form or file. */
+export const EG_NOSI_SCHEDULE_FORMAT = "nosi_contribution_schedule";
+
+const NOSI_SCHEDULE: ContributionScheduleSpec<EgFilingFacts> = {
+  format: EG_NOSI_SCHEDULE_FORMAT,
+  authority: "NOSI",
+  jurisdiction: "EG",
+  snapshotSchema: EgFilingFactsSchema,
+  covered: (f) => f.insurable,
+  base: (f) => f.contributionBaseMinor,
+  identityHeaders: ["national_id", "insurance_number", "nationality"],
+  identity: (f) => [f.nationalId ?? null, f.insuranceNumber, f.nationality],
+  columns: [
+    { code: "social_insurance_employee", header: "social_insurance_employee" },
+    { code: "social_insurance_employer", header: "social_insurance_employer" },
+  ],
+};
 
 /** EG payroll rules for calendar year 2026. */
 export const egPayroll: JurisdictionModule = {
@@ -311,4 +372,8 @@ export const egPayroll: JurisdictionModule = {
   ruleSets: [EG_2026_RULE_SET],
   factsSchema: EgPayrollFactsSchema,
   calculate,
+  filings: {
+    [EG_NOSI_SCHEDULE_FORMAT]: (input) => buildContributionSchedule(NOSI_SCHEDULE, input),
+  },
+  filingsWithoutEmployerFacts: [EG_NOSI_SCHEDULE_FORMAT],
 };

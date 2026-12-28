@@ -191,6 +191,7 @@ describe("the write surface over resolved erp-core", () => {
       "GratuitySettlement.basis",
       "GratuitySettlement.calculated_at",
       "GratuitySettlement.calculated_by",
+      "GratuitySettlement.calculation_facts",
       "GratuitySettlement.journal_entry_id",
       "GratuitySettlement.paid_at",
       "GratuitySettlement.payment_entry_id",

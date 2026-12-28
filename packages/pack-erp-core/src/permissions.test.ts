@@ -156,8 +156,9 @@ describe("sensitive-classified field grants", () => {
     // ADR-0594 adds InventoryOpeningBalance's standard cost and value, ADR-0599 its
     // pre-revaluation standard cost, and ADR-0606 23 payroll fields (salary figures and an
     // employee's payroll facts), and ADR-0625 the payslip's filing facts snapshot; ADR-0645 a
-    // settlement's receivable_outstanding and a repayment's amount.
-    expect(SENSITIVE.length).toBe(74);
+    // settlement's receivable_outstanding and a repayment's amount; ADR-0653 the settlement's snapshot of the
+    // facts it was calculated from.
+    expect(SENSITIVE.length).toBe(75);
     expect(
       SENSITIVE.filter((s) => s.required)
         .map((s) => `${s.entity}.${s.field}`)
