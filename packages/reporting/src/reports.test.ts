@@ -248,6 +248,24 @@ describe("ReportDeclarationSchema — funnel + cohort", () => {
       ],
     });
     expect(r.kind).toBe("funnel");
+    // No time field means `created_at`, and the parse adds no key for it (ADR-0646).
+    if (r.kind === "funnel") expect("timeField" in r).toBe(false);
+  });
+
+  it("takes a funnel's window field and refuses one that is not a field path", () => {
+    const base = {
+      kind: "funnel",
+      entity: "session",
+      steps: [
+        { name: "viewed", filter: { field: "event", operator: "eq", value: "view" } },
+        { name: "added", filter: { field: "event", operator: "eq", value: "add" } },
+      ],
+    };
+    const r = ReportDeclarationSchema.parse({ ...base, timeField: "close_date" });
+    if (r.kind === "funnel") expect(r.timeField).toBe("close_date");
+    expect(ReportDeclarationSchema.safeParse({ ...base, timeField: "Not A Field" }).success).toBe(
+      false,
+    );
   });
 
   it("parses a cohort with retention buckets", () => {

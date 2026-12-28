@@ -144,6 +144,7 @@ export const reportBuilder: TranslationOf<typeof en> = {
   "reportBuilder.funnelFromPrevious": "من المرحلة السابقة",
   "reportBuilder.funnelFromFirst": "من المرحلة الأولى",
   "reportBuilder.funnelWindow": "السجلات المنشأة منذ {from}.",
+  "reportBuilder.funnelWindowByField": "السجلات التي يقع {field} فيها في {from} أو بعده.",
   "reportBuilder.cohortTitle": "المجموعات",
   "reportBuilder.cohortColumn": "المجموعة",
   "reportBuilder.cohortSize": "السجلات",
@@ -165,6 +166,8 @@ export const reportBuilder: TranslationOf<typeof en> = {
     "تُحسب الإجماليات على كل صف وكل عمود وعلى التقرير كله، ولا تُجمع من الخلايا؛ فالمتوسط أو عدد القيم المختلفة يخص الإجمالي نفسه. وتُجمع المبالغ لكل عملة على حدة.",
   "reportBuilder.pivotMarginsIncomplete":
     "تعذّرت قراءة بعض الإجماليات، فلا يظهر إجمالي لصف أو عمود.",
+  "reportBuilder.pivotSubtotal": "المجموع الفرعي",
+  "reportBuilder.pivotSubtotalsIncomplete": "تعذّرت قراءة بعض المجاميع الفرعية، فلا تظهر.",
   "reportBuilder.pivotFields": "الصفوف والأعمدة",
   "reportBuilder.pivotFieldsHint": "الحقول الأولى صفوف والباقية أعمدة: حتى حقلين لكل منهما.",
   "reportBuilder.pivotRowCount": "الحقول المستخدمة صفوفًا",
@@ -185,7 +188,9 @@ export const reportBuilder: TranslationOf<typeof en> = {
   "reportBuilder.funnelStepName": "اسم الخطوة",
   "reportBuilder.funnelStepDefaultName": "الخطوة {n}",
   "reportBuilder.funnelAddStep": "إضافة خطوة",
-  "reportBuilder.funnelWindowLabel": "السجلات المُنشأة خلال آخر",
+  "reportBuilder.funnelWindowLabel": "السجلات خلال آخر",
+  "reportBuilder.funnelWindowFieldLabel": "محسوبة حسب",
+  "reportBuilder.funnelWindowFieldCreated": "تاريخ إنشاء السجل",
   "reportBuilder.funnelWindowNone": "أي وقت",
   "reportBuilder.funnelWindowDays": {
     one: "يوم واحد",
@@ -222,7 +227,8 @@ export const reportBuilder: TranslationOf<typeof en> = {
   "reportBuilder.cohortRangeBefore": "المجموعات قبل {before}.",
   "reportBuilder.cohortEarlier": "مجموعات أقدم",
   "reportBuilder.cohortLatest": "أحدث المجموعات",
-  "reportBuilder.analyticsNotComputedReason.read_ceiling": "السجلات أكثر من أن تُعدّ واحدًا واحدًا.",
+  "reportBuilder.analyticsNotComputedReason.read_ceiling":
+    "السجلات أكثر من أن تُعدّ واحدًا واحدًا.",
   "reportBuilder.analyticsNotComputedReason.filter_not_served":
     "أحد شروط هذا التقرير لا يمكن تطبيقه على قائمتك لهذه السجلات.",
   "reportBuilder.analyticsNotComputed": "تعذّر حساب هذه الأرقام هنا.",
@@ -235,6 +241,8 @@ export const reportBuilder: TranslationOf<typeof en> = {
     "لا يحق لك قراءة التاريخ الذي تُحدّ به هذه الأرقام.",
   "reportBuilder.analyticsNotComputedReason.encrypted_at_rest":
     "أحد الحقول التي تقرؤها هذه الأرقام مشفّر في التخزين.",
+  "reportBuilder.analyticsNotComputedReason.steps_not_one_moment":
+    "لا يستطيع هذا النشر قراءة كل الخطوات في لحظة واحدة، فلا تُعدّ الخطوات سجلًا سجلًا.",
   "reportBuilder.deliveredFrom":
     "هذه نتيجة هذا التقرير التي أُرسلت إليك عند تشغيله وفق جدوله ({when})، كما سمحت بها صلاحياتك آنذاك. تُحفظ حتى {until}.",
   "reportBuilder.deliveredNothingKept":

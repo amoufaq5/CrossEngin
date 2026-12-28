@@ -245,6 +245,12 @@ export const FunnelReportSchema = BaseReportSchema.extend({
     .string()
     .regex(/^P\d+[DWMY]$/)
     .default("P30D"),
+  /**
+   * The date or instant the window bounds (ADR-0646). Absent means the record's `created_at`: a record
+   * enters the funnel when it is created. Optional with no default, so a manifest that names none
+   * parses, hashes and runs exactly as before.
+   */
+  timeField: z.string().regex(FIELD_PATH_REGEX).optional(),
 });
 
 export const CohortReportSchema = BaseReportSchema.extend({

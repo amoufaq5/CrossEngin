@@ -145,9 +145,9 @@ export interface DeclaredPivot {
 
 /**
  * A declared funnel (ADR-0627). Each step counts the records that meet its own condition and every
- * condition before it, computed in the database in one snapshot. The window bounds `created_at`: a
- * record enters the funnel when it is created, so a funnel over the last thirty days counts the
- * records created in them.
+ * condition before it, read at one moment (ADR-0646). The window bounds `windowField` — `created_at`
+ * unless the report names another date: a record enters the funnel when it is created, so a funnel
+ * over the last thirty days counts the records created in them.
  */
 export interface DeclaredFunnel {
   readonly steps: readonly {
@@ -661,7 +661,10 @@ function translate(
     case "pivot": {
       // Up to two row fields by up to two column fields (ADR-0636): the grouped run groups by all of
       // them, which only a pivot may.
-      if (r.rows.length > PIVOT_MAX_FIELDS_PER_SIDE || r.columns.length > PIVOT_MAX_FIELDS_PER_SIDE) {
+      if (
+        r.rows.length > PIVOT_MAX_FIELDS_PER_SIDE ||
+        r.columns.length > PIVOT_MAX_FIELDS_PER_SIDE
+      ) {
         throw new NotRunnable(
           "shape_not_runnable",
           `${id} pivots ${r.rows.length.toString()} row field(s) by ${r.columns.length.toString()} column field(s); a pivot here takes at most ${PIVOT_MAX_FIELDS_PER_SIDE.toString()} on each side`,
@@ -716,9 +719,12 @@ function translate(
           `${id}'s time window ${r.timeWindow} is not a window of at least one day, week, month or year`,
         );
       }
-      // A record enters the funnel when it is created, so the window bounds `created_at`; an entity
-      // that records no creation instant has no window to bound, which is said rather than ignored.
-      const created = fields?.get("created_at")?.use === "datetime";
+      // The window bounds the declaration's `timeField` (ADR-0646), or `created_at` when it names none:
+      // a record enters the funnel when it is created. A named field that is not a date or an instant
+      // of the entity makes the report not runnable; an entity with no creation instant and no named
+      // field has no window to bound, which is said rather than ignored.
+      if (r.timeField !== undefined) temporal(r.timeField, "funnel's time field");
+      const created = r.timeField !== undefined || fields?.get("created_at")?.use === "datetime";
       if (!created) {
         omit(
           "timeWindow",
@@ -734,7 +740,11 @@ function translate(
         sort: [],
         limit: 1,
         kind: "funnel",
-        funnel: { steps, window: created ? window.declared : null },
+        funnel: {
+          steps,
+          window: created ? window.declared : null,
+          ...(r.timeField !== undefined ? { windowField: r.timeField } : {}),
+        },
       };
       break;
     }
@@ -855,7 +865,7 @@ export function analysisOfDefinition(
       funnel: {
         steps: d.funnel.steps,
         window,
-        windowField: window === null ? null : "created_at",
+        windowField: window === null ? null : (d.funnel.windowField ?? "created_at"),
       },
     };
   }
@@ -882,7 +892,9 @@ export function analysisOfDefinition(
           columns: [],
           filters: [...d.filters, ...d.cohort.retentionFilters],
           groupBy:
-            activityField === g.field ? [cohortGroup] : [cohortGroup, { field: activityField, bucket }],
+            activityField === g.field
+              ? [cohortGroup]
+              : [cohortGroup, { field: activityField, bucket }],
           aggregates: [{ fn: "count" }],
           sort: [],
           limit: REPORT_ROW_LIMIT_MAX,
@@ -919,7 +931,7 @@ export function declaredScheduleOf(
       `${id}'s schedule names the time zone ${schedule.timezone}, which this runtime cannot resolve`,
     );
   }
-  let matches = false;
+  let matches: boolean;
   try {
     matches = cronExpressionCanEverMatch(schedule.cron);
   } catch {

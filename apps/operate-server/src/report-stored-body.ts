@@ -14,7 +14,7 @@ import {
  *
  * A person's delivery keeps the run route's own response body (ADR-0628), and that body already
  * carries everything the report's CSV is written from: the planned columns, groups and aggregates, the
- * rows, and the totals. So a delivery is downloaded as the CSV of what the slot sent, headed in the
+ * rows, the totals, and a pivot's, funnel's or cohort's grid (ADR-0646). So a delivery is downloaded as the CSV of what the slot sent, headed in the
  * reader's language now, rather than by running the report again as they are now.
  *
  * The body is read from a row, so it is parsed here and never trusted by its type (ADR-0362): a row
@@ -77,6 +77,11 @@ const StoredBodySchema = z.object({
   aggregates: z.array(aggregate),
   rows: z.array(z.unknown()),
   totals: z.record(aggregateValue),
+  // A pivot's, funnel's or cohort's grid (ADR-0646), kept as the run route answered it; the grid writer
+  // parses each before writing it, and a body without one is written in its long form.
+  pivot: z.unknown().optional(),
+  funnel: z.unknown().optional(),
+  cohort: z.unknown().optional(),
 });
 
 /** What the CSV writer reads of a run, recovered from a stored body. */
@@ -84,6 +89,12 @@ export interface StoredReportBody {
   readonly plan: Pick<ReportPlan, "entity" | "mode" | "columns" | "groups" | "aggregates">;
   readonly finished: Pick<FinishedReport, "detailRows" | "groupedRows">;
   readonly totals: Readonly<Record<string, AggregateValue>>;
+  /** The run's analysis as stored, for the grid writer to parse; absent fields for a table. */
+  readonly analysed: {
+    readonly pivot?: unknown;
+    readonly funnel?: unknown;
+    readonly cohort?: unknown;
+  };
 }
 
 /** The stored body's plan, rows and totals, or null when the stored JSON is not a body written here. */
@@ -98,6 +109,7 @@ export function parseStoredReportBody(stored: unknown): StoredReportBody | null 
       plan: b,
       finished: { detailRows: rows.data, groupedRows: [] },
       totals: b.totals,
+      analysed: { pivot: b.pivot, funnel: b.funnel, cohort: b.cohort },
     };
   }
   const rows = z.array(groupedRow).safeParse(b.rows);
@@ -106,5 +118,6 @@ export function parseStoredReportBody(stored: unknown): StoredReportBody | null 
     plan: b,
     finished: { detailRows: [], groupedRows: rows.data },
     totals: b.totals,
+    analysed: { pivot: b.pivot, funnel: b.funnel, cohort: b.cohort },
   };
 }

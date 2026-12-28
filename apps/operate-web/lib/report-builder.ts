@@ -56,10 +56,14 @@ export interface ReportDefinition {
   readonly kind?: ReportKind;
   /** A pivot: the first `rows` groups are its row fields, the rest its column fields. */
   readonly pivot?: { readonly rows: number };
-  /** A funnel: each step within every step before it; `window` bounds `created_at` (`P30D`), or null. */
+  /**
+   * A funnel: each step within every step before it; `window` bounds `windowField` (`created_at` when
+   * absent, ADR-0646) back from the run (`P30D`), or null.
+   */
   readonly funnel?: {
     readonly steps: readonly { readonly name: string; readonly filters: readonly ReportFilter[] }[];
     readonly window: string | null;
+    readonly windowField?: string;
   };
   /** A cohort: the one group is its cohort field; activity is counted by the period it fell in. */
   readonly cohort?: {
@@ -357,6 +361,7 @@ export const ANALYTICS_NOT_COMPUTED_REASONS = [
   "encrypted_at_rest",
   "read_ceiling",
   "filter_not_served",
+  "steps_not_one_moment",
 ] as const;
 export type AnalyticsNotComputedReason = (typeof ANALYTICS_NOT_COMPUTED_REASONS)[number];
 
@@ -400,6 +405,19 @@ export interface PivotAnswer {
   }[];
   readonly grandTotal: Figures;
   readonly marginsComplete: boolean;
+  /**
+   * With two row fields, one subtotal per value of the first row field (ADR-0646), each its own
+   * grouping's figure; null with one row field, absent from a server before ADR-0646.
+   */
+  readonly subtotals?:
+    | readonly {
+        readonly keys: readonly Scalar[];
+        readonly labels: readonly Scalar[];
+        readonly cells: readonly (Figures | null)[];
+        readonly total: Figures | null;
+      }[]
+    | null;
+  readonly subtotalsComplete?: boolean;
   readonly cellsShown: number;
   readonly cellsTotal: number;
   readonly columnsCut: number;

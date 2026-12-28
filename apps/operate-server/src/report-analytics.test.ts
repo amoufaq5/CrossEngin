@@ -120,14 +120,34 @@ describe("pivotOf", () => {
       margins: {
         // An average over a row is the row grouping's own: it is not the mean of its cells' averages.
         rows: [
-          { keys: { state: "paid" }, labels: {}, values: { count: { count: 2 }, "avg:total": { value: "25.00" } } },
-          { keys: { state: "sent" }, labels: {}, values: { count: { count: 1 }, "avg:total": { value: "50.00" } } },
+          {
+            keys: { state: "paid" },
+            labels: {},
+            values: { count: { count: 2 }, "avg:total": { value: "25.00" } },
+          },
+          {
+            keys: { state: "sent" },
+            labels: {},
+            values: { count: { count: 1 }, "avg:total": { value: "50.00" } },
+          },
         ],
         columns: [
-          { keys: { currency: "EUR" }, labels: {}, values: { count: { count: 1 }, "avg:total": { value: "30.00" } } },
-          { keys: { currency: "USD" }, labels: {}, values: { count: { count: 2 }, "avg:total": { value: "30.00" } } },
+          {
+            keys: { currency: "EUR" },
+            labels: {},
+            values: { count: { count: 1 }, "avg:total": { value: "30.00" } },
+          },
+          {
+            keys: { currency: "USD" },
+            labels: {},
+            values: { count: { count: 2 }, "avg:total": { value: "30.00" } },
+          },
         ],
-        grand: { count: { count: 3 }, "avg:total": { value: "30.00" }, "sum:other": { value: "9" } },
+        grand: {
+          count: { count: 3 },
+          "avg:total": { value: "30.00" },
+          "sum:other": { value: "9" },
+        },
       },
     });
     expect(t.rows.map((r) => r.total)).toEqual([
@@ -178,6 +198,80 @@ describe("pivotOf", () => {
     // The (q, 1) column has no margin read for it, which is said.
     expect(t.columns[1]!.total).toBeNull();
     expect(t.marginsComplete).toBe(false);
+  });
+});
+
+describe("pivot subtotals (ADR-0646)", () => {
+  const g = (a: string, b: string, c: string, n: number): GroupedRow => ({
+    keys: { a, b, c },
+    labels: {},
+    values: { count: { count: n } },
+  });
+  const sub = (a: string, c: string | null, n: number): GroupedRow => ({
+    keys: c === null ? { a } : { a, c },
+    labels: {},
+    values: { count: { count: n } },
+  });
+  const base = {
+    rowKeys: ["a", "b"],
+    columnKeys: ["c"],
+    measureKeys: ["count"],
+    groups: [g("x", "1", "p", 1), g("x", "2", "p", 2), g("x", "2", "q", 4), g("y", "1", "q", 8)],
+    groupsTotal: 4,
+  };
+
+  it("places each first row field's own figures, matched by key, with one entry per shown column", () => {
+    const t = pivotOf({
+      ...base,
+      margins: {
+        ...noMargins,
+        subtotals: {
+          cells: [sub("x", "p", 3), sub("x", "q", 4), sub("y", "q", 8)],
+          // Its own figure, which a test can tell from a sum of the rows: 9 is not 1 + 2 + 4.
+          totals: [sub("x", null, 9), sub("y", null, 8)],
+        },
+      },
+    });
+    expect(t.subtotals).toEqual([
+      {
+        keys: ["x"],
+        labels: [null],
+        cells: [{ count: { count: 3 } }, { count: { count: 4 } }],
+        total: { count: { count: 9 } },
+      },
+      {
+        keys: ["y"],
+        labels: [null],
+        cells: [null, { count: { count: 8 } }],
+        total: { count: { count: 8 } },
+      },
+    ]);
+    expect(t.subtotalsComplete).toBe(true);
+  });
+
+  it("says a subtotal grouping was cut rather than leaving a blank that reads as empty", () => {
+    const t = pivotOf({
+      ...base,
+      margins: {
+        ...noMargins,
+        subtotals: { cells: [sub("x", "p", 3)], totals: [sub("x", null, 7)] },
+      },
+    });
+    expect(t.subtotals![0]!.cells).toEqual([{ count: { count: 3 } }, null]);
+    expect(t.subtotals![1]!.total).toBeNull();
+    expect(t.subtotalsComplete).toBe(false);
+  });
+
+  it("has no subtotals with one row field", () => {
+    const t = pivotOf({
+      rowKeys: ["state"],
+      columnKeys: ["currency"],
+      measureKeys: ["count"],
+      groups: [row("sent", "USD", 3)],
+      groupsTotal: 1,
+      margins: noMargins,
+    });
+    expect([t.subtotals, t.subtotalsComplete]).toEqual([null, true]);
   });
 });
 

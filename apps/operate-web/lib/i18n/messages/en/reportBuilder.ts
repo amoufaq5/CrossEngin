@@ -149,6 +149,7 @@ export const reportBuilder = {
   "reportBuilder.funnelFromPrevious": "Of the step before",
   "reportBuilder.funnelFromFirst": "Of the first step",
   "reportBuilder.funnelWindow": "Records created since {from}.",
+  "reportBuilder.funnelWindowByField": "Records whose {field} is on or after {from}.",
   "reportBuilder.cohortTitle": "Cohorts",
   "reportBuilder.cohortColumn": "Cohort",
   "reportBuilder.cohortSize": "Records",
@@ -170,6 +171,8 @@ export const reportBuilder = {
     "Totals are computed over each row, each column and the whole report, not added up from the cells; an average or a count of distinct values is the total's own. Money is totalled per currency.",
   "reportBuilder.pivotMarginsIncomplete":
     "Some totals could not be read, so a row or column shows none.",
+  "reportBuilder.pivotSubtotal": "Subtotal",
+  "reportBuilder.pivotSubtotalsIncomplete": "Some subtotals could not be read, so they show none.",
   "reportBuilder.pivotFields": "Rows and columns",
   "reportBuilder.pivotFieldsHint":
     "The first fields are rows and the rest are columns: up to two of each.",
@@ -182,16 +185,21 @@ export const reportBuilder = {
   "reportBuilder.kind.funnel": "Funnel",
   "reportBuilder.kind.cohort": "Cohorts",
   "reportBuilder.kindHint.table": "Rows of records, or totals by up to two groups.",
-  "reportBuilder.kindHint.pivot": "Totals laid out by row fields and column fields, with row, column and grand totals.",
-  "reportBuilder.kindHint.funnel": "How many records reach each step, each step narrowing the one before.",
-  "reportBuilder.kindHint.cohort": "Records grouped by when they started, and how many later reached a second date.",
+  "reportBuilder.kindHint.pivot":
+    "Totals laid out by row fields and column fields, with row, column and grand totals.",
+  "reportBuilder.kindHint.funnel":
+    "How many records reach each step, each step narrowing the one before.",
+  "reportBuilder.kindHint.cohort":
+    "Records grouped by when they started, and how many later reached a second date.",
   "reportBuilder.funnelSection": "Funnel steps",
   "reportBuilder.funnelStepsHint":
     "Each step counts the records that match its conditions and every step before it.",
   "reportBuilder.funnelStepName": "Step name",
   "reportBuilder.funnelStepDefaultName": "Step {n}",
   "reportBuilder.funnelAddStep": "Add a step",
-  "reportBuilder.funnelWindowLabel": "Only records created in the last",
+  "reportBuilder.funnelWindowLabel": "Only records in the last",
+  "reportBuilder.funnelWindowFieldLabel": "Counted by",
+  "reportBuilder.funnelWindowFieldCreated": "When the record was created",
   "reportBuilder.funnelWindowNone": "Any time",
   "reportBuilder.funnelWindowDays": { one: "{count} day", other: "{count} days" },
   "reportBuilder.funnelWindowWeeks": { one: "{count} week", other: "{count} weeks" },
@@ -223,6 +231,8 @@ export const reportBuilder = {
     "You may not read the date these figures are bounded by.",
   "reportBuilder.analyticsNotComputedReason.encrypted_at_rest":
     "A field these figures read is encrypted at rest.",
+  "reportBuilder.analyticsNotComputedReason.steps_not_one_moment":
+    "This deployment cannot read every step at one moment, so the steps are not counted one record at a time.",
   "reportBuilder.deliveredFrom":
     "This is the result this report sent you when it ran on its schedule ({when}), as your access allowed then. It is kept until {until}.",
   "reportBuilder.deliveredNothingKept":
