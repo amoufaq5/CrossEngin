@@ -244,4 +244,7 @@ export const reportBuilder = {
   "reportBuilder.earlierDeliveryStatus.suppressed": "Nothing matched",
   "reportBuilder.earlierDeliveryStatus.skipped": "Not sent",
   "reportBuilder.earlierDeliveryStatus.refused": "Refused",
+  "reportBuilder.earlierDeliveriesMore": "Show older deliveries",
+  "reportBuilder.earlierDeliveriesMoreLoading": "Loading…",
+  "reportBuilder.earlierDeliveriesMoreFailed": "Older deliveries could not be loaded. Try again.",
 } as const;

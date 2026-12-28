@@ -1950,6 +1950,7 @@ Configure it in `.env` (never on the command line — the key and secret are cre
 | `OBJECT_STORAGE_ADDRESSING` | `path` (the default, works everywhere) or `virtual_host`. |
 | `OBJECT_STORAGE_KEY_PREFIX` | Optional, e.g. `crossengin/`, when the bucket is shared. |
 | `OBJECT_STORAGE_SESSION_TOKEN` | Only for a temporary credential. |
+| `OBJECT_STORAGE_PREVIOUS_BUCKETS` / `OBJECT_STORAGE_PREVIOUS_KEY_PREFIXES` | Optional, after moving: earlier buckets (same endpoint and key) and earlier prefixes (`none` for no prefix), comma-separated. The scheduled-report sweep then still deletes an expired object where it was written; without them it keeps that object's row and names it in a warning on every sweep (ADR-0647). |
 
 The first five are required together: a partial set **refuses to boot** and names what is missing,
 because a half-configured bucket would boot, report storage as working and fail on the first
@@ -2004,6 +2005,12 @@ transaction**: if a later step of the deletion fails, the database rolls back an
 deleted, and the retry finds nothing left and attests the same count of completed files (an object of an upload never completed is counted only by the attempt that saw it). Bucket versioning, replication
 and the provider's own backups keep copies this deletion does not reach — turn versioning off for
 this bucket, or set a lifecycle rule that expires noncurrent versions, if the proof must hold for them.
+
+A scheduled report's stored copy (`r2` delivery) is different: when `--report-run-retention-days`
+expires it, the sweep asks the bucket whether it is versioned and, if it is (or versioning is
+suspended), deletes **every version** of that key, not only the current one (ADR-0647). That needs
+the key to hold `s3:GetBucketVersioning`, `s3:ListBucketVersions` and `s3:DeleteObjectVersion` as
+well; without them the delete fails, the delivery row is kept, and the sweep tries again and warns.
 
 ## The listener, and stopping it
 

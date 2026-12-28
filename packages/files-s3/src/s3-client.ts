@@ -12,11 +12,19 @@ import {
 
 import {
   buildDeleteObjectsXml,
+  buildDeleteVersionsXml,
+  parseBucketVersioning,
   parseDeleteResult,
+  parseDeleteVersionsResult,
   parseErrorCode,
+  parseListObjectVersions,
   parseListObjectsV2,
+  type BucketVersioningState,
+  type DeleteVersionsResult,
   type ListedObject,
   type ListObjectsPage,
+  type ListVersionsPage,
+  type VersionToDelete,
 } from "./s3-xml.js";
 
 /**
@@ -383,6 +391,100 @@ export class S3ObjectStore {
     if (response.status < 200 || response.status >= 300)
       return this.fail("DeleteObjects", response);
     return parseDeleteResult(await response.text());
+  }
+
+  /**
+   * Whether the bucket keeps versions (`GetBucketVersioning`). A plain `DeleteObject` on a versioned
+   * bucket removes nothing: it adds a delete marker and every earlier version stays, readable by
+   * anyone who can list versions. A caller that means "gone" asks this first and, for `enabled` or
+   * `suspended`, deletes each version — `deleteAllVersions`.
+   */
+  async versioning(): Promise<BucketVersioningState> {
+    const response = await this.send(
+      "GetBucketVersioning",
+      "GET",
+      null,
+      [["versioning", ""]],
+      {},
+      null,
+    );
+    if (response.status < 200 || response.status >= 300)
+      return this.fail("GetBucketVersioning", response);
+    return parseBucketVersioning(await response.text());
+  }
+
+  /** One page of `ListObjectVersions` under `prefix`, versions and delete markers together. */
+  async listVersionsPage(
+    prefix: string,
+    marker: { readonly keyMarker: string; readonly versionIdMarker: string | null } | null,
+  ): Promise<ListVersionsPage> {
+    const query: (readonly [string, string])[] = [
+      ["versions", ""],
+      ["prefix", prefix],
+    ];
+    if (marker !== null) {
+      query.push(["key-marker", marker.keyMarker]);
+      if (marker.versionIdMarker !== null)
+        query.push(["version-id-marker", marker.versionIdMarker]);
+    }
+    const response = await this.send("ListObjectVersions", "GET", null, query, {}, null);
+    if (response.status < 200 || response.status >= 300)
+      return this.fail("ListObjectVersions", response);
+    return parseListObjectVersions(await response.text());
+  }
+
+  /** Deletes at most `S3_DELETE_BATCH_LIMIT` named versions, answering per version. */
+  async deleteVersions(versions: readonly VersionToDelete[]): Promise<DeleteVersionsResult> {
+    if (versions.length === 0) return { deleted: [], errors: [] };
+    if (versions.length > S3_DELETE_BATCH_LIMIT) {
+      throw new Error(`DeleteObjects takes at most ${S3_DELETE_BATCH_LIMIT.toString()} versions`);
+    }
+    const body = buildDeleteVersionsXml(versions);
+    const md5 = createHash("md5").update(body).digest("base64");
+    const response = await this.send(
+      "DeleteObjects",
+      "POST",
+      null,
+      [["delete", ""]],
+      { "content-md5": md5, "content-type": "application/xml" },
+      body,
+    );
+    if (response.status < 200 || response.status >= 300)
+      return this.fail("DeleteObjects", response);
+    return parseDeleteVersionsResult(await response.text());
+  }
+
+  /**
+   * Deletes every version of exactly one key, and every delete marker, so nothing of the object is
+   * left in a versioned bucket. Answers how many versions it deleted (0 when the key held none).
+   *
+   * The listing is by prefix, so it also names keys that merely start with this one (`a.csv` lists
+   * `a.csvx`); those are filtered out, never deleted. S3 orders a listing by key, so the walk stops
+   * at the first page that has moved past the key. A per-version error throws, naming the code: the
+   * object is then not gone, and a caller that counted it as deleted would be wrong about storage.
+   */
+  async deleteAllVersions(key: string): Promise<number> {
+    const mine: VersionToDelete[] = [];
+    let marker: { keyMarker: string; versionIdMarker: string | null } | null = null;
+    for (;;) {
+      const page: ListVersionsPage = await this.listVersionsPage(key, marker);
+      let passed = false;
+      for (const v of page.versions) {
+        if (v.key === key) mine.push({ key: v.key, versionId: v.versionId });
+        else if (v.key > key) passed = true;
+      }
+      if (passed || page.nextKeyMarker === null) break;
+      marker = { keyMarker: page.nextKeyMarker, versionIdMarker: page.nextVersionIdMarker };
+    }
+    let deleted = 0;
+    for (let i = 0; i < mine.length; i += S3_DELETE_BATCH_LIMIT) {
+      const result = await this.deleteVersions(mine.slice(i, i + S3_DELETE_BATCH_LIMIT));
+      if (result.errors.length > 0) {
+        throw new S3RequestFailed("DeleteObjects", 200, result.errors[0]?.code ?? "per_key_error");
+      }
+      deleted += result.deleted.length;
+    }
+    return deleted;
   }
 
   /**

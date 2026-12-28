@@ -3234,13 +3234,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // ── Outbound integrations (ADR-0567) ── begin
   // A scheduled report's webhook body is a copy of its rows; it is kept no longer than a stored
   // delivery (`--report-run-retention-days`), and never less than a slot row, so a retaken slot still
-  // finds the event it queued (ADR-0637).
+  // finds the event it queued (ADR-0637). `--report-webhook-retention-days` sets it on its own, for a
+  // deployment that wants the bodies kept longer to debug a receiver (ADR-0647).
   const reportEventRetentionDays: Readonly<Record<string, number>> = options.reportSchedules
     ? {
-        [DECLARED_REPORT_WEBHOOK_EVENT]: Math.max(
-          options.reportRunRetentionDays,
-          DECLARED_SLOT_MIN_KEEP_DAYS,
-        ),
+        [DECLARED_REPORT_WEBHOOK_EVENT]:
+          options.reportWebhookRetentionDays ??
+          Math.max(options.reportRunRetentionDays, DECLARED_SLOT_MIN_KEEP_DAYS),
       }
     : {};
   // Record events are queued in the entity write's own transaction (ambient); the three user events
@@ -4240,7 +4240,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   let declaredReportStorage: DeclaredStoragePort | null = null;
   if (objectStorageEnv.kind === "configured" && conn !== undefined) {
     const objectStore = new S3ObjectStore(objectStorageEnv.config, globalS3Fetch);
-    declaredReportStorage = declaredStoragePort(objectStore, objectStorageEnv.keyPrefix);
+    // Earlier buckets reach the same endpoint with the same key, so the sweep deletes an expired
+    // report object where it was written rather than stranding it (ADR-0647).
+    declaredReportStorage = declaredStoragePort(objectStore, objectStorageEnv.keyPrefix, {
+      previousBuckets: objectStorageEnv.previousBuckets.map(
+        (bucket) => new S3ObjectStore({ ...objectStorageEnv.config, bucket }, globalS3Fetch),
+      ),
+      previousKeyPrefixes: objectStorageEnv.previousKeyPrefixes,
+    });
     const fileStore = new PostgresFileStore(conn, {
       ...schemaOpt,
       onUnreadable: (row) =>
@@ -9005,10 +9012,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         webhooks: declaredWebhooks,
         // An expired storage delivery's object goes with its row (ADR-0637).
         onObjectSweep: (e) =>
-          (e.failed + e.notReachable > 0 ? console.warn : console.log)(
+          (e.failed + e.notReachable + e.otherBucket + e.outsidePrefix > 0 ? console.warn : console.log)(
             `[report-schedules] tenant ${e.tenantId}: ${e.removed.toString()} expired report object(s) deleted from storage` +
+              (e.versionsRemoved > 0
+                ? ` (${e.versionsRemoved.toString()} in a versioned bucket, every version deleted)`
+                : "") +
               (e.failed > 0 ? `, ${e.failed.toString()} delete(s) failed and are tried again next sweep` : "") +
-              (e.outsidePrefix > 0 ? `, ${e.outsidePrefix.toString()} key(s) outside the company's prefix left alone` : "") +
+              // ADR-0647: kept, not dropped — the remedy is to declare where they were written.
+              (e.otherBucket > 0
+                ? `, ${e.otherBucket.toString()} in a bucket this deployment does not declare: their rows are kept until OBJECT_STORAGE_PREVIOUS_BUCKETS names it`
+                : "") +
+              (e.outsidePrefix > 0
+                ? `, ${e.outsidePrefix.toString()} outside every key prefix this deployment declares: their rows are kept until OBJECT_STORAGE_PREVIOUS_KEY_PREFIXES names it`
+                : "") +
               (e.notReachable > 0
                 ? `, ${e.notReachable.toString()} left in storage because this deployment has no object storage now (the bucket's lifecycle rule governs them)`
                 : ""),

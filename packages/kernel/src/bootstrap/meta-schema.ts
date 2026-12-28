@@ -16713,6 +16713,14 @@ export const META_DECLARED_REPORT_DELIVERIES: TableDefinition = {
       type: "TEXT",
       check: "char_length(destination) BETWEEN 1 AND 1024",
     },
+    // ADR-0647: the bucket an object destination's key is in, so the sweep deletes where the run
+    // wrote rather than wherever the deployment points now. NULL on every row written before it, and on
+    // any destination that is not an object key; the sweep reads NULL as the configured bucket.
+    {
+      name: "object_bucket",
+      type: "TEXT",
+      check: "object_bucket ~ '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'",
+    },
     {
       name: "status",
       type: "TEXT",

@@ -21,6 +21,7 @@ import {
   declaredDeliveryId,
   declaredSlotExpiry,
   type DeclaredDeliveryWrite,
+  type DeclaredObjectRef,
   type DeclaredReportStorePort,
 } from "./report-declared-store.js";
 import {
@@ -73,9 +74,24 @@ export interface DeclaredStoragePort {
   readonly bucket: string;
   /** `OBJECT_STORAGE_KEY_PREFIX`; a tenant's objects sit under `<prefix>t_<tenant>/`. */
   readonly keyPrefix: string;
+  /**
+   * Earlier key prefixes (`OBJECT_STORAGE_PREVIOUS_KEY_PREFIXES`, ADR-0647) whose keys the sweep may
+   * still delete, so an object written before the prefix changed is not stranded. `""` is a deployment
+   * that once had no prefix.
+   */
+  readonly previousKeyPrefixes: readonly string[];
+  /**
+   * Every bucket the sweep may delete in: `bucket`, then earlier ones declared
+   * (`OBJECT_STORAGE_PREVIOUS_BUCKETS`, ADR-0647). A row naming any other bucket is kept and reported.
+   */
+  readonly removableBuckets: readonly string[];
   put(key: string, body: string, contentType: string): Promise<void>;
-  /** Deletes one object; an object already gone is not an error. */
-  remove(key: string): Promise<void>;
+  /**
+   * Deletes one object in one of `removableBuckets`; an object already gone is not an error. In a
+   * versioned bucket every version and delete marker of the key is deleted (ADR-0647), because a plain
+   * delete there removes nothing; answers which of the two it did.
+   */
+  remove(ref: DeclaredObjectRef): Promise<"deleted" | "versions_deleted">;
 }
 
 /** Expired stored objects one sweep removes from storage; the rest wait for the next sweep. */
@@ -86,9 +102,19 @@ export interface DeclaredObjectSweep {
   readonly tenantId: string;
   /** Objects deleted from the deployment's storage. */
   readonly removed: number;
+  /** Of `removed`, those in a versioned bucket, deleted version by version (ADR-0647). */
+  readonly versionsRemoved: number;
   /** Deletes that failed; their rows are kept and the next sweep tries again. */
   readonly failed: number;
-  /** Keys outside the company's own prefix, which no sweep deletes; their rows are dropped. */
+  /**
+   * Objects in a bucket this deployment does not declare (ADR-0647): it cannot reach them, so their
+   * rows are kept and they are reported on every sweep until the bucket is declared or the rows go.
+   */
+  readonly otherBucket: number;
+  /**
+   * Keys outside every own prefix this deployment declares (or with a `.`/`..` segment), which no sweep
+   * deletes; their rows are kept and reported (ADR-0647; they were dropped before).
+   */
   readonly outsidePrefix: number;
   /** Objects left in storage because this deployment has no object storage now; their rows are dropped. */
   readonly notReachable: number;
@@ -186,6 +212,16 @@ function webhookTag(url: string): string {
 const SEGMENT_SAFE = /[^A-Za-z0-9._-]+/g;
 
 /**
+ * Whether a storage template can render one key for two different slots: it names no `{slot}`. Such a
+ * key is the newest object for every slot that writes it, so its write and the sweep's delete are
+ * serialised on the object's lock (ADR-0647). `{date}` alone is not enough to make a key unique (an
+ * hourly schedule writes it 24 times a day), so only `{slot}` does.
+ */
+export function declaredKeyRepeatsAcrossSlots(pathTemplate: string): boolean {
+  return !pathTemplate.includes("{slot}");
+}
+
+/**
  * Where one recipient's copy of one slot is written: `<prefix>t_<tenant>/reports/<path>/<person>.<fmt>`.
  * The company's own prefix always comes first and the path is cleaned segment by segment, so no
  * template can write outside the company's prefix or into another company's.
@@ -213,6 +249,15 @@ export function declaredObjectKey(
   const path = segments.length === 0 ? input.reportId : segments.join("/");
   return `${storage.keyPrefix}t_${tenantId}/reports/${path}/${input.recipientId}.${input.format}`;
 }
+
+/**
+ * What a destination hands its record callback: the slot's facts are filled in by the callback, and
+ * `objectBucket` is given only by a storage delivery whose destination is an object key.
+ */
+type DeliveryRecordInput = Omit<
+  DeclaredDeliveryWrite,
+  "id" | "slotId" | "reportId" | "slot" | "expiresAt" | "objectBucket"
+> & { readonly objectBucket?: string };
 
 interface Counters {
   notified: number;
@@ -249,33 +294,74 @@ export class DeclaredReportScheduleRunner {
   async sweep(tenantId: string, now: string): Promise<number> {
     const store = this.deps.store;
     const storage = this.deps.storage;
-    const keys = await store.expiredObjectKeys(tenantId, now, DECLARED_OBJECT_SWEEP_BATCH);
+    if (storage === null) {
+      // Nothing here can ever reach the objects, so the rows go and the log says how many objects
+      // were left to the bucket's own lifecycle rule (ADR-0637).
+      const expired = await store.expiredObjects(tenantId, now, null, DECLARED_OBJECT_SWEEP_BATCH);
+      const rows = await store.sweep(tenantId, now, null, null);
+      const notReachable = expired.reachable.length;
+      if (notReachable > 0)
+        this.deps.onObjectSweep?.({
+          tenantId,
+          removed: 0,
+          versionsRemoved: 0,
+          failed: 0,
+          otherBucket: 0,
+          outsidePrefix: 0,
+          notReachable,
+        });
+      return rows;
+    }
+    const legacyBucket = storage.bucket;
+    const ownPrefixes = [storage.keyPrefix, ...storage.previousKeyPrefixes].map(
+      (p) => `${p}t_${tenantId}/reports/`,
+    );
+    const expired = await store.expiredObjects(
+      tenantId,
+      now,
+      { buckets: storage.removableBuckets, legacyBucket, ownPrefixes },
+      DECLARED_OBJECT_SWEEP_BATCH,
+    );
     let removed = 0;
+    let versionsRemoved = 0;
     let failed = 0;
-    let outsidePrefix = 0;
-    let released: string[] | null = null;
-    if (storage !== null) {
-      released = [];
-      const own = `${storage.keyPrefix}t_${tenantId}/reports/`;
-      for (const key of keys) {
-        if (!key.startsWith(own) || key.split("/").some((seg) => seg === ".." || seg === ".")) {
-          outsidePrefix += 1;
-          released.push(key);
-          continue;
-        }
-        try {
-          await storage.remove(key);
-          removed += 1;
-          released.push(key);
-        } catch {
-          failed += 1;
-        }
+    const released: DeclaredObjectRef[] = [];
+    for (const ref of expired.reachable) {
+      // The store's scope test is repeated here, because a row is the tenant's to edit and the store
+      // may be one this code does not control: only an own key in a declared bucket is ever deleted.
+      if (
+        !storage.removableBuckets.includes(ref.bucket) ||
+        !ownPrefixes.some((p) => ref.key.startsWith(p)) ||
+        ref.key.split("/").some((seg) => seg === "." || seg === "..")
+      )
+        continue;
+      try {
+        // Under the object's lock, and only if no unexpired row names it now: a run writing a key that
+        // repeats across slots holds the same lock until its row is recorded (ADR-0647), so the check
+        // sees that row or the run writes after the delete — never a delete of what it just wrote.
+        const outcome = await store.withObjectLock(tenantId, ref, async () => {
+          if (await store.objectLive(tenantId, ref, legacyBucket, now)) return "live" as const;
+          return storage.remove(ref);
+        });
+        if (outcome === "live") continue;
+        removed += 1;
+        if (outcome === "versions_deleted") versionsRemoved += 1;
+        released.push(ref);
+      } catch {
+        failed += 1;
       }
     }
-    const rows = await store.sweep(tenantId, now, released);
-    const notReachable = storage === null ? keys.length : 0;
-    if (removed + failed + outsidePrefix + notReachable > 0)
-      this.deps.onObjectSweep?.({ tenantId, removed, failed, outsidePrefix, notReachable });
+    const rows = await store.sweep(tenantId, now, released, legacyBucket);
+    if (removed + failed + expired.otherBucket + expired.outsidePrefix > 0)
+      this.deps.onObjectSweep?.({
+        tenantId,
+        removed,
+        versionsRemoved,
+        failed,
+        otherBucket: expired.otherBucket,
+        outsidePrefix: expired.outsidePrefix,
+        notReachable: 0,
+      });
     return rows;
   }
 
@@ -364,12 +450,12 @@ export class DeclaredReportScheduleRunner {
       slot: slot.toISOString(),
       expiresAt: declaredDeliveryExpiry(now, deps.retentionDays),
     };
-    const record = (
-      d: Omit<DeclaredDeliveryWrite, keyof typeof base | "id">,
-    ): Promise<string | null> =>
+    // Only a storage delivery names an object, and it says which bucket; every other row names none.
+    const record = (d: DeliveryRecordInput): Promise<string | null> =>
       deps.store.recordDelivery(tenantId, {
         ...base,
         ...d,
+        objectBucket: d.objectBucket ?? null,
         id: declaredDeliveryId(tenantId, claim.slotId, d.deliveryKey),
       });
     let n = 0;
@@ -523,18 +609,21 @@ export class DeclaredReportScheduleRunner {
       readonly s: DeclaredStorageDelivery;
       readonly format: DeclaredMachineFormat;
     },
-    record: (
-      d: Omit<DeclaredDeliveryWrite, "id" | "slotId" | "reportId" | "slot" | "expiresAt">,
-    ) => Promise<string | null>,
+    record: (d: DeliveryRecordInput) => Promise<string | null>,
     c: Counters,
   ): Promise<void> {
     const storage = this.deps.storage;
-    const refuse = async (reason: string, destination: string): Promise<void> => {
+    const refuse = async (
+      reason: string,
+      destination: string,
+      objectBucket?: string,
+    ): Promise<void> => {
       await record({
         channel: "r2",
         deliveryKey: k.key,
         recipientId: userId,
         destination,
+        ...(objectBucket !== undefined ? { objectBucket } : {}),
         status: "refused",
         reason,
         resultJson: null,
@@ -561,6 +650,7 @@ export class DeclaredReportScheduleRunner {
         deliveryKey: k.key,
         recipientId: userId,
         destination: objectKey,
+        objectBucket: storage.bucket,
         status: "suppressed",
         reason: null,
         resultJson: null,
@@ -574,32 +664,48 @@ export class DeclaredReportScheduleRunner {
       return;
     }
     const m = result.machine(locale);
-    if (m.kind === "refused") return refuse(m.code, objectKey);
+    if (m.kind === "refused") return refuse(m.code, objectKey, storage.bucket);
     const content = k.format === "csv" ? `\uFEFF${m.csv}` : JSON.stringify(m.json);
-    try {
-      await storage.put(
-        objectKey,
-        content,
-        k.format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8",
+    const write = async (): Promise<void> => {
+      try {
+        await storage.put(
+          objectKey,
+          content,
+          k.format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8",
+        );
+      } catch {
+        return refuse("r2_put_failed", objectKey, storage.bucket);
+      }
+      await record({
+        channel: "r2",
+        deliveryKey: k.key,
+        recipientId: userId,
+        destination: objectKey,
+        objectBucket: storage.bucket,
+        status: "delivered",
+        reason: null,
+        resultJson: null,
+        rowsTotal: result.rowsTotal,
+        truncated: result.truncated,
+        columnsShown: result.shownKeys.filter((x) => !m.sensitiveWithheld.includes(x)),
+        columnsWithheld: [...new Set([...result.withheldKeys, ...m.sensitiveWithheld])],
+        locale,
+      });
+      c.stored += 1;
+    };
+    // A key that can repeat across slots (no `{slot}` in the template) is written and recorded under
+    // the object's lock, which the sweep takes too (ADR-0647): otherwise a sweep that judged the key's
+    // only rows expired could delete the object this run has just written, before its row is visible.
+    // A key unique to the slot cannot be any expired row's key, so it needs no lock.
+    if (declaredKeyRepeatsAcrossSlots(k.s.pathTemplate)) {
+      await this.deps.store.withObjectLock(
+        tenantId,
+        { bucket: storage.bucket, key: objectKey },
+        write,
       );
-    } catch {
-      return refuse("r2_put_failed", objectKey);
+      return;
     }
-    await record({
-      channel: "r2",
-      deliveryKey: k.key,
-      recipientId: userId,
-      destination: objectKey,
-      status: "delivered",
-      reason: null,
-      resultJson: null,
-      rowsTotal: result.rowsTotal,
-      truncated: result.truncated,
-      columnsShown: result.shownKeys.filter((x) => !m.sensitiveWithheld.includes(x)),
-      columnsWithheld: [...new Set([...result.withheldKeys, ...m.sensitiveWithheld])],
-      locale,
-    });
-    c.stored += 1;
+    await write();
   }
 
   /**
@@ -616,9 +722,7 @@ export class DeclaredReportScheduleRunner {
     n: number,
     runner: ReportBuilderRunner,
     now: Date,
-    record: (
-      d: Omit<DeclaredDeliveryWrite, "id" | "slotId" | "reportId" | "slot" | "expiresAt">,
-    ) => Promise<string | null>,
+    record: (d: DeliveryRecordInput) => Promise<string | null>,
     c: Counters,
   ): Promise<true | null> {
     const deps = this.deps;
@@ -731,10 +835,7 @@ function personFacts(
   userId: string,
   personKey: string,
   locale: string,
-): Omit<
-  DeclaredDeliveryWrite,
-  "id" | "slotId" | "reportId" | "slot" | "expiresAt" | "status" | "resultJson"
-> {
+): Omit<DeliveryRecordInput, "status" | "resultJson"> {
   return {
     channel: "person",
     deliveryKey: personKey,

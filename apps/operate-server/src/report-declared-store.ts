@@ -80,6 +80,12 @@ export interface DeclaredDeliveryWrite {
   readonly deliveryKey: string;
   readonly recipientId: string;
   readonly destination: string | null;
+  /**
+   * The bucket an object destination names a key in (ADR-0647), so the sweep deletes where the run
+   * actually wrote and not wherever the deployment points now. Null for any destination that is not an
+   * object key (a person, a webhook endpoint, a refusal naming only a bucket).
+   */
+  readonly objectBucket: string | null;
   readonly status: DeclaredDeliveryStatus;
   readonly reason: string | null;
   readonly resultJson: string | null;
@@ -120,6 +126,46 @@ export interface DeclaredSlotFinish {
   readonly now: string;
 }
 
+/** One object a storage delivery wrote: the bucket and the full key (ADR-0647). */
+export interface DeclaredObjectRef {
+  readonly bucket: string;
+  readonly key: string;
+}
+
+/**
+ * Where this deployment may delete a stored delivery's object (ADR-0647). A tenant-context session can
+ * edit its own delivery rows, so a row is never trusted to name a bucket or a key on its own: a key is
+ * deleted only in a bucket this deployment declares and only under one of the company's own report
+ * prefixes, `<prefix>t_<tenant>/reports/`, for the current key prefix or one declared as earlier.
+ */
+export interface DeclaredObjectScope {
+  /** The buckets the sweep can delete in: the configured one, then earlier ones declared. */
+  readonly buckets: readonly string[];
+  /**
+   * The bucket a row recorded before rows named their bucket is taken to name: the configured one,
+   * which is where every such row was written unless the deployment changed bucket since.
+   */
+  readonly legacyBucket: string;
+  /** The company's own report prefixes, each ending in `/reports/`. */
+  readonly ownPrefixes: readonly string[];
+}
+
+/** What one tenant's expired storage deliveries name, split by whether this deployment can reach it. */
+export interface DeclaredExpiredObjects {
+  /** Objects the sweep may delete, at most the limit asked for. */
+  readonly reachable: readonly DeclaredObjectRef[];
+  /** Expired objects in a bucket this deployment does not declare; their rows are kept. */
+  readonly otherBucket: number;
+  /** Expired objects outside every own prefix (or with a `.`/`..` segment); their rows are kept. */
+  readonly outsidePrefix: number;
+}
+
+/** A position in a person's delivery list: the last row a page showed (ADR-0647). */
+export interface DeclaredDeliveryCursor {
+  readonly createdAt: string;
+  readonly id: string;
+}
+
 export interface DeclaredReportStorePort {
   claimSlot(tenantId: string, input: DeclaredSlotClaimInput): Promise<DeclaredSlotClaim>;
   /** Hands a claim back so the next tick takes it again; only the replica that holds it may. */
@@ -130,30 +176,99 @@ export interface DeclaredReportStorePort {
   /** The delivery's id, or null when one for this slot and key was already recorded. */
   recordDelivery(tenantId: string, delivery: DeclaredDeliveryWrite): Promise<string | null>;
   delivery(tenantId: string, deliveryId: string): Promise<DeclaredDelivery | null>;
-  /** A person's own deliveries of one declared report, newest first. */
+  /**
+   * A person's own deliveries of one declared report, newest first, starting after `after` when given
+   * (ADR-0647): ordered by `(created_at, id)` descending, so a page boundary is exact.
+   */
   deliveriesOf(
     tenantId: string,
     reportId: string,
     recipientId: string,
     limit: number,
+    after?: DeclaredDeliveryCursor | null,
   ): Promise<readonly DeclaredDeliverySummary[]>;
   /**
-   * The object keys expired storage deliveries point at, at most `limit`, and only keys no unexpired
-   * delivery also points at (a template with no `{slot}` writes one key every slot, so an old row's key
-   * may be the newest object's). The runner removes these from storage before the rows go (ADR-0637).
+   * The objects expired storage deliveries point at, at most `limit` of them reachable under `scope`,
+   * and only objects no unexpired delivery also points at (a template with no `{slot}` writes one key
+   * every slot, so an old row's key may be the newest object's). The runner removes the reachable ones
+   * from storage before the rows go (ADR-0637); the others are counted and their rows kept (ADR-0647).
+   * `scope` null (the deployment has no object storage) answers every expired object as reachable, for
+   * the runner to count and release.
    */
-  expiredObjectKeys(tenantId: string, now: string, limit: number): Promise<readonly string[]>;
+  expiredObjects(
+    tenantId: string,
+    now: string,
+    scope: DeclaredObjectScope | null,
+    limit: number,
+  ): Promise<DeclaredExpiredObjects>;
+  /** Whether an unexpired delivered storage row names this object; the sweep asks under the key's lock. */
+  objectLive(
+    tenantId: string,
+    ref: DeclaredObjectRef,
+    legacyBucket: string,
+    now: string,
+  ): Promise<boolean>;
+  /**
+   * Runs `fn` holding a transaction-scoped lock on one object (ADR-0647). A run writing a key that can
+   * repeat across slots (a template with no `{slot}`) holds it from its write until its row is
+   * recorded, and the sweep holds it from its liveness check until its delete, so a sweep can never
+   * delete the object a run has just written for a slot whose row is not yet visible.
+   */
+  withObjectLock<T>(tenantId: string, ref: DeclaredObjectRef, fn: () => Promise<T>): Promise<T>;
   /**
    * Removes deliveries past `expires_at`, and slots past theirs that are not running and hold no
-   * delivery any more. A delivered storage row is removed only when its key is in `releasedObjectKeys`
-   * (its object was removed, or cannot be), so an object whose removal failed keeps the row that names
-   * it and is tried again by the next sweep; `null` releases every one (the deployment has no storage).
+   * delivery any more. A delivered storage row is removed only when its object is in `released` (it was
+   * removed, or nothing here can ever remove it), so an object whose removal failed, or that this
+   * deployment cannot reach, keeps the row that names it; `null` releases every one (the deployment has
+   * no storage). A row whose object an unexpired row also names is removed too (ADR-0647): that row
+   * keeps the object in sight, so the sweep that finally removes it deletes every version, and a key that
+   * repeats across slots no longer leaves one kept row per slot behind. `legacyBucket` is the bucket a
+   * row naming none is taken to name.
    */
   sweep(
     tenantId: string,
     now: string,
-    releasedObjectKeys: readonly string[] | null,
+    released: readonly DeclaredObjectRef[] | null,
+    legacyBucket: string | null,
   ): Promise<number>;
+}
+
+/** The advisory-lock text for one object: canonical JSON, so no separator can collide. */
+export function declaredObjectLockKey(tenantId: string, ref: DeclaredObjectRef): string {
+  return JSON.stringify(["crossengin.declared-object.v1", tenantId, ref.bucket, ref.key]);
+}
+
+/** A key with a `.` or `..` segment names no object a run writes; the sweep never deletes one. */
+export function declaredKeyHasDotSegment(key: string): boolean {
+  return key.split("/").some((seg) => seg === "." || seg === "..");
+}
+
+/** Whether `key` is one the sweep may delete under `scope`'s own prefixes. */
+export function declaredKeyInScope(key: string, ownPrefixes: readonly string[]): boolean {
+  return !declaredKeyHasDotSegment(key) && ownPrefixes.some((p) => key.startsWith(p));
+}
+
+const CURSOR_RE = /^[A-Za-z0-9_-]{1,200}$/;
+
+export function encodeDeclaredDeliveryCursor(c: DeclaredDeliveryCursor): string {
+  return Buffer.from(JSON.stringify([c.createdAt, c.id]), "utf8").toString("base64url");
+}
+
+/** Null for anything that is not a cursor this surface issued. */
+export function decodeDeclaredDeliveryCursor(raw: string): DeclaredDeliveryCursor | null {
+  if (!CURSOR_RE.test(raw)) return null;
+  try {
+    const v: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+    if (!Array.isArray(v) || v.length !== 2) return null;
+    const [createdAt, id] = v as unknown[];
+    if (typeof createdAt !== "string" || typeof id !== "string") return null;
+    if (!isDeclaredDeliveryId(id)) return null;
+    const t = Date.parse(createdAt);
+    if (!Number.isFinite(t) || new Date(t).toISOString() !== createdAt) return null;
+    return { createdAt, id };
+  } catch {
+    return null;
+  }
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -359,6 +474,7 @@ export class PostgresDeclaredReportStore implements DeclaredReportStorePort {
     const deliveryKey = d.deliveryKey;
     const recipientId = d.recipientId;
     const destination = d.destination;
+    const objectBucket = d.objectBucket;
     const status = d.status;
     const reason = d.reason;
     const resultJson = d.resultJson;
@@ -370,7 +486,7 @@ export class PostgresDeclaredReportStore implements DeclaredReportStorePort {
     const expiresAt = d.expiresAt;
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query<{ id: unknown }>(
-        `INSERT INTO ${this.deliveries} (id, tenant_id, slot_id, report_id, slot, channel, delivery_key, recipient_id, destination, status, reason, result_json, rows_total, truncated, columns_shown, columns_withheld, locale, expires_at) VALUES ($18::uuid, $1::uuid, $2::uuid, $3, $4::timestamptz, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::text[], $15::text[], $16, $17::timestamptz) ON CONFLICT (slot_id, delivery_key) DO NOTHING RETURNING id`,
+        `INSERT INTO ${this.deliveries} (id, tenant_id, slot_id, report_id, slot, channel, delivery_key, recipient_id, destination, status, reason, result_json, rows_total, truncated, columns_shown, columns_withheld, locale, expires_at, object_bucket) VALUES ($18::uuid, $1::uuid, $2::uuid, $3, $4::timestamptz, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::text[], $15::text[], $16, $17::timestamptz, $19) ON CONFLICT (slot_id, delivery_key) DO NOTHING RETURNING id`,
         [
           tenantId,
           slotId,
@@ -390,6 +506,7 @@ export class PostgresDeclaredReportStore implements DeclaredReportStorePort {
           locale,
           expiresAt,
           id,
+          objectBucket,
         ],
       );
       const row = res.rows[0];
@@ -414,11 +531,17 @@ export class PostgresDeclaredReportStore implements DeclaredReportStorePort {
     reportId: string,
     recipientId: string,
     limit: number,
+    after: DeclaredDeliveryCursor | null = null,
   ): Promise<readonly DeclaredDeliverySummary[]> {
+    const afterAt = after?.createdAt ?? null;
+    const afterId = after?.id ?? null;
     return withTenantContext(this.conn, tenantId, async (tx) => {
+      // Ordered and compared at the millisecond a row is read back at (`requireIsoInstant`), so a
+      // cursor taken from a row names exactly the position that row holds: comparing the stored
+      // microseconds against a millisecond cursor would skip rows that share its millisecond.
       const res = await tx.query<DeliveryRow>(
-        `SELECT ${DELIVERY_SUMMARY_COLUMNS} FROM ${this.deliveries} WHERE tenant_id = $1::uuid AND report_id = $2 AND recipient_id = $3 AND channel = 'person' ORDER BY created_at DESC, id DESC LIMIT $4`,
-        [tenantId, reportId, recipientId, limit],
+        `SELECT ${DELIVERY_SUMMARY_COLUMNS} FROM ${this.deliveries} WHERE tenant_id = $1::uuid AND report_id = $2 AND recipient_id = $3 AND channel = 'person' AND ($5::timestamptz IS NULL OR (date_trunc('milliseconds', created_at), id) < ($5::timestamptz, $6::uuid)) ORDER BY date_trunc('milliseconds', created_at) DESC, id DESC LIMIT $4`,
+        [tenantId, reportId, recipientId, limit, afterAt, afterId],
       );
       return readRows(
         res.rows,
@@ -429,34 +552,95 @@ export class PostgresDeclaredReportStore implements DeclaredReportStorePort {
     });
   }
 
-  async expiredObjectKeys(
+  async expiredObjects(
     tenantId: string,
     now: string,
+    scope: DeclaredObjectScope | null,
     limit: number,
-  ): Promise<readonly string[]> {
+  ): Promise<DeclaredExpiredObjects> {
+    const legacyBucket = scope?.legacyBucket ?? "";
     return withTenantContext(this.conn, tenantId, async (tx) => {
-      const res = await tx.query<{ destination: unknown }>(
-        `SELECT DISTINCT d.destination FROM ${this.deliveries} d WHERE d.tenant_id = $1::uuid AND d.channel = 'r2' AND d.status = 'delivered' AND d.destination IS NOT NULL AND d.expires_at < $2::timestamptz AND NOT EXISTS (SELECT 1 FROM ${this.deliveries} k WHERE k.tenant_id = $1::uuid AND k.channel = 'r2' AND k.status = 'delivered' AND k.destination = d.destination AND k.expires_at >= $2::timestamptz) ORDER BY d.destination LIMIT $3`,
-        [tenantId, now, limit],
+      // Every expired delivered object, identified by (bucket, key), that no unexpired delivered row
+      // also names. The scope test is done here on the bounded page and on the counts; the reachable
+      // page is asked for separately so objects this deployment cannot reach never fill it.
+      const res = await tx.query<{ bucket: unknown; destination: unknown }>(
+        `SELECT DISTINCT COALESCE(d.object_bucket, $3) AS bucket, d.destination FROM ${this.deliveries} d WHERE d.tenant_id = $1::uuid AND d.channel = 'r2' AND d.status = 'delivered' AND d.destination IS NOT NULL AND d.expires_at < $2::timestamptz AND NOT EXISTS (SELECT 1 FROM ${this.deliveries} k WHERE k.tenant_id = $1::uuid AND k.channel = 'r2' AND k.status = 'delivered' AND k.destination = d.destination AND COALESCE(k.object_bucket, $3) = COALESCE(d.object_bucket, $3) AND k.expires_at >= $2::timestamptz) AND ($4::text[] IS NULL OR (COALESCE(d.object_bucket, $3) = ANY ($4::text[]) AND d.destination !~ '(^|/)[.][.]?(/|$)' AND EXISTS (SELECT 1 FROM unnest($5::text[]) p WHERE starts_with(d.destination, p)))) ORDER BY 1, 2 LIMIT $6`,
+        [
+          tenantId,
+          now,
+          legacyBucket,
+          scope === null ? null : [...scope.buckets],
+          scope === null ? [] : [...scope.ownPrefixes],
+          limit,
+        ],
       );
-      // A key, not a record: the predicate already excludes NULL, and a value that is not a string
-      // names no object, so it is skipped rather than taking the rest of the page with it.
-      return res.rows.flatMap((r) =>
-        typeof r.destination === "string" && r.destination.length > 0 ? [r.destination] : [],
+      // An object, not a record: a value that is not a string names no object, so it is skipped
+      // rather than taking the rest of the page with it.
+      const reachable = res.rows.flatMap((r) =>
+        typeof r.destination === "string" &&
+        r.destination.length > 0 &&
+        typeof r.bucket === "string" &&
+        r.bucket.length > 0
+          ? [{ bucket: r.bucket, key: r.destination }]
+          : [],
       );
+      if (scope === null) return { reachable, otherBucket: 0, outsidePrefix: 0 };
+      const counts = await tx.query<{ other_bucket: unknown; outside_prefix: unknown }>(
+        `SELECT count(*) FILTER (WHERE NOT (o.bucket = ANY ($4::text[]))) AS other_bucket, count(*) FILTER (WHERE o.bucket = ANY ($4::text[]) AND (o.destination ~ '(^|/)[.][.]?(/|$)' OR NOT EXISTS (SELECT 1 FROM unnest($5::text[]) p WHERE starts_with(o.destination, p)))) AS outside_prefix FROM (SELECT DISTINCT COALESCE(d.object_bucket, $3) AS bucket, d.destination FROM ${this.deliveries} d WHERE d.tenant_id = $1::uuid AND d.channel = 'r2' AND d.status = 'delivered' AND d.destination IS NOT NULL AND d.expires_at < $2::timestamptz AND NOT EXISTS (SELECT 1 FROM ${this.deliveries} k WHERE k.tenant_id = $1::uuid AND k.channel = 'r2' AND k.status = 'delivered' AND k.destination = d.destination AND COALESCE(k.object_bucket, $3) = COALESCE(d.object_bucket, $3) AND k.expires_at >= $2::timestamptz)) o`,
+        [tenantId, now, legacyBucket, [...scope.buckets], [...scope.ownPrefixes]],
+      );
+      const c = counts.rows[0];
+      return {
+        reachable,
+        otherBucket: nullableInt(c?.other_bucket, "other_bucket") ?? 0,
+        outsidePrefix: nullableInt(c?.outside_prefix, "outside_prefix") ?? 0,
+      };
+    });
+  }
+
+  async objectLive(
+    tenantId: string,
+    ref: DeclaredObjectRef,
+    legacyBucket: string,
+    now: string,
+  ): Promise<boolean> {
+    const bucket = ref.bucket;
+    const key = ref.key;
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const res = await tx.query<{ live: unknown }>(
+        `SELECT EXISTS (SELECT 1 FROM ${this.deliveries} k WHERE k.tenant_id = $1::uuid AND k.channel = 'r2' AND k.status = 'delivered' AND k.destination = $2 AND COALESCE(k.object_bucket, $3) = $4 AND k.expires_at >= $5::timestamptz) AS live`,
+        [tenantId, key, legacyBucket, bucket, now],
+      );
+      return res.rows[0]?.live === true;
+    });
+  }
+
+  async withObjectLock<T>(
+    tenantId: string,
+    ref: DeclaredObjectRef,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const lockKey = declaredObjectLockKey(tenantId, ref);
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      // Transaction-scoped, so a run or a sweep that dies mid-way releases it with its connection.
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [lockKey]);
+      return fn();
     });
   }
 
   async sweep(
     tenantId: string,
     now: string,
-    releasedObjectKeys: readonly string[] | null,
+    released: readonly DeclaredObjectRef[] | null,
+    legacyBucket: string | null,
   ): Promise<number> {
-    const released = releasedObjectKeys === null ? null : [...releasedObjectKeys];
+    const releasedBuckets = released === null ? null : released.map((r) => r.bucket);
+    const releasedKeys = released === null ? null : released.map((r) => r.key);
+    const legacy = legacyBucket ?? "";
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const gone = await tx.query(
-        `DELETE FROM ${this.deliveries} WHERE tenant_id = $1::uuid AND expires_at < $2::timestamptz AND NOT (channel = 'r2' AND status = 'delivered' AND destination IS NOT NULL AND $3::text[] IS NOT NULL AND NOT (destination = ANY ($3::text[])))`,
-        [tenantId, now, released],
+        `DELETE FROM ${this.deliveries} d WHERE d.tenant_id = $1::uuid AND d.expires_at < $2::timestamptz AND NOT (d.channel = 'r2' AND d.status = 'delivered' AND d.destination IS NOT NULL AND $3::text[] IS NOT NULL AND NOT EXISTS (SELECT 1 FROM unnest($3::text[], $4::text[]) AS r(bucket, key) WHERE r.bucket = COALESCE(d.object_bucket, $5) AND r.key = d.destination) AND NOT EXISTS (SELECT 1 FROM ${this.deliveries} k WHERE k.tenant_id = $1::uuid AND k.channel = 'r2' AND k.status = 'delivered' AND k.destination = d.destination AND COALESCE(k.object_bucket, $5) = COALESCE(d.object_bucket, $5) AND k.expires_at >= $2::timestamptz))`,
+        [tenantId, now, releasedBuckets, releasedKeys, legacy],
       );
       // A slot goes only once nothing it left is kept, so the cascade never takes a kept storage row.
       const slots = await tx.query(
@@ -482,15 +666,19 @@ interface MemorySlot {
   expiresAt: string;
 }
 
+type MemoryDelivery = DeclaredDelivery & {
+  tenantId: string;
+  deliveryKey: string;
+  destination: string | null;
+  objectBucket: string | null;
+};
+
 /** The store for tests and for a deployment with no database; one process, so a claim is a map entry. */
 export class InMemoryDeclaredReportStore implements DeclaredReportStorePort {
   readonly slots: MemorySlot[] = [];
-  readonly deliveries: (DeclaredDelivery & {
-    tenantId: string;
-    deliveryKey: string;
-    destination: string | null;
-  })[] = [];
+  readonly deliveries: MemoryDelivery[] = [];
   private n = 0;
+  private readonly locks = new Map<string, Promise<void>>();
 
   constructor(private readonly newId: () => string = randomUUID) {}
 
@@ -575,6 +763,7 @@ export class InMemoryDeclaredReportStore implements DeclaredReportStorePort {
       channel: d.channel,
       deliveryKey: d.deliveryKey,
       destination: d.destination,
+      objectBucket: d.objectBucket,
       recipientId: d.recipientId,
       status: d.status,
       reason: d.reason,
@@ -602,7 +791,12 @@ export class InMemoryDeclaredReportStore implements DeclaredReportStorePort {
     reportId: string,
     recipientId: string,
     limit: number,
+    after: DeclaredDeliveryCursor | null = null,
   ): Promise<readonly DeclaredDeliverySummary[]> {
+    const before = (d: DeclaredDeliverySummary): boolean =>
+      after === null ||
+      d.createdAt < after.createdAt ||
+      (d.createdAt === after.createdAt && d.id < after.id);
     return Promise.resolve(
       this.deliveries
         .filter(
@@ -610,40 +804,124 @@ export class InMemoryDeclaredReportStore implements DeclaredReportStorePort {
             d.tenantId === tenantId &&
             d.reportId === reportId &&
             d.recipientId === recipientId &&
-            d.channel === "person",
+            d.channel === "person" &&
+            before(d),
         )
-        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+        .sort((a, b) =>
+          a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1,
+        )
         .slice(0, limit),
     );
   }
 
-  expiredObjectKeys(tenantId: string, now: string, limit: number): Promise<readonly string[]> {
+  private storedObjects(
+    tenantId: string,
+    legacyBucket: string,
+  ): {
+    readonly row: MemoryDelivery;
+    readonly bucket: string;
+    readonly key: string;
+  }[] {
+    return this.deliveries
+      .filter(
+        (d) =>
+          d.tenantId === tenantId &&
+          d.channel === "r2" &&
+          d.status === "delivered" &&
+          d.destination !== null,
+      )
+      .map((d) => ({ row: d, bucket: d.objectBucket ?? legacyBucket, key: d.destination! }));
+  }
+
+  expiredObjects(
+    tenantId: string,
+    now: string,
+    scope: DeclaredObjectScope | null,
+    limit: number,
+  ): Promise<DeclaredExpiredObjects> {
     const t = Date.parse(now);
-    const stored = this.deliveries.filter(
-      (d) =>
-        d.tenantId === tenantId &&
-        d.channel === "r2" &&
-        d.status === "delivered" &&
-        d.destination !== null,
+    const id = (o: { bucket: string; key: string }): string => JSON.stringify([o.bucket, o.key]);
+    const stored = this.storedObjects(tenantId, scope?.legacyBucket ?? "");
+    const live = new Set(stored.filter((o) => Date.parse(o.row.expiresAt) >= t).map(id));
+    const expired = new Map<string, DeclaredObjectRef>();
+    for (const o of stored) {
+      if (Date.parse(o.row.expiresAt) < t && !live.has(id(o)))
+        expired.set(id(o), { bucket: o.bucket, key: o.key });
+    }
+    const all = [...expired.values()].sort((a, b) =>
+      a.bucket === b.bucket ? (a.key < b.key ? -1 : 1) : a.bucket < b.bucket ? -1 : 1,
     );
-    const live = new Set(
-      stored.filter((d) => Date.parse(d.expiresAt) >= t).map((d) => d.destination!),
+    if (scope === null)
+      return Promise.resolve({ reachable: all.slice(0, limit), otherBucket: 0, outsidePrefix: 0 });
+    const inBucket = (o: DeclaredObjectRef): boolean => scope.buckets.includes(o.bucket);
+    return Promise.resolve({
+      reachable: all
+        .filter((o) => inBucket(o) && declaredKeyInScope(o.key, scope.ownPrefixes))
+        .slice(0, limit),
+      otherBucket: all.filter((o) => !inBucket(o)).length,
+      outsidePrefix: all.filter((o) => inBucket(o) && !declaredKeyInScope(o.key, scope.ownPrefixes))
+        .length,
+    });
+  }
+
+  objectLive(
+    tenantId: string,
+    ref: DeclaredObjectRef,
+    legacyBucket: string,
+    now: string,
+  ): Promise<boolean> {
+    const t = Date.parse(now);
+    return Promise.resolve(
+      this.storedObjects(tenantId, legacyBucket).some(
+        (o) => o.bucket === ref.bucket && o.key === ref.key && Date.parse(o.row.expiresAt) >= t,
+      ),
     );
-    const keys = new Set(
-      stored
-        .filter((d) => Date.parse(d.expiresAt) < t && !live.has(d.destination!))
-        .map((d) => d.destination!),
-    );
-    return Promise.resolve([...keys].sort().slice(0, limit));
+  }
+
+  /** A promise chain per object, the in-process stand-in for the advisory lock. */
+  async withObjectLock<T>(
+    tenantId: string,
+    ref: DeclaredObjectRef,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const key = declaredObjectLockKey(tenantId, ref);
+    const prior = this.locks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((r) => (release = r));
+    const chained = prior.then(() => mine);
+    this.locks.set(key, chained);
+    await prior;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.locks.get(key) === chained) this.locks.delete(key);
+    }
   }
 
   sweep(
     tenantId: string,
     now: string,
-    releasedObjectKeys: readonly string[] | null,
+    released: readonly DeclaredObjectRef[] | null,
+    legacyBucket: string | null,
   ): Promise<number> {
     const t = Date.parse(now);
-    const released = releasedObjectKeys === null ? null : new Set(releasedObjectKeys);
+    const releasedIds =
+      released === null ? null : new Set(released.map((r) => JSON.stringify([r.bucket, r.key])));
+    const objectId = (d: MemoryDelivery): string =>
+      JSON.stringify([d.objectBucket ?? legacyBucket ?? "", d.destination]);
+    const liveIds = new Set(
+      this.deliveries
+        .filter(
+          (d) =>
+            d.tenantId === tenantId &&
+            d.channel === "r2" &&
+            d.status === "delivered" &&
+            d.destination !== null &&
+            Date.parse(d.expiresAt) >= t,
+        )
+        .map(objectId),
+    );
     let removed = 0;
     for (let i = this.deliveries.length - 1; i >= 0; i -= 1) {
       const d = this.deliveries[i]!;
@@ -651,8 +929,9 @@ export class InMemoryDeclaredReportStore implements DeclaredReportStorePort {
         d.channel === "r2" &&
         d.status === "delivered" &&
         d.destination !== null &&
-        released !== null &&
-        !released.has(d.destination);
+        releasedIds !== null &&
+        !releasedIds.has(objectId(d)) &&
+        !liveIds.has(objectId(d));
       if (d.tenantId === tenantId && Date.parse(d.expiresAt) < t && !keptObject) {
         this.deliveries.splice(i, 1);
         removed += 1;

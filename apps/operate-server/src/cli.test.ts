@@ -4542,3 +4542,52 @@ describe("parseServeArgs — trace policies and definition reload (ADR-0623)", (
     ).toThrow(/1000\.\.86400000/);
   });
 });
+
+describe("--report-webhook-retention-days (ADR-0647)", () => {
+  const base = [
+    "--pack",
+    "erp-core",
+    "--store",
+    "pg",
+    "--report-builder",
+    "--report-schedules",
+    "--integrations",
+  ];
+  it("is null unless set, and keeps a set figure", () => {
+    expect(parseServeArgs(base).reportWebhookRetentionDays).toBeNull();
+    expect(
+      parseServeArgs([...base, "--report-webhook-retention-days", "20"]).reportWebhookRetentionDays,
+    ).toBe(20);
+  });
+  it("refuses a figure under a slot row's minimum, or longer than the delivery log keeps anything", () => {
+    expect(() => parseServeArgs([...base, "--report-webhook-retention-days", "1"])).toThrow(
+      /between 2 and 3650/,
+    );
+    expect(() => parseServeArgs([...base, "--report-webhook-retention-days", "45"])).toThrow(
+      /raise --integrations-retention-days/,
+    );
+    expect(
+      parseServeArgs([
+        ...base,
+        "--integrations-retention-days",
+        "60",
+        "--report-webhook-retention-days",
+        "45",
+      ]).reportWebhookRetentionDays,
+    ).toBe(45);
+  });
+  it("refuses it without the two surfaces it governs", () => {
+    expect(() =>
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--report-builder",
+        "--report-schedules",
+        "--report-webhook-retention-days",
+        "5",
+      ]),
+    ).toThrow(/--report-schedules and --integrations/);
+  });
+});

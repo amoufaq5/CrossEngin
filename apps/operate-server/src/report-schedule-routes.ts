@@ -22,10 +22,12 @@ import {
   type ReportPeoplePort,
   type ReportScheduleRunnerDeps,
 } from "./report-schedule-runner.js";
-import type {
-  DeclaredDelivery,
-  DeclaredDeliverySummary,
-  DeclaredReportStorePort,
+import {
+  decodeDeclaredDeliveryCursor,
+  encodeDeclaredDeliveryCursor,
+  type DeclaredDelivery,
+  type DeclaredDeliverySummary,
+  type DeclaredReportStorePort,
 } from "./report-declared-store.js";
 import type {
   ReportDeliverySummary,
@@ -71,6 +73,14 @@ export const REPORT_SCHEDULE_REFUSAL_CODES = [
 /** Most people listed as possible recipients; a company larger than this names recipients by id. */
 export const REPORT_SCHEDULE_CANDIDATE_LIMIT = 500;
 const HISTORY_LIMIT = 50;
+/** The most deliveries one page of a declared report's history carries (ADR-0647). */
+export const DECLARED_DELIVERY_PAGE_MAX = 100;
+
+function firstQueryValue(value: string | readonly string[] | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const first = typeof value === "string" ? value : value[0];
+  return first === undefined || first.length === 0 ? undefined : first;
+}
 
 function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
@@ -197,7 +207,20 @@ export const REPORT_SCHEDULE_ROUTE_REFUSALS: Readonly<
   runHistory: [UNAVAILABLE, NOT_FOUND],
   openDelivery: [UNAVAILABLE, DELIVERY_NOT_FOUND, NARROWED],
   exportDelivery: [UNAVAILABLE, DELIVERY_NOT_FOUND, NARROWED],
-  listDeclaredDeliveries: [UNAVAILABLE, NOT_FOUND],
+  listDeclaredDeliveries: [
+    UNAVAILABLE,
+    NOT_FOUND,
+    {
+      status: "400",
+      code: "cursor_unreadable",
+      sentence: "The cursor is not one this list issued.",
+    },
+    {
+      status: "400",
+      code: "limit_not_an_integer",
+      sentence: "The page size is not a decimal integer.",
+    },
+  ],
   openDeclaredDelivery: [UNAVAILABLE, DELIVERY_NOT_FOUND, NARROWED],
   exportDeclaredDelivery: [UNAVAILABLE, DELIVERY_NOT_FOUND, NARROWED],
 };
@@ -620,22 +643,48 @@ export function buildReportScheduleRoutes(
 
   const declaredStore = wiring.declared;
 
-  /** The caller's own deliveries of a declared report, newest first; a report not shown to them is 404. */
+  /**
+   * The caller's own deliveries of a declared report, newest first, one page at a time (ADR-0647):
+   * `?limit=` (1..100, 50 by default) and `?cursor=` from the previous page's `nextCursor`, which is
+   * null on the last page. A report not shown to them is 404.
+   */
   const listDeclaredDeliveries: Handler = guarded(async (input) => {
     const c = callerOf(input.principal);
     if (declaredStore === undefined)
       return refuse(503, "report_builder_unavailable", "this gateway is not ready to answer");
+    const cursorRaw = firstQueryValue(input.request.query["cursor"]);
+    const after = cursorRaw === undefined ? null : decodeDeclaredDeliveryCursor(cursorRaw);
+    if (cursorRaw !== undefined && after === null)
+      return refuse(400, "cursor_unreadable", "not a cursor this list issued");
+    const limitRaw = firstQueryValue(input.request.query["limit"]);
+    if (limitRaw !== undefined && !/^\d{1,6}$/.test(limitRaw))
+      return refuse(
+        400,
+        "limit_not_an_integer",
+        `'?limit=${limitRaw.slice(0, 20)}' is not a decimal integer`,
+      );
+    const limit = Math.min(
+      DECLARED_DELIVERY_PAGE_MAX,
+      Math.max(1, limitRaw === undefined ? HISTORY_LIMIT : Number.parseInt(limitRaw, 10)),
+    );
     const reportId = input.params["reportId"] ?? "";
     const shown = runner.declaredShownNow(c.principal, reportId);
     if (shown.kind === "unavailable")
       return refuse(503, "report_builder_unavailable", "this gateway is not ready to answer");
     if (shown.kind === "refused" && shown.code === "report_not_found")
       return refuse(404, "report_not_found", "no report with this id is shared with you");
-    const mine =
+    // One more than the page, so the last page is known to be last without a second request.
+    const read =
       c.userId === null
         ? []
-        : await declaredStore.deliveriesOf(c.tenantId, reportId, c.userId, HISTORY_LIMIT);
-    return json(200, { deliveries: mine.map(declaredDeliveryView) });
+        : await declaredStore.deliveriesOf(c.tenantId, reportId, c.userId, limit + 1, after);
+    const page = read.slice(0, limit);
+    const last = page.at(-1);
+    const nextCursor =
+      read.length > limit && last !== undefined
+        ? encodeDeclaredDeliveryCursor({ createdAt: last.createdAt, id: last.id })
+        : null;
+    return json(200, { deliveries: page.map(declaredDeliveryView), nextCursor });
   });
 
   /**

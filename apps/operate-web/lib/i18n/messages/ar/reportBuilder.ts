@@ -255,4 +255,7 @@ export const reportBuilder: TranslationOf<typeof en> = {
   "reportBuilder.earlierDeliveryStatus.suppressed": "لم يطابق شيء",
   "reportBuilder.earlierDeliveryStatus.skipped": "لم تُرسَل",
   "reportBuilder.earlierDeliveryStatus.refused": "مرفوضة",
+  "reportBuilder.earlierDeliveriesMore": "عرض التسليمات الأقدم",
+  "reportBuilder.earlierDeliveriesMoreLoading": "جارٍ التحميل…",
+  "reportBuilder.earlierDeliveriesMoreFailed": "تعذّر تحميل التسليمات الأقدم. حاول مرة أخرى.",
 };

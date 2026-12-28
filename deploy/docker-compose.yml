@@ -402,6 +402,8 @@ services:
       OBJECT_STORAGE_SESSION_TOKEN: ${OBJECT_STORAGE_SESSION_TOKEN:-}
       OBJECT_STORAGE_ADDRESSING: ${OBJECT_STORAGE_ADDRESSING:-}
       OBJECT_STORAGE_KEY_PREFIX: ${OBJECT_STORAGE_KEY_PREFIX:-}
+      OBJECT_STORAGE_PREVIOUS_BUCKETS: ${OBJECT_STORAGE_PREVIOUS_BUCKETS:-}
+      OBJECT_STORAGE_PREVIOUS_KEY_PREFIXES: ${OBJECT_STORAGE_PREVIOUS_KEY_PREFIXES:-}
       # The master secret at-rest column encryption derives each tenant's key from (HKDF-SHA256,
       # salted with the tenant id). Needed only by a pack declaring phi/regulated fields, and only
       # on --store pg-columns; see the OPERATE_PACK note below. In the environment and never in

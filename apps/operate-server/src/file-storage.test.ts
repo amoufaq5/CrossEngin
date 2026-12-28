@@ -29,6 +29,7 @@ import {
   OBJECT_STORAGE_VARS,
   buildObjectStorageEraser,
   formatObjectStorage,
+  OBJECT_STORAGE_PREVIOUS_VARS,
   resolveObjectStorageEnv,
 } from "./object-storage-env.js";
 
@@ -648,6 +649,37 @@ describe("resolveObjectStorageEnv (ADR-0487)", () => {
 
   it("names the absence in the boot line", () => {
     expect(formatObjectStorage({ kind: "absent" }, false)).toContain("file_storage_unavailable");
+  });
+
+  it("reads earlier buckets and key prefixes, leaving out the current ones (ADR-0647)", () => {
+    const r = resolveObjectStorageEnv({
+      ...FULL,
+      [OBJECT_STORAGE_VARS.keyPrefix]: "crossengin/",
+      [OBJECT_STORAGE_PREVIOUS_VARS.buckets]: " old-files , crossengin-files, old-files ",
+      [OBJECT_STORAGE_PREVIOUS_VARS.keyPrefixes]: "none,legacy/,crossengin/",
+    });
+    expect(r).toMatchObject({
+      kind: "configured",
+      previousBuckets: ["old-files"],
+      previousKeyPrefixes: ["", "legacy/"],
+    });
+    const line = formatObjectStorage(r, false);
+    expect(line).toContain("bucket(s) old-files");
+    expect(line).toContain("key prefix(es) none, legacy/");
+    // Neither alone configures storage: they only say where this deployment wrote before.
+    expect(
+      resolveObjectStorageEnv({ [OBJECT_STORAGE_PREVIOUS_VARS.buckets]: "old-files" }),
+    ).toEqual({
+      kind: "absent",
+    });
+    expect(
+      resolveObjectStorageEnv({ ...FULL, [OBJECT_STORAGE_PREVIOUS_VARS.buckets]: "Bad_Bucket" })
+        .kind,
+    ).toBe("refused");
+    expect(
+      resolveObjectStorageEnv({ ...FULL, [OBJECT_STORAGE_PREVIOUS_VARS.keyPrefixes]: "NoSlash" })
+        .kind,
+    ).toBe("refused");
   });
 });
 
