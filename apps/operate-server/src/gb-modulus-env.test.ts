@@ -242,6 +242,9 @@ describe("the boot lines (ADR-0635)", () => {
     expect(soon.level).toBe("warn");
     expect(soon.line).toContain("runs out in 333 day(s), on 2029-12-31");
     expect(soon.line).toContain("bank_holidays_unknown");
+    // It names exactly what to supply, and when (ADR-0645): never a date of its own.
+    expect(soon.line).toContain("once GOV.UK lists 2030 at https://www.gov.uk/bank-holidays.json");
+    expect(soon.line).toContain("GB_BANK_HOLIDAYS_FILE");
     expect(formatGbBankHolidayCoverage("2030-03-01").line).toContain("ran out on 2029-12-31");
     expect(formatGbBankHolidayCoverage("not-a-date").level).toBe("warn");
   });

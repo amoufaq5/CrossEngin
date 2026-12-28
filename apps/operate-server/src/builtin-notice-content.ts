@@ -15,6 +15,7 @@ import {
   deviceTokenMovedParts,
   isPackReminderKey,
   type PackReminderKey,
+  type PayrollLinkStaleStanding,
 } from "./automation-notices.js";
 import {
   APPLICANT_NOTICE_TEMPLATES,
@@ -92,7 +93,8 @@ export type NoticeProducer =
   | "subject_access_extension"
   | "payroll_paid"
   | "device_token_moved"
-  | "subject_erasure_review";
+  | "subject_erasure_review"
+  | "payroll_link_scan";
 
 /*
  * The design-review ids are spelled out because `DESIGN_NOTIFICATION_TEMPLATES` is typed `string`,
@@ -125,6 +127,7 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved,
   AUTOMATION_NOTICE_TEMPLATES.erasureReview,
   AUTOMATION_NOTICE_TEMPLATES.paymentDispute,
+  AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale,
   RECRUITING_NOTICE_TEMPLATES.applicationReceived,
   APPLICANT_NOTICE_TEMPLATES.acknowledgement,
   APPLICANT_NOTICE_TEMPLATES.interview,
@@ -493,6 +496,34 @@ const ERASURE_REVIEW_KIND: BuiltinNoticeKind = {
       title: `سجلات محتفظ بها حان موعد مراجعتها (${count})`,
       detail:
         "حان موعد مراجعة سجلات احتُفظ بها بعد محو بيانات شخص بموجب التزام لا نهاية محددة له (سجلات اليقظة الدوائية). تحقّق مما إذا كان الالتزام ما زال قائمًا، كأن يكون الدواء ما زال مرخّصًا أو تكون حالة ما زالت مفتوحة. إن كان قائمًا فلا يلزم شيء والمراجعة التالية بعد سنة، وإلا فاحذف السجل. يعرضها جدول المحو في صفحة طلبات الاطلاع.",
+      href: en.href,
+    };
+  },
+};
+
+/** The Arabic of each way a payroll sign-in link goes stale (ADR-0645), keyed as the English is. */
+const PAYROLL_LINK_STALE_ARABIC: Readonly<Record<PayrollLinkStaleStanding, string>> = Object.freeze(
+  {
+    sign_in_missing: "حساب الدخول الذي يسمّيه لم يعد موجودًا",
+    membership_inactive: "حساب الدخول الذي يسمّيه لم يعد عضوًا نشطًا في هذه الشركة",
+    email_mismatch:
+      "بريد حساب الدخول لم يعد بريد الموظف في العمل ولا بريده الشخصي (أُعيدت تسمية حساب الدخول أو الموظف)",
+  },
+);
+
+const PAYROLL_LINK_STALE_KIND: BuiltinNoticeKind = {
+  producer: "payroll_link_scan",
+  reader: MEMBER,
+  copies: { email: true, sms: false, push_mobile: false },
+  read: (correlationId, language, ctx) => {
+    const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale, correlationId, ctx);
+    if (en === null || language === "en") return en;
+    const [, standing = ""] = parts(correlationId);
+    return {
+      title: "انقطع ربط ملف رواتب موظف بحساب دخوله",
+      detail:
+        `ملف رواتب مربوط بحساب دخول، لكن ${PAYROLL_LINK_STALE_ARABIC[standing as PayrollLinkStaleStanding]}.` +
+        " إلى أن يُصلَح الربط لا يستطيع الموظف قراءة قسائم راتبه بوصفها قسائمه. حدّث بريد الموظف أو حساب الدخول في الملف. يسرد تقرير روابط الدخول المنقطعة في صفحة الرواتب كل حالة.",
       href: en.href,
     };
   },
@@ -1173,6 +1204,7 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [AUTOMATION_NOTICE_TEMPLATES.deviceTokenMoved]: DEVICE_TOKEN_MOVED_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.erasureReview]: ERASURE_REVIEW_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.paymentDispute]: PAYMENT_DISPUTE_KIND,
+  [AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale]: PAYROLL_LINK_STALE_KIND,
   [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: APPLICATION_RECEIVED_KIND,
   [APPLICANT_NOTICE_TEMPLATES.acknowledgement]: ACKNOWLEDGEMENT_KIND,
   [APPLICANT_NOTICE_TEMPLATES.interview]: INTERVIEW_KIND,

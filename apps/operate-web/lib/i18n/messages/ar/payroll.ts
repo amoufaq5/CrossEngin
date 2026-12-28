@@ -72,4 +72,15 @@ export const payroll: TranslationOf<typeof en> = {
   "payroll.ruleSetUnverified": "مجموعة القواعد هذه موسومة بأنها غير متحقَّق منها.",
   "payroll.sources": "المصادر",
   "payroll.notFound": "لا توجد قسيمة كهذه، أو ليست لك.",
+  "payroll.setupRepayments": "سداد مكافآت نهاية الخدمة",
+  "payroll.linksHeading": "روابط دخول الرواتب",
+  "payroll.linksHint":
+    "يقرأ الموظف قسائم راتبه عبر حساب الدخول المسمّى في ملف رواتبه. تحقّق من الروابط التي لم تعد صالحة.",
+  "payroll.linksCheck": "تحقّق من روابط الدخول",
+  "payroll.linksNone": "جميع الملفات المربوطة وعددها {checked} سليمة.",
+  "payroll.linksSome": "{count} من {checked} ملفًا مربوطًا رابط دخولها منقطع.",
+  "payroll.linkStanding.sign_in_missing": "حساب الدخول لم يعد موجودًا",
+  "payroll.linkStanding.membership_inactive": "حساب الدخول لم يعد عضوًا نشطًا",
+  "payroll.linkStanding.email_mismatch": "بريد حساب الدخول لم يعد بريد الموظف",
+  "payroll.linkOpenProfile": "افتح الملف",
 };

@@ -265,7 +265,8 @@ export function formatGbModulusTable(
 /**
  * The boot line for the bank holiday table: a warning once its last covered day is less than twelve
  * months away, because from then a monthly payroll has under a year of pay dates before its Bacs
- * file is refused `bank_holidays_unknown`, and extending the table takes a release.
+ * file is refused `bank_holidays_unknown`. The warning names exactly what to supply (ADR-0645): GOV.UK's
+ * `bank-holidays.json` once it lists the next year, named in `GB_BANK_HOLIDAYS_FILE` — no release.
  */
 export function formatGbBankHolidayCoverage(today: string): {
   readonly level: "info" | "warn";
@@ -278,7 +279,7 @@ export function formatGbBankHolidayCoverage(today: string): {
       line: `England and Wales bank holidays: today (${today}) could not be read as a date, so whether the table is running out was not checked`,
     };
   }
-  const known = `England and Wales bank holidays known for ${c.firstYear.toString()} to ${c.lastYear.toString()} (GOV.UK, fetched ${GB_BANK_HOLIDAY_SOURCE.fetchedOn})`;
+  const known = `England and Wales bank holidays known for ${c.firstYear.toString()} to ${c.lastYear.toString()} (GOV.UK's list: the shipped years, fetched ${GB_BANK_HOLIDAY_SOURCE.fetchedOn}, and any a supplied file adds)`;
   if (!c.expiresWithinAYear) {
     return {
       level: "info",
@@ -291,6 +292,6 @@ export function formatGbBankHolidayCoverage(today: string): {
       : `ran out on ${c.lastCoveredDay}`;
   return {
     level: "warn",
-    line: `${known}; the table ${when}: a UK Bacs file for a later pay date is refused bank_holidays_unknown until a release adds the next year's dates`,
+    line: `${known}; the table ${when}: a UK Bacs file for a later pay date is refused bank_holidays_unknown until the next year is known — once GOV.UK lists ${(c.lastYear + 1).toString()} at ${GB_BANK_HOLIDAY_SOURCE.url}, save that file unchanged, name it in GB_BANK_HOLIDAYS_FILE and restart (or take a release that adds it)`,
   };
 }

@@ -74,6 +74,15 @@ export const END_OF_SERVICE_STATES = [
   "reversed",
 ] as const;
 
+/**
+ * A repayment of an award reversed to the employee receivable (ADR-0645): recorded as a draft, posted
+ * by somebody other than whoever recorded it (Dr cash, Cr the receivable), and reversed — by somebody
+ * other than whoever posted it — by mirroring that entry.
+ */
+export const END_OF_SERVICE_REPAYMENT_STATES = ["draft", "posted", "reversed"] as const;
+/** How the leaver paid it back. Every method lands in the company's cash account. */
+export const END_OF_SERVICE_REPAYMENT_METHODS = ["bank_transfer", "cheque", "cash"] as const;
+
 const MONEY = { kind: "decimal", precision: 16, scale: 3, money: "transaction" } as const;
 const SALARY = "commercial_sensitive" as const;
 
@@ -429,8 +438,50 @@ export const END_OF_SERVICE_SETTLEMENT_ENTITY: Entity = {
       name: "reversal_recovery",
       type: { kind: "enum", values: ["receivable", "repaid"] },
     },
+    // What the leaver still owes of an award reversed to the receivable (ADR-0645): the award, less
+    // every posted repayment. Stamped by the server when the reversal posts and whenever a repayment
+    // is posted or reversed; empty for any other settlement.
+    { name: "receivable_outstanding", type: MONEY, classification: SALARY },
   ],
   indexes: [{ fields: ["profile_id"] }],
+};
+
+export const END_OF_SERVICE_REPAYMENT_ENTITY: Entity = {
+  name: "GratuityRepayment",
+  module: PAYROLL_MODULE,
+  traits: [...AUDITABLE],
+  fields: [
+    {
+      name: "settlement_id",
+      type: { kind: "reference", target: "GratuitySettlement" },
+      required: true,
+      indexed: true,
+    },
+    { name: "amount", type: { ...MONEY, min: 0 }, required: true, classification: SALARY },
+    { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
+    { name: "repaid_on", type: { kind: "date" }, required: true },
+    {
+      name: "method",
+      type: { kind: "enum", values: [...END_OF_SERVICE_REPAYMENT_METHODS] },
+      required: true,
+    },
+    { name: "reference", type: { kind: "text", maxLength: 140 } },
+    {
+      name: "status",
+      type: { kind: "enum", values: [...END_OF_SERVICE_REPAYMENT_STATES] },
+      required: true,
+      default: { kind: "literal", value: "draft" },
+      indexed: true,
+    },
+    // Stamped by posting and reversing the repayment.
+    { name: "posted_by", type: { kind: "text", maxLength: 64 } },
+    { name: "posted_at", type: { kind: "datetime" } },
+    { name: "journal_entry_id", type: { kind: "reference", target: "JournalEntry" } },
+    { name: "reversed_by", type: { kind: "text", maxLength: 64 } },
+    { name: "reversed_at", type: { kind: "datetime" } },
+    { name: "reversal_entry_id", type: { kind: "reference", target: "JournalEntry" } },
+  ],
+  indexes: [{ fields: ["settlement_id"] }],
 };
 
 export const ERP_CORE_PAYROLL_ENTITIES: readonly Entity[] = [
@@ -441,6 +492,7 @@ export const ERP_CORE_PAYROLL_ENTITIES: readonly Entity[] = [
   PAYSLIP_ENTITY,
   PAYSLIP_LINE_ENTITY,
   END_OF_SERVICE_SETTLEMENT_ENTITY,
+  END_OF_SERVICE_REPAYMENT_ENTITY,
 ];
 
 function m2o(
@@ -468,6 +520,9 @@ export const ERP_CORE_PAYROLL_RELATIONS: readonly Relation[] = [
   m2o("GratuitySettlement", "payment_entry_id", "JournalEntry", "restrict"),
   m2o("GratuitySettlement", "reversal_entry_id", "JournalEntry", "restrict"),
   m2o("GratuitySettlement", "payment_reversal_entry_id", "JournalEntry", "restrict"),
+  m2o("GratuityRepayment", "settlement_id", "GratuitySettlement", "restrict"),
+  m2o("GratuityRepayment", "journal_entry_id", "JournalEntry", "restrict"),
+  m2o("GratuityRepayment", "reversal_entry_id", "JournalEntry", "restrict"),
 ];
 
 export const ROLE_PAYROLL_OFFICER: RoleDefinition = {
@@ -588,7 +643,23 @@ export const END_OF_SERVICE_SETTLEMENT_PERMISSIONS: EntityPermissions = {
     last_monthly_wage: PAY_FIELD,
     amount: PAY_FIELD,
     basis: PAY_FIELD,
+    // Stamped by the server alone (an effect stamp, refused on any client write as `amount` and
+    // `basis` are); the grant is the same, so the readers and writers of the settlement see it.
+    receivable_outstanding: PAY_FIELD,
   },
+};
+
+export const END_OF_SERVICE_REPAYMENT_PERMISSIONS: EntityPermissions = {
+  list: { roles: PAYROLL_READERS },
+  read: { roles: PAYROLL_READERS },
+  create: { roles: PAYROLL_WRITERS },
+  update: { roles: PAYROLL_WRITERS },
+  delete: { roles: PAYROLL_WRITERS },
+  transitions: {
+    post: { roles: PAYROLL_WRITERS },
+    reverse: { roles: PAYROLL_WRITERS },
+  },
+  fields: { amount: PAY_FIELD },
 };
 
 export const ERP_CORE_PAYROLL_PERMISSIONS: Readonly<Record<string, EntityPermissions>> = {
@@ -599,6 +670,7 @@ export const ERP_CORE_PAYROLL_PERMISSIONS: Readonly<Record<string, EntityPermiss
   Payslip: PAYSLIP_PERMISSIONS,
   PayslipLine: PAYSLIP_LINE_PERMISSIONS,
   GratuitySettlement: END_OF_SERVICE_SETTLEMENT_PERMISSIONS,
+  GratuityRepayment: END_OF_SERVICE_REPAYMENT_PERMISSIONS,
 };
 
 // ---- lifecycles -------------------------------------------------------------------------------
@@ -754,9 +826,44 @@ export const END_OF_SERVICE_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
   ],
 };
 
+/**
+ * A repayment of an award reversed to the employee receivable (ADR-0645) is recorded as a draft,
+ * posted by somebody other than whoever recorded it (Dr cash, Cr the employee receivable, never more
+ * than the leaver still owes), and reversed — by somebody other than whoever posted it — by
+ * mirroring that entry, which puts the amount back on what is owed.
+ */
+export const END_OF_SERVICE_REPAYMENT_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
+  kind: "entityLifecycle",
+  entity: "GratuityRepayment",
+  stateField: "status",
+  initialState: "draft",
+  states: [
+    { name: "draft", label: { en: "Draft" }, category: "active" },
+    { name: "posted", label: { en: "Posted" }, category: "active" },
+    { name: "reversed", label: { en: "Reversed" }, category: "terminal" },
+  ],
+  transitions: [
+    {
+      name: "post",
+      from: "draft",
+      to: "posted",
+      trigger: { kind: "userAction" },
+      guards: permit("GratuityRepayment", "post"),
+    },
+    {
+      name: "reverse",
+      from: "posted",
+      to: "reversed",
+      trigger: { kind: "userAction" },
+      guards: permit("GratuityRepayment", "reverse"),
+    },
+  ],
+};
+
 export const ERP_CORE_PAYROLL_WORKFLOWS: Readonly<Record<string, Workflow>> = {
   payroll_run_lifecycle: PAYROLL_RUN_LIFECYCLE_WORKFLOW,
   end_of_service_lifecycle: END_OF_SERVICE_LIFECYCLE_WORKFLOW,
+  end_of_service_repayment_lifecycle: END_OF_SERVICE_REPAYMENT_LIFECYCLE_WORKFLOW,
 };
 
 // ---- views ------------------------------------------------------------------------------------
@@ -878,6 +985,19 @@ export const ERP_CORE_PAYROLL_VIEWS: Readonly<Record<string, ViewDeclaration>> =
       { field: "rule_set_id", label: "Rule set" },
     ],
   }),
+  "end_of_service_repayment.list": listView({
+    entity: "GratuityRepayment",
+    label: "End of service repayments",
+    sortField: "repaid_on",
+    sortDir: "desc",
+    columns: [
+      { field: "settlement_id", label: "Settlement" },
+      { field: "repaid_on", label: "Repaid on" },
+      { field: "method", label: "Method" },
+      { field: "currency", label: "Currency" },
+      { field: "status", label: "Status" },
+    ],
+  }),
 };
 
 // ---- labels -----------------------------------------------------------------------------------
@@ -934,6 +1054,9 @@ export const PAYROLL_ENGLISH_LABELS: Readonly<Record<string, string>> = {
   "field.reversal_recovery": "Recovery of the amount paid",
   "value.receivable": "Owed back by the leaver",
   "value.repaid": "Already repaid",
+  "entity.GratuityRepayment": "End-of-service repayments",
+  "entity.GratuityRepayment.singular": "End-of-service repayment",
+  "field.receivable_outstanding": "Still owed by the leaver",
 };
 
 /**
@@ -1056,4 +1179,14 @@ export const PAYROLL_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "transition.request_reversal": "طلب العكس",
   "transition.withdraw_reversal": "سحب طلب العكس",
   "entity.GratuitySettlement.transition.reverse": "عكس التسوية",
+  // End-of-service repayments (ADR-0645).
+  "entity.GratuityRepayment": "مبالغ نهاية الخدمة المستردة",
+  "entity.GratuityRepayment.singular": "مبلغ نهاية خدمة مسترد",
+  "field.receivable_outstanding": "المتبقي على الموظف المنتهية خدمته",
+  "field.settlement_id": "التسوية",
+  "field.repaid_on": "تاريخ الرد",
+  "field.posted_by": "رحّله",
+  "field.reversed_by": "عكسه",
+  "field.reversed_at": "تاريخ العكس",
+  "entity.GratuityRepayment.transition.reverse": "عكس الاسترداد",
 };

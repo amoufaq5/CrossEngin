@@ -126,9 +126,10 @@ describe("listQueryParameters — every emitted parameter is one the parser serv
     // 2,447 until ADR-0599 described `id`, `id[eq]` and `id[in]` on every one, 2,630 over 61 until
     // ADR-0606's seven payroll entities, 3,089 until ADR-0617's three settlement entry references,
     // 3,116 until ADR-0624 gave BankStatementBalance a list view (its columns filterable), 3,181
-    // until ADR-0626's `GratuitySettlement.payment_reversal_entry_id` added nine.
-    expect(examined).toBe(3190);
-    expect(CONFIGS.length).toBe(68);
+    // until ADR-0626's `GratuitySettlement.payment_reversal_entry_id` added nine, 3,190 over 68 until
+    // ADR-0645's GratuityRepayment.
+    expect(examined).toBe(3262);
+    expect(CONFIGS.length).toBe(69);
   });
 
   it("round-trips every filter parameter to exactly one filter on that field and operator", () => {
@@ -156,8 +157,8 @@ describe("listQueryParameters — every emitted parameter is one the parser serv
     // `Invoice.preceding_invoice_id`, 1,773 before ADR-0565's Activity and ADR-0564's recruiting,
     // 2,124 before ADR-0594's two entities, 2,160 before ADR-0606's payroll, 2,556 before ADR-0617's
     // three settlement entry references, 2,583 before ADR-0624's BankStatementBalance list view, 2,646
-    // before ADR-0626's payment reversal entry reference).
-    expect(examined).toBe(2655);
+    // before ADR-0626's payment reversal entry reference, 2,655 before ADR-0645's GratuityRepayment).
+    expect(examined).toBe(2718);
   });
 
   it("emits only field names `FILTER_KEY_RE` can parse, so no listed filter is inert", () => {
@@ -288,7 +289,7 @@ describe("sort/order and q are omitted where the config has no field for them", 
     // ADR-0508's share entity, which has no view and no text field; 34 of 51 before
     // ADR-0504's two entities, one with a view) — plus the floor that both states have a real member,
     // which is the property the omission below rests on.
-    expect(CONFIGS.length).toBe(68);
+    expect(CONFIGS.length).toBe(69);
     // 36 until ADR-0522 gave StockMovement a list view. No searchable field: 4 until ADR-0529's
     // `ExchangeRate.basis`, its first text field. 37 since ADR-0594's two entities, neither with a view;
     // 36 since ADR-0624 gave BankStatementBalance one.
@@ -431,7 +432,7 @@ describe("a filter parameter's schema is a string and never the field's declared
         expect(p.schema, `${entity}.${p.name}`).toEqual({ type: "string" });
       }
     }
-    expect(examined).toBe(2655);
+    expect(examined).toBe(2718);
   });
 
   it("gives a numeric field's filter a string schema, with the type in the description only", () => {

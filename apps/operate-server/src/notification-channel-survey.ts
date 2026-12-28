@@ -66,6 +66,8 @@ const PRODUCER_DESCRIPTION: Readonly<Record<DispatchProducer, string>> = {
     "a phone's push token registered by another person in the company, told to its previous holder, mounted by --preference-routes (ADR-0633)",
   subject_erasure_review:
     "a kept record's review date after a person's erasure (pharmacovigilance records), mounted by --subject-erasure (ADR-0629)",
+  payroll_link_scan:
+    "an employee's payroll sign-in link gone stale, found by the hourly scan beside the job worker when payroll is wired (ADR-0645)",
 };
 
 /** The channels a notice is copied to, rather than originally written on (ADR-0568). */

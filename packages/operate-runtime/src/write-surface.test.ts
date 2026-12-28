@@ -179,6 +179,12 @@ describe("the write surface over resolved erp-core", () => {
       "Candidate.pool_consent_expires_on",
       "Candidate.pooled_at",
       "FiscalPeriod.closed_at",
+      "GratuityRepayment.journal_entry_id",
+      "GratuityRepayment.posted_at",
+      "GratuityRepayment.posted_by",
+      "GratuityRepayment.reversal_entry_id",
+      "GratuityRepayment.reversed_at",
+      "GratuityRepayment.reversed_by",
       "GratuitySettlement.amount",
       "GratuitySettlement.approved_at",
       "GratuitySettlement.approved_by",
@@ -189,6 +195,7 @@ describe("the write surface over resolved erp-core", () => {
       "GratuitySettlement.paid_at",
       "GratuitySettlement.payment_entry_id",
       "GratuitySettlement.payment_reversal_entry_id",
+      "GratuitySettlement.receivable_outstanding",
       "GratuitySettlement.reversal_entry_id",
       "GratuitySettlement.reversal_requested_at",
       "GratuitySettlement.reversal_requested_by",
@@ -678,6 +685,7 @@ describe("segregation of duties", () => {
       "Bill.mark_paid",
       "Expense.approve",
       "Expense.reimburse",
+      "GratuityRepayment.post",
       "GratuitySettlement.approve",
       "GratuitySettlement.post",
       "Invoice.mark_paid",
@@ -746,7 +754,7 @@ describe("segregation of duties", () => {
     const off = formatSegregationOfDuties(CORE, false, true);
     expect(off).toMatch(/^\[sod\] segregation of duties: off/);
     expect(off).toContain("--segregation-of-duties");
-    expect(off).toContain("15 approve-class transition(s)");
+    expect(off).toContain("16 approve-class transition(s)");
     const on = formatSegregationOfDuties(CORE, true, true);
     expect(on).toMatch(/^\[sod\] segregation of duties: on/);
     expect(on).toContain("Payment.complete");

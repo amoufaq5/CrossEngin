@@ -68,6 +68,7 @@ import {
   starterChartActorCapability,
   manifestDerivedOperationIds,
   MANIFEST_REPORT_OPERATION_IDS,
+  installGbBankHolidays,
   installGbModulusTable,
 } from "@crossengin/operate-runtime";
 import { type PgConnection } from "@crossengin/kernel-pg";
@@ -349,6 +350,7 @@ import {
 import { formatServingRoleSurvey, surveyServingRole } from "./serving-role-survey.js";
 import { userIdentityFromStore } from "./user-identity.js";
 import { payrollSignInsFromStore } from "./payroll-sign-ins.js";
+import { formatGbBankHolidaySource, resolveGbBankHolidays } from "./gb-bank-holidays-env.js";
 import {
   formatGbBankHolidayCoverage,
   formatGbModulusTable,
@@ -988,6 +990,9 @@ import {
   LOT_BALANCE_DRIFT_NOTICE_ROLES,
   PostgresFailedJobRunSource,
   type UnusualEntriesScanPlan,
+  type PayrollLinkScanPlan,
+  PAYROLL_LINK_SCAN_EVERY_MS,
+  PAYROLL_LINK_STALE_NOTICE_ROLE,
 } from "./automation-notices.js";
 import { startDesignJob, type DesignRunnerInput } from "./design-runner.js";
 import {
@@ -2796,6 +2801,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     );
     const modulusLine = formatGbModulusTable(source, gbModulus);
     console[modulusLine.level](`[payroll] ${modulusLine.line}`);
+    // Later bank holiday years from GOV.UK's own file (ADR-0645), installed before the coverage
+    // line so that line reports the reach this deployment really has. A file that cannot be read as
+    // GOV.UK's list whole refuses the boot.
+    const holidays = await resolveGbBankHolidays(process.env);
+    const holidaySource = installGbBankHolidays(
+      holidays.kind === "supplied" ? { added: holidays.added, location: holidays.path } : null,
+    );
+    const sourceLine = formatGbBankHolidaySource(holidaySource, holidays);
+    console[sourceLine.level](`[payroll] ${sourceLine.line}`);
     const holidayLine = formatGbBankHolidayCoverage(new Date().toISOString().slice(0, 10));
     console[holidayLine.level](`[payroll] ${holidayLine.line}`);
   }
@@ -9938,7 +9952,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       );
     }
     const sarStore = subjectAccessRequests;
-    if ((wantsFailures || wantsScan || sarStore !== null) && conn !== undefined) {
+    // ADR-0645: payroll staff are told when an employee's payroll sign-in link goes stale, checked
+    // hourly wherever payroll is wired with a sign-in directory.
+    const wantsLinkScan = gateway.payrollStaleLinkScan !== null;
+    if ((wantsFailures || wantsScan || wantsLinkScan || sarStore !== null) && conn !== undefined) {
       const notices = automationNoticeStore()!; // conn is defined here, so this is never null (ADR-0530)
       const resolver =
         recipientResolver ??
@@ -9981,8 +9998,26 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               everyMs: scanHours * 60 * 60 * 1000,
             }
           : null;
+      const linkPlan: PayrollLinkScanPlan | null = wantsLinkScan
+        ? {
+            resolve: async (tenantId) => {
+              const cache = gatewayCache;
+              if (cache === null) return gateway.payrollStaleLinkScan;
+              const resolved = await cache.serverFor(tenantId);
+              if (resolved.kind === "server") return resolved.server.payrollStaleLinkScan;
+              if (resolved.kind === "none") return gateway.payrollStaleLinkScan;
+              console.warn(
+                `[automation] tenant ${tenantId}'s own activated manifest cannot be served` +
+                  ` (${resolved.reason}), so its payroll sign-in links were not checked`,
+              );
+              return null;
+            },
+            everyMs: PAYROLL_LINK_SCAN_EVERY_MS,
+          }
+        : null;
       if (wantsFailures) automationProducers.push("job_failure");
       if (scanPlan !== null) automationProducers.push("unusual_entries_scan");
+      if (linkPlan !== null) automationProducers.push("payroll_link_scan");
       if (sarStore !== null && options.subjectAccessRoles.length > 0)
         automationProducers.push("subject_access_deadline");
       const probeConn = conn;
@@ -10014,6 +10049,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             )
           : null,
         scan: scanPlan,
+        payrollLinks: linkPlan,
         // The access-request deadline sweep (ADR-0595), over every company that still owes an
         // answer: a suspended, archived or pending-deletion company received its requests too.
         subjectAccessDeadlines:
@@ -10071,7 +10107,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 ? `job run ${e.subject} failed`
                 : e.kind === "subject_access_deadline"
                   ? `access request ${e.subject} deadline`
-                  : `unusual entries ${e.subject}`
+                  : e.kind === "payroll_link_stale"
+                    ? `payroll profile ${e.subject} has a stale sign-in link`
+                    : `unusual entries ${e.subject}`
             }` + ` → ${e.recipients.toString()} notice(s) queued`,
           ),
         onScan: (e) =>
@@ -10097,6 +10135,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       }
       if (wantsFailures)
         parts.push("a failed or dead-lettered job run notifies the tenant's administrators");
+      if (linkPlan !== null)
+        parts.push(
+          `payroll sign-in links are checked hourly; a stale one notifies holders of ${PAYROLL_LINK_STALE_NOTICE_ROLE} and the tenant's administrators once (ADR-0645)`,
+        );
       if (scanPlan !== null) {
         parts.push(
           `the unusual-entries scan runs every ${(scanHours ?? 0).toString()}h as ${options.jobActorRoles.join(", ")}` +
@@ -10104,7 +10146,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         );
       }
       // The access-request sweep writes no notice, so only the two notice producers need the drain.
-      const drained = options.notificationDrainMs !== null || (!wantsFailures && scanPlan === null);
+      const drained =
+        options.notificationDrainMs !== null ||
+        (!wantsFailures && scanPlan === null && linkPlan === null);
       const line =
         `[automation] ${parts.join("; ")}` +
         (drained
@@ -10148,6 +10192,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             : []),
           ...(wantsFailures && servesPvDeadlines ? [PV_NOTICE_ROLE] : []),
           ...(wantsFailures && servesLotDrift ? LOT_BALANCE_DRIFT_NOTICE_ROLES : []),
+          ...(linkPlan !== null && declaredRoles.has(PAYROLL_LINK_STALE_NOTICE_ROLE)
+            ? [PAYROLL_LINK_STALE_NOTICE_ROLE]
+            : []),
+          ...(linkPlan !== null && !wantsFailures
+            ? options.notificationAdminRoles.filter((r) => declaredRoles.has(r))
+            : []),
         ],
         inboxRoles,
       );

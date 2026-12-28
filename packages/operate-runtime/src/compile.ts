@@ -223,10 +223,14 @@ import {
 import {
   buildOpeningPerEmploymentHandler,
   buildPayrollPaymentFileHandler,
+  buildPayrollStaleSignInLinksHandler,
   buildPayslipDocumentHandler,
+  findStalePayrollSignInLinks,
   PAYROLL_PAYMENT_FILE_OPERATION_ID,
   PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
   PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID,
+  PAYROLL_STALE_SIGN_IN_LINKS_OPERATION_ID,
+  type StalePayrollSignInLinkReport,
 } from "./payroll-handler.js";
 import {
   buildOpenApiHandler,
@@ -1903,6 +1907,14 @@ export interface CompiledOperateServer {
    */
   readonly unusualEntriesScan: UnusualEntriesScan | null;
   /**
+   * The check behind `GET /v1/payroll/stale-sign-in-links`, as background work runs it to tell payroll
+   * staff (ADR-0645): `null` when payroll is not wired or no sign-in directory was given. Per compiled
+   * server, so a tenant serving its own manifest is checked against its own payroll records.
+   */
+  readonly payrollStaleLinkScan:
+    | ((tenantId: string) => Promise<StalePayrollSignInLinkReport>)
+    | null;
+  /**
    * Runs `fn` so every handler write it makes for the tenant commits together or not at all
    * (ADR-0511), or `null` when the store cannot open a transaction. The tenant's settings are read
    * once, before the transaction opens, for the reason `settings-snapshot.ts` gives.
@@ -1962,6 +1974,7 @@ export function manifestDerivedOperationIds(manifest: Manifest): readonly string
           PAYROLL_PAYMENT_FILE_OPERATION_ID,
           PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
           PAYROLL_OPENING_PER_EMPLOYMENT_OPERATION_ID,
+          PAYROLL_STALE_SIGN_IN_LINKS_OPERATION_ID,
         ]
       : []),
   ];
@@ -2481,6 +2494,8 @@ export function compileOperateServer(
   // Unusual entries for review (ADR-0499). Behind the subscription gate as a read, unlike the export
   // above: it reads the same records a list does, and a lapsed tenant's list reads are refused.
   let unusualEntriesScan: UnusualEntriesScan | null = null;
+  let payrollStaleLinkScan: ((tenantId: string) => Promise<StalePayrollSignInLinkReport>) | null =
+    null;
   if (options.unusualEntries !== undefined) {
     const unusualCtx = {
       store,
@@ -2761,6 +2776,21 @@ export function compileOperateServer(
         "write",
       ),
     );
+    routes.register(
+      literalRoute(PAYROLL_STALE_SIGN_IN_LINKS_OPERATION_ID, "GET", [
+        "v1",
+        "payroll",
+        "stale-sign-in-links",
+      ]),
+    );
+    handlers.register(
+      PAYROLL_STALE_SIGN_IN_LINKS_OPERATION_ID,
+      gate(buildPayrollStaleSignInLinksHandler(payrollCtx), "read"),
+    );
+    const signIns = options.payrollSignIns;
+    if (signIns !== undefined) {
+      payrollStaleLinkScan = (tenantId) => findStalePayrollSignInLinks(store, tenantId, signIns);
+    }
   }
   // ── end payroll ──
 
@@ -2944,6 +2974,7 @@ export function compileOperateServer(
     }),
     taxRemittance: taxRemittanceWiring(manifest),
     unusualEntriesScan,
+    payrollStaleLinkScan,
     atomically: atomicallyOver(units.unit, settingsScope),
     readSnapshot: readSnapshotOver(units.readSnapshot, settingsScope, manifest),
     // The same permission map, roles, principal-role reader and ABAC layer the list handler's

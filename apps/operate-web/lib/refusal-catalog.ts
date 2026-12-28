@@ -2804,8 +2804,8 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Correct the employer's account in the settings or the employee's bank details named below, then make the file again.",
   ),
   payroll_bank_holidays_unknown: e(
-    "This pay date is outside the years of UK bank holidays this system knows, so the Bacs processing day cannot be worked out.",
-    "Pay this run another way, or ask the operator to update the system.",
+    "This pay date is outside the years of England and Wales bank holidays this system knows, so the Bacs processing day cannot be worked out.",
+    "Pay this run another way. Once GOV.UK publishes that year, the operator can supply its bank-holiday list (GB_BANK_HOLIDAYS_FILE) and restart, with no release needed.",
   ),
   payroll_account_unresolved: e(
     "A payroll account code in the finance settings names no usable ledger account.",
@@ -2965,6 +2965,30 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   payroll_profile_invalid: e("The payroll profile is not valid.", FIX_INPUT),
   payroll_profile_missing: e("The payslip's payroll profile no longer exists.", REPAIR),
   payroll_read_ceiling: e("There are more records here than one calculation reads.", DEPLOYMENT),
+  payroll_repayment_amount_invalid: e(
+    "A repayment must be a positive amount in whole units of its currency.",
+    "Enter the amount the leaver paid back, for example 250.00.",
+  ),
+  payroll_repayment_exceeds_outstanding: e(
+    "This repayment is more than the leaver still owes on the settlement.",
+    "Check the amount against what is still owed, shown on the settlement, and record no more than that.",
+  ),
+  payroll_repayment_fixed: e(
+    "A posted or reversed repayment cannot be changed or deleted.",
+    "To correct it, reverse the repayment and record the right one.",
+  ),
+  payroll_repayment_not_posted: e(
+    "Only a posted repayment can be reversed.",
+    "Post the repayment first, or delete it while it is still a draft.",
+  ),
+  payroll_repayment_not_receivable: e(
+    "This settlement was not reversed with the award left owed back by the leaver, so there is nothing to repay against it.",
+    'Record a repayment only against a reversed settlement whose recovery is "owed back".',
+  ),
+  payroll_repayment_settlement_missing: e(
+    "The settlement this repayment names cannot be found.",
+    "Choose the reversed settlement the leaver is repaying.",
+  ),
   payroll_reversal_recovery_unset: e(
     "The settlement does not say whether the leaver has repaid the award, so it cannot be reversed.",
     "Set the recovery on the paid settlement (owed back, or already repaid), then ask for the reversal again.",

@@ -266,9 +266,10 @@ describe("entitySchemas over the real erp-core pack", () => {
     // and `PayslipLine.taxable` / `insurable`.
     // 691 and 963 with ADR-0630's `Shipment.tracking_status_local_time`; 692 and 964 with
     // ADR-0635's `GratuitySettlement.reversal_recovery`; 693 and 965 with ADR-0649's
-    // `Payment.payout_reference`.
-    expect(own).toBe(693);
-    expect(resolved).toBe(965);
+    // `Payment.payout_reference`; 707 and 983 with ADR-0645's GratuityRepayment (+13 own, four
+    // auditable) and `GratuitySettlement.receivable_outstanding`.
+    expect(own).toBe(707);
+    expect(resolved).toBe(983);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });
@@ -310,13 +311,13 @@ describe("entitySchemas over the real erp-core pack", () => {
     // 412 until ADR-0522's Item.expiry_tracked, which carries a default.
     // 445 since ADR-0565's Activity (+5) and ADR-0564's recruiting entities (+27); 457 since ADR-0594's
     // BankStatementBalance (+6) and InventoryOpeningBalance (+2, of which the server fills neither).
-    // 523 since ADR-0606's payroll entities (+66).
-    expect(declared).toBe(523);
+    // 523 since ADR-0606's payroll entities (+66); 531 since ADR-0645's GratuityRepayment (+8).
+    expect(declared).toBe(531);
     expect(required).toBe(noDefault);
     // 149 until ADR-0565's Activity `subject` and ADR-0564's seven required, undefaulted recruiting
     // fields; 164 with ADR-0594's (five on BankStatementBalance, the item and warehouse of an opening value);
-    // 202 with ADR-0606's payroll entities (+38).
-    expect(required).toBe(202);
+    // 202 with ADR-0606's payroll entities (+38); 207 with ADR-0645's GratuityRepayment (+5).
+    expect(required).toBe(207);
   });
 
   it("names currency and due_date as required, which is the understating defect's exact members", () => {
