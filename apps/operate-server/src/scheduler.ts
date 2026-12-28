@@ -144,10 +144,61 @@ export interface ScheduledJobsAnswer {
  */
 export const SCHEDULE_REVALIDATE_MS = 10 * 60 * 1000;
 
-/** A tenant's next-fire memo: when its next tick is due, and when its declarations were read. */
+/** A tenant's next-fire memo: when its next tick is due, and when its declarations are read again. */
 interface NextFireMemo {
   readonly nextDueMs: number;
-  readonly readAtMs: number;
+  /** When the declarations are read again with nothing invalidating them (ADR-0650). */
+  readonly revalidateAtMs: number;
+  /** The scheduled declarations the enqueue ran over, as `scheduledJobsKey` renders them. */
+  readonly jobsKey: string;
+}
+
+/**
+ * Where in the revalidation window a tenant's **first** memo in this process expires (ADR-0650), as a
+ * fraction in `[0, 1)` derived from its id. Every memo used to be written by the first tick after
+ * boot and so to expire on one tick together, ten minutes later and every ten minutes after: about
+ * 5,000 transactions per 1,000 tenants per replica in one minute. Expiring the first memo at a
+ * tenant-specific point in the window, and every later one a whole window after the read, spreads the
+ * revalidations evenly across the window for good, at the same average rate. Deterministic, so a
+ * test can name the phase; FNV-1a, which is enough to spread uuids and needs no crypto.
+ */
+export function revalidationPhase(tenantId: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < tenantId.length; i += 1) {
+    h ^= tenantId.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h / 0x1_0000_0000;
+}
+
+/**
+ * When a memo written at `nowMs` is next revalidated (ADR-0650): a whole window after a read that
+ * replaced an earlier memo, and the tenant's phase of the window after its first read in this process.
+ * At least one millisecond, so the answer is always in the future.
+ */
+export function nextRevalidationMs(
+  tenantId: string,
+  nowMs: number,
+  windowMs: number,
+  first: boolean,
+): number {
+  if (!first) return nowMs + windowMs;
+  return nowMs + Math.max(1, Math.ceil(windowMs * (1 - revalidationPhase(tenantId))));
+}
+
+/**
+ * What the enqueue reads from a company's declarations, rendered so two reads can be compared
+ * (ADR-0650): the scheduled, non-deprecated declarations in id order. A run is identified by its job
+ * id and its cron tick, so a revalidation whose declarations render the same — and whose next tick has
+ * not come — would only re-insert rows that exist, and is skipped.
+ */
+export function scheduledJobsKey(jobs: readonly JobDeclaration[]): string {
+  return JSON.stringify(
+    jobs
+      .filter((j) => j.deprecated !== true && j.trigger.kind === "scheduled")
+      .map((j) => [j.id, j.trigger])
+      .sort((a, b) => (String(a[0]) < String(b[0]) ? -1 : String(a[0]) > String(b[0]) ? 1 : 0)),
+  );
 }
 
 function isAnswer(
@@ -189,6 +240,8 @@ export class JobScheduler {
    * a company owes.
    */
   private readonly memo = new Map<string, NextFireMemo>();
+  /** Tenants this process has memoised at least once: only a first memo takes the tenant's phase. */
+  private readonly phased = new Set<string>();
 
   constructor(private readonly opts: JobSchedulerOptions) {
     const r = opts.revalidateMs;
@@ -240,14 +293,27 @@ export class JobScheduler {
     for (const tenantId of tenantIds) {
       if (revalidateMs !== undefined) {
         const m = this.memo.get(tenantId);
-        if (m !== undefined && nowMs < m.nextDueMs && nowMs - m.readAtMs < revalidateMs) continue;
+        if (m !== undefined && nowMs < m.nextDueMs && nowMs < m.revalidateAtMs) continue;
       }
+      const previous = revalidateMs !== undefined ? this.memo.get(tenantId) : undefined;
       try {
         const answer =
           typeof this.opts.jobs === "function" ? await this.opts.jobs(tenantId) : this.opts.jobs;
         const jobs = isAnswer(answer) ? answer.jobs : answer;
         const settled = isAnswer(answer) ? answer.settled : true;
-        if (jobs.length === 0) {
+        const jobsKey = scheduledJobsKey(jobs);
+        // ADR-0650: a revalidation that found the same declarations before their next tick owes
+        // nothing — every tick due by now was enqueued at the read the memo records — so the
+        // re-insert, which answered `ON CONFLICT DO NOTHING` for every one of its rows, is not made.
+        const unchanged =
+          revalidateMs !== undefined &&
+          settled &&
+          previous !== undefined &&
+          nowMs < previous.nextDueMs &&
+          previous.jobsKey === jobsKey;
+        if (unchanged) {
+          this.opts.onTick?.({ tenantId, enqueued: [] });
+        } else if (jobs.length === 0) {
           this.opts.onTick?.({ tenantId, enqueued: [] });
         } else {
           const enqueued = await enqueueScheduledJobs(this.opts.conn, {
@@ -261,12 +327,18 @@ export class JobScheduler {
         }
         // Only after the enqueue succeeded: every tick due by `now` is now a row, so nothing is owed
         // until the earliest next tick.
-        if (revalidateMs !== undefined && settled)
+        if (revalidateMs !== undefined && settled) {
+          const first = !this.phased.has(tenantId);
+          this.phased.add(tenantId);
           this.memo.set(tenantId, {
-            nextDueMs: nextScheduledFireMs(jobs, nowDate),
-            readAtMs: nowMs,
+            nextDueMs:
+              unchanged && previous !== undefined
+                ? previous.nextDueMs
+                : nextScheduledFireMs(jobs, nowDate),
+            revalidateAtMs: nextRevalidationMs(tenantId, nowMs, revalidateMs, first),
+            jobsKey,
           });
-        else this.memo.delete(tenantId);
+        } else this.memo.delete(tenantId);
       } catch (err) {
         this.memo.delete(tenantId);
         this.opts.onError?.(err);

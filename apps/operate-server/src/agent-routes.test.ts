@@ -230,7 +230,9 @@ describe("managing an agent", () => {
       status: 409,
       body: { error: "agent_status_conflict" },
     });
-    expect(h.forgotten).toEqual([AGENT, AGENT, AGENT]);
+    // Four: the creation tells the directory too (ADR-0650), so the run scheduler drops a tenant
+    // back-off for a new agent; then one per accepted status change.
+    expect(h.forgotten).toEqual([AGENT, AGENT, AGENT, AGENT]);
     expect(await h.call("admin.agents.rotate_token", admin, undefined, params)).toMatchObject({
       status: 409,
       body: { error: "agent_revoked" },

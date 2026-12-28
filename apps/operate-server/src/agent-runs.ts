@@ -1172,6 +1172,30 @@ async function carryOut(
 
 export const AGENT_RUN_TICK_MS = 60_000;
 
+/**
+ * How long the scheduler leaves an agent alone after a scheduled run was refused (ADR-0650), per
+ * refusal, or `null` for "ask again next tick". Only a refusal another minute will not change backs
+ * off, and each is cut short by any change this process makes to the agent (`AgentDirectory.onForget`):
+ *
+ * - `agent_inactive`: the directory says the agent is not active, which only a management act changes.
+ * - `agent_run_daily_limit`: the day's runs are spent; the window moves on within the hour at most.
+ * - `agent_runs_unavailable` is `null` because it is decided for the whole deployment before any tenant
+ *   is visited — no model, no visit — rather than per agent.
+ * - `agent_budget_exhausted` is `null` because the refused run is recorded as a stopped run, so the
+ *   agent's own cadence already waits a full interval.
+ * - The rest are races or transient faults that the next tick should meet afresh.
+ */
+export const AGENT_RUN_REFUSAL_BACKOFF_MS: Readonly<Record<AgentRunRefusal, number | null>> = {
+  agent_not_found: null,
+  agent_inactive: 10 * 60_000,
+  agent_has_no_task: null,
+  agent_runs_unavailable: null,
+  agent_run_in_progress: null,
+  agent_run_daily_limit: 60 * 60_000,
+  agent_budget_exhausted: null,
+  audit_unavailable: null,
+};
+
 export interface AgentRunSchedulerOptions {
   readonly runner: AgentRunnerDeps;
   readonly tenants: { activeTenantIds(): Promise<readonly string[]> };
@@ -1184,6 +1208,11 @@ export interface AgentRunSchedulerOptions {
     readonly refusal: AgentRunRefusal;
   }) => void;
   readonly onError: (err: unknown, where: { readonly tenantId: string | null }) => void;
+  /**
+   * Told when a tick visits no tenant because the deployment has no AI model (ADR-0650), and again
+   * when a model is present once more. Once per change, not once per tick.
+   */
+  readonly onUnavailable?: (event: { readonly available: boolean; readonly reason: string }) => void;
 }
 
 /**
@@ -1194,8 +1223,35 @@ export interface AgentRunSchedulerOptions {
 export class AgentRunScheduler {
   private handle: ReturnType<typeof setInterval> | null = null;
   private inFlight = false;
+  /** Per `tenant:agent`: until when a refused agent is left alone, and why (ADR-0650). */
+  private readonly agentBackoff = new Map<string, { readonly until: number; readonly reason: AgentRunRefusal }>();
+  /** Per tenant: until when it is not visited at all, because nothing in it can start before then. */
+  private readonly tenantBackoff = new Map<string, number>();
+  /** Whether the last tick found a model; `null` before the first tick. */
+  private modelAvailable: boolean | null = null;
 
   constructor(private readonly opts: AgentRunSchedulerOptions) {}
+
+  /**
+   * Forgets the back-off for one agent (and its tenant), or for every tenant (ADR-0650). Wired to
+   * `AgentDirectory.onForget`, so changing an agent's task, status or grants here makes the next tick
+   * consider it again.
+   */
+  invalidate(tenantId?: string, agentId?: string): void {
+    if (tenantId === undefined) {
+      this.agentBackoff.clear();
+      this.tenantBackoff.clear();
+      return;
+    }
+    this.tenantBackoff.delete(tenantId);
+    if (agentId !== undefined) this.agentBackoff.delete(`${tenantId}:${agentId}`);
+    else for (const key of [...this.agentBackoff.keys()]) if (key.startsWith(`${tenantId}:`)) this.agentBackoff.delete(key);
+  }
+
+  /** Why an agent is being left alone, or `null` (ADR-0650). For the boot line's tests and an operator's view. */
+  backoffOf(tenantId: string, agentId: string): AgentRunRefusal | null {
+    return this.agentBackoff.get(`${tenantId}:${agentId}`)?.reason ?? null;
+  }
 
   start(): void {
     if (this.handle !== null) return;
@@ -1212,6 +1268,22 @@ export class AgentRunScheduler {
     if (this.inFlight) return;
     this.inFlight = true;
     try {
+      // ADR-0650: with no model no scheduled run can start, so no tenant is visited — not even the
+      // read that lists them. A deployment whose agents carry schedules used to read every such
+      // tenant's agents every minute for ever, to be refused `agent_runs_unavailable` each time.
+      const available = this.opts.runner.assist !== null;
+      if (available !== this.modelAvailable) {
+        if (this.modelAvailable !== null || !available) {
+          this.opts.onUnavailable?.({
+            available,
+            reason: available
+              ? "an AI model is configured again; scheduled runs resume"
+              : "this deployment has no AI model configured, so no scheduled run is attempted",
+          });
+        }
+        this.modelAvailable = available;
+      }
+      if (!available) return;
       let tenantIds: readonly string[];
       try {
         tenantIds = await this.opts.tenants.activeTenantIds();
@@ -1219,7 +1291,11 @@ export class AgentRunScheduler {
         this.opts.onError(err, { tenantId: null });
         return;
       }
+      const nowMs = (this.opts.runner.now ?? (() => new Date()))().getTime();
       for (const tenantId of tenantIds) {
+        const until = this.tenantBackoff.get(tenantId);
+        if (until !== undefined && nowMs < until) continue;
+        this.tenantBackoff.delete(tenantId);
         try {
           await this.tickTenant(tenantId);
         } catch (err) {
@@ -1239,10 +1315,26 @@ export class AgentRunScheduler {
     if (agents.length === 0) return;
     const last = await this.opts.runner.runs.lastStarted(tenantId);
     const nowMs = (this.opts.runner.now ?? (() => new Date()))().getTime();
+    // The earliest instant anything in this tenant could start, for the tenant-wide back-off: an agent
+    // not yet due names its next cadence, a backed-off agent its back-off, and anything else (it ran,
+    // or it was refused for a reason that does not back off) names "the next tick".
+    let wakeAt = Number.POSITIVE_INFINITY;
+    let heldAny = false;
     for (const agent of agents) {
+      const key = `${tenantId}:${agent.id}`;
       const every = (agent.task.runEveryMinutes ?? 0) * 60_000;
       const lastAt = last.get(agent.id);
-      if (lastAt !== undefined && nowMs - Date.parse(lastAt) < every) continue;
+      if (lastAt !== undefined && nowMs - Date.parse(lastAt) < every) {
+        wakeAt = Math.min(wakeAt, Date.parse(lastAt) + every);
+        continue;
+      }
+      const held = this.agentBackoff.get(key);
+      if (held !== undefined && nowMs < held.until) {
+        wakeAt = Math.min(wakeAt, held.until);
+        heldAny = true;
+        continue;
+      }
+      this.agentBackoff.delete(key);
       const begun = await beginAgentRun(this.opts.runner, {
         tenantId,
         agentId: agent.id,
@@ -1251,11 +1343,21 @@ export class AgentRunScheduler {
       });
       if (!begun.ok) {
         this.opts.onSkip?.({ tenantId, agentId: agent.id, refusal: begun.refusal });
+        const backoff = AGENT_RUN_REFUSAL_BACKOFF_MS[begun.refusal];
+        if (backoff !== null) {
+          this.agentBackoff.set(key, { until: nowMs + backoff, reason: begun.refusal });
+          wakeAt = Math.min(wakeAt, nowMs + backoff);
+          heldAny = true;
+        } else wakeAt = nowMs;
         continue;
       }
+      wakeAt = nowMs;
       const run = await begun.execute();
       if (run !== null) this.opts.onRun?.(run);
     }
+    // Only when something in the tenant is held back past the next tick: an agent that ran or a
+    // refusal that does not back off leaves the tenant on the probe's word, as before.
+    if (heldAny && wakeAt > nowMs && Number.isFinite(wakeAt)) this.tenantBackoff.set(tenantId, wakeAt);
   }
 }
 

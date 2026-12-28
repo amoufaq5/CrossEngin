@@ -372,6 +372,9 @@ export function buildAgentRoutes(ctx: AgentRoutesContext): readonly ExtraGateway
         tokenSha256: minted.sha256,
         createdBy: a.personId,
       });
+      // Nothing is cached for a new id; this tells the run scheduler a new agent exists, so a tenant
+      // it had backed off (ADR-0650) is considered again on the next tick rather than when it lapses.
+      ctx.directory.forget(a.tenantId, agentId);
       return json(201, { agent: agentView(agent), token: minted.token }, NO_STORE);
     } catch (err) {
       if (err instanceof AgentNameTaken) return refuse(409, "agent_name_taken", err.message);

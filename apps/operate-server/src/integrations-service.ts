@@ -501,13 +501,20 @@ export class IntegrationService {
     return { tenantId, deleted, more: true };
   }
 
+  /**
+   * `only` (ADR-0650) narrows the sweep to the tenants the due-work probe lists — one holding a finished
+   * delivery past the shortest retention — so an idle tenant costs the hourly sweep nothing; `null` or
+   * absent sweeps every tenant, which is what a probe that could not answer gets.
+   */
   async sweepAll(
     retentionDays: number,
     onError: (tenantId: string, err: unknown) => void,
     eventRetentionDays: EventRetentionDays = {},
+    only: ReadonlySet<string> | null = null,
   ): Promise<readonly SweepReport[]> {
     const reports: SweepReport[] = [];
     for (const tenantId of await this.deps.store.tenantIds()) {
+      if (only !== null && !only.has(tenantId)) continue;
       try {
         const r = await this.sweepTenant(tenantId, retentionDays, eventRetentionDays);
         if (r.deleted > 0) reports.push(r);

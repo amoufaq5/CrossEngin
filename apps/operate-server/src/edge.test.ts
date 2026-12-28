@@ -322,3 +322,107 @@ describe("ADR-0632: the edge adapter answers traceparent as the Node listener do
     expect(res.headers.get("traceresponse")).toMatch(RESPONSE);
   });
 });
+
+describe("ADR-0650: the edge adapter exports spans when given a collector and propagates through tracedFetch", () => {
+  const RESPONSE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-0[01]$/;
+
+  function tokenWithKid(kid: string): string {
+    const enc = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString("base64url");
+    return `${enc({ alg: "EdDSA", typ: "JWT", kid })}.${enc({ sub: "x" })}.${Buffer.from("sig").toString("base64url")}`;
+  }
+
+  it("sends the request's spans after the response through waitUntil, with the outbound call as a child", async () => {
+    const calls: { url: string; headers: Headers; body: string }[] = [];
+    const hostFetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        headers: new Headers(init?.headers),
+        body: typeof init?.body === "string" ? init.body : "",
+      });
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    let traced: typeof fetch | null = null;
+    const h = buildEdgeFetchHandler({
+      edgeTrust: "untrusted",
+      manifest,
+      apiKeys: [parseApiKeySpec(`k:store_manager:${TENANT}`)],
+      jwt: {
+        jwksProvider: {
+          getPublicKeyForKid: async () => {
+            // An outbound call made while serving the request, as an injected JWKS provider would.
+            await traced!("https://idp.example/jwks");
+            return null;
+          },
+        },
+        issuer: "https://idp.example",
+        audience: "crossengin",
+        requiredClaims: new Set(["exp", "iss", "aud"]),
+      },
+      otlp: { endpoint: "https://collector.example", headers: { authorization: "Bearer t" } },
+      fetch: hostFetch,
+    });
+    traced = h.tracedFetch;
+    expect(h.observability.tracing).toBe("exported_per_request");
+    const pending: Promise<unknown>[] = [];
+    const res = await h.fetch(
+      new Request("https://api.example.com/v1/products", {
+        headers: { authorization: `Bearer ${tokenWithKid("k1")}` },
+      }),
+      { waitUntil: (p) => pending.push(p) },
+    );
+    expect(res.status).toBe(401);
+    const answered = RESPONSE.exec(res.headers.get("traceresponse") ?? "");
+    expect(answered).not.toBeNull();
+    const traceId = answered![1]!;
+    // The outbound call carried a child of the request's span.
+    const outbound = calls.find((c) => c.url === "https://idp.example/jwks");
+    expect(RESPONSE.exec(outbound?.headers.get("traceparent") ?? "")?.[1]).toBe(traceId);
+    // The export was handed to waitUntil rather than awaited on the request's path.
+    expect(pending).toHaveLength(1);
+    await Promise.all(pending);
+    const exported = calls.find((c) => c.url === "https://collector.example/v1/traces");
+    expect(exported?.headers.get("authorization")).toBe("Bearer t");
+    expect(exported?.body).toContain(traceId);
+    expect(exported?.body).toContain("HTTP GET");
+    // The export went through the host's own fetch untraced: it carries no traceparent.
+    expect(exported?.headers.get("traceparent")).toBeNull();
+  });
+
+  it("does not touch the host's global fetch, and omit withholds the outbound header", async () => {
+    const before = globalThis.fetch;
+    const seen: Headers[] = [];
+    const h = buildEdgeFetchHandler({
+      edgeTrust: "untrusted",
+      manifest,
+      apiKeys: [parseApiKeySpec(`k:store_manager:${TENANT}`)],
+      outboundTraceparent: "omit",
+      fetch: (async (_i: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        seen.push(new Headers(init?.headers));
+        return new Response(null, { status: 204 });
+      }) as typeof fetch,
+    });
+    expect(globalThis.fetch).toBe(before);
+    await h.tracedFetch("https://example.test/x");
+    expect(seen[0]?.get("traceparent")).toBeNull();
+    expect(h.observability.tracing).toBe("propagated_not_exported");
+  });
+
+  it("asModuleWorker passes the execution context through", async () => {
+    const pending: Promise<unknown>[] = [];
+    const worker = asModuleWorker(
+      buildEdgeFetchHandler({
+        edgeTrust: "untrusted",
+        manifest,
+        apiKeys: [parseApiKeySpec(`k:store_manager:${TENANT}`)],
+        otlp: { endpoint: "https://collector.example" },
+        fetch: (async () => new Response("{}", { status: 200 })) as typeof fetch,
+      }).fetch,
+    );
+    const res = await worker.fetch(getReq("/v1/products", "k"), {}, {
+      waitUntil: (p) => pending.push(p),
+    });
+    expect(res.status).toBe(200);
+    expect(pending).toHaveLength(1);
+  });
+});
+

@@ -182,12 +182,41 @@ export class IntegrationsDrainScheduler {
      * because the probe's availability is known only once the server has asked the catalog.
      */
     public dueTenants: (() => Promise<ReadonlySet<string> | null>) | null = null,
+    /**
+     * The tenants holding a finished delivery older than `cutoff` (ADR-0650), from the due-work probe;
+     * `null` when it could not answer. Absent, every tenant is swept, as before. Settable after
+     * construction for `dueTenants`' reason.
+     */
+    public dueSweepTenants: ((cutoff: string) => Promise<ReadonlySet<string> | null>) | null = null,
+    private readonly nowMs: () => number = Date.now,
   ) {}
+
+  /**
+   * The instant the sweep's probe compares against (ADR-0650): now minus the **shortest** retention any
+   * event is kept for — the widest set of rows any of the sweep's deletes reaches — plus a minute, so the
+   * probe's clock running slightly ahead of the service's can only widen the list.
+   */
+  sweepProbeCutoff(): string {
+    let days = this.retentionDays;
+    for (const d of Object.values(this.eventRetentionDays)) if (d < days) days = d;
+    return new Date(this.nowMs() - days * 86_400_000 + 60_000).toISOString();
+  }
 
   async sweepOnce(): Promise<readonly SweepReport[]> {
     if (this.sweeping) return [];
     this.sweeping = true;
     try {
+      let only: ReadonlySet<string> | null = null;
+      if (this.dueSweepTenants !== null) {
+        try {
+          only = await this.dueSweepTenants(this.sweepProbeCutoff());
+        } catch (err) {
+          this.log(
+            `[integrations] due-work probe failed; this sweep visits every tenant: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          only = null;
+        }
+      }
       const reports = await this.service.sweepAll(
         this.retentionDays,
         (tenantId, err) =>
@@ -195,6 +224,7 @@ export class IntegrationsDrainScheduler {
             `[integrations] delivery-log sweep failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
           ),
         this.eventRetentionDays,
+        only,
       );
       for (const r of reports) {
         console.info(
