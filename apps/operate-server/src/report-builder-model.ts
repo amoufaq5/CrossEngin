@@ -123,7 +123,8 @@ export const ReportDefinitionSchema = z
       .optional(),
     /**
      * A funnel's steps: step `n` counts the records meeting the report's filters and every step's
-     * filters up to `n`. `window` bounds `created_at` back from the run (`P30D`), or is null for none.
+     * filters up to `n`. `window` bounds `windowField` (default `created_at`) back from the run
+     * (`P30D`), or is null for none.
      */
     funnel: z
       .object({
@@ -142,6 +143,12 @@ export const ReportDefinitionSchema = z
           .string()
           .regex(/^P\d{1,4}[DWMY]$/)
           .nullable(),
+        /**
+         * The date or instant the window bounds (ADR-0646): absent is `created_at`, so a funnel saved
+         * before this reads back as it was. It must be the entity's own date or instant, and one the
+         * viewer may read, since figures bounded by a value disclose it.
+         */
+        windowField: FieldName.optional(),
       })
       .strict()
       .optional(),
@@ -453,7 +460,7 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
   }
 
   // ---- kind (ADR-0636) ----
-  const kindRefusal = kindShapeRefusal(d, fields);
+  const kindRefusal = kindShapeRefusal(d, fields, withheld);
   if (kindRefusal !== null) return kindRefusal;
 
   // ---- filters ----
@@ -730,6 +737,7 @@ function countOnly(d: ReportDefinition): boolean {
 function kindShapeRefusal(
   d: ReportDefinition,
   fields: ReadonlyMap<string, ReportFieldInfo>,
+  withheld: ReadonlySet<string>,
 ): ReportPlanRefused | null {
   const kind = reportKindOf(d);
   for (const k of ["pivot", "funnel", "cohort"] as const) {
@@ -776,18 +784,41 @@ function kindShapeRefusal(
         "a funnel counts records step by step and shows no columns or groups",
       );
     const w = d.funnel!.window;
-    if (w !== null) {
-      if (Number(w.slice(1, -1)) < 1)
+    const named = d.funnel!.windowField;
+    if (w === null) {
+      if (named !== undefined)
         return refused(
           "report_definition_invalid",
-          `the window ${w} is not a window of at least one day, week, month or year`,
+          `a funnel with no window names no window field; remove ${named} or give the window`,
         );
-      if (fields.get("created_at")?.use !== "datetime")
-        return refused(
-          "report_field_not_reportable",
-          `${d.entity} records no created_at instant, so a window bounds nothing; remove the window`,
-        );
+      return null;
     }
+    if (Number(w.slice(1, -1)) < 1)
+      return refused(
+        "report_definition_invalid",
+        `the window ${w} is not a window of at least one day, week, month or year`,
+      );
+    // The window bounds a date or an instant of the entity (ADR-0646), `created_at` unless another is
+    // named. A field the viewer may not read is refused rather than bounded, as a filter on it would be.
+    const windowField = named ?? "created_at";
+    const info = fields.get(windowField);
+    if (info === undefined)
+      return named === undefined
+        ? refused(
+            "report_field_not_reportable",
+            `${d.entity} records no created_at instant, so a window bounds nothing; name a date field or remove the window`,
+          )
+        : refused("report_field_unknown", `${d.entity} has no field ${windowField}`);
+    if (info.use !== "date" && info.use !== "datetime")
+      return refused(
+        "report_field_not_reportable",
+        `a funnel's window bounds a date or an instant of ${d.entity}, and ${windowField} is a ${info.kind} field`,
+      );
+    if (withheld.has(windowField))
+      return refused(
+        "report_field_not_readable",
+        `you may not read ${d.entity}.${windowField}, so a funnel's window cannot bound it for you`,
+      );
     return null;
   }
   // cohort
@@ -799,7 +830,8 @@ function kindShapeRefusal(
     );
   const temporal = (name: string, role: string): ReportPlanRefused | null => {
     const use = fields.get(name)?.use;
-    if (use === undefined) return refused("report_field_unknown", `${d.entity} has no field ${name}`);
+    if (use === undefined)
+      return refused("report_field_unknown", `${d.entity} has no field ${name}`);
     return use === "date" || use === "datetime"
       ? null
       : refused(
@@ -815,10 +847,7 @@ function kindShapeRefusal(
   const cohortField = temporal(g.field, "cohort field");
   if (cohortField !== null) return cohortField;
   if (g.bucket !== "day" && g.bucket !== "month" && g.bucket !== "year")
-    return refused(
-      "report_definition_invalid",
-      "a cohort's field is cut by day, month or year",
-    );
+    return refused("report_definition_invalid", "a cohort's field is cut by day, month or year");
   return temporal(d.cohort!.activityField, "activity field");
 }
 

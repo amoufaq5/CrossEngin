@@ -714,6 +714,39 @@ describe("declared pivot, funnel and cohort reports (ADR-0627)", () => {
     expect(r.omitted).toEqual([]);
   });
 
+  it("bounds a funnel's window by the date its declaration names, and refuses one that is not a date (ADR-0646)", async () => {
+    const steps = [
+      { name: "issued", filter: { field: "state", operator: "in", values: ["sent", "paid"] } },
+      { name: "paid", filter: { field: "state", operator: "eq", value: "paid" } },
+    ];
+    const all = declaredReports(
+      await withReports({
+        byIssue: {
+          kind: "funnel",
+          entity: "Invoice",
+          steps,
+          timeWindow: "P3M",
+          timeField: "issue_date",
+        },
+        byCurrency: {
+          kind: "funnel",
+          entity: "Invoice",
+          steps,
+          timeWindow: "P3M",
+          timeField: "currency",
+        },
+      }),
+    );
+    const byIssue = find(all, "byIssue");
+    if (!byIssue.runnable) throw new Error(byIssue.detail);
+    expect(byIssue.funnel).toMatchObject({ windowField: "issue_date" });
+    expect(byIssue.definition.funnel).toMatchObject({ window: "P3M", windowField: "issue_date" });
+    expect(find(all, "byCurrency")).toMatchObject({
+      runnable: false,
+      reason: "shape_not_runnable",
+    });
+  });
+
   it("names a window it cannot bound on an entity that records no created_at, and refuses too many steps", async () => {
     const core = await loadBuiltinPack("erp-core");
     const manifest = ManifestSchema.parse({

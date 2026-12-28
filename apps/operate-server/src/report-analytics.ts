@@ -49,6 +49,31 @@ export interface PivotMarginsInput {
   readonly rows: readonly GroupedRow[];
   readonly columns: readonly GroupedRow[];
   readonly grand: Figures;
+  /**
+   * With two row fields (ADR-0646), the subtotals per first row field: the grouped run by the first
+   * row field and the column fields (one figure per shown column), and by the first row field alone
+   * (the subtotal's own total). Each is its own grouping, never a sum of the rows above it. Absent or
+   * null with one row field.
+   */
+  readonly subtotals?: {
+    readonly cells: readonly GroupedRow[];
+    readonly totals: readonly GroupedRow[];
+  } | null;
+}
+
+/**
+ * A subtotal of a pivot with two row fields (ADR-0646): the figures of every row sharing one value of
+ * the first row field, per shown column and over every column. It sits after the last row with that
+ * value, since rows are ordered field by field.
+ */
+export interface PivotSubtotal {
+  /** The first row field's key, as a one-element tuple. */
+  readonly keys: readonly Scalar[];
+  readonly labels: readonly Scalar[];
+  /** One entry per shown column: the subtotal there, or null when no record of this value falls in it. */
+  readonly cells: readonly (Figures | null)[];
+  /** Over every column, or null when the subtotal grouping was cut before this value. */
+  readonly total: Figures | null;
 }
 
 export interface PivotTable {
@@ -66,6 +91,17 @@ export interface PivotTable {
    * row or column has none, which is said rather than left blank.
    */
   readonly marginsComplete: boolean;
+  /**
+   * With two row fields, one subtotal per first row field value the shown rows hold, in their order
+   * (ADR-0646); null with one row field.
+   */
+  readonly subtotals: readonly PivotSubtotal[] | null;
+  /**
+   * True when every subtotal's every non-empty cell and its total were read. False when a subtotal
+   * grouping was cut before a shown value, which is said rather than shown as a blank. True with one
+   * row field, where there is nothing to read.
+   */
+  readonly subtotalsComplete: boolean;
   /** Cells shown (non-empty intersections, after any cut). */
   readonly cellsShown: number;
   /** Cells there were in all: every (row, column) group that held a record. */
@@ -137,8 +173,12 @@ export function pivotOf(input: {
     new Map(groups.map((g) => [tupleId(keys.map((k) => g.keys[k] ?? null)), g.values] as const));
   const rowMargins = marginOf(input.margins.rows, input.rowKeys);
   const colMargins = marginOf(input.margins.columns, input.columnKeys);
-  const rowIds = [...rows.keys()].sort((a, b) => compareTuples(rows.get(a)!.keys, rows.get(b)!.keys));
-  const colIds = [...cols.keys()].sort((a, b) => compareTuples(cols.get(a)!.keys, cols.get(b)!.keys));
+  const rowIds = [...rows.keys()].sort((a, b) =>
+    compareTuples(rows.get(a)!.keys, rows.get(b)!.keys),
+  );
+  const colIds = [...cols.keys()].sort((a, b) =>
+    compareTuples(cols.get(a)!.keys, cols.get(b)!.keys),
+  );
   const shownCols = colIds.slice(0, maxColumns);
   const columnsCut = colIds.length - shownCols.length;
   let cellsShown = 0;
@@ -170,6 +210,53 @@ export function pivotOf(input: {
     const c = cols.get(cid)!;
     return { keys: c.keys, labels: c.labels, total: totalFor(colMargins, cid) };
   });
+  // Subtotals per first row field (ADR-0646), read as their own groupings and matched by key. A cell
+  // with no subtotal group is empty only when no shown row of that value has a cell in that column;
+  // otherwise the subtotal grouping was cut before it, which `subtotalsComplete` says.
+  let subtotals: PivotSubtotal[] | null = null;
+  let subtotalsComplete = true;
+  if (input.rowKeys.length >= 2) {
+    const first = input.rowKeys[0]!;
+    const sub = input.margins.subtotals ?? null;
+    const subCells = new Map<string, Figures>();
+    const subTotals = new Map<string, Figures>();
+    for (const g of sub?.cells ?? []) {
+      const fid = tupleId([g.keys[first] ?? null]);
+      const cid = tupleId(input.columnKeys.map((k) => g.keys[k] ?? null));
+      subCells.set(`${fid}\u0000${cid}`, g.values);
+    }
+    for (const g of sub?.totals ?? []) subTotals.set(tupleId([g.keys[first] ?? null]), g.values);
+    const order: string[] = [];
+    const firstOf = new Map<string, { keys: Scalar[]; labels: Scalar[]; rowIds: string[] }>();
+    for (const rid of rowIds) {
+      const r = rows.get(rid)!;
+      const fid = tupleId([r.keys[0] ?? null]);
+      let entry = firstOf.get(fid);
+      if (entry === undefined) {
+        entry = { keys: [r.keys[0] ?? null], labels: [r.labels[0] ?? null], rowIds: [] };
+        firstOf.set(fid, entry);
+        order.push(fid);
+      }
+      entry.rowIds.push(rid);
+    }
+    subtotals = order.map((fid) => {
+      const e = firstOf.get(fid)!;
+      const cellsOut = shownCols.map((cid) => {
+        const v = subCells.get(`${fid}\u0000${cid}`);
+        if (v !== undefined) return measuresOf(v, input.measureKeys);
+        if (e.rowIds.some((rid) => cells.get(rid)!.has(cid))) subtotalsComplete = false;
+        return null;
+      });
+      const t = subTotals.get(fid);
+      if (t === undefined) subtotalsComplete = false;
+      return {
+        keys: e.keys,
+        labels: e.labels,
+        cells: cellsOut,
+        total: t === undefined ? null : measuresOf(t, input.measureKeys),
+      };
+    });
+  }
   const cellsTotal = Math.max(input.groupsTotal, input.groups.length);
   return {
     rowKeys: input.rowKeys,
@@ -179,6 +266,8 @@ export function pivotOf(input: {
     rows: outRows,
     grandTotal: measuresOf(input.margins.grand, input.measureKeys),
     marginsComplete,
+    subtotals,
+    subtotalsComplete,
     cellsShown,
     cellsTotal,
     columnsCut,

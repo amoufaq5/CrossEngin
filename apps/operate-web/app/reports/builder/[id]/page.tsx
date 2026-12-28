@@ -425,183 +425,189 @@ function Builder({
           <span className="mt-1 block text-ink-faint">{tr(`reportBuilder.kindHint.${kind}`)}</span>
         </label>
         {kind === "table" && (
-        <label className="mt-3 block text-xs text-ink-muted">
-          {tr("reportBuilder.rowLimit")}
-          <input
-            type="number"
-            min={1}
-            max={ROW_LIMIT_MAX}
-            value={d.limit}
-            onChange={(e) =>
-              onChange({
-                ...d,
-                limit: Math.max(1, Math.min(ROW_LIMIT_MAX, Number(e.target.value) || 1)),
-              })
-            }
-            className={`mt-1 block w-32 ${inputClass}`}
-          />
-        </label>
+          <label className="mt-3 block text-xs text-ink-muted">
+            {tr("reportBuilder.rowLimit")}
+            <input
+              type="number"
+              min={1}
+              max={ROW_LIMIT_MAX}
+              value={d.limit}
+              onChange={(e) =>
+                onChange({
+                  ...d,
+                  limit: Math.max(1, Math.min(ROW_LIMIT_MAX, Number(e.target.value) || 1)),
+                })
+              }
+              className={`mt-1 block w-32 ${inputClass}`}
+            />
+          </label>
         )}
       </Section>
 
       {(kind === "table" || kind === "pivot") && (
-      <Section title={kind === "pivot" ? tr("reportBuilder.pivotFields") : tr("reportBuilder.groups")}>
-        <p className="mb-2 text-xs text-ink-faint">
-          {kind === "pivot" ? tr("reportBuilder.pivotFieldsHint") : tr("reportBuilder.groupsHint")}
-        </p>
-        {kind === "pivot" && d.pivot !== undefined && (
-          <label className="mb-2 block text-xs text-ink-muted">
-            {tr("reportBuilder.pivotRowCount")}
-            <select
-              value={d.pivot.rows}
-              onChange={(e) => onChange({ ...d, pivot: { rows: Number(e.target.value) } })}
-              className={`ms-2 ${inputClass}`}
-            >
-              {Array.from({ length: PIVOT_MAX_FIELDS_PER_SIDE }, (_, k) => k + 1).map((n) => (
-                <option key={n} value={n}>
-                  {formatCount(n)}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {d.groupBy.map((g, i) => {
-          const f = fields.find((x) => x.name === g.field);
-          const target = targetOf(g.field);
-          return (
-            <div key={i} className="mb-2 flex flex-wrap items-center gap-2">
-              {kind === "pivot" && d.pivot !== undefined && (
-                <span className="rounded bg-surface-soft px-2 py-0.5 text-xs text-ink-muted">
-                  {i < d.pivot.rows ? tr("reportBuilder.pivotRowField") : tr("reportBuilder.pivotColumnField")}
-                </span>
-              )}
-              <span className="text-sm text-ink">{fieldLabel(entity, g.field)}</span>
-              {target !== undefined && (
-                <select
-                  value={g.via ?? ""}
-                  onChange={(e) =>
-                    onChange({
-                      ...d,
-                      groupBy: d.groupBy.map((x, j) =>
-                        j === i
-                          ? {
-                              field: x.field,
-                              ...(e.target.value === "" ? {} : { via: e.target.value }),
-                              ...(x.bucket !== undefined ? { bucket: x.bucket } : {}),
-                            }
-                          : x,
-                      ),
-                    })
-                  }
-                  className={inputClass}
-                  aria-label={tr("reportBuilder.showAs")}
-                >
-                  <option value="">{tr("reportBuilder.showReference")}</option>
-                  {viaFields(target).map((t) => (
-                    <option key={t.name} value={t.name}>
-                      {tr("reportBuilder.showField", { field: t.label })}
-                    </option>
-                  ))}
-                </select>
-              )}
-              {f !== undefined && isDateField(f) && (
-                <select
-                  value={g.bucket ?? (f.input === "datetime" ? "month" : "")}
-                  onChange={(e) =>
-                    onChange({
-                      ...d,
-                      groupBy: d.groupBy.map((x, j) =>
-                        j === i
-                          ? {
-                              field: x.field,
-                              ...(e.target.value === ""
-                                ? {}
-                                : { bucket: e.target.value as DateBucket }),
-                            }
-                          : x,
-                      ),
-                    })
-                  }
-                  className={inputClass}
-                  aria-label={tr("reportBuilder.bucketLabel")}
-                >
-                  {f.input === "date" && (
-                    <option value="">{tr("reportBuilder.bucket.none")}</option>
-                  )}
-                  {DATE_BUCKETS.map((b) => (
-                    <option key={b} value={b}>
-                      {tr(`reportBuilder.bucket.${b}`)}
-                    </option>
-                  ))}
-                </select>
-              )}
-              {f !== undefined && isTimeField(f) && (
-                <select
-                  value={g.bucket ?? ""}
-                  onChange={(e) =>
-                    onChange({
-                      ...d,
-                      groupBy: d.groupBy.map((x, j) =>
-                        j === i
-                          ? {
-                              field: x.field,
-                              ...(e.target.value === ""
-                                ? {}
-                                : { bucket: e.target.value as DateBucket }),
-                            }
-                          : x,
-                      ),
-                    })
-                  }
-                  className={inputClass}
-                  aria-label={tr("reportBuilder.timeBucketLabel")}
-                >
-                  <option value="">{tr("reportBuilder.bucket.exactTime")}</option>
-                  {TIME_BUCKETS.map((b) => (
-                    <option key={b} value={b}>
-                      {tr(`reportBuilder.bucket.${b}`)}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button
-                type="button"
-                onClick={() => onChange({ ...d, groupBy: d.groupBy.filter((_, j) => j !== i) })}
-                className="text-xs text-red-700 hover:underline"
+        <Section
+          title={kind === "pivot" ? tr("reportBuilder.pivotFields") : tr("reportBuilder.groups")}
+        >
+          <p className="mb-2 text-xs text-ink-faint">
+            {kind === "pivot"
+              ? tr("reportBuilder.pivotFieldsHint")
+              : tr("reportBuilder.groupsHint")}
+          </p>
+          {kind === "pivot" && d.pivot !== undefined && (
+            <label className="mb-2 block text-xs text-ink-muted">
+              {tr("reportBuilder.pivotRowCount")}
+              <select
+                value={d.pivot.rows}
+                onChange={(e) => onChange({ ...d, pivot: { rows: Number(e.target.value) } })}
+                className={`ms-2 ${inputClass}`}
               >
-                {tr("reportBuilder.remove")}
-              </button>
-            </div>
-          );
-        })}
-        {d.groupBy.length < maxGroups && (
-          <select
-            value=""
-            onChange={(e) => {
-              const f = fields.find((x) => x.name === e.target.value);
-              if (f === undefined) return;
-              onChange({
-                ...d,
-                groupBy: [
-                  ...d.groupBy,
-                  { field: f.name, ...(f.input === "datetime" ? { bucket: "month" } : {}) },
-                ],
-                aggregates: d.aggregates.length === 0 ? [{ fn: "count" }] : d.aggregates,
-              });
-            }}
-            className={inputClass}
-          >
-            <option value="">{tr("reportBuilder.addGroup")}</option>
-            {fields
-              .filter((f) => isGroupableField(f) && !d.groupBy.some((g) => g.field === f.name))
-              .map((f) => (
-                <option key={f.name} value={f.name}>
-                  {f.label}
-                </option>
-              ))}
-          </select>
-        )}
-      </Section>
+                {Array.from({ length: PIVOT_MAX_FIELDS_PER_SIDE }, (_, k) => k + 1).map((n) => (
+                  <option key={n} value={n}>
+                    {formatCount(n)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {d.groupBy.map((g, i) => {
+            const f = fields.find((x) => x.name === g.field);
+            const target = targetOf(g.field);
+            return (
+              <div key={i} className="mb-2 flex flex-wrap items-center gap-2">
+                {kind === "pivot" && d.pivot !== undefined && (
+                  <span className="rounded bg-surface-soft px-2 py-0.5 text-xs text-ink-muted">
+                    {i < d.pivot.rows
+                      ? tr("reportBuilder.pivotRowField")
+                      : tr("reportBuilder.pivotColumnField")}
+                  </span>
+                )}
+                <span className="text-sm text-ink">{fieldLabel(entity, g.field)}</span>
+                {target !== undefined && (
+                  <select
+                    value={g.via ?? ""}
+                    onChange={(e) =>
+                      onChange({
+                        ...d,
+                        groupBy: d.groupBy.map((x, j) =>
+                          j === i
+                            ? {
+                                field: x.field,
+                                ...(e.target.value === "" ? {} : { via: e.target.value }),
+                                ...(x.bucket !== undefined ? { bucket: x.bucket } : {}),
+                              }
+                            : x,
+                        ),
+                      })
+                    }
+                    className={inputClass}
+                    aria-label={tr("reportBuilder.showAs")}
+                  >
+                    <option value="">{tr("reportBuilder.showReference")}</option>
+                    {viaFields(target).map((t) => (
+                      <option key={t.name} value={t.name}>
+                        {tr("reportBuilder.showField", { field: t.label })}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {f !== undefined && isDateField(f) && (
+                  <select
+                    value={g.bucket ?? (f.input === "datetime" ? "month" : "")}
+                    onChange={(e) =>
+                      onChange({
+                        ...d,
+                        groupBy: d.groupBy.map((x, j) =>
+                          j === i
+                            ? {
+                                field: x.field,
+                                ...(e.target.value === ""
+                                  ? {}
+                                  : { bucket: e.target.value as DateBucket }),
+                              }
+                            : x,
+                        ),
+                      })
+                    }
+                    className={inputClass}
+                    aria-label={tr("reportBuilder.bucketLabel")}
+                  >
+                    {f.input === "date" && (
+                      <option value="">{tr("reportBuilder.bucket.none")}</option>
+                    )}
+                    {DATE_BUCKETS.map((b) => (
+                      <option key={b} value={b}>
+                        {tr(`reportBuilder.bucket.${b}`)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {f !== undefined && isTimeField(f) && (
+                  <select
+                    value={g.bucket ?? ""}
+                    onChange={(e) =>
+                      onChange({
+                        ...d,
+                        groupBy: d.groupBy.map((x, j) =>
+                          j === i
+                            ? {
+                                field: x.field,
+                                ...(e.target.value === ""
+                                  ? {}
+                                  : { bucket: e.target.value as DateBucket }),
+                              }
+                            : x,
+                        ),
+                      })
+                    }
+                    className={inputClass}
+                    aria-label={tr("reportBuilder.timeBucketLabel")}
+                  >
+                    <option value="">{tr("reportBuilder.bucket.exactTime")}</option>
+                    {TIME_BUCKETS.map((b) => (
+                      <option key={b} value={b}>
+                        {tr(`reportBuilder.bucket.${b}`)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onChange({ ...d, groupBy: d.groupBy.filter((_, j) => j !== i) })}
+                  className="text-xs text-red-700 hover:underline"
+                >
+                  {tr("reportBuilder.remove")}
+                </button>
+              </div>
+            );
+          })}
+          {d.groupBy.length < maxGroups && (
+            <select
+              value=""
+              onChange={(e) => {
+                const f = fields.find((x) => x.name === e.target.value);
+                if (f === undefined) return;
+                onChange({
+                  ...d,
+                  groupBy: [
+                    ...d.groupBy,
+                    { field: f.name, ...(f.input === "datetime" ? { bucket: "month" } : {}) },
+                  ],
+                  aggregates: d.aggregates.length === 0 ? [{ fn: "count" }] : d.aggregates,
+                });
+              }}
+              className={inputClass}
+            >
+              <option value="">{tr("reportBuilder.addGroup")}</option>
+              {fields
+                .filter((f) => isGroupableField(f) && !d.groupBy.some((g) => g.field === f.name))
+                .map((f) => (
+                  <option key={f.name} value={f.name}>
+                    {f.label}
+                  </option>
+                ))}
+            </select>
+          )}
+        </Section>
       )}
 
       {kind === "table" && !grouped && (
@@ -692,56 +698,58 @@ function Builder({
       )}
 
       {(kind === "table" || kind === "pivot") && (
-      <Section title={tr("reportBuilder.totalsSection")}>
-        {d.aggregates.map((a, i) => (
-          <div key={aggregateKey(a.fn, a.field)} className="mb-2 flex items-center gap-2 text-sm">
-            <span>{aggregateLabel(entity, a.fn, a.field ?? null)}</span>
-            <button
-              type="button"
-              onClick={() => onChange({ ...d, aggregates: d.aggregates.filter((_, j) => j !== i) })}
-              className="text-xs text-red-700 hover:underline"
-            >
-              {tr("reportBuilder.remove")}
-            </button>
-          </div>
-        ))}
-        <div className="flex flex-wrap gap-2">
-          {!d.aggregates.some((a) => a.fn === "count") && (
-            <button
-              type="button"
-              onClick={() => onChange({ ...d, aggregates: [...d.aggregates, { fn: "count" }] })}
-              className="rounded border border-line px-2 py-1 text-xs"
-            >
-              {tr("reportBuilder.addCount")}
-            </button>
-          )}
-          <select
-            value=""
-            onChange={(e) => {
-              const [fn, field] = e.target.value.split("|");
-              if (fn === undefined || field === undefined) return;
-              if (
-                d.aggregates.some(
-                  (a) => aggregateKey(a.fn, a.field) === aggregateKey(fn as AggregateFn, field),
-                )
-              )
-                return;
-              onChange({ ...d, aggregates: [...d.aggregates, { fn: fn as AggregateFn, field }] });
-            }}
-            className={inputClass}
-          >
-            <option value="">{tr("reportBuilder.addTotal")}</option>
-            {measurable.flatMap((f) =>
-              aggregateFnsFor(f).map((fn) => (
-                <option key={`${fn}|${f.name}`} value={`${fn}|${f.name}`}>
-                  {aggregateLabel(entity, fn, f.name)}
-                </option>
-              )),
+        <Section title={tr("reportBuilder.totalsSection")}>
+          {d.aggregates.map((a, i) => (
+            <div key={aggregateKey(a.fn, a.field)} className="mb-2 flex items-center gap-2 text-sm">
+              <span>{aggregateLabel(entity, a.fn, a.field ?? null)}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({ ...d, aggregates: d.aggregates.filter((_, j) => j !== i) })
+                }
+                className="text-xs text-red-700 hover:underline"
+              >
+                {tr("reportBuilder.remove")}
+              </button>
+            </div>
+          ))}
+          <div className="flex flex-wrap gap-2">
+            {!d.aggregates.some((a) => a.fn === "count") && (
+              <button
+                type="button"
+                onClick={() => onChange({ ...d, aggregates: [...d.aggregates, { fn: "count" }] })}
+                className="rounded border border-line px-2 py-1 text-xs"
+              >
+                {tr("reportBuilder.addCount")}
+              </button>
             )}
-          </select>
-        </div>
-        <p className="mt-2 text-xs text-ink-faint">{tr("reportBuilder.moneyNote")}</p>
-      </Section>
+            <select
+              value=""
+              onChange={(e) => {
+                const [fn, field] = e.target.value.split("|");
+                if (fn === undefined || field === undefined) return;
+                if (
+                  d.aggregates.some(
+                    (a) => aggregateKey(a.fn, a.field) === aggregateKey(fn as AggregateFn, field),
+                  )
+                )
+                  return;
+                onChange({ ...d, aggregates: [...d.aggregates, { fn: fn as AggregateFn, field }] });
+              }}
+              className={inputClass}
+            >
+              <option value="">{tr("reportBuilder.addTotal")}</option>
+              {measurable.flatMap((f) =>
+                aggregateFnsFor(f).map((fn) => (
+                  <option key={`${fn}|${f.name}`} value={`${fn}|${f.name}`}>
+                    {aggregateLabel(entity, fn, f.name)}
+                  </option>
+                )),
+              )}
+            </select>
+          </div>
+          <p className="mt-2 text-xs text-ink-faint">{tr("reportBuilder.moneyNote")}</p>
+        </Section>
       )}
 
       <Section title={tr("reportBuilder.filters")}>
@@ -833,12 +841,17 @@ function Builder({
             {tr("reportBuilder.funnelWindowLabel")}
             <select
               value={d.funnel.window ?? ""}
-              onChange={(e) =>
+              onChange={(e) => {
+                // A funnel with no window names no window field; the server refuses the pair.
+                const { windowField: _field, ...rest } = d.funnel!;
                 onChange({
                   ...d,
-                  funnel: { ...d.funnel!, window: e.target.value === "" ? null : e.target.value },
-                })
-              }
+                  funnel:
+                    e.target.value === ""
+                      ? { ...rest, window: null }
+                      : { ...d.funnel!, window: e.target.value },
+                });
+              }}
               className={`mt-1 block ${inputClass}`}
             >
               <option value="">{tr("reportBuilder.funnelWindowNone")}</option>
@@ -854,6 +867,34 @@ function Builder({
               ))}
             </select>
           </label>
+          {d.funnel.window !== null && (
+            <label className="mt-3 block text-xs text-ink-muted">
+              {tr("reportBuilder.funnelWindowFieldLabel")}
+              <select
+                value={d.funnel.windowField ?? "created_at"}
+                onChange={(e) => {
+                  const { windowField: _field, ...rest } = d.funnel!;
+                  onChange({
+                    ...d,
+                    funnel:
+                      e.target.value === "created_at"
+                        ? rest
+                        : { ...rest, windowField: e.target.value },
+                  });
+                }}
+                className={`mt-1 block ${inputClass}`}
+              >
+                <option value="created_at">{tr("reportBuilder.funnelWindowFieldCreated")}</option>
+                {dateFields
+                  .filter((f) => f.name !== "created_at")
+                  .map((f) => (
+                    <option key={f.name} value={f.name}>
+                      {f.label}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
         </Section>
       )}
 
@@ -945,7 +986,9 @@ function Builder({
               />
             </label>
           </div>
-          <p className="mb-2 mt-3 text-xs text-ink-muted">{tr("reportBuilder.cohortRetentionHint")}</p>
+          <p className="mb-2 mt-3 text-xs text-ink-muted">
+            {tr("reportBuilder.cohortRetentionHint")}
+          </p>
           <FilterRows
             filters={d.cohort.retentionFilters}
             filterable={filterable}
@@ -957,58 +1000,58 @@ function Builder({
       )}
 
       {kind === "table" && (
-      <Section title={tr("reportBuilder.sortSection")}>
-        {sortKeys(d).length === 0 ? (
-          <p className="text-xs text-ink-faint">{tr("reportBuilder.noSort")}</p>
-        ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={d.sort[0]?.key ?? ""}
-              onChange={(e) =>
-                onChange({
-                  ...d,
-                  sort:
-                    e.target.value === ""
-                      ? []
-                      : [{ key: e.target.value, direction: d.sort[0]?.direction ?? "asc" }],
-                })
-              }
-              className={inputClass}
-              aria-label={tr("reportBuilder.sortBy")}
-            >
-              <option value="">{tr("reportBuilder.defaultOrder")}</option>
-              {sortKeys(d).map((k) => {
-                const g = d.groupBy.find((x) => groupKey(x.field, x.via, x.bucket) === k);
-                const a = d.aggregates.find((x) => aggregateKey(x.fn, x.field) === k);
-                return (
-                  <option key={k} value={k}>
-                    {a !== undefined
-                      ? aggregateLabel(entity, a.fn, a.field ?? null)
-                      : fieldLabel(entity, g?.field ?? k)}
-                  </option>
-                );
-              })}
-            </select>
-            <select
-              value={d.sort[0]?.direction ?? "asc"}
-              disabled={d.sort.length === 0}
-              onChange={(e) =>
-                onChange({
-                  ...d,
-                  sort: d.sort.map((s, j) =>
-                    j === 0 ? { ...s, direction: e.target.value as "asc" | "desc" } : s,
-                  ),
-                })
-              }
-              className={inputClass}
-              aria-label={tr("reportBuilder.direction")}
-            >
-              <option value="asc">{tr("reportBuilder.ascending")}</option>
-              <option value="desc">{tr("reportBuilder.descending")}</option>
-            </select>
-          </div>
-        )}
-      </Section>
+        <Section title={tr("reportBuilder.sortSection")}>
+          {sortKeys(d).length === 0 ? (
+            <p className="text-xs text-ink-faint">{tr("reportBuilder.noSort")}</p>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={d.sort[0]?.key ?? ""}
+                onChange={(e) =>
+                  onChange({
+                    ...d,
+                    sort:
+                      e.target.value === ""
+                        ? []
+                        : [{ key: e.target.value, direction: d.sort[0]?.direction ?? "asc" }],
+                  })
+                }
+                className={inputClass}
+                aria-label={tr("reportBuilder.sortBy")}
+              >
+                <option value="">{tr("reportBuilder.defaultOrder")}</option>
+                {sortKeys(d).map((k) => {
+                  const g = d.groupBy.find((x) => groupKey(x.field, x.via, x.bucket) === k);
+                  const a = d.aggregates.find((x) => aggregateKey(x.fn, x.field) === k);
+                  return (
+                    <option key={k} value={k}>
+                      {a !== undefined
+                        ? aggregateLabel(entity, a.fn, a.field ?? null)
+                        : fieldLabel(entity, g?.field ?? k)}
+                    </option>
+                  );
+                })}
+              </select>
+              <select
+                value={d.sort[0]?.direction ?? "asc"}
+                disabled={d.sort.length === 0}
+                onChange={(e) =>
+                  onChange({
+                    ...d,
+                    sort: d.sort.map((s, j) =>
+                      j === 0 ? { ...s, direction: e.target.value as "asc" | "desc" } : s,
+                    ),
+                  })
+                }
+                className={inputClass}
+                aria-label={tr("reportBuilder.direction")}
+              >
+                <option value="asc">{tr("reportBuilder.ascending")}</option>
+                <option value="desc">{tr("reportBuilder.descending")}</option>
+              </select>
+            </div>
+          )}
+        </Section>
       )}
     </div>
   );
