@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**92 packages + 3 apps, 190 meta-schema tables, 35,952 tests**, all green, no
+**92 packages + 3 apps, 190 meta-schema tables, 36,326 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (94 of the 95
@@ -17912,6 +17912,83 @@ one-letter term, the chart at `2026-12-7` with accounts 1050 and 1150, an unknow
 422, and an erasure run end to end storing a `data_subject_erasure` tombstone. The merged CRM passed
 its suites in the slice. Not verified here: any real provider, HMRC, Vocalink update, bucket, or Docker.
 
+**The follow-ups that batch left buildable: ten ERP slices and one CRM slice (ERP ADR-0644 –
+ADR-0653, CRM ADR-0032).** Built in parallel worktrees from `0e495be9` and merged by hand; each slice
+was verified live by its own agent, and no real authority, bank, card gateway or bucket was used.
+
+- **ADR-0644, UK directorships.** A director resigned and reappointed in one tax year keeps the
+  earlier earnings period (CA44 para 27, a `directorships` list of up to eight spans; the old single
+  fields still read); earnings for a directorship paid in a later year are refused by name
+  (`payroll_former_directorship_earnings_unsupported`), because the FPS cannot carry two NIC
+  calculations on one record; `POST /v1/payroll/profiles/{id}/opening-year-to-date/per-employment`
+  converts a single-form opening through the profile's own update handler; an early reassessment is
+  recorded per tax year, so the next year pays on account again. Every CA44 example still matches.
+- **ADR-0645, settlements.** `GratuityRepayment` (an ordinary `erp-core` entity: draft → posted →
+  reversed, four-eyes, never more than outstanding under a settlement lock) records a leaver repaying
+  a receivable, and `GratuitySettlement.receivable_outstanding` tracks it; `GET
+  /v1/payroll/stale-sign-in-links` and an hourly notice tell payroll staff once per stale link;
+  `GB_BANK_HOLIDAYS_FILE` supplies GOV.UK's `bank-holidays.json` at boot, checked whole. GOV.UK had not
+  published 2030 on 28 December 2026, so no year was added.
+- **ADR-0646, report grids.** Pivot subtotals per first row field, margins read up to 20,000 groups
+  with `marginReads`, CSV export and both delivery paths in the grid shape for pivot, funnel and cohort
+  reports (**a script parsing the old long form for those kinds breaks**), an in-memory funnel read in
+  one snapshot or refused `steps_not_one_moment`, and a funnel window on any readable date field.
+- **ADR-0647, report delivery storage.** A versioned bucket's expired objects lose every version;
+  delivery rows record their bucket, earlier buckets and prefixes are declared by
+  `OBJECT_STORAGE_PREVIOUS_BUCKETS` / `OBJECT_STORAGE_PREVIOUS_KEY_PREFIXES`, and a row anywhere else is
+  kept and reported; a template with no `{slot}` writes and sweeps under an advisory lock; the delivery
+  list pages; `--report-webhook-retention-days`.
+- **ADR-0648, erasure scheduling.** `operate-server backfill-erasure-periods` records the period older
+  scheduled rows were counted with, from the audit trail, never guessed; the reconciler plans a CHECK
+  over a column it adds plus existing columns once Postgres proves no row breaks it, so **ADR-0638's
+  two manual SQL blocks are gone** for a deployment that had not yet applied it; the retention-period
+  route takes `dryRun: true` and answers what would move.
+- **ADR-0649, card disputes.** A fee Stripe returns on a late win is reversed once; with
+  `paymentGatewayClearingAccountCode` set, **every card payment now waits in clearing** until a payout
+  is recorded on it (`Payment.payout_reference`, filled by the sync from Stripe payouts and Adyen
+  batches, or by hand) — a behaviour change for a company that set it for dispute fees; an Adyen
+  reversal without a Dispute Reference matches only when one open chargeback fits; `operate-server
+  card-reference-survey` lists old payments on a refunded reference.
+- **ADR-0650, idle tenants.** Five more probe kinds (report retention, report run retention, webhook
+  retention, subject-access deadline, track and trace), revalidation spread across the window, an agent
+  that cannot start backed off, and the edge adapter exports spans and propagates `traceparent`. At
+  1,000 idle tenants the revalidation spike (5,487 transactions in one minute) is gone and the average
+  fell from 851 to 240 a minute; reading each served manifest is the remaining cost.
+- **ADR-0651, search.** A per-person limit (30 a minute, 2 at once; `--record-search-rate-limit`, or a
+  declared `--rate-limit-policy` for every replica), relevance ranking from readable fields, a phone
+  sheet, a continuation cursor past 80 entities, and an opt-in `match=readable` that never matches a
+  field the caller cannot read.
+- **ADR-0652, bank feeds and the event sink.** A `bank_feed_revocation` probe kind and a 60 s sweep, a
+  connection whose consent dates were never stated reads "unconfirmed" with a check route, and the
+  entity-event sink queues its jobs inside the write's own transaction (measured: the old wiring timed
+  out on a two-connection pool, the new one did not).
+- **ADR-0653, payroll filing.** Egyptian national ID and tax registration number in the facts and the
+  snapshot; an end-of-service settlement keeps `calculation_facts` and its WPS/SIF payment file reads
+  them; GOSI, GPSSA and NOSI contribution schedules as **internal** CSVs; the FPS wrapped in its
+  GovTalk envelope with the IRmark computed as HMRC publishes it (matches HMRC's example; nothing is
+  ever sent). A settlement calculated before the upgrade and not yet posted must be recalculated.
+- **CRM ADR-0032**: an all-away episode ends at the moment supervision or a person changes, the
+  64-absence walk limit is gone, administrators are told in the write that starts a spell, and
+  posting and reimbursing an expense claim record who did them.
+
+Merging needed hand resolution where the three payroll slices met (both routes and fields kept;
+sensitive fields 100 across the seven packs, 75 in `erp-core`), where ADR-0650 and ADR-0652 each added
+probe kinds (14 now; `work-probe.sql` regenerated from `WORK_PROBE_FUNCTIONS_SQL`), and in one place
+that changed behaviour: reversing a receivable now reads the award the way the payment did, so a
+settlement paid before calculation snapshots existed still reverses. The payroll package now depends
+on `@crossengin/xml`, so a checkout needs `pnpm install` after pulling.
+
+**Verified after the merge**: the full sweep green (build, typecheck and **36,326** tests across 94
+members). Live on PG 16 in compose order (`document-indexes` 74 of 74), the API as `crossengin_app`
+with the shipped compose command plus `--subject-access-role erp_admin --subject-erasure
+--payment-gateway-sync`, 66 of 67 checks passed and the 67th is the correct named refusal
+(`payroll_employer_facts_unset`): the earlier flow (PAYE 390.20, four-eyes, the race, search, an
+erasure end to end), plus the stale-link list, the repayment collection, the opening conversion
+refused `payroll_opening_absent`, the GovTalk and GOSI documents answering named refusals for a GB run
+without employer facts, a bad delivery page size 400, a re-date dry run changing nothing, a payment
+carrying its payout reference, the six new probe kinds answering as the confined role, and both new
+commands exiting 0. Search was then checked live: `match=readable` still found the employee by a readable field, a garbage cursor was 400 `search_request_invalid`, and a burst of 34 searches by one person gave 30 × 200 and 4 × 429 `search_rate_limited` with `retry-after: 59`. Not verified here: any real provider, HMRC, bank, bucket, or Docker.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -17935,7 +18012,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 637 records; 558 Accepted, 79 Proposed (the
+title or status change cannot drift. 647 records; 568 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

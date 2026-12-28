@@ -1,10 +1,10 @@
 # ADR index
 
-637 records. Generated from the ADR files themselves — regenerate rather than
+647 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 558  **Proposed:** 79
+- **Accepted:** 568  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -649,3 +649,13 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0641](0641-bank-feed-and-console-follow-ups-and-two-webhook-producers.md) | Bank-feed revocations retry on time, stored Yapily expiries are asked about, a moved phone token is told by email, and two more webhook events have a producer | — | Accepted | 2026-12-26 |
 | [0642](0642-record-search.md) | A person can search across the records they may read | — | Accepted | 2026-12-26 |
 | [0643](0643-payroll-gulf-egypt-filing-facts-snapshot.md) | Saudi, Emirati and Egyptian payslips freeze their filing facts | — | Accepted | 2026-12-26 |
+| [0644](0644-payroll-gb-directorship-follow-ups.md) | UK directors reappointed in the year, earnings for an ended directorship, an early reassessment that lasts one year, and converting opening figures | — | Accepted | 2026-12-28 |
+| [0645](0645-payroll-repayments-stale-links-and-bank-holiday-file.md) | Repaying a reversed end-of-service award, telling payroll staff about stale sign-in links, and supplying later bank holidays at boot | — | Accepted | 2026-12-28 |
+| [0646](0646-pivot-subtotals-grid-exports-and-funnel-window-field.md) | Pivot subtotals, margins past 5,000 groups, grid exports and deliveries, a record-path funnel at one moment, and a funnel window on any date field | — | Accepted | 2026-12-28 |
+| [0647](0647-declared-report-delivery-storage-follow-ups.md) | Declared report deliveries — every version deleted, objects found where they were written, no delete of a key being written, a paged delivery list, a webhook retention of its own | — | Accepted | 2026-12-28 |
+| [0648](0648-erasure-period-backfill-mixed-check-planning-and-redate-preview.md) | Older scheduled deletions get their period from the audit trail, a CHECK over new and existing columns is planned, and a re-date can be previewed | — | Accepted | 2026-12-28 |
+| [0649](0649-card-payouts-through-clearing-returned-dispute-fees-adyen-amount-matching-and-a-refunded-reference-survey.md) | Card payouts through the clearing account, returned dispute fees, Adyen reversals matched by amount, and a survey of refunded card references | — | Accepted | 2026-12-28 |
+| [0650](0650-idle-tenant-sweeps-spread-revalidation-and-edge-spans.md) | The hourly sweeps and the track-and-trace drain skip idle tenants, memo revalidation is spread, a scheduled agent with no model is not visited, and the edge adapter exports spans | — | Accepted | 2026-12-28 |
+| [0651](0651-record-search-follow-ups.md) | Record search is limited per person, ranked, usable on a phone, and can keep to fields the person can see | — | Accepted | 2026-12-28 |
+| [0652](0652-bank-feed-revocation-probe-consent-dates-and-in-write-job-enqueue.md) | Bank-feed revocation probe, honest consent dates, and job enqueue inside the write | — | Accepted | 2026-12-28 |
+| [0653](0653-payroll-filing-envelopes-contribution-schedules.md) | Payroll filing envelopes, contribution schedules and settlement snapshots | — | Accepted | 2026-12-28 |
