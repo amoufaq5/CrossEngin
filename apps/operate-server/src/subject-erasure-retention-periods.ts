@@ -9,6 +9,7 @@ import {
   type PgConnection,
 } from "@crossengin/kernel-pg";
 import type {
+  SubjectErasureRedatePreview,
   SubjectErasureRedateResult,
   SubjectErasureRetentionPeriod,
   SubjectErasureRetentionPeriodEvent,
@@ -224,6 +225,40 @@ export class PostgresSubjectErasureRetentionPeriodStore {
     };
   }
 
+  /**
+   * What `redateWithin` would move to `periodYears`, counted and not moved (ADR-0648): the same rows
+   * by the same predicate, one read in the tenant's context. Grouped by how many years each row would
+   * move, so the console can say "3 move 2 years later, 1 moves 4", and counting the rows that carry
+   * no recorded period, which a re-date treats as scheduled under the statutory one.
+   */
+  async previewRedate(
+    tenantId: string,
+    obligation: ErasureRetentionObligation,
+    periodYears: number,
+    statutoryYears: number,
+  ): Promise<SubjectErasureRedatePreview> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const res = await tx.query<{
+        shift: number;
+        held: boolean;
+        unrecorded: boolean;
+        n: string;
+      }>(
+        `SELECT ($3::integer - COALESCE(period_years, $4::integer)) AS shift,
+                (claim_expires_at IS NOT NULL AND claim_expires_at > now()) AS held,
+                (period_years IS NULL) AS unrecorded,
+                count(*)::text AS n
+           FROM ${this.retentions}
+          WHERE tenant_id = $1::uuid AND obligation = $2 AND action = 'delete'
+            AND status IN ('scheduled', 'failed')
+            AND COALESCE(period_years, $4::integer) < $3::integer
+          GROUP BY 1, 2, 3`,
+        [tenantId, obligation, periodYears, statutoryYears],
+      );
+      return previewOf(res.rows);
+    });
+  }
+
   /** Sets the company's review interval for an obligation, or clears it (`null`) to return to the default (ADR-0638). */
   async setReviewInterval(
     tenantId: string,
@@ -268,11 +303,45 @@ export class PostgresSubjectErasureRetentionPeriodStore {
   }
 }
 
+/** The grouped counts as the dry run reports them; pure, so the shape is tested without a database. */
+export function previewOf(
+  rows: readonly {
+    readonly shift: number;
+    readonly held: boolean;
+    readonly unrecorded: boolean;
+    readonly n: string;
+  }[],
+): SubjectErasureRedatePreview {
+  let wouldMove = 0;
+  let skippedClaimed = 0;
+  let withoutRecordedPeriod = 0;
+  const byShift = new Map<number, number>();
+  for (const r of rows) {
+    const n = Number(r.n);
+    if (!Number.isInteger(n) || n < 0) throw new Error("count: not a whole number");
+    if (r.held) {
+      skippedClaimed += n;
+      continue;
+    }
+    wouldMove += n;
+    if (r.unrecorded) withoutRecordedPeriod += n;
+    byShift.set(r.shift, (byShift.get(r.shift) ?? 0) + n);
+  }
+  return {
+    wouldMove,
+    skippedClaimed,
+    withoutRecordedPeriod,
+    byShift: [...byShift.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([years, n]) => ({ years, rows: n })),
+  };
+}
+
 /** The runtime's period source: the table, with each change recorded in the audit trail first. */
 export function buildRetentionPeriodSource(deps: {
   readonly store: Pick<
     PostgresSubjectErasureRetentionPeriodStore,
-    "read" | "set" | "setReviewInterval"
+    "read" | "set" | "setReviewInterval" | "previewRedate"
   >;
   readonly emit: (entry: AuditLogEntry) => Promise<void>;
 }): SubjectErasureRetentionPeriodSource {
@@ -282,6 +351,8 @@ export function buildRetentionPeriodSource(deps: {
       deps.store.set(tenantId, obligation, years, setBy, at, redate),
     setReviewInterval: (tenantId, obligation, months, setBy, at) =>
       deps.store.setReviewInterval(tenantId, obligation, months, setBy, at),
+    previewRedate: (tenantId, obligation, years, statutoryYears) =>
+      deps.store.previewRedate(tenantId, obligation, years, statutoryYears),
     recordReviewInterval: async (event) => {
       await deps.emit(
         auditEntry({

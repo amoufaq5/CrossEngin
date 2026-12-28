@@ -12,6 +12,7 @@ import {
   fulfilSubjectAccessRequest,
   closeScheduleRow,
   getRetentionPeriods,
+  previewRetentionPeriod,
   listErasureSchedule,
   retryScheduleRow,
   listSubjectAccessRequests,
@@ -27,6 +28,7 @@ import {
   type ErasureScheduleEntry,
   type ErasureScheduleStatus,
   type RetentionPeriods,
+  type RetentionPeriodsDryRun,
   type SubjectAccessRequestList,
   type SubjectAccessRequestView,
   type SubjectAccessRight,
@@ -362,6 +364,12 @@ function RetentionPeriodsPanel() {
   const [periods, setPeriods] = useState<RetentionPeriods | null>(null);
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [redate, setRedate] = useState<Readonly<Record<string, boolean>>>({});
+  // ADR-0648: what a re-date would move, asked before the person confirms; cleared by any edit.
+  const [preview, setPreview] = useState<{
+    readonly obligation: string;
+    readonly years: number;
+    readonly answer: RetentionPeriodsDryRun;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [messages, setMessages] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -389,6 +397,7 @@ function RetentionPeriodsPanel() {
         setPeriods(p);
         setDrafts((d) => ({ ...d, [obligation]: "" }));
         setRedate((r) => ({ ...r, [obligation]: false }));
+        setPreview(null);
         setMessages(notice(p));
       })
       .catch((e: unknown) => setError(sentence(e)))
@@ -414,6 +423,18 @@ function RetentionPeriodsPanel() {
         return out;
       },
     );
+  };
+
+  // With a re-date asked, saving first asks the server what would move and shows it; the change is
+  // made only when the person confirms that answer.
+  const askPreview = (obligation: string, years: number): void => {
+    setBusy(true);
+    setError(null);
+    setMessages([]);
+    previewRetentionPeriod(obligation, years)
+      .then((answer) => setPreview({ obligation, years, answer }))
+      .catch((e: unknown) => setError(sentence(e)))
+      .finally(() => setBusy(false));
   };
 
   const applyMonths = (obligation: string, months: number | null): void => {
@@ -539,18 +560,25 @@ function RetentionPeriodsPanel() {
                               step={1}
                               className="w-20 rounded-lg border border-line px-2 py-1 text-xs"
                               value={drafts[p.obligation] ?? ""}
-                              onChange={(ev) =>
-                                setDrafts((d) => ({ ...d, [p.obligation]: ev.target.value }))
-                              }
+                              onChange={(ev) => {
+                                setDrafts((d) => ({ ...d, [p.obligation]: ev.target.value }));
+                                setPreview(null);
+                              }}
                             />
                           </label>
                           <button
                             type="button"
                             disabled={busy || (drafts[p.obligation] ?? "").trim() === ""}
                             className="rounded-lg bg-brand px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
-                            onClick={() => applyYears(p.obligation, Number(drafts[p.obligation]))}
+                            onClick={() =>
+                              redate[p.obligation] === true
+                                ? askPreview(p.obligation, Number(drafts[p.obligation]))
+                                : applyYears(p.obligation, Number(drafts[p.obligation]))
+                            }
                           >
-                            {tr("subjectAccess.periods.save")}
+                            {redate[p.obligation] === true
+                              ? tr("subjectAccess.periods.preview")
+                              : tr("subjectAccess.periods.save")}
                           </button>
                           {p.companyYears !== null && (
                             <button
@@ -567,12 +595,23 @@ function RetentionPeriodsPanel() {
                           <input
                             type="checkbox"
                             checked={redate[p.obligation] === true}
-                            onChange={(ev) =>
-                              setRedate((r) => ({ ...r, [p.obligation]: ev.target.checked }))
-                            }
+                            onChange={(ev) => {
+                              setRedate((r) => ({ ...r, [p.obligation]: ev.target.checked }));
+                              setPreview(null);
+                            }}
                           />
                           <span>{tr("subjectAccess.periods.redate")}</span>
                         </label>
+                        {preview !== null && preview.obligation === p.obligation && (
+                          <RedatePreviewView
+                            obligation={p.obligation}
+                            years={preview.years}
+                            answer={preview.answer}
+                            busy={busy}
+                            onConfirm={() => applyYears(p.obligation, preview.years)}
+                            onCancel={() => setPreview(null)}
+                          />
+                        )}
                       </div>
                     )}
                   </td>
@@ -582,6 +621,83 @@ function RetentionPeriodsPanel() {
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * The server's count of what a re-date would move (ADR-0648), shown before the change is made: how
+ * many rows, by how many years, how many are counted as statutory for want of a recorded period, and
+ * how many a sweep holds now. Confirming sends the same change for real.
+ */
+function RedatePreviewView({
+  obligation,
+  years,
+  answer,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  obligation: string;
+  years: number;
+  answer: RetentionPeriodsDryRun;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const p = answer.preview;
+  return (
+    <div className="space-y-1 rounded-lg border border-line bg-surface-muted p-2 text-xs">
+      <p className="font-semibold text-ink">
+        {tr("subjectAccess.periods.previewHeading", { obligation, years: String(years) })}
+      </p>
+      {p === null || p.wouldMove === 0 ? (
+        <p>{tr("subjectAccess.periods.previewNone")}</p>
+      ) : (
+        <>
+          <p>{tr("subjectAccess.periods.previewMove", { count: String(p.wouldMove) })}</p>
+          <ul className="list-disc ps-5">
+            {p.byShift.map((s) => (
+              <li key={s.years}>
+                {tr("subjectAccess.periods.previewShift", {
+                  rows: String(s.rows),
+                  years: String(s.years),
+                })}
+              </li>
+            ))}
+          </ul>
+          {p.withoutRecordedPeriod > 0 && (
+            <p className="text-ink-muted">
+              {tr("subjectAccess.periods.previewUnrecorded", {
+                count: String(p.withoutRecordedPeriod),
+              })}
+            </p>
+          )}
+        </>
+      )}
+      {p !== null && p.skippedClaimed > 0 && (
+        <p className="text-ink-muted">
+          {tr("subjectAccess.periods.previewSkipped", { count: String(p.skippedClaimed) })}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          className="rounded-lg bg-brand px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
+          onClick={onConfirm}
+        >
+          {tr("subjectAccess.periods.confirm")}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          className="rounded-lg border border-line px-3 py-1 text-xs disabled:opacity-50"
+          onClick={onCancel}
+        >
+          {tr("subjectAccess.periods.cancel")}
+        </button>
+      </div>
     </div>
   );
 }

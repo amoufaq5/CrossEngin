@@ -557,18 +557,24 @@ export function emitReplaceTableConstraintIfUnviolated(
  *   violating values are the defaults (or NULLs) the plan's own `ADD COLUMN` wrote, or values
  *   written in the window since — and if the catalog declares a default its own CHECK refuses, that is
  *   a catalog defect no re-plan cures.
+ * - `live_with_added_defaults_implies_declared`: the CHECK names columns this plan adds **and**
+ *   columns the table already had, and Postgres proved that every row the live constraints admit,
+ *   with the added columns holding what their `ADD COLUMN` writes, satisfies it (ADR-0648). A
+ *   violating row was written after the plan (the live constraints or the rows changed), or the
+ *   catalog's default for an added column breaks its own constraint.
  *
- * "The declaration is a narrowing", which every refusal said before, is true of none of the three:
+ * "The declaration is a narrowing", which every refusal said before, is true of none of the four:
  * a narrowing is the case the planner reports rather than plans.
  */
 export const CONSTRAINT_PLAN_GATES = [
   "live_implies_declared",
   "table_empty",
   "columns_this_plan_adds",
+  "live_with_added_defaults_implies_declared",
 ] as const;
 export type ConstraintPlanGate = (typeof CONSTRAINT_PLAN_GATES)[number];
 
-/** The clause after the count, per gate; a total map, so a fourth gate is a compile error here. */
+/** The clause after the count, per gate; a total map, so a new gate is a compile error here. */
 export const CONSTRAINT_GUARD_REFUSAL: Readonly<Record<ConstraintPlanGate, string>> = {
   live_implies_declared:
     "the plan was made because the live constraints implied the declaration, so they changed after the plan — re-plan",
@@ -576,6 +582,8 @@ export const CONSTRAINT_GUARD_REFUSAL: Readonly<Record<ConstraintPlanGate, strin
     "the plan was made because the table was empty, so these rows were written after the plan — re-plan",
   columns_this_plan_adds:
     "every column the constraint names was added by this plan, so the violating values are the defaults its ADD COLUMN wrote or values written since — check the catalog's default against its own constraint, which no re-plan cures",
+  live_with_added_defaults_implies_declared:
+    "the plan was made because the live constraints, with the added columns at their defaults, implied the declaration, so these rows were written after the plan or a catalog default breaks its own constraint — re-plan",
 };
 
 function emitViolationGuardedConstraintStatements(

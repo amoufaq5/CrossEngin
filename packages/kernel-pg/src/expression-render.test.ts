@@ -5,6 +5,7 @@ import {
   DEFAULT_PROBE_LOCK_TIMEOUT_MS,
   NO_RENDERED_EXPRESSIONS,
   columnsReferencedAfterAdding,
+  proveDeclarationWithAddedDefaults,
   errorMeansExpressionInapplicable,
   expressionKey,
   renderExpressions,
@@ -433,6 +434,107 @@ describe("columnsReferencedAfterAdding (ADR-0609)", () => {
     const capture: Captured[] = [];
     const conn = probeConnection(capture, rendering("x"));
     expect((await columnsReferencedAfterAdding(conn, "meta", [])).size).toBe(0);
+    expect(capture).toEqual([]);
+  });
+});
+
+describe("proveDeclarationWithAddedDefaults (ADR-0648)", () => {
+  const REQ = {
+    key: "k1",
+    table: "retentions",
+    expression: "(status = 'closed') = (closed_at IS NOT NULL)",
+    addColumns: [{ name: "closed_at", type: "TIMESTAMPTZ", default: null }],
+  };
+  const REFUTED = [{ Plan: { "Node Type": "Result", "One-Time Filter": "false" } }];
+  const SCANNED = [{ Plan: { "Node Type": "Seq Scan" } }];
+
+  function planning(
+    plan: unknown,
+    live: readonly string[] = ["CHECK ((status = ANY (ARRAY['scheduled'::text, 'failed'::text])))"],
+  ): (sql: string) => PgQueryResult {
+    return (sql) => {
+      if (sql.includes("pg_get_constraintdef")) {
+        return { rows: live.map((def) => ({ def })), rowCount: live.length };
+      }
+      if (sql.startsWith("EXPLAIN")) return { rows: [{ "QUERY PLAN": plan }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    };
+  }
+
+  it("proves it from the live CHECKs on a copy, with the added column projected at its default", async () => {
+    const capture: Captured[] = [];
+    const conn = probeConnection(capture, planning(REFUTED));
+    const answers = await proveDeclarationWithAddedDefaults(conn, "meta", [REQ]);
+    expect(answers.get("k1")).toBe("live_implies_declared");
+    const sqls = capture.map((c) => c.sql);
+    expect(sqls).toContain("SET LOCAL constraint_exclusion = on");
+    const copy = sqls.findIndex(
+      (q) => q.startsWith("CREATE TEMP TABLE") && q.includes('LIKE "meta"."retentions"'),
+    );
+    const liveCheck = sqls.findIndex((q) =>
+      q.includes(`ADD CONSTRAINT "_ce_live_0" CHECK ((status = ANY`),
+    );
+    const explain = sqls.findIndex((q) => q.startsWith("EXPLAIN"));
+    expect(copy).toBeGreaterThanOrEqual(0);
+    expect(liveCheck).toBeGreaterThan(copy);
+    expect(explain).toBeGreaterThan(liveCheck);
+    const explainSql = sqls[explain] ?? "";
+    expect(explainSql).toContain('NULL::TIMESTAMPTZ AS "closed_at"');
+    expect(explainSql).toContain("WHERE NOT ((status = 'closed') = (closed_at IS NOT NULL))");
+    // Only validated live CHECKs are premises, read from the real table by regclass.
+    const live = capture.find((c) => c.sql.includes("pg_get_constraintdef"));
+    expect(live?.sql).toContain("convalidated");
+    expect(live?.params).toEqual(['"meta"."retentions"']);
+    // Nothing is attached to the real table, and the probe is rolled back.
+    expect(sqls.some((q) => q.startsWith('ALTER TABLE "meta"'))).toBe(false);
+    expect(sqls.some((q) => q.includes("ROLLBACK TO SAVEPOINT crossengin_defaults_probe"))).toBe(
+      true,
+    );
+  });
+
+  it("projects a declared default rather than NULL", async () => {
+    const capture: Captured[] = [];
+    const conn = probeConnection(capture, planning(REFUTED));
+    await proveDeclarationWithAddedDefaults(conn, "meta", [
+      { ...REQ, addColumns: [{ name: "action", type: "TEXT", default: "'delete'" }] },
+    ]);
+    expect(capture.find((c) => c.sql.startsWith("EXPLAIN"))?.sql).toContain(
+      `('delete')::TEXT AS "action"`,
+    );
+  });
+
+  it("answers not_implied for any other plan shape", async () => {
+    const conn = probeConnection([], planning(SCANNED));
+    expect((await proveDeclarationWithAddedDefaults(conn, "meta", [REQ])).get("k1")).toBe(
+      "not_implied",
+    );
+  });
+
+  it("answers unknown_unreadable when a live CHECK cannot be copied", async () => {
+    const conn = probeConnection([], (sql) => {
+      if (sql.includes("pg_get_constraintdef")) return { rows: [{ def: "CHECK (x)" }], rowCount: 1 };
+      if (sql.includes("_ce_live_0")) throw pgError("42703", 'column "x" does not exist');
+      return { rows: [{ "QUERY PLAN": REFUTED }], rowCount: 1 };
+    });
+    expect((await proveDeclarationWithAddedDefaults(conn, "meta", [REQ])).get("k1")).toBe(
+      "unknown_unreadable",
+    );
+  });
+
+  it("answers unknown_unreadable for a type it will not interpolate, without planning", async () => {
+    const capture: Captured[] = [];
+    const conn = probeConnection(capture, planning(REFUTED));
+    const answers = await proveDeclarationWithAddedDefaults(conn, "meta", [
+      { ...REQ, addColumns: [{ name: "closed_at", type: "TEXT; DROP TABLE x", default: null }] },
+    ]);
+    expect(answers.get("k1")).toBe("unknown_unreadable");
+    expect(capture.some((c) => c.sql.startsWith("EXPLAIN"))).toBe(false);
+  });
+
+  it("asks nothing for no request", async () => {
+    const capture: Captured[] = [];
+    const conn = probeConnection(capture, planning(REFUTED));
+    expect((await proveDeclarationWithAddedDefaults(conn, "meta", [])).size).toBe(0);
     expect(capture).toEqual([]);
   });
 });

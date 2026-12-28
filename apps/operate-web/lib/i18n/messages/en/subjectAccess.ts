@@ -185,4 +185,13 @@ export const subjectAccess = {
   "subjectAccess.periods.reviewInput": "Months",
   "subjectAccess.periods.reviewRange": "Between {min} and {max} months.",
   "subjectAccess.periods.reviewSavedNotice": "The review interval for {obligation} was changed and recorded.",
+  "subjectAccess.periods.preview": "Check what would move",
+  "subjectAccess.periods.previewHeading": "If {obligation} is kept {years} year(s), before anything is saved:",
+  "subjectAccess.periods.previewNone": "No scheduled deletion would move.",
+  "subjectAccess.periods.previewMove": "{count} scheduled deletion(s) would move later.",
+  "subjectAccess.periods.previewShift": "{rows} by {years} year(s)",
+  "subjectAccess.periods.previewUnrecorded": "{count} of them were scheduled before the period was recorded, so they are counted as scheduled under the statutory period.",
+  "subjectAccess.periods.previewSkipped": "{count} are being processed now and would keep their dates.",
+  "subjectAccess.periods.confirm": "Confirm and save",
+  "subjectAccess.periods.cancel": "Cancel",
 } as const;

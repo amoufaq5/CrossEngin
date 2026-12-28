@@ -184,4 +184,13 @@ export const subjectAccess: TranslationOf<typeof en> = {
   "subjectAccess.periods.reviewInput": "الأشهر",
   "subjectAccess.periods.reviewRange": "بين {min} و{max} شهرًا.",
   "subjectAccess.periods.reviewSavedNotice": "غُيّر فاصل المراجعة لـ{obligation} وسُجّل التغيير.",
+  "subjectAccess.periods.preview": "تحقّق مما سيُنقل",
+  "subjectAccess.periods.previewHeading": "إن حُفظ {obligation} مدة {years} سنة، فهذا ما سيحدث قبل حفظ أي شيء:",
+  "subjectAccess.periods.previewNone": "لن تُنقل أي عملية حذف مجدولة.",
+  "subjectAccess.periods.previewMove": "ستُنقل {count} من عمليات الحذف المجدولة إلى موعد لاحق.",
+  "subjectAccess.periods.previewShift": "{rows} بمقدار {years} سنة",
+  "subjectAccess.periods.previewUnrecorded": "جُدول {count} منها قبل تسجيل المدة، فتُحسب كأنها جُدولت بالمدة النظامية.",
+  "subjectAccess.periods.previewSkipped": "{count} منها قيد التنفيذ الآن وستبقى مواعيدها كما هي.",
+  "subjectAccess.periods.confirm": "أكّد واحفظ",
+  "subjectAccess.periods.cancel": "إلغاء",
 };

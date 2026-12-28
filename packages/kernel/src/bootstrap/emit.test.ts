@@ -807,6 +807,14 @@ describe("violation-guarded table-constraint emitters", () => {
     expect(emitReplaceTableConstraintIfUnviolated(table, check, "live_implies_declared")).toContain(
       "they changed after the plan — re-plan",
     );
+    // ADR-0648: the fourth gate names both causes a violation can have under it.
+    const mixed = emitAddTableConstraintIfUnviolated(
+      table,
+      check,
+      "live_with_added_defaults_implies_declared",
+    );
+    expect(mixed).toContain("with the added columns at their defaults");
+    expect(mixed).toContain("a catalog default breaks its own constraint");
     for (const gate of CONSTRAINT_PLAN_GATES) {
       const sql = emitAddTableConstraintIfUnviolated(table, check, gate);
       expect(sql).not.toContain("narrowing");

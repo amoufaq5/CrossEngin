@@ -296,6 +296,25 @@ export interface RetentionPeriods {
   readonly redate?: { readonly redated: number; readonly skippedClaimed: number } | null;
 }
 
+/** What a re-date would move, counted and not moved (ADR-0648). */
+export interface RetentionRedatePreview {
+  readonly wouldMove: number;
+  readonly skippedClaimed: number;
+  readonly withoutRecordedPeriod: number;
+  readonly byShift: readonly { readonly years: number; readonly rows: number }[];
+}
+
+/** The answer to a dry run: the periods as they stand, the proposed change and its preview. */
+export interface RetentionPeriodsDryRun extends RetentionPeriods {
+  readonly dryRun: true;
+  readonly proposed: {
+    readonly obligation: string;
+    readonly effectiveYears: number;
+    readonly redateScheduled: boolean;
+  };
+  readonly preview: RetentionRedatePreview | null;
+}
+
 export function getRetentionPeriods(): Promise<RetentionPeriods> {
   return call("GET", `${META}/retention-periods`);
 }
@@ -315,6 +334,21 @@ export function setRetentionPeriod(
     `${META}/retention-periods/${encodeURIComponent(obligation)}`,
     redateScheduled ? { years, redateScheduled: true } : { years },
   );
+}
+
+/**
+ * Asks what lengthening the period and re-dating would move, without recording or writing anything
+ * (ADR-0648): the same request with `dryRun: true`, refused exactly as the real one would be.
+ */
+export function previewRetentionPeriod(
+  obligation: string,
+  years: number,
+): Promise<RetentionPeriodsDryRun> {
+  return call("PUT", `${META}/retention-periods/${encodeURIComponent(obligation)}`, {
+    years,
+    redateScheduled: true,
+    dryRun: true,
+  });
 }
 
 /** Sets how often a record kept with no fixed end is reviewed, in months, or (`null`) the default. */

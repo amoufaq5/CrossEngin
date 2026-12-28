@@ -1,3 +1,4 @@
+import { explainRefutesPredicate, type WideningImplication } from "./check-admission.js";
 import type { PgConnection } from "./connection.js";
 
 /** Name of the throwaway constraint each probe creates and rolls back. */
@@ -269,6 +270,147 @@ async function referencedColumnsOne(
   } finally {
     await tx.query("ROLLBACK TO SAVEPOINT crossengin_cols_probe");
     await tx.query("RELEASE SAVEPOINT crossengin_cols_probe");
+  }
+}
+
+/**
+ * A declared table-level CHECK over columns the table already has **and** columns this plan adds,
+ * with what each added column will hold once its `ADD COLUMN` runs (ADR-0648).
+ */
+export interface AddedDefaultsImplicationRequest {
+  /** The caller's key for the answer; opaque here. */
+  readonly key: string;
+  readonly table: string;
+  readonly expression: string;
+  /**
+   * The added columns the CHECK names, each with its declared type and default. `default: null`
+   * means the column has none, so `ADD COLUMN` writes NULL into every existing row.
+   */
+  readonly addColumns: readonly {
+    readonly name: string;
+    readonly type: string;
+    readonly default: string | null;
+  }[];
+}
+
+/**
+ * Whether every row the **live** constraints admit satisfies a declared CHECK once the columns this
+ * plan adds hold what their `ADD COLUMN` writes — asked of the planner's own prover, never worked out
+ * from the expression's text (ADR-0648).
+ *
+ * ADR-0609 planned a new CHECK over nothing but added columns, because no write the live schema
+ * permitted could set a column it did not have. A CHECK naming an added column *and* an existing one
+ * is a step further: the existing column is one a write *can* set, so the question becomes ADR-0363's
+ * — could the declaration refuse a write the live rule permits? — restricted to the rows such a write
+ * can produce, which are exactly the rows the live constraints admit with each added column at its
+ * default (a write by code that predates the column cannot name it).
+ *
+ * So the probe builds that set and asks `predicate_refuted_by` about it. A session-private copy of the
+ * table (`CREATE TEMP TABLE … (LIKE …)`, which brings the columns and their `NOT NULL`) is given the
+ * real table's **validated** CHECK constraints, read back with `pg_get_constraintdef` — a `NOT VALID`
+ * one is skipped, because nothing says the rows satisfy it — and the added columns are supplied by a
+ * subquery that projects each as its default (or NULL) cast to its declared type:
+ *
+ *     EXPLAIN SELECT 1 FROM (SELECT c.*, NULL::TIMESTAMPTZ AS closed_at, … FROM copy c) s
+ *      WHERE NOT (<declared>)
+ *
+ * The subquery is pulled up, the constants are substituted into the predicate and folded
+ * (`NULL IS NULL` is `true`, `x = false` is `NOT x`), and with `constraint_exclusion = on` the plan is
+ * `Result / One-Time Filter: false` **iff** the live constraints refute what is left. A volatile or
+ * stable default (`now()`, `uuid_generate_v7()`) does not fold, so the prover sees an opaque value and
+ * answers *not proved* — the safe direction, as everywhere in this prover: its "no" costs a reported
+ * step and its "yes" allows one.
+ *
+ * Every answer is `live_implies_declared`, `not_implied`, or `unknown_unreadable` (the copy, a live
+ * constraint or the declared expression could not be applied to it, or a type was not safe to
+ * interpolate). The transaction is always rolled back, takes only `ACCESS SHARE` on the real table,
+ * and plans rather than executes, so a volatile function in the expression is never called.
+ */
+export async function proveDeclarationWithAddedDefaults(
+  conn: PgConnection,
+  schema: string,
+  requests: readonly AddedDefaultsImplicationRequest[],
+  options: RenderExpressionsOptions = {},
+): Promise<ReadonlyMap<string, WideningImplication>> {
+  const answers = new Map<string, WideningImplication>();
+  if (requests.length === 0) return answers;
+  const lockTimeoutMs = options.lockTimeoutMs ?? DEFAULT_PROBE_LOCK_TIMEOUT_MS;
+  if (!Number.isInteger(lockTimeoutMs) || lockTimeoutMs < 0) {
+    throw new Error(`lockTimeoutMs must be a non-negative integer, got ${String(lockTimeoutMs)}`);
+  }
+  for (const req of requests) answers.set(req.key, "unknown_unreadable");
+  try {
+    await conn.transaction(async (tx) => {
+      await tx.query(`SET LOCAL lock_timeout = '${String(lockTimeoutMs)}ms'`);
+      await tx.query("SET LOCAL constraint_exclusion = on");
+      let copy = 0;
+      for (const req of requests) {
+        answers.set(
+          req.key,
+          await addedDefaultsImplicationOne(
+            tx,
+            schema,
+            req,
+            `_crossengin_defaults_probe_${String(copy++)}`,
+          ),
+        );
+      }
+      throw new RollbackProbe(new Map());
+    });
+  } catch (err) {
+    if (err instanceof RollbackProbe) return answers;
+    for (const req of requests) answers.set(req.key, "unknown_unreadable");
+    return answers;
+  }
+  throw new Error("added-defaults probe did not roll back");
+}
+
+/** `pg_get_constraintdef` of every validated CHECK on a table, in a stable order. */
+const LIVE_CHECKS_QUERY = `
+  SELECT pg_get_constraintdef(oid) AS def
+    FROM pg_constraint
+   WHERE conrelid = $1::regclass AND contype = 'c' AND convalidated
+   ORDER BY conname
+`;
+
+async function addedDefaultsImplicationOne(
+  tx: PgConnection,
+  schema: string,
+  req: AddedDefaultsImplicationRequest,
+  copyName: string,
+): Promise<WideningImplication> {
+  if (req.addColumns.length === 0) return "unknown_unreadable";
+  await tx.query("SAVEPOINT crossengin_defaults_probe");
+  try {
+    const source = `${quoteIdent(schema)}.${quoteIdent(req.table)}`;
+    const copy = quoteIdent(copyName);
+    await tx.query(`CREATE TEMP TABLE ${copy} (LIKE ${source})`);
+    const live = await tx.query<{ def: string }>(LIVE_CHECKS_QUERY, [source]);
+    let n = 0;
+    for (const row of live.rows) {
+      await tx.query(
+        `ALTER TABLE ${copy} ADD CONSTRAINT ${quoteIdent(`_ce_live_${String(n++)}`)} ${row.def}`,
+      );
+    }
+    const projected: string[] = [];
+    for (const col of req.addColumns) {
+      if (!COLUMN_TYPE_RE.test(col.type)) return "unknown_unreadable";
+      const value = col.default === null ? "NULL" : `(${col.default})`;
+      projected.push(`${value}::${col.type} AS ${quoteIdent(col.name)}`);
+    }
+    const r = await tx.query<Record<string, unknown>>(
+      `EXPLAIN (FORMAT JSON, COSTS OFF)
+       SELECT 1 FROM (SELECT c.*, ${projected.join(", ")} FROM pg_temp.${copy} c) AS s
+        WHERE NOT (${req.expression})`,
+    );
+    // By position, for `proveDeclarationWidens`' reason: `EXPLAIN`'s one column is `QUERY PLAN`.
+    const first = Object.values(r.rows[0] ?? {})[0];
+    return explainRefutesPredicate(first) ? "live_implies_declared" : "not_implied";
+  } catch {
+    return "unknown_unreadable";
+  } finally {
+    await tx.query("ROLLBACK TO SAVEPOINT crossengin_defaults_probe");
+    await tx.query("RELEASE SAVEPOINT crossengin_defaults_probe");
   }
 }
 

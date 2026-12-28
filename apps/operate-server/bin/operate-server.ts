@@ -46,6 +46,10 @@ import { paymentGatewayCommand } from "../src/payment-gateway-command.js";
 import { formatRekeyColumnKeys, formatRekeyResult, formatRekeySurvey, formatRewrapKek } from "../src/rekey.js";
 import { formatSetCredentialReport, runSetCredential } from "../src/set-credential.js";
 import { billWithholdingBackfillCommand } from "../src/bill-withholding-backfill-command.js";
+import {
+  erasurePeriodBackfillCommand,
+  runErasurePeriodBackfill,
+} from "../src/subject-erasure-period-backfill.js";
 import { runStripeCatalogCommand } from "../src/stripe-catalog.js";
 import { fxBackfillCommand, runFxBackfill } from "../src/fx-backfill.js";
 import {
@@ -344,6 +348,14 @@ async function main(): Promise<number> {
   if (argv[0] === "backfill-bill-withholding") {
     return billWithholdingBackfillCommand(argv.slice(1), {
       run: (options) => runBillWithholdingBackfill(options),
+      stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text),
+    });
+  }
+  // ADR-0648: record the period older scheduled deletions were counted with, from the audit trail.
+  if (argv[0] === "backfill-erasure-periods") {
+    return erasurePeriodBackfillCommand(argv.slice(1), {
+      run: (options) => runErasurePeriodBackfill(options),
       stdout: (text) => process.stdout.write(text),
       stderr: (text) => process.stderr.write(text),
     });
