@@ -155,8 +155,9 @@ describe("sensitive-classified field grants", () => {
     // 31 before ADR-0564; recruiting adds 7 on Candidate, 6 on JobApplication and Interview.notes;
     // ADR-0594 adds InventoryOpeningBalance's standard cost and value, ADR-0599 its
     // pre-revaluation standard cost, and ADR-0606 23 payroll fields (salary figures and an
-    // employee's payroll facts), and ADR-0625 the payslip's filing facts snapshot.
-    expect(SENSITIVE.length).toBe(72);
+    // employee's payroll facts), ADR-0625 the payslip's filing facts snapshot, and ADR-0653 the
+    // end-of-service settlement's snapshot of the facts it was calculated from.
+    expect(SENSITIVE.length).toBe(73);
     expect(
       SENSITIVE.filter((s) => s.required)
         .map((s) => `${s.entity}.${s.field}`)

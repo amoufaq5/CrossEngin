@@ -311,6 +311,12 @@ export interface EndOfServiceResult {
   readonly amountMinor: number;
   readonly basis: string;
   readonly ruleSetId: string;
+  /**
+   * The identity the award's payment file reports, frozen with the award (ADR-0653), in the same
+   * shape the module's payslip snapshot has, so the module's payment file reads it unchanged. Absent
+   * for a module with no payment file.
+   */
+  readonly filingFacts?: Readonly<Record<string, unknown>>;
 }
 
 /** One employee's payment in a salary-transfer file (UAE WPS SIF, Saudi WPS/Mudad, UK BACS). */
@@ -349,6 +355,11 @@ export interface PayrollPaymentFile {
   readonly fileName: string;
   readonly mediaType: string;
   readonly content: string;
+  /**
+   * The HMRC IRmark of a document that carries one (the UK FPS in its GovTalk envelope, ADR-0653):
+   * the base 64 form inside the document and the base 32 form a person reads.
+   */
+  readonly irmark?: { readonly base64: string; readonly base32: string };
 }
 
 /**
@@ -414,6 +425,12 @@ export interface JurisdictionModule {
    * a document to download, never a submission: no module sends anything anywhere.
    */
   readonly filings?: Readonly<Record<string, (input: PayrollFilingInput) => PayrollPaymentFile>>;
+  /**
+   * Formats among {@link filings} that read no employer facts (an internal contribution schedule,
+   * ADR-0653), so a caller serves them to a company that has not set any; every other document is
+   * refused until the company's employer facts are set.
+   */
+  readonly filingsWithoutEmployerFacts?: readonly string[];
 }
 
 export const PAYROLL_REFUSAL_CODES = [

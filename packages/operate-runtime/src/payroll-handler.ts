@@ -15,6 +15,7 @@ import {
   type PayrollJurisdiction,
 } from "@crossengin/payroll";
 
+import { frozenEmployee, readSettlementFacts } from "./end-of-service-facts.js";
 import { authPrincipal, type HandlerContext } from "./handlers.js";
 import {
   minorUnitsOf,
@@ -257,7 +258,11 @@ export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Ha
       });
     }
     const settings = ctx.settingsStore !== undefined ? await ctx.settingsStore.get(tenantId) : {};
-    const employerFacts = settings.payroll?.employerFacts?.[jurisdiction];
+    // An internal schedule reads no employer facts (ADR-0653); every other document does.
+    const needsEmployerFacts =
+      format === null || !(module.filingsWithoutEmployerFacts ?? []).includes(format);
+    const employerFacts =
+      settings.payroll?.employerFacts?.[jurisdiction] ?? (needsEmployerFacts ? undefined : {});
     if (employerFacts === undefined) {
       return json(422, {
         error: "payroll_employer_facts_unset",
@@ -423,6 +428,8 @@ export function buildPayrollPaymentFileHandler(input: PayrollHandlerContext): Ha
         "content-disposition": `attachment; filename="${safeName(file.fileName)}"`,
         "cache-control": "no-store",
         "x-crossengin-payroll-format": file.format,
+        // The IRmark a person reads (base 32) for a document that carries one (ADR-0653).
+        ...(file.irmark !== undefined ? { "x-crossengin-irmark": file.irmark.base32 } : {}),
       },
       bodyBytes: new TextEncoder().encode(file.content),
     };
@@ -572,4 +579,169 @@ export function buildPayslipDocumentHandler(input: PayrollHandlerContext): Handl
       viewer: staff ? "payroll_staff" : "employee",
     });
   };
+}
+
+/**
+ * `GET /v1/payroll/end-of-service/{id}/payment-file` (ADR-0653): the salary transfer file that pays a
+ * posted end-of-service award — the Saudi WPS wages file or the Emirati SIF, as for a run, with one
+ * entry. The identity it reports (the WPS `[MOL-ID]`, the SIF person code) and the employee facts it
+ * carries are the ones the settlement froze at calculation (`calculation_facts`), never the profile's
+ * current ones; only the bank account is read as it is now, because a transfer pays the account the
+ * money should reach today. The award is reported as allowances (other earnings), not basic wage,
+ * because it is not a month's wage. `?payDate=YYYY-MM-DD` is the value date (default today); the
+ * period is the termination month up to the termination date.
+ *
+ * Served for a `posted` award (owed) or a `paid` one (to re-download), and only to a caller who may
+ * read the settlement and the profile in full.
+ */
+export const PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID =
+  "payroll.end_of_service.payment_file";
+
+const SETTLEMENT_PAYABLE = new Set(["posted", "paid"]);
+
+export function buildEndOfServicePaymentFileHandler(input: PayrollHandlerContext): Handler {
+  const { ctx, store } = input;
+  return async ({ principal, params, request }) => {
+    const tenantId = principal?.tenantId ?? null;
+    if (tenantId === null)
+      return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
+    const p = authPrincipal(principal, ctx.principalRoles);
+    const id = params["id"];
+    if (id === undefined || id === "")
+      return json(400, { error: "invalid_request", detail: "a settlement id is required" });
+    const rawPayDate = request.query["payDate"];
+    if (Array.isArray(rawPayDate))
+      return json(400, { error: "invalid_request", detail: "give the payDate once" });
+    if (rawPayDate !== undefined && rawPayDate !== "" && !isCalendarDate(rawPayDate)) {
+      return json(400, { error: "invalid_request", detail: "payDate must be a YYYY-MM-DD date" });
+    }
+    if (!canRead(ctx, p, PAYROLL_ENTITY.endOfService, null)) {
+      return json(403, {
+        error: "forbidden",
+        detail: "an end of service payment file needs the right to read settlements",
+      });
+    }
+    const settlement = await store.get(tenantId, PAYROLL_ENTITY.endOfService, id);
+    if (settlement === null || !canRead(ctx, p, PAYROLL_ENTITY.endOfService, settlement))
+      return json(404, { error: "not_found", detail: "no such end of service settlement" });
+    const status = s(settlement, "status");
+    if (!SETTLEMENT_PAYABLE.has(status ?? "")) {
+      return json(409, {
+        error: "payroll_end_of_service_not_payable",
+        detail: `an end of service payment file is built for a posted award, and this settlement is ${status ?? "unknown"}`,
+      });
+    }
+    if (!readsInFull(ctx, p, PAYROLL_ENTITY.endOfService, settlement)) return needsFullRead();
+    const frozen = readSettlementFacts(settlement["calculation_facts"]);
+    if (!frozen.ok) {
+      return frozen.why === "absent"
+        ? json(422, {
+            error: "payroll_filing_facts_missing",
+            detail:
+              "this settlement was calculated before its facts were kept, and the payment file reports the identity the award was calculated under; reverse it and settle again",
+          })
+        : json(422, {
+            error: "payroll_payment_facts_invalid",
+            detail: `this settlement's calculation facts are unreadable at ${frozen.paths.slice(0, 10).join(", ")}`,
+          });
+    }
+    const facts = frozen.facts;
+    const module = PAYROLL_MODULES[facts.jurisdiction];
+    if (module.paymentFile === undefined) {
+      return json(409, {
+        error: "payroll_payment_file_not_supported",
+        detail: `${facts.jurisdiction} payroll has no salary transfer file in this build; pay the award through your bank`,
+      });
+    }
+    const settings = ctx.settingsStore !== undefined ? await ctx.settingsStore.get(tenantId) : {};
+    const employerFacts = settings.payroll?.employerFacts?.[facts.jurisdiction];
+    if (employerFacts === undefined) {
+      return json(422, {
+        error: "payroll_employer_facts_unset",
+        detail: `set payroll.employerFacts.${facts.jurisdiction} in the company settings to the employer facts the ${facts.jurisdiction} transfer file carries`,
+      });
+    }
+    const profile = await store.get(
+      tenantId,
+      PAYROLL_ENTITY.profile,
+      s(settlement, "profile_id") ?? "",
+    );
+    if (profile === null)
+      return json(409, {
+        error: "payroll_profile_missing",
+        detail: "the settlement names a payroll profile that no longer exists",
+      });
+    if (!readsInFull(ctx, p, PAYROLL_ENTITY.profile, profile)) return needsFullRead();
+    const employee = await store.get(
+      tenantId,
+      PAYROLL_ENTITY.employee,
+      s(profile, "employee_id") ?? "",
+    );
+    const amount = facts.award.amountMinor;
+    const bankFacts: Record<string, unknown> = {
+      ...(typeof profile["bank_facts"] === "object" && profile["bank_facts"] !== null
+        ? (profile["bank_facts"] as Record<string, unknown>)
+        : {}),
+    };
+    // The award is no month's housing allowance (the Saudi file reports that apart) and no fixed
+    // salary (the UAE SIF's fixed/variable split): it goes as other income in both.
+    if (facts.jurisdiction === "SA") bankFacts["housingAllowanceMinor"] = 0;
+    if (facts.jurisdiction === "AE") bankFacts["variableIncomeMinor"] = amount;
+    const now = input.clock?.now() ?? new Date();
+    const payDate =
+      rawPayDate === undefined || rawPayDate === "" ? now.toISOString().slice(0, 10) : rawPayDate;
+    const termination = facts.award.terminationDate;
+    const periodStart = `${termination.slice(0, 7)}-01`;
+    const derived = payrollPeriodFor(facts.jurisdiction, "monthly", periodStart, payDate);
+    let file;
+    try {
+      file = module.paymentFile({
+        period: {
+          frequency: "monthly",
+          periodStart,
+          periodEnd: termination,
+          payDate,
+          taxYear: derived.taxYear,
+          periodNumber: derived.periodNumber,
+        },
+        currency: facts.currency,
+        employerFacts: employerFacts as Record<string, unknown>,
+        entries: [
+          {
+            employee: frozenEmployee(facts),
+            displayName: displayName(employee),
+            netMinor: amount,
+            basicMinor: 0,
+            allowancesMinor: amount,
+            deductionsMinor: 0,
+            daysOnLeave: 0,
+            bankFacts,
+            filingFacts: facts.filingFacts,
+          },
+        ],
+        createdAt: now.toISOString(),
+      });
+    } catch (e) {
+      if (!(e instanceof PayrollRefusal)) throw e;
+      return json(422, { error: `payroll_${e.code}`, detail: e.message });
+    }
+    return {
+      kind: "bytes",
+      status: 200,
+      headers: {
+        "content-type": file.mediaType,
+        "content-disposition": `attachment; filename="${safeName(`EOS-${id}-${file.fileName}`)}"`,
+        "cache-control": "no-store",
+        "x-crossengin-payroll-format": file.format,
+      },
+      bodyBytes: new TextEncoder().encode(file.content),
+    };
+  };
+}
+
+function isCalendarDate(v: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (m === null) return false;
+  const t = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return t.toISOString().slice(0, 10) === v;
 }

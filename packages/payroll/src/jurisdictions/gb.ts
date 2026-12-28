@@ -11,6 +11,7 @@ import {
   type PayrollCalculationInput,
   type PayrollCalculationResult,
 } from "../contract.js";
+import { GB_RTI_FPS_GOVTALK_FORMAT, gbRtiFpsGovTalkDocument } from "./gb-govtalk.js";
 import { gbBacsStandard18File } from "./gb-bacs.js";
 import { directorEarningsPeriod } from "./gb-director.js";
 import { formatBp, formatGbp } from "./gb-format.js";
@@ -873,5 +874,8 @@ export const gbPayroll: JurisdictionModule = {
   factsSchema: GbPayrollFactsSchema,
   calculate,
   paymentFile: gbBacsStandard18File,
-  filings: { [GB_RTI_FPS_FORMAT]: gbRtiFpsDocument },
+  filings: {
+    [GB_RTI_FPS_FORMAT]: gbRtiFpsDocument,
+    [GB_RTI_FPS_GOVTALK_FORMAT]: gbRtiFpsGovTalkDocument,
+  },
 };

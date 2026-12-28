@@ -220,7 +220,9 @@ import {
   type PayrollSignInDirectory,
 } from "./payroll.js";
 import {
+  buildEndOfServicePaymentFileHandler,
   buildPayrollPaymentFileHandler,
+  PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID,
   buildPayslipDocumentHandler,
   PAYROLL_PAYMENT_FILE_OPERATION_ID,
   PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
@@ -1935,7 +1937,11 @@ export function manifestDerivedOperationIds(manifest: Manifest): readonly string
     // Literal routes a manifest switches on by the entities it declares (ADR-0533, ADR-0606).
     ...(pharmacovigilanceWired(manifest) ? [PV_ICSR_OPERATION_ID] : []),
     ...(payrollWired(manifest)
-      ? [PAYROLL_PAYMENT_FILE_OPERATION_ID, PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID]
+      ? [
+          PAYROLL_PAYMENT_FILE_OPERATION_ID,
+          PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
+          PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID,
+        ]
       : []),
   ];
 }
@@ -2693,6 +2699,20 @@ export function compileOperateServer(
     handlers.register(
       PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
       gate(buildPayslipDocumentHandler(payrollCtx), "read"),
+    );
+    routes.register({
+      ...literalRoute(PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID, "GET", []),
+      pathSegments: [
+        lit("v1"),
+        lit("payroll"),
+        lit("end-of-service"),
+        { kind: "parameter", name: "id", pattern: null },
+        lit("payment-file"),
+      ],
+    });
+    handlers.register(
+      PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID,
+      gate(buildEndOfServicePaymentFileHandler(payrollCtx), "read"),
     );
   }
   // ── end payroll ──

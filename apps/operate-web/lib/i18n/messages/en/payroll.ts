@@ -28,6 +28,10 @@ export const payroll = {
   "payroll.actions": "Actions",
   "payroll.downloadFile": "Salary transfer file",
   "payroll.downloadFps": "RTI FPS (XML)",
+  "payroll.downloadFpsGovTalk": "RTI FPS in its GovTalk envelope",
+  "payroll.downloadGosiSchedule": "GOSI contribution schedule (internal)",
+  "payroll.downloadGpssaSchedule": "GPSSA contribution schedule (internal)",
+  "payroll.downloadNosiSchedule": "NOSI contribution schedule (internal)",
   "payroll.showPayslips": "Payslips",
   "payroll.hidePayslips": "Hide payslips",
   "payroll.payslipsHeading": "Payslips in this run",
@@ -48,6 +52,10 @@ export const payroll = {
   "payroll.done": "Done.",
   "payroll.fileDownloaded":
     "The salary transfer file was downloaded. Upload it to your bank, then record the payment with Pay.",
+  "payroll.fpsGovTalkDownloaded":
+    "The Full Payment Submission was downloaded in its GovTalk envelope with its IRmark. It has not been sent to HMRC: submit it with software that holds your Government Gateway credentials.",
+  "payroll.scheduleDownloaded":
+    "The contribution schedule was downloaded. It is an internal summary for checking and paying contributions, not a file the authority accepts.",
   "payroll.fpsDownloaded":
     "The Full Payment Submission was downloaded. It has not been sent to HMRC: submit it with your RTI software.",
   "payroll.payslipTitle": "Payslip",

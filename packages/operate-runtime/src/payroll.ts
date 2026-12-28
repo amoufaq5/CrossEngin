@@ -44,6 +44,7 @@ export {
   type ModulusTableSource,
 } from "@crossengin/payroll";
 
+import { readSettlementFacts, SETTLEMENT_FACTS_VERSION } from "./end-of-service-facts.js";
 import { drainList } from "./list-drain.js";
 import { convertBalanced, LEDGER_MONEY_SCALE, quantumOfCurrency, rateWire } from "./money.js";
 import { PostingRefused, type PostingPeriodConfig } from "./posting-period.js";
@@ -222,6 +223,7 @@ export const PAYROLL_REQUIREMENTS = Object.freeze({
     "reversal_requested_at",
     "payment_reversal_entry_id",
     "reversal_recovery",
+    "calculation_facts",
   ],
   Employee: ["given_name", "family_name", "employee_number", "work_email", "personal_email"],
 } satisfies Record<string, readonly string[]>);
@@ -276,6 +278,7 @@ const END_OF_SERVICE_STAMPS = [
   "reversal_requested_by",
   "reversal_requested_at",
   "payment_reversal_entry_id",
+  "calculation_facts",
 ] as const;
 
 /** What the effects below stamp: server-owned, refused from a client body (ADR-0421). */
@@ -2277,7 +2280,43 @@ async function calculateEndOfService(
     throw new PostingRefused(422, `payroll_${e.code}`, e.message.slice(0, 2_000));
   }
   const now = nowIso(config);
+  const reason = str(r, "reason") ?? "";
+  // What the award was calculated from, frozen with it (ADR-0653): its postings and payment file read
+  // this, never the profile, which may change after the award is approved.
+  const frozen = {
+    v: SETTLEMENT_FACTS_VERSION,
+    jurisdiction,
+    currency,
+    ruleSetId: result.ruleSetId,
+    calculatedAt: now,
+    employee: {
+      employeeId: facts.employeeId,
+      nationality: facts.nationality,
+      birthDate: facts.birthDate,
+      hireDate: facts.hireDate,
+      terminationDate: facts.terminationDate,
+      jurisdictionFacts: facts.jurisdictionFacts,
+    },
+    award: {
+      terminationDate: termination,
+      reason,
+      lastBasicMonthlyMinor: basic,
+      lastMonthlyWageMinor: wage,
+      unpaidLeaveDays: Number.isFinite(unpaid) ? unpaid : 0,
+      amountMinor: result.amountMinor,
+    },
+    filingFacts: result.filingFacts ?? null,
+  };
+  const check = readSettlementFacts(frozen);
+  if (!check.ok) {
+    throw new PostingRefused(
+      422,
+      "payroll_end_of_service_input_invalid",
+      `the settlement cannot be recorded as calculated: its facts are invalid at ${check.paths.join(", ")}`,
+    );
+  }
   await input.store.update(input.tenantId, PAYROLL_ENTITY.endOfService, id, {
+    calculation_facts: check.facts,
     amount: renderMinor(result.amountMinor, currency),
     basis: result.basis,
     rule_set_id: result.ruleSetId,
@@ -2304,7 +2343,18 @@ export function endOfServiceEntryNumber(id: string, suffix: "" | "-PAID"): strin
   return `EOS-${createHash("sha256").update(id).digest("hex").slice(0, 24)}${suffix}`;
 }
 
-function settlementAmount(r: EntityRecord): { currency: string; units: bigint } {
+/**
+ * The award a posting books, read from the facts the calculation froze (ADR-0653), and checked
+ * against the settlement's stamped amount and currency: a settlement calculated before the facts were
+ * kept is refused by name (calculate it again), and one whose stamped figures no longer agree with
+ * its snapshot is refused rather than posted, because one of the two has been changed since.
+ */
+function settlementAmount(r: EntityRecord): {
+  currency: string;
+  units: bigint;
+  terminationDate: string;
+  reason: string;
+} {
   const currency = str(r, "currency");
   const units = ledgerUnits(r["amount"]);
   if (currency === null || units === null || str(r, "calculated_at") === null) {
@@ -2314,7 +2364,49 @@ function settlementAmount(r: EntityRecord): { currency: string; units: bigint } 
       "this settlement carries no calculated award to post; calculate and approve it first",
     );
   }
-  return { currency, units };
+  const frozen = readSettlementFacts(r["calculation_facts"]);
+  if (!frozen.ok) {
+    throw new PostingRefused(
+      409,
+      "payroll_end_of_service_facts_missing",
+      frozen.why === "absent"
+        ? "this settlement was calculated before its facts were kept; reopen it, calculate it again and have it approved"
+        : `this settlement's calculation facts are unreadable at ${frozen.paths.slice(0, 10).join(", ")}; reopen it, calculate it again and have it approved`,
+    );
+  }
+  const { award } = frozen.facts;
+  if (
+    frozen.facts.currency !== currency ||
+    minorUnitsOf(r["amount"], currency) !== award.amountMinor
+  ) {
+    throw new PostingRefused(
+      409,
+      "payroll_end_of_service_facts_disagree",
+      "this settlement's amount or currency no longer agrees with what its calculation recorded; reopen it and calculate it again",
+    );
+  }
+  return {
+    currency,
+    units: BigInt(award.amountMinor) * quantumOfCurrency(currency),
+    terminationDate: award.terminationDate,
+    reason: award.reason,
+  };
+}
+
+/**
+ * The award a payment settles. A settlement posted before its facts were kept (an upgraded
+ * deployment) is paid from the stamped amount its posted entry was booked from: a posted settlement
+ * cannot be reopened, so refusing would strand an award that is owed. An unreadable or disagreeing
+ * snapshot is refused as for a posting.
+ */
+function paidAmount(r: EntityRecord): { currency: string; units: bigint } {
+  const currency = str(r, "currency");
+  const units = ledgerUnits(r["amount"]);
+  const frozen = readSettlementFacts(r["calculation_facts"]);
+  if (!frozen.ok && frozen.why === "absent" && currency !== null && units !== null) {
+    return { currency, units };
+  }
+  return settlementAmount(r);
 }
 
 /**
@@ -2325,7 +2417,7 @@ function settlementAmount(r: EntityRecord): { currency: string; units: bigint } 
 async function postEndOfService(input: WriteEffectInput, config: PayrollConfig): Promise<void> {
   const id = input.id!;
   const r = input.after;
-  const { currency, units } = settlementAmount(r);
+  const { currency, units, terminationDate, reason } = settlementAmount(r);
   const codes =
     config.resolveAccountCodes !== undefined
       ? await config.resolveAccountCodes(input.tenantId)
@@ -2338,8 +2430,8 @@ async function postEndOfService(input: WriteEffectInput, config: PayrollConfig):
     config,
     {
       number: endOfServiceEntryNumber(id, ""),
-      memo: `End of service settlement ${id} (${str(r, "reason") ?? ""})`,
-      date: day(r, "termination_date") ?? now.slice(0, 10),
+      memo: `End of service settlement ${id} (${reason})`,
+      date: terminationDate,
       currency,
     },
     [
@@ -2370,7 +2462,7 @@ async function payEndOfService(input: WriteEffectInput, config: PayrollConfig): 
       "this settlement has no posted entry, so there is no award owed to pay",
     );
   }
-  const { currency, units } = settlementAmount(r);
+  const { currency, units } = paidAmount(r);
   const codes =
     config.resolveAccountCodes !== undefined
       ? await config.resolveAccountCodes(input.tenantId)

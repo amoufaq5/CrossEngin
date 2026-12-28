@@ -300,7 +300,8 @@ describe("the Saudi WPS file reads the payslip's frozen facts (ADR-0643)", () =>
       ],
       yearToDate: { taxYear: "2026", figures: {} },
     });
-    expect(result.filingFacts).toEqual(frozen(emp));
+    // The calculation also freezes the contributory wage (ADR-0653); the WPS file does not read it.
+    expect(result.filingFacts).toEqual({ ...frozen(emp), contributionBaseMinor: 1_250_000 });
     const input = fixture();
     const [first] = input.entries;
     if (first === undefined) throw new Error("fixture has an entry");

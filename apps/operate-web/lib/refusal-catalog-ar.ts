@@ -2574,10 +2574,22 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     "هذه التسوية محتسبة أو معتمدة ولا يمكن تعديلها.",
     "أعد فتحها أولًا، أو سجّل تسوية جديدة.",
   ),
+  payroll_end_of_service_facts_disagree: e(
+    "لم تعد المكافأة المخزنة في التسوية تطابق البيانات التي احتُسبت منها.",
+    "أعد فتح التسوية واحتسبها من جديد ثم اعتمدها.",
+  ),
+  payroll_end_of_service_facts_missing: e(
+    "احتُسبت هذه التسوية قبل حفظ بياناتها، فلا يمكن ترحيلها منها.",
+    "أعد فتح التسوية واحتسبها من جديد ثم اعتمدها.",
+  ),
   payroll_end_of_service_input_invalid: e("ينقص التسوية رقم يحتاجه الاحتساب.", FIX_INPUT),
   payroll_end_of_service_not_calculated: e(
     "لا توجد في هذه التسوية مكافأة محتسبة لترحيلها.",
     "احتسب التسوية واعتمدها أولًا.",
+  ),
+  payroll_end_of_service_not_payable: e(
+    "لا يُعدّ ملف الدفع إلا لتسوية مرحّلة أو مدفوعة.",
+    "رحّل التسوية أولًا.",
   ),
   payroll_end_of_service_not_posted: e("لا يوجد لهذه التسوية قيد مُرحَّل.", "رحّل التسوية أولًا."),
   payroll_end_of_service_not_supported: e(

@@ -429,6 +429,10 @@ export const END_OF_SERVICE_SETTLEMENT_ENTITY: Entity = {
       name: "reversal_recovery",
       type: { kind: "enum", values: ["receivable", "repaid"] },
     },
+    // What the calculation read and decided, frozen with the award (ADR-0653): the profile's facts,
+    // the award's inputs and the identity the payment file reports. Its postings and payment file read
+    // this, never the profile. Holds the national ID or iqama, so it is `pii`.
+    { name: "calculation_facts", type: { kind: "json" }, classification: "pii" },
   ],
   indexes: [{ fields: ["profile_id"] }],
 };
@@ -588,6 +592,7 @@ export const END_OF_SERVICE_SETTLEMENT_PERMISSIONS: EntityPermissions = {
     last_monthly_wage: PAY_FIELD,
     amount: PAY_FIELD,
     basis: PAY_FIELD,
+    calculation_facts: PAY_FIELD,
   },
 };
 
@@ -932,6 +937,7 @@ export const PAYROLL_ENGLISH_LABELS: Readonly<Record<string, string>> = {
   "entity.GratuitySettlement": "End-of-service settlements",
   "entity.GratuitySettlement.singular": "End-of-service settlement",
   "field.reversal_recovery": "Recovery of the amount paid",
+  "field.calculation_facts": "Facts at calculation",
   "value.receivable": "Owed back by the leaver",
   "value.repaid": "Already repaid",
 };
@@ -1012,6 +1018,7 @@ export const PAYROLL_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "field.reversal_requested_at": "تاريخ طلب العكس",
   "field.payment_reversal_entry_id": "قيد عكس الدفع",
   "field.reversal_recovery": "استرداد المبلغ المدفوع",
+  "field.calculation_facts": "البيانات وقت الاحتساب",
   // values
   ...JURISDICTION_LABELS_AR,
   "value.GB": "المملكة المتحدة",

@@ -11,6 +11,12 @@ import { addRates, epochDay, insurableEarnings, money, percent } from "./gulf-co
 export interface AePensionOutcome {
   readonly lines: readonly CalculatedPayLine[];
   readonly warnings: readonly string[];
+  /**
+   * The salary the contributions were charged on (ADR-0653): the GPSSA contribution-account salary
+   * after its floor and ceiling, or the GCC extension's contribution salary; `0` for a member with no
+   * insurable earnings this period, `null` without a scheme.
+   */
+  readonly contributionBaseMinor: number | null;
 }
 
 /**
@@ -64,7 +70,7 @@ export function aePensionContributions(
   checkAeScheme(input.employee.nationality, facts);
   const warnings: string[] = [];
   const cur = input.currency;
-  if (facts.pensionScheme === "none") return { lines: [], warnings };
+  if (facts.pensionScheme === "none") return { lines: [], warnings, contributionBaseMinor: null };
   if (facts.pensionScheme === "adpf") {
     throw new PayrollRefusal(
       "jurisdiction_not_implemented",
@@ -95,7 +101,7 @@ export function aePensionContributions(
   }
   if (entered === 0) {
     warnings.push("No insurable earnings were entered, so no pension contribution was computed.");
-    return { lines: [], warnings };
+    return { lines: [], warnings, contributionBaseMinor: 0 };
   }
 
   const lines: CalculatedPayLine[] = [];
@@ -137,7 +143,7 @@ export function aePensionContributions(
       `${base} × ${percent(employerRate)} (home-scheme rate).`,
       "pension_employer",
     );
-    return { lines, warnings };
+    return { lines, warnings, contributionBaseMinor: entered };
   }
 
   let salary = entered;
@@ -205,5 +211,5 @@ export function aePensionContributions(
       "pension_employer",
     );
   }
-  return { lines, warnings };
+  return { lines, warnings, contributionBaseMinor: salary };
 }

@@ -891,10 +891,11 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     ],
   },
   // ── payroll (ADR-0606) ──
-  // A module's refusal, prefixed: the salary transfer file and the end-of-service calculation relay
-  // a `PayrollRefusal` from @crossengin/payroll, whose codes are `PAYROLL_REFUSAL_CODES`.
+  // A module's refusal, prefixed: a run's documents, a settlement's payment file (ADR-0653) and the
+  // end-of-service calculation relay a `PayrollRefusal` from @crossengin/payroll, whose codes are
+  // `PAYROLL_REFUSAL_CODES`.
   [`${RUNTIME}/payroll-handler.ts::\`payroll_\${e.code}\``]: {
-    occurrences: 1,
+    occurrences: 2,
     sources: [
       {
         kind: "enumerated",

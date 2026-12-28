@@ -31,6 +31,10 @@ export const payroll: TranslationOf<typeof en> = {
   "payroll.actions": "الإجراءات",
   "payroll.downloadFile": "ملف تحويل الرواتب",
   "payroll.downloadFps": "إقرار RTI FPS بصيغة XML",
+  "payroll.downloadFpsGovTalk": "إقرار RTI FPS داخل مغلّف GovTalk",
+  "payroll.downloadGosiSchedule": "كشف اشتراكات التأمينات الاجتماعية (داخلي)",
+  "payroll.downloadGpssaSchedule": "كشف اشتراكات الهيئة العامة للمعاشات (داخلي)",
+  "payroll.downloadNosiSchedule": "كشف اشتراكات الهيئة القومية للتأمين الاجتماعي (داخلي)",
   "payroll.showPayslips": "القسائم",
   "payroll.hidePayslips": "إخفاء القسائم",
   "payroll.payslipsHeading": "قسائم هذا المسيّر",
@@ -50,6 +54,10 @@ export const payroll: TranslationOf<typeof en> = {
   "payroll.fourEyesHint": "لا يجوز لمن احتسب المسيّر أن يعتمده.",
   "payroll.done": "تم.",
   "payroll.fileDownloaded": "نُزّل ملف تحويل الرواتب. ارفعه إلى مصرفك، ثم سجّل الدفع بزر الدفع.",
+  "payroll.fpsGovTalkDownloaded":
+    "نُزّل إقرار الدفع الكامل داخل مغلّف GovTalk مع علامة IRmark. لم يُرسَل إلى مصلحة الضرائب البريطانية: أرسله ببرنامج يحمل بيانات دخولك إلى بوابة الحكومة.",
+  "payroll.scheduleDownloaded":
+    "نُزّل كشف الاشتراكات. هو ملخص داخلي لمراجعة الاشتراكات ودفعها، وليس ملفًا تقبله الجهة المختصة.",
   "payroll.fpsDownloaded":
     "نُزّل إقرار الدفع الكامل. لم يُرسَل إلى مصلحة الضرائب البريطانية: أرسله ببرنامج RTI لديك.",
   "payroll.payslipTitle": "قسيمة الراتب",

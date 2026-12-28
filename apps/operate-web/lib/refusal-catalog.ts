@@ -2840,6 +2840,14 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "This settlement is calculated or approved and can no longer be edited.",
     "Reopen it first, or record a new settlement.",
   ),
+  payroll_end_of_service_facts_disagree: e(
+    "The settlement's stored award no longer matches the facts it was calculated from.",
+    "Reopen the settlement, calculate it again and have it approved.",
+  ),
+  payroll_end_of_service_facts_missing: e(
+    "This settlement was calculated before its facts were kept, so it cannot be posted from them.",
+    "Reopen the settlement, calculate it again and have it approved.",
+  ),
   payroll_end_of_service_input_invalid: e(
     "The settlement is missing a figure the calculation needs.",
     FIX_INPUT,
@@ -2847,6 +2855,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   payroll_end_of_service_not_calculated: e(
     "This settlement has no calculated award to post.",
     "Calculate and approve the settlement first.",
+  ),
+  payroll_end_of_service_not_payable: e(
+    "A payment file is built only for a posted or paid settlement.",
+    "Post the settlement first.",
   ),
   payroll_end_of_service_not_posted: e(
     "This settlement has no posted entry.",

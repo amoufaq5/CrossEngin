@@ -1,6 +1,7 @@
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import { buildIncomingRequest, type HandlerOutput } from "@crossengin/api-gateway-runtime";
 import { buildErpCorePack } from "@crossengin/pack-erp-core";
+import { checkIrmarkOfText } from "@crossengin/payroll";
 import { describe, expect, it } from "vitest";
 
 import { compileOperateServer } from "./compile.js";
@@ -15,6 +16,7 @@ import {
   type PayrollSignInDirectory,
 } from "./payroll.js";
 import {
+  PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID,
   PAYROLL_PAYMENT_FILE_OPERATION_ID,
   PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
 } from "./payroll-handler.js";
@@ -86,7 +88,7 @@ type Opts = {
 };
 
 async function harness(
-  functional: "GBP" | "SAR",
+  functional: "GBP" | "SAR" | "AED",
   options: { signIns?: PayrollSignInDirectory | null; store?: InMemoryEntityStore } = {},
 ) {
   const store = options.store ?? new InMemoryEntityStore();
@@ -528,12 +530,56 @@ describe("a GB run: calculate, approve by a second person, post, pay", () => {
     expect(xml).not.toContain("IRmark");
     expect(xml).toContain("<Sur>O&apos;Neill</Sur>");
 
+    // ADR-0653: the same FPS in its GovTalk envelope with its IRmark, once the GovTalk facts are set.
+    const noGovTalk = await h.refused(PAYROLL_PAYMENT_FILE_OPERATION_ID, {
+      params: { id: runId },
+      query: { format: "rti_fps_govtalk" },
+    });
+    expect(noGovTalk).toMatchObject({ status: 422, error: "payroll_payment_facts_invalid" });
+    expect(String(noGovTalk.body["detail"])).toContain("payroll.employerFacts.GB.govTalk");
+    const withGb = await h.settingsStore.get(TENANT);
+    await h.settingsStore.put(TENANT, {
+      ...withGb,
+      payroll: {
+        employerFacts: {
+          ...withGb.payroll?.employerFacts,
+          GB: {
+            ...GB_EMPLOYER,
+            govTalk: {
+              vendorId: "1234",
+              productName: "CrossEngin",
+              productVersion: "0.4.0",
+              gatewayTest: true,
+            },
+          },
+        },
+      },
+    } as TenantSettings);
+    // The Bacs file still builds with the GovTalk facts beside it.
+    expect((await h.call(PAYROLL_PAYMENT_FILE_OPERATION_ID, { params: { id: runId } })).kind).toBe(
+      "bytes",
+    );
+    const env = await h.call(PAYROLL_PAYMENT_FILE_OPERATION_ID, {
+      params: { id: runId },
+      query: { format: "rti_fps_govtalk" },
+    });
+    expect(env.kind).toBe("bytes");
+    if (env.kind !== "bytes") return;
+    expect(env.headers?.["x-crossengin-payroll-format"]).toBe("rti_fps_govtalk");
+    const envXml = new TextDecoder().decode(env.bodyBytes);
+    expect(envXml).toContain("<Class>HMRC-PAYE-RTI-FPS</Class>");
+    expect(envXml).toContain("<GatewayTest>1</GatewayTest>");
+    expect(envXml).not.toContain("SenderDetails");
+    const { computed, stated } = checkIrmarkOfText(envXml);
+    expect(env.headers?.["x-crossengin-irmark"]).toBe(computed.base32);
+    expect(stated).toBe(computed.base64);
+
     const unknown = await h.refused(PAYROLL_PAYMENT_FILE_OPERATION_ID, {
       params: { id: runId },
       query: { format: "eps" },
     });
     expect(unknown).toMatchObject({ status: 400, error: "payroll_file_format_unknown" });
-    expect(unknown.body["formats"]).toEqual(["rti_fps"]);
+    expect(unknown.body["formats"]).toEqual(["rti_fps", "rti_fps_govtalk"]);
     const twice = await h.refused(PAYROLL_PAYMENT_FILE_OPERATION_ID, {
       params: { id: runId },
       query: { format: ["rti_fps", "rti_fps"] },
@@ -1935,5 +1981,348 @@ describe("ADR-0626: an employee's email change re-checks a linked payroll sign-i
       role: "erp_admin",
     });
     expect(asked).toBe(0);
+  });
+});
+
+describe("ADR-0653: internal contribution schedules for an approved run", () => {
+  it("serves GOSI for an approved Saudi run, refuses one not approved, and needs no employer facts", async () => {
+    const h = await harness("SAR");
+    const current = await h.settingsStore.get(TENANT);
+    await h.settingsStore.put(TENANT, {
+      ...current,
+      payroll: { employerFacts: {} },
+    } as TenantSettings);
+    const emp = await h.employee(20);
+    const profile = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "SA",
+        nationality: "SA",
+        hire_date: "2020-03-01",
+        jurisdiction_facts: {
+          gosiNumber: "123456789",
+          gosiRegistrationDate: "2020-03-01",
+          housingAllowanceInContributoryWage: true,
+          iqamaOrNationalId: "1012345678",
+        },
+      },
+    });
+    const basic = await h.component("basic", "earning", { insurable: true, basic: true });
+    await h.ok("employeePayComponent.create", {
+      body: {
+        profile_id: profile["id"],
+        component_id: basic,
+        amount: "10000.000",
+        currency: "SAR",
+        effective_from: "2026-01-01",
+      },
+    });
+    const run = await h.ok("payrollRun.create", {
+      body: {
+        jurisdiction: "SA",
+        pay_frequency: "monthly",
+        period_start: "2026-12-01",
+        period_end: "2026-12-31",
+        pay_date: "2026-12-28",
+      },
+    });
+    const runId = String(run["id"]);
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    const early = await h.refused(PAYROLL_PAYMENT_FILE_OPERATION_ID, {
+      params: { id: runId },
+      query: { format: "gosi_contribution_schedule" },
+    });
+    expect(early).toMatchObject({ status: 409, error: "payroll_run_not_approved" });
+    await h.ok("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
+    const out = await h.call(PAYROLL_PAYMENT_FILE_OPERATION_ID, {
+      params: { id: runId },
+      query: { format: "gosi_contribution_schedule" },
+    });
+    expect(out.kind).toBe("bytes");
+    if (out.kind !== "bytes") return;
+    expect(out.headers?.["content-type"]).toBe("text/csv; charset=utf-8");
+    const text = new TextDecoder().decode(out.bodyBytes);
+    expect(text.split("\r\n")[0]).toContain("Internal GOSI contribution schedule");
+    expect(text).toContain("NOT a GOSI file or upload format");
+    expect(text).toContain("1012345678");
+    expect(text).toContain("10000.00");
+    // The WPS transfer file, by contrast, still needs the employer facts.
+    const wps = await h.refused(PAYROLL_PAYMENT_FILE_OPERATION_ID, { params: { id: runId } });
+    expect(wps.error).toBe("payroll_employer_facts_unset");
+  });
+
+  it("serves NOSI for an Egyptian run with the national ID the payslip froze", async () => {
+    const h = await harness("SAR");
+    const emp = await h.employee(21);
+    const profile = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "EG",
+        nationality: "EG",
+        hire_date: "2022-01-01",
+        birth_date: "1990-01-01",
+        jurisdiction_facts: {
+          insurable: true,
+          insuranceNumber: "12345678",
+          nationalId: "29001010112345",
+          taxRegistrationNumber: "123-456-789",
+        },
+      },
+    });
+    const basic = await h.component("basic", "earning", {
+      taxable: true,
+      insurable: true,
+      basic: true,
+    });
+    await h.ok("employeePayComponent.create", {
+      body: {
+        profile_id: profile["id"],
+        component_id: basic,
+        amount: "10000.000",
+        currency: "EGP",
+        effective_from: "2026-01-01",
+      },
+    });
+    const run = await h.ok("payrollRun.create", {
+      body: {
+        jurisdiction: "EG",
+        pay_frequency: "monthly",
+        period_start: "2026-12-01",
+        period_end: "2026-12-31",
+        pay_date: "2026-12-28",
+      },
+    });
+    const runId = String(run["id"]);
+    await h.ok("payrollRun.calculate", { params: { id: runId } });
+    const [slip] = await h.list("Payslip");
+    expect(slip!["filing_facts"]).toMatchObject({
+      nationalId: "29001010112345",
+      taxRegistrationNumber: "123456789",
+      contributionBaseMinor: expect.any(Number),
+    });
+    await h.ok("payrollRun.approve", { params: { id: runId }, as: OFFICER_B });
+    // A later correction to the profile does not rewrite the schedule.
+    const profileId = String(profile["id"]);
+    const stored = await h.get("PayrollProfile", profileId);
+    await h.store.update(TENANT, "PayrollProfile", profileId, {
+      jurisdiction_facts: {
+        ...(stored["jurisdiction_facts"] as Record<string, unknown>),
+        nationalId: "29001010112346",
+      },
+    });
+    const out = await h.call(PAYROLL_PAYMENT_FILE_OPERATION_ID, {
+      params: { id: runId },
+      query: { format: "nosi_contribution_schedule" },
+    });
+    expect(out.kind).toBe("bytes");
+    if (out.kind !== "bytes") return;
+    const text = new TextDecoder().decode(out.bodyBytes);
+    expect(text).toContain("Internal NOSI contribution schedule");
+    expect(text).toContain("29001010112345");
+    expect(text).not.toContain("29001010112346");
+  });
+
+  it("refuses a malformed Egyptian national ID on the profile, naming the field and never the value", async () => {
+    const h = await harness("SAR");
+    const emp = await h.employee(22);
+    const out = await h.refused("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "EG",
+        nationality: "EG",
+        hire_date: "2022-01-01",
+        jurisdiction_facts: { insurable: true, nationalId: "29013010112345" },
+      },
+    });
+    expect(out.status).toBe(422);
+    expect(JSON.stringify(out.body)).toContain("nationalId");
+    expect(JSON.stringify(out.body)).not.toContain("29013010112345");
+  });
+});
+
+describe("ADR-0653: an end-of-service settlement keeps the facts it was calculated from", () => {
+  async function settled(h: Awaited<ReturnType<typeof harness>>, n: number) {
+    const emp = await h.employee(n);
+    const profile = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "SA",
+        nationality: "SA",
+        hire_date: "2016-01-01",
+        jurisdiction_facts: {
+          gosiNumber: "123456789",
+          gosiRegistrationDate: "2016-01-01",
+          housingAllowanceInContributoryWage: true,
+          iqamaOrNationalId: "1012345678",
+        },
+        bank_facts: { account: "SA4420000001234567891234" },
+      },
+    });
+    const eos = await h.ok("gratuitySettlement.create", {
+      body: {
+        profile_id: profile["id"],
+        termination_date: "2026-12-31",
+        reason: "termination_by_employer",
+        last_basic_monthly: "10000.000",
+        last_monthly_wage: "12500.000",
+        currency: "SAR",
+      },
+    });
+    const id = String(eos["id"]);
+    await h.ok("gratuitySettlement.calculate", { params: { id } });
+    await h.ok("gratuitySettlement.approve", { params: { id }, as: OFFICER_B });
+    return { id, profileId: String(profile["id"]) };
+  }
+
+  it("stores the snapshot, and the payment file reports the frozen identity after the profile changes", async () => {
+    const h = await harness("SAR");
+    const { id, profileId } = await settled(h, 30);
+    const calculated = await h.get("GratuitySettlement", id);
+    expect(calculated["calculation_facts"]).toMatchObject({
+      v: 1,
+      jurisdiction: "SA",
+      currency: "SAR",
+      employee: { jurisdictionFacts: { iqamaOrNationalId: "1012345678" } },
+      award: { terminationDate: "2026-12-31", reason: "termination_by_employer" },
+      filingFacts: { iqamaOrNationalId: "1012345678" },
+    });
+    // The snapshot is the server's: a client cannot write it.
+    const write = await h.refused("gratuitySettlement.update", {
+      params: { id },
+      body: { calculation_facts: {} },
+    });
+    expect(write.status).toBe(422);
+
+    const early = await h.refused(PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID, {
+      params: { id },
+    });
+    expect(early).toMatchObject({ status: 409, error: "payroll_end_of_service_not_payable" });
+    await h.ok("gratuitySettlement.post", { params: { id }, as: OFFICER_B });
+
+    const stored = await h.get("PayrollProfile", profileId);
+    await h.store.update(TENANT, "PayrollProfile", profileId, {
+      jurisdiction_facts: {
+        ...(stored["jurisdiction_facts"] as Record<string, unknown>),
+        iqamaOrNationalId: "1099999999",
+      },
+    });
+    const out = await h.call(PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID, {
+      params: { id },
+      query: { payDate: "2027-01-05" },
+    });
+    expect(out.kind).toBe("bytes");
+    if (out.kind !== "bytes") return;
+    const text = new TextDecoder().decode(out.bodyBytes);
+    expect(text).toContain("SA4420000001234567891234");
+    expect(text).toContain("1012345678");
+    expect(text).not.toContain("1099999999");
+    const bad = await h.refused(PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID, {
+      params: { id },
+      query: { payDate: "2027-02-30" },
+    });
+    expect(bad).toMatchObject({ status: 400, error: "invalid_request" });
+  });
+
+  it("refuses to post a settlement whose snapshot is missing or disagrees with its stamped award", async () => {
+    const h = await harness("SAR");
+    const missing = await settled(h, 31);
+    await h.store.update(TENANT, "GratuitySettlement", missing.id, { calculation_facts: null });
+    const none = await h.refused("gratuitySettlement.post", {
+      params: { id: missing.id },
+      as: OFFICER_B,
+    });
+    expect(none).toMatchObject({ status: 409, error: "payroll_end_of_service_facts_missing" });
+
+    const h2 = await harness("SAR");
+    const disagree = await settled(h2, 32);
+    await h2.store.update(TENANT, "GratuitySettlement", disagree.id, { amount: "1.000" });
+    const differs = await h2.refused("gratuitySettlement.post", {
+      params: { id: disagree.id },
+      as: OFFICER_B,
+    });
+    expect(differs).toMatchObject({ status: 409, error: "payroll_end_of_service_facts_disagree" });
+    expect(await h2.list("JournalEntry")).toHaveLength(0);
+  });
+
+  it("builds a UAE SIF for a posted award, the award as variable income and the frozen person code", async () => {
+    const h = await harness("AED");
+    const current = await h.settingsStore.get(TENANT);
+    await h.settingsStore.put(TENANT, {
+      ...current,
+      payroll: {
+        employerFacts: {
+          AE: { employerUniqueId: "0000000123456", employerBankRoutingCode: "802420101" },
+        },
+      },
+    } as TenantSettings);
+    const emp = await h.employee(34);
+    const profile = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "AE",
+        nationality: "IN",
+        hire_date: "2018-01-01",
+        jurisdiction_facts: {
+          emirate: "dubai",
+          pensionScheme: "none",
+          pensionRegistrationDate: null,
+          molPersonCode: "00915012345663",
+        },
+        bank_facts: { agentRoutingCode: "802420101", accountWithAgent: "AE250260001015023456701" },
+      },
+    });
+    const eos = await h.ok("gratuitySettlement.create", {
+      body: {
+        profile_id: profile["id"],
+        termination_date: "2026-12-31",
+        reason: "termination_by_employer",
+        last_basic_monthly: "10000.000",
+        last_monthly_wage: "15000.000",
+        currency: "AED",
+      },
+    });
+    const id = String(eos["id"]);
+    await h.ok("gratuitySettlement.calculate", { params: { id } });
+    await h.ok("gratuitySettlement.approve", { params: { id }, as: OFFICER_B });
+    await h.ok("gratuitySettlement.post", { params: { id }, as: OFFICER_B });
+    const profileId = String(profile["id"]);
+    const stored = await h.get("PayrollProfile", profileId);
+    await h.store.update(TENANT, "PayrollProfile", profileId, {
+      jurisdiction_facts: {
+        ...(stored["jurisdiction_facts"] as Record<string, unknown>),
+        molPersonCode: "00915012345699",
+      },
+    });
+    const out = await h.call(PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID, {
+      params: { id },
+      query: { payDate: "2027-01-05" },
+    });
+    expect(out.kind).toBe("bytes");
+    if (out.kind !== "bytes") return;
+    const text = new TextDecoder().decode(out.bodyBytes);
+    const amount = Number((await h.get("GratuitySettlement", id))["amount"]).toFixed(2);
+    const edr = text.split("\n").find((l) => l.startsWith("EDR"));
+    expect(edr).toBeDefined();
+    expect(edr).toContain("00915012345663");
+    expect(text).not.toContain("00915012345699");
+    // Fixed income nothing, variable income the whole award.
+    expect(edr).toContain(`,0.00,${amount},`);
+  });
+
+  it("pays an award posted before its facts were kept, from the amount it was posted at", async () => {
+    const h = await harness("SAR");
+    const { id } = await settled(h, 33);
+    await h.ok("gratuitySettlement.post", { params: { id }, as: OFFICER_B });
+    // An upgraded deployment: posted under the old binary, so no snapshot is stored.
+    await h.store.update(TENANT, "GratuitySettlement", id, { calculation_facts: null });
+    await h.ok("gratuitySettlement.pay", { params: { id }, as: OFFICER_B });
+    const paid = await h.get("GratuitySettlement", id);
+    expect(paid["status"]).toBe("paid");
+    expect(await h.entryImbalance(String(paid["payment_entry_id"]))).toBe(0);
+    // Its payment file still needs the facts the file reports, so it is refused by name.
+    const file = await h.refused(PAYROLL_END_OF_SERVICE_PAYMENT_FILE_OPERATION_ID, {
+      params: { id },
+    });
+    expect(file).toMatchObject({ status: 422, error: "payroll_filing_facts_missing" });
   });
 });

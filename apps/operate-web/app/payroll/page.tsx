@@ -18,6 +18,7 @@ import {
   money,
   PAY_COMPONENT_SLUG,
   PAYMENT_FILE_STATES,
+  RUN_DOCUMENTS,
   PAYROLL_JURISDICTIONS,
   PAYROLL_PROFILE_SLUG,
   PAYROLL_RUN_SLUG,
@@ -104,13 +105,13 @@ export default function PayrollPage() {
     }
   }
 
-  async function download(id: string, format?: string): Promise<void> {
+  async function download(id: string, document?: RunDocument): Promise<void> {
     setRefusal(null);
     setNotice(null);
     setBusy(`${id}:file`);
     try {
-      await downloadPaymentFile(id, format);
-      setNotice(tr(format === undefined ? "payroll.fileDownloaded" : "payroll.fpsDownloaded"));
+      await downloadPaymentFile(id, document?.format);
+      setNotice(tr(document === undefined ? "payroll.fileDownloaded" : document.notice));
     } catch (err: unknown) {
       setRefusal({ err, operation: "GET /v1/payroll/runs/{id}/payment-file" });
     } finally {
@@ -260,11 +261,12 @@ export default function PayrollPage() {
                         onDownload={
                           PAYMENT_FILE_STATES.includes(status) ? () => void download(id) : null
                         }
-                        onDownloadFps={
-                          PAYMENT_FILE_STATES.includes(status) && text(r, "jurisdiction") === "GB"
-                            ? () => void download(id, "rti_fps")
-                            : null
+                        documents={
+                          PAYMENT_FILE_STATES.includes(status)
+                            ? (RUN_DOCUMENTS[text(r, "jurisdiction")] ?? [])
+                            : []
                         }
+                        onDownloadDocument={(d) => void download(id, d)}
                       />
                     );
                   })}
@@ -278,6 +280,8 @@ export default function PayrollPage() {
   );
 }
 
+type RunDocument = (typeof RUN_DOCUMENTS)[string][number];
+
 function RunRow(props: {
   run: Record<string, unknown>;
   runEntity: UiEntitySchema | undefined;
@@ -289,7 +293,8 @@ function RunRow(props: {
   busy: string | null;
   onAct: (a: RunAction) => void;
   onDownload: (() => void) | null;
-  onDownloadFps: (() => void) | null;
+  documents: readonly RunDocument[];
+  onDownloadDocument: (d: RunDocument) => void;
 }) {
   const { run, runEntity } = props;
   const id = text(run, "id");
@@ -339,16 +344,17 @@ function RunRow(props: {
                 {tr("payroll.downloadFile")}
               </button>
             )}
-            {props.onDownloadFps !== null && (
+            {props.documents.map((d) => (
               <button
+                key={d.format}
                 type="button"
                 disabled={props.busy !== null}
-                onClick={props.onDownloadFps}
+                onClick={() => props.onDownloadDocument(d)}
                 className="rounded-lg border border-line px-2 py-1 text-xs hover:bg-surface-soft disabled:opacity-50"
               >
-                {tr("payroll.downloadFps")}
+                {tr(d.labelKey)}
               </button>
-            )}
+            ))}
             <button
               type="button"
               onClick={props.onToggle}
