@@ -2,6 +2,7 @@ import { isIP } from "node:net";
 
 import { DEFAULT_METRICS_HOST } from "./metrics-listener.js";
 import { DECLARED_SLOT_MIN_KEEP_DAYS } from "./report-declared-store.js";
+import { DEFAULT_RECORD_SEARCH_RATE_LIMIT } from "./record-search-routes.js";
 import {
   INCOMING_TRACEPARENT_POLICIES,
   OUTBOUND_TRACEPARENT_POLICIES,
@@ -668,6 +669,20 @@ export interface ServeOptions {
    */
   readonly recordSearch: boolean;
   /**
+   * The per-person search limit (ADR-0651): searches one principal may start in a window and may have
+   * running at once. `--record-search-rate-limit <searches>:<windowSeconds>[:<concurrent>]`.
+   */
+  readonly recordSearchRateLimit: {
+    readonly searches: number;
+    readonly windowSeconds: number;
+    readonly concurrent: number;
+  };
+  /**
+   * The gateway rate-limit policy `GET /v1/search` names (ADR-0651), so the deployment's Postgres
+   * limiter counts searches under their own terms. One of the declared `--rate-limit-policy` ids.
+   */
+  readonly recordSearchRateLimitPolicyId: string | null;
+  /**
    * Computes every saved report record by record, never in the database (ADR-0591). Off by default:
    * a grouped report or a report of totals is computed by the database where that is certain.
    */
@@ -1330,6 +1345,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const scimAdminRoles: string[] = [];
   let reportBuilder = false;
   let recordSearch = false;
+  let recordSearchRateLimitSpec: string | null = null;
+  let recordSearchRateLimitPolicyId: string | null = null;
   let reportBuilderInMemory = false;
   let reportSchedules = false;
   let reportRunRetentionDays: number | null = null;
@@ -2125,6 +2142,18 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       reportBuilder = true;
     } else if (arg === "--record-search") {
       recordSearch = true;
+    } else if (
+      arg === "--record-search-rate-limit" ||
+      arg.startsWith("--record-search-rate-limit=")
+    ) {
+      recordSearchRateLimitSpec = takeValue(arg, next, "--record-search-rate-limit");
+      i += consumed();
+    } else if (
+      arg === "--record-search-rate-limit-policy" ||
+      arg.startsWith("--record-search-rate-limit-policy=")
+    ) {
+      recordSearchRateLimitPolicyId = takeValue(arg, next, "--record-search-rate-limit-policy");
+      i += consumed();
     } else if (arg === "--report-builder-in-memory") {
       reportBuilderInMemory = true;
     } else if (arg === "--report-schedules") {
@@ -3613,6 +3642,59 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       );
     }
   }
+  // Record search's per-person limit and its gateway policy (ADR-0651).
+  let recordSearchRateLimit = {
+    searches: DEFAULT_RECORD_SEARCH_RATE_LIMIT.searches,
+    windowSeconds: DEFAULT_RECORD_SEARCH_RATE_LIMIT.windowSeconds,
+    concurrent: DEFAULT_RECORD_SEARCH_RATE_LIMIT.concurrent,
+  };
+  if (
+    (recordSearchRateLimitSpec !== null || recordSearchRateLimitPolicyId !== null) &&
+    !recordSearch
+  ) {
+    throw new CliUsageError(
+      "--record-search-rate-limit and --record-search-rate-limit-policy require --record-search",
+    );
+  }
+  if (recordSearchRateLimitSpec !== null) {
+    const m = /^(\d{1,6}):(\d{1,6})(?::(\d{1,3}))?$/.exec(recordSearchRateLimitSpec);
+    const searches = m === null ? 0 : Number(m[1]);
+    const windowSeconds = m === null ? 0 : Number(m[2]);
+    const concurrent =
+      m === null
+        ? 0
+        : m[3] === undefined
+          ? DEFAULT_RECORD_SEARCH_RATE_LIMIT.concurrent
+          : Number(m[3]);
+    if (
+      searches < 1 ||
+      windowSeconds < 1 ||
+      windowSeconds > 86_400 ||
+      concurrent < 1 ||
+      concurrent > 100
+    ) {
+      throw new CliUsageError(
+        "--record-search-rate-limit is <searches>:<windowSeconds>[:<concurrent>], whole numbers," +
+          " each at least 1, the window at most 86400 seconds and at most 100 at once",
+      );
+    }
+    recordSearchRateLimit = { searches, windowSeconds, concurrent };
+  }
+  if (recordSearchRateLimitPolicyId !== null) {
+    // A policy nobody declared would make the gateway refuse every search (`policy_undeclared_…`),
+    // so the name is checked against the declaration here rather than at the first search.
+    if (rateLimitPolicies === null) {
+      throw new CliUsageError(
+        "--record-search-rate-limit-policy requires --rate-limit-policy declaring that policy",
+      );
+    }
+    if (rateLimitPolicies.byPolicyId[recordSearchRateLimitPolicyId] === undefined) {
+      throw new CliUsageError(
+        `--record-search-rate-limit-policy ${recordSearchRateLimitPolicyId} is not among the declared` +
+          ` policies (${Object.keys(rateLimitPolicies.byPolicyId).join(", ")})`,
+      );
+    }
+  }
   let pgIdempotencyStore = false;
   if (idempotencyStoreKind !== null) {
     if (idempotencyStoreKind !== "memory" && idempotencyStoreKind !== "pg") {
@@ -4315,6 +4397,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     scimAdminRoles,
     reportBuilder,
     recordSearch,
+    recordSearchRateLimit,
+    recordSearchRateLimitPolicyId,
     reportBuilderInMemory,
     reportSchedules,
     reportRunRetentionDays: reportRunRetentionDays ?? DEFAULT_REPORT_RUN_RETENTION_DAYS,
@@ -5415,7 +5499,17 @@ Options:
                        each entity's own list as the caller with ?q=, so grants, record policies, field
                        redaction and the store's search refusals apply unchanged, and a hit shows only
                        fields the caller may read. Bounded per request (entities, hits, a time budget),
-                       and every entity searched and refused, or not searched, is named
+                       and every entity searched and refused, or not searched, is named. Hits are
+                       ranked across entities; ?match=readable matches only fields the caller may
+                       read; a continuation cursor searches past the entity cap (ADR-0651)
+  --record-search-rate-limit <searches>:<windowSeconds>[:<concurrent>]
+                       Searches one person may start per window and run at once, in this process
+                       (default 30:60:2); past it a search is 429 with retry-after. Needs
+                       --record-search
+  --record-search-rate-limit-policy <rlp_id>
+                       The --rate-limit-policy GET /v1/search names, so the gateway's rate limiter
+                       counts searches under their own terms rather than the default policy's.
+                       Must be a declared policy. Needs --record-search
   --report-builder-in-memory  Compute every saved report record by record, never in the database
                        (at most 20,000 records each). Needs --report-builder
   --report-schedules   Run saved reports on their schedules (ADR-0582): daily, weekly or monthly at a

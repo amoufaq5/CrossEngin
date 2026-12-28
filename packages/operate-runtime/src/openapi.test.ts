@@ -2139,6 +2139,23 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
     expect([other["400"], other["412"], other["428"]]).toEqual([undefined, undefined, undefined]);
   });
 
+  it("builds a 429 entry beside the gateway's own, with retry-after required (ADR-0651)", async () => {
+    const LIMITED: OpenApiRouteRefusal = {
+      status: "429",
+      code: "fixture_rate_limited",
+      sentence: "Too many.",
+      properties: { retryAfterSeconds: { type: "integer" } },
+    };
+    const doc = await servedDocument(compileWith([LIMITED]));
+    const limited = resolveResponse(doc, responsesOf(doc, "fixture.declared")["429"]);
+    expect(jsonSchemas(limited)).toEqual([routeRefusalComponent("fixture_rate_limited")]);
+    const content = limited?.["content"] as Record<string, { schema: { $ref?: string } }>;
+    expect(content["application/problem+json"]?.schema.$ref).toBe("#/components/schemas/Problem");
+    const headers = limited?.["headers"] as Record<string, { required?: boolean }> | undefined;
+    expect(headers?.["retry-after"]?.required).toBe(true);
+    expect(responsesOf(doc, "fixture.other")["429"]).toBeUndefined();
+  });
+
   it("refuses a declaration on a status the route's own spec already describes", () => {
     const server = compileWith(undefined);
     const out = buildOpenApiDocument({

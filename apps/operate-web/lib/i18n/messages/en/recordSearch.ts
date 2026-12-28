@@ -26,4 +26,19 @@ export const recordSearch = {
   "recordSearch.searchThese": "Search these too",
   "recordSearch.notServed": "Search is not turned on for this workspace.",
   "recordSearch.failed": "Could not search: {reason}",
+  "recordSearch.openSearch": "Search records",
+  "recordSearch.close": "Close search",
+  "recordSearch.dialogTitle": "Search records",
+  "recordSearch.matchReadable": "Match only fields I can see",
+  "recordSearch.matchReadableHint":
+    "A record whose only match is in a field hidden from you is left out.",
+  "recordSearch.bestFirst": "Best matches first.",
+  "recordSearch.unmatched": "Not looked in, to keep to fields you can see: {fields}",
+  "recordSearch.skipNoReadableMatch":
+    "{entity}: none of the fields you can see can be searched on their own, so it was not searched.",
+  "recordSearch.searchNext": {
+    one: "Search {count} more kind of record",
+    other: "Search {count} more kinds of record",
+  },
+  "recordSearch.rateLimited": "Too many searches in a short time. Try again in {seconds} seconds.",
 } as const;
