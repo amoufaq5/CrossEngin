@@ -119,9 +119,9 @@ describe("versioning documents", () => {
         `<Version><Key>a&amp;b</Key><VersionId>v2</VersionId><Size>1</Size></Version></ListVersionsResult>`,
     );
     expect(page.versions).toEqual([
-      { key: "a&b", versionId: "v3", deleteMarker: false },
-      { key: "a&b", versionId: "v4", deleteMarker: true },
-      { key: "a&b", versionId: "v2", deleteMarker: false },
+      { key: "a&b", versionId: "v3", deleteMarker: false, isLatest: false, size: 1 },
+      { key: "a&b", versionId: "v4", deleteMarker: true, isLatest: true, size: 0 },
+      { key: "a&b", versionId: "v2", deleteMarker: false, isLatest: false, size: 1 },
     ]);
     expect(page.nextKeyMarker).toBe("a&b");
     expect(page.nextVersionIdMarker).toBe("v2");
@@ -138,6 +138,11 @@ describe("versioning documents", () => {
         "<ListVersionsResult><IsTruncated>false</IsTruncated><Version><Key>k</Key></Version></ListVersionsResult>",
       ),
     ).toThrow(/version id/);
+    expect(() =>
+      parseListObjectVersions(
+        "<ListVersionsResult><IsTruncated>false</IsTruncated><Version><Key>k</Key><VersionId>v1</VersionId></Version></ListVersionsResult>",
+      ),
+    ).toThrow(/readable size/);
   });
 
   it("names each version to delete, escaped, and reads the per-version answer", () => {

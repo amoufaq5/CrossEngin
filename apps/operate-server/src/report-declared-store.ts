@@ -214,7 +214,12 @@ export interface DeclaredReportStorePort {
    * recorded, and the sweep holds it from its liveness check until its delete, so a sweep can never
    * delete the object a run has just written for a slot whose row is not yet visible.
    */
-  withObjectLock<T>(tenantId: string, ref: DeclaredObjectRef, fn: () => Promise<T>): Promise<T>;
+  withObjectLock<T>(
+    tenantId: string,
+    ref: DeclaredObjectRef,
+    fn: () => Promise<T>,
+    options?: DeclaredObjectLockOptions,
+  ): Promise<T>;
   /**
    * Removes deliveries past `expires_at`, and slots past theirs that are not running and hold no
    * delivery any more. A delivered storage row is removed only when its object is in `released` (it was
@@ -231,6 +236,39 @@ export interface DeclaredReportStorePort {
     released: readonly DeclaredObjectRef[] | null,
     legacyBucket: string | null,
   ): Promise<number>;
+}
+
+/** How long a caller waits for an object's lock (ADR-0657). */
+export interface DeclaredObjectLockOptions {
+  /**
+   * The longest wait for the lock, in milliseconds; past it `DeclaredObjectLockBusy` is thrown and
+   * `fn` never runs. Absent waits as long as the holder holds, which is ADR-0647's behaviour.
+   */
+  readonly waitMs?: number;
+}
+
+/**
+ * The object's lock was not free within the wait (ADR-0657): another run or a sweep holds it. Nothing
+ * was written and nothing was deleted, so the caller records a refusal (a run) or counts a failed
+ * delete that the next sweep tries again (a sweep).
+ */
+export class DeclaredObjectLockBusy extends Error {
+  constructor(readonly waitMs: number) {
+    super(`the object's lock was not free within ${waitMs.toString()} ms`);
+    this.name = "DeclaredObjectLockBusy";
+  }
+}
+
+/** The SQLSTATE a node-postgres error carries, or null. */
+function pgErrorCode(err: unknown): string | null {
+  if (typeof err !== "object" || err === null || !("code" in err)) return null;
+  const code = (err as { readonly code: unknown }).code;
+  return typeof code === "string" ? code : null;
+}
+
+function checkWaitMs(waitMs: number | undefined): void {
+  if (waitMs !== undefined && (!Number.isInteger(waitMs) || waitMs < 1))
+    throw new Error("waitMs must be a positive integer");
 }
 
 /** The advisory-lock text for one object: canonical JSON, so no separator can collide. */
@@ -619,11 +657,24 @@ export class PostgresDeclaredReportStore implements DeclaredReportStorePort {
     tenantId: string,
     ref: DeclaredObjectRef,
     fn: () => Promise<T>,
+    options: DeclaredObjectLockOptions = {},
   ): Promise<T> {
     const lockKey = declaredObjectLockKey(tenantId, ref);
+    const waitMs = options.waitMs;
+    checkWaitMs(waitMs);
     return withTenantContext(this.conn, tenantId, async (tx) => {
-      // Transaction-scoped, so a run or a sweep that dies mid-way releases it with its connection.
-      await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [lockKey]);
+      // `lock_timeout` bounds the advisory-lock wait as it bounds any other (ADR-0657), and it is
+      // transaction-local, so it ends with this transaction. Nothing else runs on `tx` after the lock.
+      if (waitMs !== undefined)
+        await tx.query(`SELECT set_config('lock_timeout', $1, true)`, [`${waitMs.toString()}ms`]);
+      try {
+        // Transaction-scoped, so a run or a sweep that dies mid-way releases it with its connection.
+        await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [lockKey]);
+      } catch (err) {
+        if (waitMs !== undefined && pgErrorCode(err) === "55P03")
+          throw new DeclaredObjectLockBusy(waitMs);
+        throw err;
+      }
       return fn();
     });
   }
@@ -883,19 +934,40 @@ export class InMemoryDeclaredReportStore implements DeclaredReportStorePort {
     tenantId: string,
     ref: DeclaredObjectRef,
     fn: () => Promise<T>,
+    options: DeclaredObjectLockOptions = {},
   ): Promise<T> {
+    const waitMs = options.waitMs;
+    checkWaitMs(waitMs);
     const key = declaredObjectLockKey(tenantId, ref);
     const prior = this.locks.get(key) ?? Promise.resolve();
     let release!: () => void;
     const mine = new Promise<void>((r) => (release = r));
     const chained = prior.then(() => mine);
     this.locks.set(key, chained);
-    await prior;
+    const done = (): void => {
+      release();
+      if (this.locks.get(key) === chained) this.locks.delete(key);
+    };
+    if (waitMs === undefined) {
+      await prior;
+    } else {
+      // A waiter that gives up still holds its place in the chain until its predecessor is done, then
+      // passes it on at once: the next waiter must not get ahead of a holder that is still holding.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const acquired = await Promise.race([
+        prior.then(() => true),
+        new Promise<false>((r) => (timer = setTimeout(() => r(false), waitMs))),
+      ]);
+      clearTimeout(timer);
+      if (!acquired) {
+        void prior.then(done);
+        throw new DeclaredObjectLockBusy(waitMs);
+      }
+    }
     try {
       return await fn();
     } finally {
-      release();
-      if (this.locks.get(key) === chained) this.locks.delete(key);
+      done();
     }
   }
 

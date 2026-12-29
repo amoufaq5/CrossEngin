@@ -16,6 +16,7 @@ import { InMemorySavedReportStore } from "./report-builder-store.js";
 import {
   declaredObjectKey,
   DeclaredReportScheduleRunner,
+  putWithin,
   type DeclaredObjectSweep,
   type DeclaredPeoplePort,
   type DeclaredStoragePort,
@@ -46,6 +47,8 @@ interface HarnessOptions {
   readonly webhooks?: DeclaredWebhookPort | null;
   readonly store?: InMemoryDeclaredReportStore;
   readonly onlyLines?: boolean;
+  readonly objectPutTimeoutMs?: number;
+  readonly objectLockWaitMs?: number;
 }
 
 function storageFake(
@@ -61,6 +64,9 @@ function storageFake(
   readonly removed: string[];
   failRemove: boolean;
   onPut?: (key: string) => Promise<void>;
+  /** A put that never answers until its signal aborts it, and how many were aborted. */
+  hang: boolean;
+  aborted: number;
 } {
   const objects = new Map<string, { readonly body: string; readonly type: string }>();
   const removed: string[] = [];
@@ -69,6 +75,8 @@ function storageFake(
     readonly removed: string[];
     failRemove: boolean;
     onPut?: (key: string) => Promise<void>;
+    hang: boolean;
+    aborted: number;
   } = {
     bucket,
     keyPrefix: opts.keyPrefix ?? "crossengin/",
@@ -77,7 +85,17 @@ function storageFake(
     objects,
     removed,
     failRemove: false,
-    put: async (key: string, body: string, type: string) => {
+    hang: false,
+    aborted: 0,
+    put: async (key: string, body: string, type: string, signal?: AbortSignal) => {
+      if (fake.hang) {
+        await new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => {
+            fake.aborted += 1;
+            reject(new Error("aborted"));
+          });
+        });
+      }
       objects.set(key, { body, type });
       if (fake.onPut !== undefined) await fake.onPut(key);
     },
@@ -282,6 +300,10 @@ async function harness(opts: HarnessOptions = {}) {
       storage: opts.storage === undefined ? null : opts.storage,
       webhooks: opts.webhooks === undefined ? null : opts.webhooks,
       onObjectSweep: (e) => objectSweeps.push(e),
+      ...(opts.objectPutTimeoutMs !== undefined
+        ? { objectPutTimeoutMs: opts.objectPutTimeoutMs }
+        : {}),
+      ...(opts.objectLockWaitMs !== undefined ? { objectLockWaitMs: opts.objectLockWaitMs } : {}),
       now: () => now.value,
     });
   return {
@@ -865,6 +887,96 @@ describe("a declared schedule's stored objects expire with their deliveries (ADR
     await sweep;
     expect(storage.removed).toEqual([]);
     expect(storage.objects.has(key)).toBe(true);
+  });
+
+  it("aborts a write past its bound, refuses the delivery and releases the key's lock (ADR-0657)", async () => {
+    const storage = storageFake();
+    storage.hang = true;
+    const h = await harness({
+      lineDeliveries: [EMAIL, { ...STORAGE, pathTemplate: "bank/latest", formats: ["csv"] }],
+      onlyLines: true,
+      storage,
+      objectPutTimeoutMs: 20,
+    });
+    const runs = await h.scheduler.runTenant(TENANT);
+    expect(storage.aborted).toBe(1);
+    expect(runs[0]?.channelRefusals).toEqual(["r2_put_timed_out"]);
+    expect(runs[0]?.stored).toBe(0);
+    const refused = h.declared.deliveries.find((d) => d.channel === "r2");
+    expect(refused).toMatchObject({ status: "refused", reason: "r2_put_timed_out" });
+    // The slot finished rather than staying claimed, and the key's lock is free at once.
+    const key = `crossengin/t_${TENANT}/reports/bank/latest/${ACCOUNTANT}.csv`;
+    const free = await h.declared.withObjectLock(
+      TENANT,
+      { bucket: "exports", key },
+      () => Promise.resolve("acquired"),
+      { waitMs: 5 },
+    );
+    expect(free).toBe("acquired");
+  });
+
+  it("refuses a delivery whose key another holder keeps past the wait, writing nothing (ADR-0657)", async () => {
+    const storage = storageFake();
+    const h = await harness({
+      lineDeliveries: [EMAIL, { ...STORAGE, pathTemplate: "bank/latest", formats: ["csv"] }],
+      onlyLines: true,
+      storage,
+      objectLockWaitMs: 20,
+    });
+    const key = `crossengin/t_${TENANT}/reports/bank/latest/${ACCOUNTANT}.csv`;
+    let release!: () => void;
+    const held = h.declared.withObjectLock(
+      TENANT,
+      { bucket: "exports", key },
+      () => new Promise<void>((r) => (release = r)),
+    );
+    const runs = await h.scheduler.runTenant(TENANT);
+    expect(runs[0]?.channelRefusals).toEqual(["r2_object_busy"]);
+    expect(storage.objects.has(key)).toBe(false);
+    release();
+    await held;
+  });
+
+  it("counts a failed delete when a sweep cannot get the key's lock, and keeps the row (ADR-0657)", async () => {
+    const storage = storageFake();
+    const h = await harness({
+      lineDeliveries: [EMAIL, { ...STORAGE, pathTemplate: "bank/latest", formats: ["csv"] }],
+      onlyLines: true,
+      storage,
+      objectLockWaitMs: 20,
+    });
+    await h.scheduler.runTenant(TENANT);
+    const key = `crossengin/t_${TENANT}/reports/bank/latest/${ACCOUNTANT}.csv`;
+    let release!: () => void;
+    const held = h.declared.withObjectLock(
+      TENANT,
+      { bucket: "exports", key },
+      () => new Promise<void>((r) => (release = r)),
+    );
+    await h.scheduler.sweep(TENANT, EXPIRED);
+    expect(h.objectSweeps.at(-1)).toMatchObject({ removed: 0, failed: 1 });
+    expect(storage.removed).toEqual([]);
+    release();
+    await held;
+  });
+});
+
+describe("putWithin (ADR-0657)", () => {
+  it("answers written for a write inside the bound, and timed_out with the signal aborted past it", async () => {
+    let signalSeen: AbortSignal | undefined;
+    const quick = { put: () => Promise.resolve() };
+    expect(await putWithin(quick, "k", "b", "text/plain", 50)).toBe("written");
+    const silent = {
+      put: (_k: string, _b: string, _t: string, signal?: AbortSignal) => {
+        signalSeen = signal;
+        // A store that ignores the abort is not waited on either.
+        return new Promise<void>(() => undefined);
+      },
+    };
+    expect(await putWithin(silent, "k", "b", "text/plain", 10)).toBe("timed_out");
+    expect(signalSeen?.aborted).toBe(true);
+    const failing = { put: () => Promise.reject(new Error("refused")) };
+    await expect(putWithin(failing, "k", "b", "text/plain", 50)).rejects.toThrow("refused");
   });
 });
 

@@ -214,11 +214,13 @@ export class PostgresSubjectErasureRetentionStore {
     for (const row of rows) {
       // The period goes with whichever date is kept, so a later re-date moves that date by the
       // right difference (ADR-0638).
+      // So does the request that set the kept date (ADR-0657): `request_id` names the latest erasure
+      // to reach the record, which is not the one whose date stays when the earlier date is later.
       await tx.query(
         `INSERT INTO ${this.table}
            (tenant_id, request_id, entity, record_id, obligation, retain_until, depth, action,
-            period_years)
-         VALUES ($1::uuid, $2, $3, $4, $5, $6::timestamptz, $7, $8, $9::integer)
+            period_years, retain_until_request_id)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6::timestamptz, $7, $8, $9::integer, $2)
          ON CONFLICT (tenant_id, entity, record_id) DO UPDATE
             SET request_id = EXCLUDED.request_id,
                 obligation = EXCLUDED.obligation,
@@ -226,6 +228,11 @@ export class PostgresSubjectErasureRetentionStore {
                   WHEN EXCLUDED.retain_until >= subject_erasure_retentions.retain_until
                     THEN EXCLUDED.period_years
                   ELSE subject_erasure_retentions.period_years
+                END,
+                retain_until_request_id = CASE
+                  WHEN EXCLUDED.retain_until >= subject_erasure_retentions.retain_until
+                    THEN EXCLUDED.retain_until_request_id
+                  ELSE subject_erasure_retentions.retain_until_request_id
                 END,
                 retain_until = GREATEST(subject_erasure_retentions.retain_until, EXCLUDED.retain_until),
                 depth = EXCLUDED.depth,
@@ -270,7 +277,8 @@ export class PostgresSubjectErasureRetentionStore {
     claimMs: number = SUBJECT_ERASURE_RETENTION_CLAIM_MS,
   ): Promise<SubjectErasureRetentionPage> {
     checkClaimant(claimant);
-    if (!Number.isInteger(claimMs) || claimMs < 1) throw new Error("claimMs must be a positive integer");
+    if (!Number.isInteger(claimMs) || claimMs < 1)
+      throw new Error("claimMs must be a positive integer");
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query<SubjectErasureRetentionRow>(
         `SELECT ${COLUMNS} FROM ${this.table}
@@ -281,7 +289,9 @@ export class PostgresSubjectErasureRetentionStore {
           FOR UPDATE SKIP LOCKED`,
         [tenantId, now, limit],
       );
-      const page = readRowsWithUnreadable(res.rows, rowToRetention, (row) => textIdentity(row, "id"));
+      const page = readRowsWithUnreadable(res.rows, rowToRetention, (row) =>
+        textIdentity(row, "id"),
+      );
       if (page.records.length > 0) {
         await tx.query(
           `UPDATE ${this.table}
@@ -449,7 +459,12 @@ export class PostgresSubjectErasureRetentionStore {
   }
 
   /** The delete was refused in a way the next pass would meet again: a person has to look. */
-  async markFailed(tenantId: string, id: string, claimant: string, error: string): Promise<boolean> {
+  async markFailed(
+    tenantId: string,
+    id: string,
+    claimant: string,
+    error: string,
+  ): Promise<boolean> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query(
         `UPDATE ${this.table}
@@ -463,7 +478,12 @@ export class PostgresSubjectErasureRetentionStore {
   }
 
   /** A transient failure: the row stays scheduled, its claim is released, and it is tried again next pass. */
-  async noteAttempt(tenantId: string, id: string, claimant: string, error: string): Promise<boolean> {
+  async noteAttempt(
+    tenantId: string,
+    id: string,
+    claimant: string,
+    error: string,
+  ): Promise<boolean> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query(
         `UPDATE ${this.table}

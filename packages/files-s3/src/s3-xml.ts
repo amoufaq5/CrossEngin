@@ -141,6 +141,14 @@ export interface ListedVersion {
   readonly key: string;
   readonly versionId: string;
   readonly deleteMarker: boolean;
+  /**
+   * Whether this is the key's current version (`IsLatest`). A current version that is not a delete
+   * marker is the object a plain listing shows; an absent element reads `false`, so a store that
+   * omits it can only make an object read as non-current, never invent one.
+   */
+  readonly isLatest: boolean;
+  /** The version's size in bytes; a delete marker holds none and reads 0. */
+  readonly size: number;
 }
 
 export interface ListVersionsPage {
@@ -167,7 +175,13 @@ export function parseListObjectVersions(xml: string): ListVersionsPage {
     if (key === null || versionId === null || versionId === "") {
       throw new Error("a listed version carries no key or no version id");
     }
-    return { key, versionId, deleteMarker };
+    const sizeText = first(body, "Size");
+    const size = deleteMarker ? 0 : sizeText === null ? Number.NaN : Number(sizeText);
+    // An erasure reports what it destroyed, so an unreadable size is refused rather than read as 0.
+    if (!Number.isSafeInteger(size) || size < 0) {
+      throw new Error("a listed version carries no readable size");
+    }
+    return { key, versionId, deleteMarker, isLatest: first(body, "IsLatest") === "true", size };
   };
   // Document order is kept across both element kinds, so a page reads as the store ordered it.
   const versions: ListedVersion[] = [];

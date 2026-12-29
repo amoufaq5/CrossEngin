@@ -390,6 +390,7 @@ interface StoredVersion {
   readonly key: string;
   readonly versionId: string;
   readonly deleteMarker: boolean;
+  readonly size?: number;
 }
 
 /** A versioned bucket: every put adds a version, a plain delete adds a marker. */
@@ -427,11 +428,15 @@ function fakeVersionedBucket(
       const page = all.slice(start, start + pageSize);
       const truncated = start + pageSize < all.length;
       const last = page[page.length - 1];
+      // The current version is the newest remaining one of its key, as S3 promotes the next older
+      // version when the current one is deleted by id.
+      const latest = (v: StoredVersion): boolean =>
+        !versions.some((o) => o.key === v.key && o.versionId > v.versionId);
       const items = page
         .map((v) =>
           v.deleteMarker
-            ? `<DeleteMarker><Key>${v.key}</Key><VersionId>${v.versionId}</VersionId></DeleteMarker>`
-            : `<Version><Key>${v.key}</Key><VersionId>${v.versionId}</VersionId><Size>1</Size></Version>`,
+            ? `<DeleteMarker><Key>${v.key}</Key><VersionId>${v.versionId}</VersionId><IsLatest>${latest(v) ? "true" : "false"}</IsLatest></DeleteMarker>`
+            : `<Version><Key>${v.key}</Key><VersionId>${v.versionId}</VersionId><IsLatest>${latest(v) ? "true" : "false"}</IsLatest><Size>${(v.size ?? 1).toString()}</Size></Version>`,
         )
         .join("");
       const markers =
@@ -532,6 +537,92 @@ describe("versioned buckets", () => {
     await expect(
       new S3ObjectStore(CONFIG, erroring, () => NOW).deleteAllVersions("k"),
     ).rejects.toMatchObject({ code: "AccessDenied" });
+  });
+
+  it("erases every version and delete marker under a prefix, across pages, and nothing outside it (ADR-0657)", async () => {
+    const b = fakeVersionedBucket("Enabled", [
+      { key: "t_1/files/a", versionId: "v1", deleteMarker: false, size: 10 },
+      { key: "t_1/files/a", versionId: "v2", deleteMarker: false, size: 20 },
+      { key: "t_1/files/b", versionId: "v1", deleteMarker: false, size: 5 },
+      { key: "t_1/files/b", versionId: "v2", deleteMarker: true },
+      { key: "t_1/reports/r.csv", versionId: "v1", deleteMarker: false, size: 3 },
+      { key: "t_2/files/a", versionId: "v1", deleteMarker: false, size: 7 },
+    ]);
+    const s = new S3ObjectStore(CONFIG, b.fetch, () => NOW);
+    const seen: string[] = [];
+    const out = await s.eraseAllVersionsUnderPrefix("t_1/", {
+      beforeDelete: (batch) => {
+        for (const v of batch) seen.push(`${v.key}@${v.versionId}${v.isLatest ? "*" : ""}`);
+        return Promise.resolve();
+      },
+    });
+    expect(b.versions.map((v) => `${v.key}@${v.versionId}`)).toEqual(["t_2/files/a@v1"]);
+    expect(out.erased).toHaveLength(5);
+    expect(out.erased.filter((v) => v.deleteMarker)).toHaveLength(1);
+    expect(out.erased.reduce((n, v) => n + v.size, 0)).toBe(38);
+    // The first page names a's current version as current; each batch is shown before it is deleted.
+    expect(seen[0]).toBe("t_1/files/a@v1");
+    expect(seen).toContain("t_1/files/a@v2*");
+    expect(seen).toHaveLength(5);
+    // It ends on an empty version listing, which is the evidence nothing is left.
+    const lastList = b.calls.filter((c) => c.method === "GET").at(-1);
+    expect(lastList?.url).toContain("versions=");
+    for (const c of b.calls) {
+      expect(signatureOf(c)).toBe(
+        independentSignature(c, CONFIG.credentials.secretAccessKey, CONFIG.region),
+      );
+    }
+  });
+
+  it("answers nothing erased for an empty prefix, refuses a store that keeps listing what it deleted, and throws on a per-version error", async () => {
+    const empty = fakeVersionedBucket("Enabled");
+    expect(
+      (await new S3ObjectStore(CONFIG, empty.fetch, () => NOW).eraseAllVersionsUnderPrefix("t_1/"))
+        .erased,
+    ).toEqual([]);
+    const sticky = fakeVersionedBucket("Enabled", [
+      { key: "t_1/a", versionId: "v1", deleteMarker: false },
+    ]);
+    const lying: S3Fetch = (url, init) =>
+      init.method === "POST"
+        ? Promise.resolve(
+            response(
+              200,
+              "<DeleteResult><Deleted><Key>t_1/a</Key><VersionId>v1</VersionId></Deleted></DeleteResult>",
+            ),
+          )
+        : sticky.fetch(url, init);
+    await expect(
+      new S3ObjectStore(CONFIG, lying, () => NOW).eraseAllVersionsUnderPrefix("t_1/"),
+    ).rejects.toBeInstanceOf(S3PrefixNotEmpty);
+    const erroring: S3Fetch = (url, init) =>
+      init.method === "POST"
+        ? Promise.resolve(
+            response(
+              200,
+              "<DeleteResult><Error><Key>t_1/a</Key><VersionId>v1</VersionId><Code>AccessDenied</Code></Error></DeleteResult>",
+            ),
+          )
+        : sticky.fetch(url, init);
+    await expect(
+      new S3ObjectStore(CONFIG, erroring, () => NOW).eraseAllVersionsUnderPrefix("t_1/"),
+    ).rejects.toMatchObject({ code: "AccessDenied" });
+  });
+
+  it("aborts a put when its signal fires, naming the abort rather than an outage (ADR-0657)", async () => {
+    const hanging: S3Fetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    const s = new S3ObjectStore(CONFIG, hanging, () => NOW);
+    const controller = new AbortController();
+    const put = s.putObject("t_1/reports/x.csv", "a,b", "text/csv", { signal: controller.signal });
+    controller.abort();
+    await expect(put).rejects.toMatchObject({ code: "aborted" });
+    const failing: S3Fetch = () => Promise.reject(new Error("ECONNREFUSED"));
+    await expect(
+      new S3ObjectStore(CONFIG, failing, () => NOW).putObject("k", "a", "text/plain"),
+    ).rejects.toMatchObject({ code: "unreachable" });
   });
 
   it("signs the existing operations the same independent way", async () => {

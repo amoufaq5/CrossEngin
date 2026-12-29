@@ -10467,8 +10467,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // `input/declared_subsystem_unattested` before the transaction opens, so the request is
       // released with backoff and the tenant stays `pending_deletion` (ADR-0477). That is a fact
       // about this boot's declaration, so it is said here, once, rather than discovered per request.
+      // `object_storage` is performed too when the bucket is configured: the runner passes the
+      // eraser below, and the pipeline attests it (ADR-0487, ADR-0657).
       const unattestable = requiredSubsystemsFor(runnerCapabilities).filter(
-        (s) => !(PIPELINE_PERFORMED_SUBSYSTEMS as readonly string[]).includes(s),
+        (s) =>
+          !(PIPELINE_PERFORMED_SUBSYSTEMS as readonly string[]).includes(s) &&
+          !(s === "object_storage" && objectStorageEraser !== null),
       );
       if (unattestable.length > 0) {
         console.warn(

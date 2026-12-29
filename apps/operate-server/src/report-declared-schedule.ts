@@ -20,6 +20,7 @@ import {
   declaredDeliveryExpiry,
   declaredDeliveryId,
   declaredSlotExpiry,
+  DeclaredObjectLockBusy,
   type DeclaredDeliveryWrite,
   type DeclaredObjectRef,
   type DeclaredReportStorePort,
@@ -85,7 +86,8 @@ export interface DeclaredStoragePort {
    * (`OBJECT_STORAGE_PREVIOUS_BUCKETS`, ADR-0647). A row naming any other bucket is kept and reported.
    */
   readonly removableBuckets: readonly string[];
-  put(key: string, body: string, contentType: string): Promise<void>;
+  /** Writes one object; `signal` aborts the request (ADR-0657), and an abort rejects. */
+  put(key: string, body: string, contentType: string, signal?: AbortSignal): Promise<void>;
   /**
    * Deletes one object in one of `removableBuckets`; an object already gone is not an error. In a
    * versioned bucket every version and delete marker of the key is deleted (ADR-0647), because a plain
@@ -93,6 +95,21 @@ export interface DeclaredStoragePort {
    */
   remove(ref: DeclaredObjectRef): Promise<"deleted" | "versions_deleted">;
 }
+
+/**
+ * How long a declared report's object write may take (ADR-0657). A run writing a key that repeats
+ * across slots holds the object's lock and one database connection for the whole write, so a store
+ * that stops answering would otherwise hold both for as long as it stays silent. Past this the request
+ * is aborted, the delivery is refused `r2_put_timed_out`, and the lock is released with the slot run.
+ */
+export const DECLARED_OBJECT_PUT_TIMEOUT_MS = 60_000;
+/**
+ * How long a run or a sweep waits for an object's lock (ADR-0657): the longest a holder can keep it —
+ * one bounded write, and the delivery row recorded after it — with a margin. Past it a run refuses the
+ * delivery `r2_object_busy` and a sweep counts a failed delete for the next sweep, so neither waits on
+ * a holder for ever.
+ */
+export const DECLARED_OBJECT_LOCK_WAIT_MARGIN_MS = 30_000;
 
 /** Expired stored objects one sweep removes from storage; the rest wait for the next sweep. */
 export const DECLARED_OBJECT_SWEEP_BATCH = 500;
@@ -165,6 +182,10 @@ export interface DeclaredScheduleDeps {
   readonly webhooks: DeclaredWebhookPort | null;
   /** Told what a sweep did to stored objects, when it touched any. */
   readonly onObjectSweep?: (sweep: DeclaredObjectSweep) => void;
+  /** The object write's bound; `DECLARED_OBJECT_PUT_TIMEOUT_MS` when absent (ADR-0657). */
+  readonly objectPutTimeoutMs?: number;
+  /** The wait for an object's lock; the write's bound plus `DECLARED_OBJECT_LOCK_WAIT_MARGIN_MS` when absent. */
+  readonly objectLockWaitMs?: number;
   readonly now?: () => Date;
 }
 
@@ -282,7 +303,25 @@ export class DeclaredReportScheduleRunner {
     { readonly slot: number; readonly askedAt: number }
   >();
 
-  constructor(private readonly deps: DeclaredScheduleDeps) {}
+  constructor(private readonly deps: DeclaredScheduleDeps) {
+    for (const [name, ms] of [
+      ["objectPutTimeoutMs", deps.objectPutTimeoutMs],
+      ["objectLockWaitMs", deps.objectLockWaitMs],
+    ] as const) {
+      if (ms !== undefined && (!Number.isInteger(ms) || ms < 1))
+        throw new Error(`${name} must be a positive integer`);
+    }
+  }
+
+  private objectPutTimeoutMs(): number {
+    return this.deps.objectPutTimeoutMs ?? DECLARED_OBJECT_PUT_TIMEOUT_MS;
+  }
+
+  private objectLockWaitMs(): number {
+    return (
+      this.deps.objectLockWaitMs ?? this.objectPutTimeoutMs() + DECLARED_OBJECT_LOCK_WAIT_MARGIN_MS
+    );
+  }
 
   /**
    * Removes the tenant's slots and deliveries past the retention period, and with them the objects an
@@ -339,10 +378,17 @@ export class DeclaredReportScheduleRunner {
         // Under the object's lock, and only if no unexpired row names it now: a run writing a key that
         // repeats across slots holds the same lock until its row is recorded (ADR-0647), so the check
         // sees that row or the run writes after the delete — never a delete of what it just wrote.
-        const outcome = await store.withObjectLock(tenantId, ref, async () => {
-          if (await store.objectLive(tenantId, ref, legacyBucket, now)) return "live" as const;
-          return storage.remove(ref);
-        });
+        const outcome = await store.withObjectLock(
+          tenantId,
+          ref,
+          async () => {
+            if (await store.objectLive(tenantId, ref, legacyBucket, now)) return "live" as const;
+            return storage.remove(ref);
+          },
+          // A run holding the key gives it up within its bounded write (ADR-0657); a sweep waiting
+          // longer than that counts a failed delete and the next sweep asks again.
+          { waitMs: this.objectLockWaitMs() },
+        );
         if (outcome === "live") continue;
         removed += 1;
         if (outcome === "versions_deleted") versionsRemoved += 1;
@@ -667,15 +713,21 @@ export class DeclaredReportScheduleRunner {
     if (m.kind === "refused") return refuse(m.code, objectKey, storage.bucket);
     const content = k.format === "csv" ? `\uFEFF${m.csv}` : JSON.stringify(m.json);
     const write = async (): Promise<void> => {
+      let written: "written" | "timed_out";
       try {
-        await storage.put(
+        written = await putWithin(
+          storage,
           objectKey,
           content,
           k.format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8",
+          this.objectPutTimeoutMs(),
         );
       } catch {
         return refuse("r2_put_failed", objectKey, storage.bucket);
       }
+      // Refused, not retried: the slot finishes and its claim is handed on, and the lock this write
+      // may hold is released when this returns (ADR-0657).
+      if (written === "timed_out") return refuse("r2_put_timed_out", objectKey, storage.bucket);
       await record({
         channel: "r2",
         deliveryKey: k.key,
@@ -698,11 +750,20 @@ export class DeclaredReportScheduleRunner {
     // only rows expired could delete the object this run has just written, before its row is visible.
     // A key unique to the slot cannot be any expired row's key, so it needs no lock.
     if (declaredKeyRepeatsAcrossSlots(k.s.pathTemplate)) {
-      await this.deps.store.withObjectLock(
-        tenantId,
-        { bucket: storage.bucket, key: objectKey },
-        write,
-      );
+      try {
+        await this.deps.store.withObjectLock(
+          tenantId,
+          { bucket: storage.bucket, key: objectKey },
+          write,
+          { waitMs: this.objectLockWaitMs() },
+        );
+      } catch (err) {
+        // Another run or a sweep held the key past every bound it is under: nothing was written, and
+        // the slot is finished with this delivery refused rather than left claimed (ADR-0657).
+        if (err instanceof DeclaredObjectLockBusy)
+          return refuse("r2_object_busy", objectKey, storage.bucket);
+        throw err;
+      }
       return;
     }
     await write();
@@ -872,4 +933,35 @@ function emptyRun(
     webhooksQueued: 0,
     channelRefusals: [],
   };
+}
+
+/**
+ * One object write, bounded (ADR-0657). The request is aborted at `ms` and the answer is `timed_out`;
+ * a store that ignores the abort is not waited on either, since the race settles at the bound. An abort
+ * cannot recall a request the store had already fully received, so an object may still land after a
+ * timeout — with no row naming it, which the next slot's write of the same key replaces.
+ */
+export async function putWithin(
+  storage: Pick<DeclaredStoragePort, "put">,
+  key: string,
+  body: string,
+  contentType: string,
+  ms: number,
+): Promise<"written" | "timed_out"> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<"timed_out">((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve("timed_out");
+    }, ms);
+  });
+  try {
+    return await Promise.race([
+      storage.put(key, body, contentType, controller.signal).then(() => "written" as const),
+      timedOut,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

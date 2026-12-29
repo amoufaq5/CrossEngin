@@ -16507,6 +16507,15 @@ export const META_SUBJECT_ERASURE_RETENTIONS: TableDefinition = {
     { name: "closed_by", type: "TEXT", check: uuidShapeCheck("closed_by") },
     { name: "closed_at", type: "TIMESTAMPTZ", check: instantRangeCheck("closed_at") },
     { name: "close_reason", type: "TEXT", check: "char_length(close_reason) BETWEEN 1 AND 500" },
+    // ADR-0657: the request whose erasure set the date the row now holds. `request_id` follows the
+    // latest erasure to reach the record while `retain_until` keeps the later of the dates, so the two
+    // can name different requests; this column goes with the date. NULL on a row scheduled before the
+    // column, which nothing back-fills: no record says which request set an older date.
+    {
+      name: "retain_until_request_id",
+      type: "TEXT",
+      check: "retain_until_request_id ~ '^sar_[a-z0-9]{8,40}$'",
+    },
   ],
   primaryKey: ["id"],
   uniqueConstraints: [

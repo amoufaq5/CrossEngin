@@ -10,8 +10,14 @@ import {
   parsePgEnvConfig,
   type PgConnection,
 } from "@crossengin/kernel-pg";
+import { randomUUID } from "node:crypto";
+
+import type { AuditLogEntry } from "@crossengin/auth";
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 
+import { auditChainStore } from "./audit-chain.js";
+import { formatAuditChain, loadAuditChainFile, resolveAuditChain } from "./audit-chain-env.js";
+import { PostgresAuditEmitter, auditActor, auditEntry } from "./audit-log-store.js";
 import { CliUsageError } from "./cli.js";
 import { subjectAccessRequestOperation } from "./subject-access-recorder.js";
 import { retentionPeriodOperation } from "./subject-erasure-retention-periods.js";
@@ -44,11 +50,18 @@ import { retentionPeriodOperation } from "./subject-erasure-retention-periods.js
  * With no change on either side the period was the statutory one.
  *
  * A row is recorded only when both agree. Every other outcome leaves `period_years` NULL and names
- * why: no erasure of the row's request in the trail, a date no erasure and period produce (a row a
- * later erasure re-scheduled keeps the earlier date and names the later request, ADR-0638's
- * `GREATEST`), two periods that both produce it, or a period history that disagrees with the date or
- * with itself. A NULL row keeps today's behaviour — a re-date treats it as statutory — so leaving one is
- * never worse than before.
+ * why: no erasure of the row's request in the trail, a date no erasure and period produce, two periods
+ * that both produce it, or a period history that disagrees with the date or with itself. A NULL row
+ * keeps today's behaviour — a re-date treats it as statutory — so leaving one is never worse than
+ * before.
+ *
+ * "The row's request" is `retain_until_request_id` when the row carries one (ADR-0657): the request
+ * whose erasure set the date the row holds. `request_id` follows the latest erasure to reach the record
+ * while `retain_until` keeps the later date (ADR-0638's `GREATEST`), so a row a later erasure
+ * re-scheduled names the later request beside the earlier request's date, and asking the later
+ * request's erasure produced `date_matches_no_erasure`. A row scheduled before the column carries
+ * none and is asked about `request_id`, as before; nothing back-fills the column, because no record
+ * says which request set an older date.
  *
  * ## What it touches
  *
@@ -58,9 +71,14 @@ import { retentionPeriodOperation } from "./subject-erasure-retention-periods.js
  * written in its own transaction under its own tenant context, so it runs as the serving role
  * (`crossengin_app`) as readily as the owner. `--plan` reads and writes nothing.
  *
- * It writes no audit row. The value it records is derived from the audit trail itself and decides no
- * date — a re-date, which does, is recorded when it is asked — and the report (`--format json`) is the
- * record an operator keeps.
+ * **One audit row per tenant whose rows it filled** (ADR-0657), `subject_access.erasure_period_backfill`,
+ * written in that tenant's transaction after its `UPDATE`s, so the periods and the record of filling
+ * them commit together or not at all. It names the run and counts only — rows examined, filled, left
+ * undetermined and changed underneath, and how many were filled per number of years — never a schedule
+ * row's id, a record or a request, because a record id can name a person. A tenant whose rows it filled
+ * none of gets no row: nothing was written there to account for. The row is anchored in the audit chain
+ * when the chain is configured (`AUDIT_CHAIN_SIGNING_KEY` or `--audit-chain-config`), as every other
+ * maintenance write is, and the report says whether it was.
  */
 
 export const ERASURE_PERIOD_UNDETERMINED_REASONS = [
@@ -103,7 +121,8 @@ export function decideErasurePeriod(input: {
   readonly erasedAt: readonly string[];
   readonly changes: readonly PeriodChange[];
 }): ErasurePeriodDecision {
-  if (!isErasureRetentionObligation(input.obligation)) return undetermined("obligation_without_period");
+  if (!isErasureRetentionObligation(input.obligation))
+    return undetermined("obligation_without_period");
   const statutory = ERASURE_RETENTION_PERIOD_YEARS[input.obligation];
   if (statutory === null) return undetermined("obligation_without_period");
   if (input.erasedAt.length === 0) return undetermined("no_erasure_record");
@@ -111,7 +130,8 @@ export function decideErasurePeriod(input: {
   const matches: { years: number; erasedAt: string }[] = [];
   for (const at of input.erasedAt) {
     for (let years = statutory; years <= ERASURE_RETENTION_MAX_YEARS; years += 1) {
-      if (Date.parse(erasureRetentionEndsAfter(years, at)) === target) matches.push({ years, erasedAt: at });
+      if (Date.parse(erasureRetentionEndsAfter(years, at)) === target)
+        matches.push({ years, erasedAt: at });
     }
   }
   if (matches.length === 0) return undetermined("date_matches_no_erasure");
@@ -192,7 +212,12 @@ export interface ErasurePeriodBackfillOptions {
   readonly schema: string | null;
   readonly format: "human" | "json";
   readonly help: boolean;
+  /** `--audit-chain-config <file>`, the file route to the chain's keypair beside the environment's. */
+  readonly auditChainConfig: string | null;
 }
+
+/** The `meta.audit_log` operation one tenant's back-fill files under (ADR-0657). */
+export const ERASURE_PERIOD_BACKFILL_OPERATION = "subject_access.erasure_period_backfill";
 
 export interface ErasurePeriodTenantReport {
   readonly tenantId: string;
@@ -210,17 +235,33 @@ export interface ErasurePeriodTenantReport {
   }[];
   /** Rows a re-date or re-scheduling changed between the read and the write; left as they are. */
   readonly changed: readonly string[];
+  /**
+   * The audit row's id when this tenant's fills were recorded (ADR-0657); null under `--plan` and when
+   * nothing was filled.
+   */
+  readonly auditRecordId: string | null;
+  /**
+   * The audit row could not be written, so this tenant's fills rolled back with it and `determined` is
+   * empty: what the trail decided was not recorded (ADR-0657). The run goes on to the next tenant.
+   */
+  readonly auditUnrecorded: boolean;
 }
 
 export interface ErasurePeriodBackfillReport {
   readonly mode: "plan" | "apply";
-  readonly refusal: "read_confined" | null;
+  readonly refusal: "read_confined" | "audit_chain_refused" | null;
+  /** The chain resolution's own sentence, for `audit_chain_refused`. */
+  readonly refusalDetail?: string;
+  /** Whether the audit rows written are anchored in the chain; meaningless under `--plan`. */
+  readonly anchored: boolean;
   readonly tenants: readonly ErasurePeriodTenantReport[];
   readonly examined: number;
   readonly recorded: number;
   readonly undetermined: number;
   readonly changed: number;
-  /** True when every examined row was decided and nothing changed underneath. */
+  /** Tenants whose audit row could not be written, so whose fills rolled back (ADR-0657). */
+  readonly auditUnrecorded: number;
+  /** True when every examined row was decided and recorded and nothing changed underneath. */
   readonly ok: boolean;
 }
 
@@ -236,6 +277,7 @@ export function parseErasurePeriodBackfillArgs(
   let schemaArg: string | null = null;
   let format: "human" | "json" = "human";
   let help = false;
+  let auditChainConfig: string | null = null;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === undefined) continue;
@@ -263,6 +305,8 @@ export function parseErasurePeriodBackfillArgs(
         throw new CliUsageError(`invalid --format: ${raw} (human|json)`);
       }
       format = raw;
+    } else if (arg === "--audit-chain-config" || arg.startsWith("--audit-chain-config=")) {
+      auditChainConfig = value("--audit-chain-config");
     } else {
       throw new CliUsageError(`unknown option for backfill-erasure-periods: ${arg}`);
     }
@@ -272,7 +316,7 @@ export function parseErasurePeriodBackfillArgs(
       "backfill-erasure-periods requires exactly one of --tenant <uuid> or --all-tenants",
     );
   }
-  return { tenant, allTenants, plan, schema: schemaArg, format, help };
+  return { tenant, allTenants, plan, schema: schemaArg, format, help, auditChainConfig };
 }
 
 export type ErasurePeriodBackfillConnect = (
@@ -282,16 +326,70 @@ export type ErasurePeriodBackfillConnect = (
 const defaultConnect: ErasurePeriodBackfillConnect = (env) =>
   createNodePgConnection(parsePgEnvConfig(env));
 
+/** Writes one audit entry inside the caller's transaction, which already carries the tenant's context. */
+export interface ErasurePeriodBackfillAudit {
+  readonly anchored: boolean;
+  emitWithin(tx: PgConnection, entry: AuditLogEntry): Promise<void>;
+}
+
+/** Builds the audit writer over the run's connection, or refuses with the chain's own sentence. */
+export type ErasurePeriodBackfillAuditFactory = (
+  conn: PgConnection,
+  schema: string,
+) => ErasurePeriodBackfillAudit;
+
+/**
+ * The deployment's audit emitter, anchored when the chain is configured. A chain configuration that is
+ * present and wrong refuses the run before any row is touched, as it refuses the server's boot.
+ */
+async function defaultAuditFactory(
+  options: ErasurePeriodBackfillOptions,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<ErasurePeriodBackfillAuditFactory | { readonly refused: string }> {
+  const resolution = resolveAuditChain({
+    env,
+    file:
+      options.auditChainConfig !== null ? await loadAuditChainFile(options.auditChainConfig) : null,
+  });
+  if (resolution.kind === "refused") return { refused: formatAuditChain(resolution) };
+  return (conn, schema) => {
+    const emitter = new PostgresAuditEmitter(conn, {
+      schema,
+      ...(resolution.kind === "resolved"
+        ? { chain: auditChainStore(conn, resolution.material.config) }
+        : {}),
+    });
+    return {
+      anchored: emitter.anchors(),
+      emitWithin: (tx, entry) => emitter.emitWithin(tx, entry),
+    };
+  };
+}
+
 export async function runErasurePeriodBackfill(
   options: ErasurePeriodBackfillOptions,
   env: Readonly<Record<string, string | undefined>> = process.env,
   connect: ErasurePeriodBackfillConnect = defaultConnect,
+  auditFactory?: ErasurePeriodBackfillAuditFactory,
+  clock: () => Date = () => new Date(),
 ): Promise<ErasurePeriodBackfillReport> {
   const schema = options.schema ?? "meta";
   if (!SCHEMA_RE.test(schema)) throw new CliUsageError(`invalid --schema: ${schema}`);
   const mode = options.plan ? "plan" : "apply";
+  let factory: ErasurePeriodBackfillAuditFactory;
+  if (auditFactory !== undefined) {
+    factory = auditFactory;
+  } else {
+    const built = await defaultAuditFactory(options, env);
+    if ("refused" in built) {
+      return { ...summarise(mode, "audit_chain_refused", [], false), refusalDetail: built.refused };
+    }
+    factory = built;
+  }
   const conn = connect(env);
   try {
+    const audit = factory(conn, schema);
+    const runId = randomUUID();
     let tenantIds: readonly string[];
     if (options.tenant !== null) {
       tenantIds = [options.tenant];
@@ -302,7 +400,7 @@ export async function runErasurePeriodBackfill(
         `SELECT row_security_active('${schema}.tenants'::regclass) AS confined`,
       );
       if (probe.rows[0]?.confined !== false) {
-        return summarise(mode, "read_confined", []);
+        return summarise(mode, "read_confined", [], audit.anchored);
       }
       const res = await conn.query<{ id: string }>(
         `SELECT id::text AS id FROM ${schema}.tenants ORDER BY id`,
@@ -311,9 +409,16 @@ export async function runErasurePeriodBackfill(
     }
     const reports: ErasurePeriodTenantReport[] = [];
     for (const tenantId of tenantIds) {
-      reports.push(await backfillTenant(conn, schema, tenantId, options.plan));
+      try {
+        reports.push(
+          await backfillTenant(conn, schema, tenantId, options.plan, { audit, runId, clock }),
+        );
+      } catch (err) {
+        if (!(err instanceof BackfillAuditUnrecorded)) throw err;
+        reports.push(err.report);
+      }
     }
-    return summarise(mode, null, reports);
+    return summarise(mode, null, reports, audit.anchored);
   } finally {
     await conn.close();
   }
@@ -322,6 +427,7 @@ export async function runErasurePeriodBackfill(
 interface ScheduleRow {
   readonly id: string;
   readonly request_id: string;
+  readonly retain_until_request_id: string | null;
   readonly obligation: string;
   readonly retain_until: unknown;
 }
@@ -331,10 +437,15 @@ async function backfillTenant(
   schema: string,
   tenantId: string,
   plan: boolean,
+  run: {
+    readonly audit: ErasurePeriodBackfillAudit;
+    readonly runId: string;
+    readonly clock: () => Date;
+  },
 ): Promise<ErasurePeriodTenantReport> {
   return withTenantContext(conn, tenantId, async (tx) => {
     const rows = await tx.query<ScheduleRow>(
-      `SELECT id::text AS id, request_id, obligation, retain_until
+      `SELECT id::text AS id, request_id, retain_until_request_id, obligation, retain_until
          FROM ${schema}.subject_erasure_retentions
         WHERE tenant_id = $1::uuid AND action = 'delete'
           AND status IN ('scheduled', 'failed') AND period_years IS NULL
@@ -342,9 +453,19 @@ async function backfillTenant(
       [tenantId],
     );
     if (rows.rows.length === 0) {
-      return { tenantId, examined: 0, determined: [], undetermined: [], changed: [] };
+      return {
+        tenantId,
+        examined: 0,
+        determined: [],
+        undetermined: [],
+        changed: [],
+        auditRecordId: null,
+        auditUnrecorded: false,
+      };
     }
-    const requestIds = [...new Set(rows.rows.map((r) => r.request_id))];
+    const requestIds = [
+      ...new Set(rows.rows.map((r) => r.retain_until_request_id ?? r.request_id)),
+    ];
     const erasures = await tx.query<{ request_id: string; occurred_at: unknown }>(
       `SELECT entity_id AS request_id, occurred_at
          FROM ${schema}.audit_log
@@ -380,7 +501,9 @@ async function backfillTenant(
         undeterminedRows.push({ scheduleId: row.id, reason: "date_matches_no_erasure" });
         continue;
       }
-      const requestId = row.request_id;
+      // The request whose erasure set the date (ADR-0657), or `request_id` on a row scheduled before
+      // that column, which is all such a row can say.
+      const requestId = row.retain_until_request_id ?? row.request_id;
       const decision = decideErasurePeriod({
         obligation: row.obligation,
         retainUntil,
@@ -407,13 +530,94 @@ async function backfillTenant(
       }
       determined.push({ scheduleId: row.id, years: decision.years, erasedAt: decision.erasedAt });
     }
+    let auditRecordId: string | null = null;
+    if (!plan && determined.length > 0) {
+      // In this transaction, after the fills: a row that cannot be written throws, and the fills roll
+      // back with it, so no period is recorded that the trail does not account for (ADR-0657).
+      auditRecordId = randomUUID();
+      try {
+        await run.audit.emitWithin(
+          tx,
+          erasurePeriodBackfillEntry({
+            id: auditRecordId,
+            tenantId,
+            at: run.clock().toISOString(),
+            runId: run.runId,
+            examined: rows.rows.length,
+            determined,
+            undetermined: undeterminedRows.length,
+            changed: changed.length,
+          }),
+        );
+      } catch {
+        // Thrown out of the transaction, so its fills roll back; the report says nothing was filled.
+        throw new BackfillAuditUnrecorded({
+          tenantId,
+          examined: rows.rows.length,
+          determined: [],
+          undetermined: undeterminedRows,
+          changed,
+          auditRecordId: null,
+          auditUnrecorded: true,
+        });
+      }
+    }
     return {
       tenantId,
       examined: rows.rows.length,
       determined,
       undetermined: undeterminedRows,
       changed,
+      auditRecordId,
+      auditUnrecorded: false,
     };
+  });
+}
+
+/** One tenant's audit row could not be written; carries the report of a tenant that filled nothing. */
+class BackfillAuditUnrecorded extends Error {
+  constructor(readonly report: ErasurePeriodTenantReport) {
+    super(`the audit row for tenant ${report.tenantId}'s back-fill could not be written`);
+    this.name = "BackfillAuditUnrecorded";
+  }
+}
+
+/**
+ * The audit entry for one tenant's fills (ADR-0657): the run and the counts, and the fills per number of
+ * years. No schedule row, record or request is named — a record id can name a person — and the actor is
+ * the system, because an operator's shell names no principal this platform knows.
+ */
+export function erasurePeriodBackfillEntry(input: {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly at: string;
+  readonly runId: string;
+  readonly examined: number;
+  readonly determined: readonly { readonly years: number }[];
+  readonly undetermined: number;
+  readonly changed: number;
+}): AuditLogEntry {
+  const byYears = new Map<number, number>();
+  for (const d of input.determined) byYears.set(d.years, (byYears.get(d.years) ?? 0) + 1);
+  return auditEntry({
+    id: input.id,
+    tenantId: input.tenantId,
+    occurredAt: input.at,
+    actor: auditActor({ kind: "system", userId: null }),
+    operation: ERASURE_PERIOD_BACKFILL_OPERATION,
+    entity: "SubjectErasureRetention",
+    entityId: input.runId,
+    after: {
+      runId: input.runId,
+      examined: input.examined,
+      filled: input.determined.length,
+      undetermined: input.undetermined,
+      changed: input.changed,
+      filledByYears: [...byYears.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([years, rows]) => ({ years, rows })),
+    },
+    reason: "maintenance:backfill_erasure_periods",
   });
 }
 
@@ -453,22 +657,26 @@ function periodChangesByObligation(
 
 function summarise(
   mode: "plan" | "apply",
-  refusal: "read_confined" | null,
+  refusal: "read_confined" | "audit_chain_refused" | null,
   tenants: readonly ErasurePeriodTenantReport[],
+  anchored: boolean,
 ): ErasurePeriodBackfillReport {
   const sum = (f: (t: ErasurePeriodTenantReport) => number): number =>
     tenants.reduce((n, t) => n + f(t), 0);
   const undetermined = sum((t) => t.undetermined.length);
   const changed = sum((t) => t.changed.length);
+  const auditUnrecorded = tenants.filter((t) => t.auditUnrecorded).length;
   return {
     mode,
     refusal,
+    anchored,
     tenants,
     examined: sum((t) => t.examined),
     recorded: sum((t) => t.determined.length),
     undetermined,
     changed,
-    ok: refusal === null && undetermined === 0 && changed === 0,
+    auditUnrecorded,
+    ok: refusal === null && undetermined === 0 && changed === 0 && auditUnrecorded === 0,
   };
 }
 
@@ -482,11 +690,22 @@ export function formatErasurePeriodBackfill(report: ErasurePeriodBackfillReport)
     );
     return lines.join("\n");
   }
+  if (report.refusal === "audit_chain_refused") {
+    lines.push(
+      `[backfill-erasure-periods] refused before reading anything: ${report.refusalDetail ?? "the audit chain configuration is refused"}`,
+    );
+    return lines.join("\n");
+  }
   const verb = report.mode === "plan" ? "would record" : "recorded";
   lines.push(
     `[backfill-erasure-periods] ${report.mode}: ${report.examined.toString()} row(s) without a period, ` +
       `${verb} ${report.recorded.toString()}, undetermined ${report.undetermined.toString()}, ` +
-      `changed underneath ${report.changed.toString()}`,
+      `changed underneath ${report.changed.toString()}` +
+      (report.mode === "apply" && report.recorded > 0
+        ? report.anchored
+          ? "; one audit row per tenant filled, anchored in the chain"
+          : "; one audit row per tenant filled, UNANCHORED (no AUDIT_CHAIN_SIGNING_KEY or --audit-chain-config)"
+        : ""),
   );
   for (const t of report.tenants) {
     if (t.examined === 0) continue;
@@ -496,6 +715,11 @@ export function formatErasurePeriodBackfill(report: ErasurePeriodBackfillReport)
     }
     for (const u of t.undetermined) lines.push(`    ${u.scheduleId}: left NULL — ${u.reason}`);
     for (const c of t.changed) lines.push(`    ${c}: changed since it was read — left as it is`);
+    if (t.auditUnrecorded)
+      lines.push(
+        "    the audit row could not be written, so nothing was recorded for this tenant; fix the" +
+          " audit table and run again",
+      );
   }
   return lines.join("\n");
 }
@@ -512,16 +736,24 @@ of the row's request in meta.audit_log and the period whose date that erasure wo
 and records it only when the company's period changes in the trail say the same period was in force.
 A row the trail cannot decide is left as it is and named with the reason.
 
+A row is asked about the request whose erasure set its date (retain_until_request_id, ADR-0657),
+or about request_id on a row scheduled before that column. Each tenant whose rows it fills gets one
+audit row (subject_access.erasure_period_backfill) naming the run and the counts, in the same
+transaction as the fills, anchored in the audit chain when AUDIT_CHAIN_SIGNING_KEY or
+--audit-chain-config configures it.
+
 Runs as the serving role (crossengin_app) or the owner, one tenant per transaction under that
 tenant's context. With --all-tenants a session RLS would confine on meta.tenants is refused.
 
 Options:
-  --plan                 Read and report; write nothing
-  --schema <name>        Meta-schema name (default meta)
-  --format human|json    Output format (default human)
+  --plan                       Read and report; write nothing
+  --schema <name>              Meta-schema name (default meta)
+  --format human|json          Output format (default human)
+  --audit-chain-config <file>  The chain's keypair from a file, beside AUDIT_CHAIN_SIGNING_KEY
 
 Exit: 0 when every examined row was recorded (or would be, under --plan); 1 when a row was left
-undetermined, changed underneath, or the tenant list could not be read; 2 on a usage error.
+undetermined, changed underneath, the tenant list could not be read, or the audit chain
+configuration was refused; 2 on a usage error.
 `;
 
 export interface ErasurePeriodBackfillCommandDeps {

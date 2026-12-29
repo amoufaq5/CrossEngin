@@ -214,22 +214,43 @@ function response(status: number, body = "", headers: Record<string, string> = {
   };
 }
 
+interface FakeVersion {
+  readonly key: string;
+  readonly versionId: string;
+  readonly deleteMarker: boolean;
+  readonly size: number;
+}
+
 interface FakeBucket {
   readonly fetch: S3Fetch;
   readonly objects: Map<string, string>;
   readonly methods: string[];
   /** Makes the store answer 503 to every request while set. */
   down: boolean;
+  /**
+   * `null` is a bucket never versioned. Set, the bucket also answers `?versions`, a plain delete adds
+   * a delete marker and leaves the versions, and a delete naming a version removes exactly it — S3's
+   * behaviour, which is what makes a plain delete in a versioned bucket keep the bytes (ADR-0657).
+   */
+  versioning: "Enabled" | "Suspended" | null;
+  /** Every version and delete marker, oldest first per key, while versioning is set. */
+  readonly versions: FakeVersion[];
 }
 
 /** An in-memory bucket named `files` answering the operations `S3ObjectStore` issues, path-style. */
 function fakeBucket(): FakeBucket {
   const objects = new Map<string, string>();
   const methods: string[] = [];
+  const versions: FakeVersion[] = [];
+  let serial = 0;
+  const latestOf = (key: string): FakeVersion | undefined =>
+    versions.filter((v) => v.key === key).at(-1);
   const bucket: FakeBucket = {
     objects,
     methods,
     down: false,
+    versioning: null,
+    versions,
     fetch: (url, init) => {
       methods.push(init.method);
       if (bucket.down)
@@ -237,6 +258,71 @@ function fakeBucket(): FakeBucket {
       const u = new URL(url);
       const key = decodeURIComponent(u.pathname.replace(/^\/files\/?/, ""));
       const body = typeof init.body === "string" ? init.body : "";
+      if (init.method === "GET" && u.searchParams.has("versioning")) {
+        return Promise.resolve(
+          response(
+            200,
+            bucket.versioning === null
+              ? "<VersioningConfiguration/>"
+              : `<VersioningConfiguration><Status>${bucket.versioning}</Status></VersioningConfiguration>`,
+          ),
+        );
+      }
+      if (init.method === "GET" && u.searchParams.has("versions")) {
+        const prefix = u.searchParams.get("prefix") ?? "";
+        // Newest first within a key, as S3 lists them; one page, since nothing here needs more.
+        const listed = [...versions]
+          .filter((v) => v.key.startsWith(prefix))
+          .sort((a, b) =>
+            a.key === b.key ? (a.versionId < b.versionId ? 1 : -1) : a.key < b.key ? -1 : 1,
+          )
+          .map((v) => {
+            const latest = latestOf(v.key) === v ? "true" : "false";
+            return v.deleteMarker
+              ? `<DeleteMarker><Key>${v.key}</Key><VersionId>${v.versionId}</VersionId><IsLatest>${latest}</IsLatest></DeleteMarker>`
+              : `<Version><Key>${v.key}</Key><VersionId>${v.versionId}</VersionId><IsLatest>${latest}</IsLatest><Size>${v.size.toString()}</Size></Version>`;
+          })
+          .join("");
+        return Promise.resolve(
+          response(
+            200,
+            `<ListVersionsResult><IsTruncated>false</IsTruncated>${listed}</ListVersionsResult>`,
+          ),
+        );
+      }
+      if (init.method === "POST" && u.searchParams.has("delete") && bucket.versioning !== null) {
+        const named = [
+          ...body.matchAll(/<Key>([^<]*)<\/Key>(?:<VersionId>([^<]*)<\/VersionId>)?/g),
+        ].map((m) => ({ key: m[1] ?? "", versionId: m[2] ?? null }));
+        for (const n of named) {
+          if (n.versionId === null) {
+            // A plain delete: a marker on top, every version kept.
+            serial += 1;
+            versions.push({
+              key: n.key,
+              versionId: `m${serial.toString().padStart(4, "0")}`,
+              deleteMarker: true,
+              size: 0,
+            });
+          } else {
+            const i = versions.findIndex((v) => v.key === n.key && v.versionId === n.versionId);
+            if (i >= 0) versions.splice(i, 1);
+          }
+          const latest = latestOf(n.key);
+          if (latest === undefined || latest.deleteMarker) objects.delete(n.key);
+        }
+        return Promise.resolve(
+          response(
+            200,
+            `<DeleteResult>${named
+              .map(
+                (n) =>
+                  `<Deleted><Key>${n.key}</Key>${n.versionId === null ? "" : `<VersionId>${n.versionId}</VersionId>`}</Deleted>`,
+              )
+              .join("")}</DeleteResult>`,
+          ),
+        );
+      }
       if (init.method === "GET" && u.searchParams.get("list-type") === "2") {
         const prefix = u.searchParams.get("prefix") ?? "";
         const contents = [...objects.keys()]
@@ -544,6 +630,7 @@ describe("buildObjectStorageEraser (ADR-0487)", () => {
       fileCount: 1,
       storageBytes: 4,
       erasedAt: NOW.toISOString(),
+      versioning: { bucketVersioning: "unversioned", versionsDeleted: 0, deleteMarkersDeleted: 0 },
     });
     expect([...h.bucket.objects.keys()]).toEqual([keyOf(b.upload.url)]);
   });
@@ -575,6 +662,101 @@ describe("buildObjectStorageEraser (ADR-0487)", () => {
     const h = harness();
     const erase = buildObjectStorageEraser({ store: h.store, objects: h.objects, keyPrefix: "" });
     expect(await erase(TENANT_A)).toMatchObject({ fileCount: 0, storageBytes: 0 });
+  });
+
+  describe("a versioned bucket (ADR-0657)", () => {
+    /** Puts `bytes` as a new version of `key`, which becomes the current object. */
+    function putVersion(h: ReturnType<typeof harness>, key: string, bytes: string): void {
+      const n = h.bucket.versions.filter((v) => v.key === key).length + 1;
+      h.bucket.versions.push({
+        key,
+        versionId: `v${n.toString().padStart(4, "0")}`,
+        deleteMarker: false,
+        size: bytes.length,
+      });
+      h.bucket.objects.set(key, bytes);
+    }
+
+    it("deletes every version and delete marker of the tenant's prefix, and says so", async () => {
+      const h = harness();
+      h.bucket.versioning = "Enabled";
+      const a = await completed(h, TENANT_A, "aaaa");
+      const aKey = keyOf(a.upload.url);
+      // The completed file's object as two versions: an earlier upload and the current one.
+      putVersion(h, aKey, "old!");
+      putVersion(h, aKey, "aaaa");
+      // A file deleted earlier with a plain delete: gone from the listing, its version still stored.
+      const gone = `${tenantObjectPrefix("", TENANT_A)}files/deleted-earlier`;
+      putVersion(h, gone, "secret");
+      h.bucket.versions.push({ key: gone, versionId: "m0001", deleteMarker: true, size: 0 });
+      h.bucket.objects.delete(gone);
+      // Another tenant's object, which must survive.
+      const bKey = `${tenantObjectPrefix("", TENANT_B)}files/b`;
+      putVersion(h, bKey, "bb");
+      const erase = buildObjectStorageEraser({
+        store: h.store,
+        objects: h.objects,
+        keyPrefix: "",
+        clock: () => NOW,
+      });
+      const result = await erase(TENANT_A);
+      expect(result.versioning).toEqual({
+        bucketVersioning: "enabled",
+        versionsDeleted: 3,
+        deleteMarkersDeleted: 1,
+      });
+      // One available file; the deleted-earlier key is not a current object, so it is not a file.
+      expect(result).toMatchObject({ fileCount: 1, storageBytes: 4 });
+      expect(h.bucket.versions.map((v) => v.key)).toEqual([bKey]);
+    });
+
+    it("counts a current object no row names once, however many versions it has", async () => {
+      const h = harness();
+      h.bucket.versioning = "Suspended";
+      const stray = `${tenantObjectPrefix("", TENANT_A)}stray`;
+      putVersion(h, stray, "x");
+      putVersion(h, stray, "xyz");
+      const erase = buildObjectStorageEraser({ store: h.store, objects: h.objects, keyPrefix: "" });
+      const result = await erase(TENANT_A);
+      expect(result).toMatchObject({ fileCount: 1, storageBytes: 3 });
+      expect(result.versioning).toEqual({
+        bucketVersioning: "suspended",
+        versionsDeleted: 2,
+        deleteMarkersDeleted: 0,
+      });
+      expect(h.bucket.versions).toHaveLength(0);
+    });
+
+    it("is what a plain delete is not: the old eraser would leave every version behind", async () => {
+      const h = harness();
+      h.bucket.versioning = "Enabled";
+      const key = `${tenantObjectPrefix("", TENANT_A)}stray`;
+      putVersion(h, key, "abc");
+      // The plain walk alone, as ADR-0487 issued it: the listing comes back empty, the bytes stay.
+      const plain = await h.objects.erasePrefix(tenantObjectPrefix("", TENANT_A));
+      expect(plain.erased).toHaveLength(1);
+      expect(h.bucket.objects.size).toBe(0);
+      expect(h.bucket.versions.filter((v) => !v.deleteMarker)).toHaveLength(1);
+      // The eraser removes the version and the marker the plain delete left.
+      const result = await buildObjectStorageEraser({
+        store: h.store,
+        objects: h.objects,
+        keyPrefix: "",
+      })(TENANT_A);
+      expect(result.versioning).toMatchObject({ versionsDeleted: 1, deleteMarkersDeleted: 1 });
+      expect(h.bucket.versions).toHaveLength(0);
+    });
+
+    it("refuses rather than guesses when the versioning probe fails", async () => {
+      const h = harness();
+      await completed(h, TENANT_A, "aaaa");
+      h.bucket.down = true;
+      await expect(
+        buildObjectStorageEraser({ store: h.store, objects: h.objects, keyPrefix: "" })(TENANT_A),
+      ).rejects.toMatchObject({ code: "SlowDown" });
+      h.bucket.down = false;
+      expect(h.bucket.objects.size).toBe(1);
+    });
   });
 });
 

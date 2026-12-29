@@ -30,7 +30,12 @@ export interface DeclaredObjectBucket {
 
 /** The configured bucket, which a delivery also writes to. */
 export interface ObjectPutter extends DeclaredObjectBucket {
-  putObject(key: string, body: string, contentType: string): Promise<void>;
+  putObject(
+    key: string,
+    body: string,
+    contentType: string,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<void>;
 }
 
 /**
@@ -76,7 +81,8 @@ export function declaredStoragePort(
     keyPrefix,
     previousKeyPrefixes: [...(options.previousKeyPrefixes ?? [])],
     removableBuckets: [...byBucket.keys()],
-    put: (key, body, contentType) => objects.putObject(key, body, contentType),
+    put: (key, body, contentType, signal) =>
+      objects.putObject(key, body, contentType, signal !== undefined ? { signal } : {}),
     remove: async (ref) => {
       const b = byBucket.get(ref.bucket);
       if (b === undefined)

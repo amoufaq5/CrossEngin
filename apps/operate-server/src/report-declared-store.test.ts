@@ -7,6 +7,7 @@ import {
   declaredDeliveryExpiry,
   declaredDeliveryId,
   declaredSlotExpiry,
+  DeclaredObjectLockBusy,
   InMemoryDeclaredReportStore,
   PostgresDeclaredReportStore,
   decodeDeclaredDeliveryCursor,
@@ -243,6 +244,78 @@ describe("the declared report store (ADR-0628)", () => {
         .filter((s) => !s.startsWith("SELECT set_config") && !s.startsWith("SELECT pg_advisory"))
         .every((s) => s.includes("tenant_id")),
     ).toBe(true);
+  });
+
+  it("pg: bounds the lock wait with a transaction-local lock_timeout and names a timeout (ADR-0657)", async () => {
+    const { conn, statements } = fakeConn();
+    const seen: unknown[][] = [];
+    const wrapped = {
+      ...conn,
+      query: async (sql: string, params: readonly unknown[] = []) => {
+        seen.push([sql, ...params]);
+        if (sql.startsWith("SELECT set_config('lock_timeout'")) return { rows: [], rowCount: 1 };
+        return (conn as unknown as { query: typeof conn.query }).query(sql, params);
+      },
+      transaction: async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+        conn.transaction(() => fn(wrapped as unknown as PgConnection)),
+    } as unknown as PgConnection;
+    const store = new PostgresDeclaredReportStore(wrapped, { onUnreadable: () => undefined });
+    expect(
+      await store.withObjectLock(TENANT, { bucket: "b1", key: "k" }, () => Promise.resolve(1), {
+        waitMs: 250,
+      }),
+    ).toBe(1);
+    const at = seen.findIndex((q) => q[0] === "SELECT set_config('lock_timeout', $1, true)");
+    expect(seen[at]?.[1]).toBe("250ms");
+    expect(String(seen[at + 1]?.[0])).toContain("pg_advisory_xact_lock");
+    expect(statements.length).toBeGreaterThan(0);
+    const busy = {
+      ...wrapped,
+      query: async (sql: string, params: readonly unknown[] = []) => {
+        if (sql.includes("pg_advisory_xact_lock"))
+          throw Object.assign(new Error("canceling statement due to lock timeout"), {
+            code: "55P03",
+          });
+        return (wrapped as unknown as { query: typeof conn.query }).query(sql, params);
+      },
+      transaction: async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+        conn.transaction(() => fn(busy as unknown as PgConnection)),
+    } as unknown as PgConnection;
+    let ran = false;
+    await expect(
+      new PostgresDeclaredReportStore(busy, { onUnreadable: () => undefined }).withObjectLock(
+        TENANT,
+        { bucket: "b1", key: "k" },
+        () => {
+          ran = true;
+          return Promise.resolve();
+        },
+        { waitMs: 250 },
+      ),
+    ).rejects.toBeInstanceOf(DeclaredObjectLockBusy);
+    expect(ran).toBe(false);
+  });
+
+  it("memory: a waiter past its wait gives up without jumping the holder (ADR-0657)", async () => {
+    const store = new InMemoryDeclaredReportStore();
+    const ref = { bucket: "b1", key: "k" };
+    let release!: () => void;
+    const order: string[] = [];
+    const holder = store.withObjectLock(TENANT, ref, async () => {
+      order.push("holder");
+      await new Promise<void>((r) => (release = r));
+    });
+    await expect(
+      store.withObjectLock(TENANT, ref, () => Promise.resolve(order.push("waiter")), { waitMs: 5 }),
+    ).rejects.toBeInstanceOf(DeclaredObjectLockBusy);
+    const third = store.withObjectLock(TENANT, ref, () => Promise.resolve(order.push("third")));
+    release();
+    await holder;
+    await third;
+    expect(order).toEqual(["holder", "third"]);
+    await expect(
+      store.withObjectLock(TENANT, ref, () => Promise.resolve(), { waitMs: 0 }),
+    ).rejects.toThrow(/positive integer/);
   });
 
   it("memory: offers an expired object's key only when no live delivery names it (ADR-0637)", async () => {
