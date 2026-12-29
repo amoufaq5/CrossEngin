@@ -240,7 +240,13 @@ export const IDEMPOTENCY_FK_HINT =
   "meta.gateway_idempotency_records.tenant_id references meta.tenants: an --api-key tenant with no tenants row cannot reserve a key, so its requests run unguarded (and the tenant-status gate refuses them)";
 
 export interface IdempotencyPruneResult {
+  /** Tenants whose `DELETE` was issued. */
   readonly tenantsSwept: number;
+  /**
+   * Active tenants the due-work probe said held no lapsed record, so no `DELETE` was issued for them
+   * (ADR-0659). 0 when no probe was asked or it could not answer.
+   */
+  readonly tenantsSkipped: number;
   readonly deleted: number;
   /** Tenants whose sweep threw. One tenant's failure never stops the rest. */
   readonly failures: readonly { readonly tenantId: string; readonly message: string }[];
@@ -263,19 +269,33 @@ export async function pruneIdempotencyRecords(opts: {
   readonly store: Pick<PostgresIdempotencyStore, "deleteExpired">;
   readonly tenants: ActiveTenantSource;
   readonly now?: () => Date;
+  /**
+   * The tenants holding a lapsed record (ADR-0659), from the due-work probe's
+   * `idempotency_retention` kind; `null` when the probe could not answer, which deletes for every
+   * active tenant as before. Absent likewise. The active list is still read and the probe's answer
+   * only narrows it, so a suspended tenant the probe lists is not swept by this change.
+   */
+  readonly dueTenants?: (now: Date) => Promise<ReadonlySet<string> | null>;
 }): Promise<IdempotencyPruneResult> {
   const now = (opts.now ?? (() => new Date()))();
   const ids = await opts.tenants.activeTenantIds();
+  const listed = opts.dueTenants === undefined ? null : await opts.dueTenants(now);
+  const toSweep = listed === null ? ids : ids.filter((id) => listed.has(id));
   const failures: { tenantId: string; message: string }[] = [];
   let deleted = 0;
-  for (const tenantId of ids) {
+  for (const tenantId of toSweep) {
     try {
       deleted += await opts.store.deleteExpired(now, tenantId);
     } catch (err) {
       failures.push({ tenantId, message: err instanceof Error ? err.message : String(err) });
     }
   }
-  return { tenantsSwept: ids.length, deleted, failures };
+  return {
+    tenantsSwept: toSweep.length,
+    tenantsSkipped: ids.length - toSweep.length,
+    deleted,
+    failures,
+  };
 }
 
 const DEFAULT_SCHEDULER: IntervalScheduler = {
@@ -308,6 +328,8 @@ export interface IdempotencyPruneSchedulerOptions {
   readonly now?: () => Date;
   readonly onError?: (err: unknown) => void;
   readonly onSwept?: (result: IdempotencyPruneResult) => void;
+  /** See `pruneIdempotencyRecords`' `dueTenants` (ADR-0659). */
+  readonly dueTenants?: (now: Date) => Promise<ReadonlySet<string> | null>;
 }
 
 /**
@@ -346,6 +368,7 @@ export class IdempotencyPruneScheduler {
         store: this.opts.store,
         tenants: this.opts.tenants,
         ...(this.opts.now !== undefined ? { now: this.opts.now } : {}),
+        ...(this.opts.dueTenants !== undefined ? { dueTenants: this.opts.dueTenants } : {}),
       });
       this.opts.onSwept?.(result);
     } catch (err) {

@@ -1,4 +1,4 @@
--- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640, ADR-0650, ADR-0652). Generated
+-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640, ADR-0650, ADR-0652, ADR-0659). Generated
 -- from packages/workflow-runtime-pg/src/due-work-probe.ts, which a test compares this file against
 -- byte for byte: edit the TypeScript and copy its WORK_PROBE_FUNCTIONS_SQL here, never this file
 -- alone. Included from app-role.sql, which runs it as the catalog owner on every `up`.
@@ -174,8 +174,9 @@ BEGIN
          AND t.id IN (
            SELECT s.tenant_id FROM meta.subject_access_requests s
             WHERE (s.status NOT IN ('complete', 'rejected')
-          OR (s.status = 'complete' AND s.completed_at > s.deadline_at)
-          OR (s.status = 'rejected' AND s.rejected_at > s.deadline_at)))
+          OR (s.late_answer_reported_at IS NULL
+              AND ((s.status = 'complete' AND s.completed_at > s.deadline_at)
+                OR (s.status = 'rejected' AND s.rejected_at > s.deadline_at)))))
        ORDER BY t.id;
   ELSIF p_kind = 'track_trace' THEN
     RETURN QUERY
@@ -186,6 +187,14 @@ BEGIN
             WHERE e.status = 'pending'
          AND e.next_attempt_at <= GREATEST(p_now, now())
          AND (e.claimed_until IS NULL OR e.claimed_until < GREATEST(p_now, now())))
+       ORDER BY t.id;
+  ELSIF p_kind = 'idempotency_retention' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT i.tenant_id FROM meta.gateway_idempotency_records i
+            WHERE i.expires_at < GREATEST(p_now, now()))
        ORDER BY t.id;
   ELSE
     RAISE EXCEPTION 'unknown due-work kind %', p_kind USING ERRCODE = '22023';

@@ -339,6 +339,39 @@ describe("pruneIdempotencyRecords", () => {
     expect(result.failures).toEqual([{ tenantId: "t2", message: "permission denied" }]);
   });
 
+  it("deletes only for the active tenants the due-work probe lists (ADR-0659)", async () => {
+    const seen: string[] = [];
+    const asked: number[] = [];
+    const result = await pruneIdempotencyRecords({
+      store: {
+        deleteExpired: async (_now: Date, tenantId: string) => {
+          seen.push(tenantId);
+          return 1;
+        },
+      },
+      tenants: { activeTenantIds: () => ["t1", "t2", "t3"] },
+      now: () => new Date("2026-05-16T12:00:00.000Z"),
+      // `t9` is listed by the probe and not active: the probe narrows the active list, never widens it.
+      dueTenants: async (now) => (asked.push(now.getTime()), new Set(["t2", "t9"])),
+    });
+    expect(seen).toEqual(["t2"]);
+    expect(asked).toEqual([Date.parse("2026-05-16T12:00:00.000Z")]);
+    expect(result).toMatchObject({ tenantsSwept: 1, tenantsSkipped: 2, deleted: 1 });
+  });
+
+  it("deletes for every active tenant when the probe could not answer", async () => {
+    const seen: string[] = [];
+    const result = await pruneIdempotencyRecords({
+      store: {
+        deleteExpired: async (_now: Date, tenantId: string) => (seen.push(tenantId), 0),
+      },
+      tenants: { activeTenantIds: () => ["t1", "t2"] },
+      dueTenants: async () => null,
+    });
+    expect(seen).toEqual(["t1", "t2"]);
+    expect(result).toMatchObject({ tenantsSwept: 2, tenantsSkipped: 0 });
+  });
+
   it("does nothing when no tenant is active", async () => {
     const deleteExpired = vi.fn(async () => 0);
     const result = await pruneIdempotencyRecords({

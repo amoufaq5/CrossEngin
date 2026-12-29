@@ -3374,6 +3374,8 @@ const INSTANT_RANGE_CHECKED_COLUMNS: readonly string[] = [
   "subject_erasure_retentions.closed_at",
   "subject_access_requests.deadline_extended_at",
   "subject_access_requests.extension_notice_queued_at",
+  // ADR-0659: when the deadline sweep reported the request's late answer.
+  "subject_access_requests.late_answer_reported_at",
   "user_phone_verifications.code_expires_at",
   "user_phone_verifications.last_sent_at",
   "user_phone_verifications.send_window_started_at",

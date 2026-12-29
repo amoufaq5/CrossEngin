@@ -9390,6 +9390,16 @@ export const META_SUBJECT_ACCESS_REQUESTS: TableDefinition = {
       type: "TIMESTAMPTZ",
       check: instantRangeCheck("extension_notice_queued_at"),
     },
+    // ADR-0659: when the Article 12(3) deadline sweep reported this request's late answer. An answer is
+    // terminal, so once its lateness is reported nothing about the row can become a new finding; the
+    // sweep's late read and the due-work probe skip a reported one, so a company whose only late
+    // answers have been reported is no longer visited every hour for ever. NULL on every row the sweep
+    // has not reported, which is every unanswered request and every answer in time.
+    {
+      name: "late_answer_reported_at",
+      type: "TIMESTAMPTZ",
+      check: instantRangeCheck("late_answer_reported_at"),
+    },
   ],
   primaryKey: ["id"],
   // ADR-0600: the pairings `SubjectAccessRequestSchema` refuses, held by the table too, so a row an

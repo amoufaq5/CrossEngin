@@ -24,12 +24,19 @@ export interface RecordSearchGroup {
   readonly records: readonly RecordSearchHit[];
   readonly hasMore: boolean;
   readonly cutByTotal: boolean;
+  /**
+   * Every row the lists match was ranked (ADR-0659); false when a list had more than the server read,
+   * so a better match may be further down. Absent from a server older than ADR-0659.
+   */
+  readonly rankingComplete?: boolean;
   readonly searchNarrowedBy?: readonly string[];
   /** `match=readable` only: readable searchable fields that were not matched, and why. */
   readonly unmatchedFields?: readonly {
     readonly field: string;
-    readonly reason: "not_filterable" | "field_cap";
+    readonly reason: "store_narrowed" | "search_refused" | "term_not_comparable";
   }[];
+  /** `match=readable` only: readable fields matched as written rather than accent-folded (ADR-0659). */
+  readonly matchedAsWritten?: readonly string[];
 }
 
 export type RecordSearchSkipReason =

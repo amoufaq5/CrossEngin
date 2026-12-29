@@ -33,9 +33,12 @@ export const recordSearch = {
   "recordSearch.matchReadableHint":
     "A record whose only match is in a field hidden from you is left out.",
   "recordSearch.bestFirst": "Best matches first.",
-  "recordSearch.unmatched": "Not looked in, to keep to fields you can see: {fields}",
+  "recordSearch.unmatched": "Not looked in: {fields}",
+  "recordSearch.matchedAsWritten": "Matched as written, with accents compared exactly: {fields}",
+  "recordSearch.rankingPartial":
+    "Ranked from the first matches only; a better one may be further down the list.",
   "recordSearch.skipNoReadableMatch":
-    "{entity}: none of the fields you can see can be searched on their own, so it was not searched.",
+    "{entity}: none of the fields you can see could be searched without the hidden ones, so it was not searched.",
   "recordSearch.searchNext": {
     one: "Search {count} more kind of record",
     other: "Search {count} more kinds of record",

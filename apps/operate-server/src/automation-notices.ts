@@ -17,6 +17,7 @@ import type { DispatchInput } from "./notification-store.js";
 import { EVERY_PERSON } from "./preference-routes.js";
 import type { TenantSource } from "./scheduler.js";
 import {
+  lateAnswerIds,
   sweepSubjectAccessDeadlines,
   type SubjectAccessDeadlineReport,
   type SubjectAccessDeadlineSource,
@@ -2192,6 +2193,18 @@ export class AutomationNoticeScheduler {
       } catch (err) {
         this.opts.onError(err, { tenantId, pass: "subject_access_deadlines" });
         continue;
+      }
+      // ADR-0659: once the report has been said, its late answers are marked reported, so neither the
+      // late read nor the due-work probe returns them again. After `onReport` and never before it, so a
+      // report that was not said marks nothing; a mark that fails leaves the answer to be reported again
+      // next hour, which is the direction to fail in.
+      const late = lateAnswerIds(report);
+      if (late.length > 0) {
+        try {
+          await plan.source.markLateAnswersReported(tenantId, late, now);
+        } catch (err) {
+          this.opts.onError(err, { tenantId, pass: "subject_access_late_answers" });
+        }
       }
       // A separate pass from the report, so a notice store that cannot be written costs the notices
       // and never the log line (ADR-0600). The ledger's idempotency key makes the hourly repeat of one
