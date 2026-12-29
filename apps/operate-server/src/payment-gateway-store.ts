@@ -23,6 +23,7 @@ import {
   type StripeDispute,
   type StripeGatewayEvent,
   type StripePayout,
+  type StripePayoutTransaction,
   type StripeRefund,
 } from "./payment-gateway.js";
 
@@ -43,11 +44,79 @@ export interface PaymentGatewayConnection {
   readonly settledBatchThrough: number | null;
   /** Stripe: where the next payout read starts (ADR-0649); null until a run read payouts. */
   readonly payoutsSyncedThrough: string | null;
+  /**
+   * What a traced payout carried that the ERP could not act on yet (ADR-0658): a charge it never
+   * recorded, a refund or dispute it had not applied. Each is looked at again on every run, so a
+   * payment recorded later is marked paid out by the payout that really carried it.
+   */
+  readonly payoutItemsPending: readonly PendingPayoutItem[];
   readonly lastSyncedAt: string | null;
   readonly lastSyncError: string | null;
   readonly createdBy: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+/**
+ * One thing a traced payout carried that the ERP could not act on when the payout was read
+ * (ADR-0658), kept on the connection row in `payout_items_pending`:
+ *
+ * - `charge`: the payout paid out a charge (a Stripe charge id, an Adyen PSP reference) the ERP holds
+ *   no completed payment for yet — recorded later by the sync (its invoice did not exist yet) or by a
+ *   person, it is then marked paid out by this payout;
+ * - `deduction`: the payout deducted a refund or a dispute (`ref`) of a charge the ERP had paid out
+ *   but not yet refunded — once it is, the refund leaves cash with this payout.
+ */
+export interface PendingPayoutItem {
+  readonly payout: string;
+  readonly kind: "charge" | "deduction";
+  readonly charge: string;
+  readonly ref: string | null;
+  /** When the item was first left pending; one older than {@link PENDING_PAYOUT_ITEM_MAX_AGE_DAYS} is dropped. */
+  readonly since: string;
+}
+
+/** How many pending items one connection keeps; the oldest beyond it are dropped and counted. */
+export const PENDING_PAYOUT_ITEM_LIMIT = 1_000;
+/**
+ * How long a pending item is looked at again before it is dropped and counted: long enough for a
+ * card dispute to be decided (Stripe's and the networks' timelines run to about four months).
+ */
+export const PENDING_PAYOUT_ITEM_MAX_AGE_DAYS = 180;
+
+const PENDING_PAYOUT = /^(po_[A-Za-z0-9]{1,100}|adyen-batch-[0-9]{1,10})$/;
+const PENDING_CHARGE = /^[A-Za-z0-9_]{1,200}$/;
+const PENDING_REF = /^[A-Za-z0-9_~]{1,200}$/;
+
+/** One pending item as stored, or null when it is not one this binary wrote. */
+export function parsePendingPayoutItem(raw: unknown): PendingPayoutItem | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const payout = o["payout"];
+  const kind = o["kind"];
+  const charge = o["charge"];
+  const ref = o["ref"] ?? null;
+  const since = o["since"];
+  if (typeof payout !== "string" || !PENDING_PAYOUT.test(payout)) return null;
+  if (kind !== "charge" && kind !== "deduction") return null;
+  if (typeof charge !== "string" || !PENDING_CHARGE.test(charge)) return null;
+  if (ref !== null && (typeof ref !== "string" || !PENDING_REF.test(ref))) return null;
+  if (typeof since !== "string" || Number.isNaN(Date.parse(since))) return null;
+  return { payout, kind, charge, ref, since: new Date(since).toISOString() };
+}
+
+function pendingItems(value: unknown): readonly PendingPayoutItem[] {
+  // node-postgres answers a JSONB column parsed; a column added by `crossengin apply` on a row
+  // written before it holds its default, `[]`.
+  if (value === null || value === undefined) return [];
+  if (!Array.isArray(value)) throw new PaymentGatewayRowUnreadable("payout_items_pending");
+  const out: PendingPayoutItem[] = [];
+  for (const raw of value) {
+    const item = parsePendingPayoutItem(raw);
+    if (item === null) throw new PaymentGatewayRowUnreadable("payout_items_pending");
+    out.push(item);
+  }
+  return out;
 }
 
 interface PaymentGatewayRow {
@@ -61,6 +130,7 @@ interface PaymentGatewayRow {
   readonly refunds_synced_through: unknown;
   readonly settled_batch_through: unknown;
   readonly payouts_synced_through: unknown;
+  readonly payout_items_pending: unknown;
   readonly last_synced_at: unknown;
   readonly last_sync_error: unknown;
   readonly created_by: unknown;
@@ -110,6 +180,7 @@ function rowToConnection(row: PaymentGatewayRow): PaymentGatewayConnection {
     refundsSyncedThrough: optionalInstant(row.refunds_synced_through, "refunds_synced_through"),
     settledBatchThrough: optionalBatch(row.settled_batch_through),
     payoutsSyncedThrough: optionalInstant(row.payouts_synced_through, "payouts_synced_through"),
+    payoutItemsPending: pendingItems(row.payout_items_pending),
     lastSyncedAt: optionalInstant(row.last_synced_at, "last_synced_at"),
     lastSyncError: typeof row.last_sync_error === "string" ? row.last_sync_error : null,
     createdBy: typeof row.created_by === "string" ? row.created_by : null,
@@ -119,7 +190,7 @@ function rowToConnection(row: PaymentGatewayRow): PaymentGatewayConnection {
 }
 
 const COLUMNS =
-  "tenant_id, provider, environment, key_sealed, key_hint, status, synced_through, refunds_synced_through, settled_batch_through, payouts_synced_through, last_synced_at, last_sync_error, created_by, created_at, updated_at";
+  "tenant_id, provider, environment, key_sealed, key_hint, status, synced_through, refunds_synced_through, settled_batch_through, payouts_synced_through, payout_items_pending, last_synced_at, last_sync_error, created_by, created_at, updated_at";
 
 /** What connecting writes. A reconnection replaces the key and keeps the watermark unless one is given. */
 export interface PaymentGatewayUpsert {
@@ -154,6 +225,12 @@ export interface PaymentGatewaySyncRecord {
   readonly refundsSyncedThrough?: WatermarkMove<string>;
   readonly settledBatchThrough?: WatermarkMove<number>;
   readonly payoutsSyncedThrough?: WatermarkMove<string>;
+  /**
+   * The pending payout items as the run leaves them (ADR-0658), replacing what was stored; absent,
+   * they are left as they are. One run at a time per company (the job's concurrency), so the list
+   * the run read is the list it replaces.
+   */
+  readonly payoutItemsPending?: readonly PendingPayoutItem[];
 }
 
 /**
@@ -271,6 +348,7 @@ export class PostgresPaymentGatewayStore {
                                       THEN GREATEST(settled_batch_through, $11::integer) ELSE settled_batch_through END,
                 payouts_synced_through = CASE WHEN $13::boolean AND payouts_synced_through IS NOT DISTINCT FROM $15::timestamptz
                                       THEN GREATEST(payouts_synced_through, $14::timestamptz) ELSE payouts_synced_through END,
+                payout_items_pending = CASE WHEN $16::boolean THEN $17::jsonb ELSE payout_items_pending END,
                 last_synced_at = now(), last_sync_error = $3, updated_at = now()
           WHERE tenant_id = $1 AND provider = $2`,
         [
@@ -289,6 +367,8 @@ export class PostgresPaymentGatewayStore {
           po !== undefined,
           po?.to ?? null,
           po?.readFrom ?? null,
+          input.payoutItemsPending !== undefined,
+          JSON.stringify(input.payoutItemsPending ?? []),
         ],
       );
     });
@@ -344,6 +424,8 @@ export interface OpenedPaymentGateway {
   readonly refundsSyncedThrough?: string | null;
   /** Null until a run read payouts (ADR-0649); the payout pass then starts a window back from now. */
   readonly payoutsSyncedThrough?: string | null;
+  /** What earlier payout traces left pending (ADR-0658); absent reads as none. */
+  readonly payoutItemsPending?: readonly PendingPayoutItem[];
 }
 
 /** A company's open Adyen connection (ADR-0622). */
@@ -352,6 +434,8 @@ export interface OpenedAdyenGateway {
   readonly environment: PaymentGatewayEnvironment;
   /** The last batch read in full; null when none was named at connect, and nothing can be read. */
   readonly settledBatchThrough: number | null;
+  /** What earlier batch payout traces left pending (ADR-0658); absent reads as none. */
+  readonly payoutItemsPending?: readonly PendingPayoutItem[];
 }
 
 /** What one Stripe run records: the new watermarks, as {@link PaymentGatewaySyncRecord} describes. */
@@ -360,6 +444,7 @@ export interface StripeSyncOutcome {
   readonly syncedThrough?: WatermarkMove<string>;
   readonly refundsSyncedThrough?: WatermarkMove<string>;
   readonly payoutsSyncedThrough?: WatermarkMove<string>;
+  readonly payoutItemsPending?: readonly PendingPayoutItem[];
 }
 
 /** The sync job's view of the gateway layer (ADR-0604, ADR-0622), so its tests can hold it in memory. */
@@ -377,8 +462,8 @@ export interface PaymentGatewaySource {
   charge(key: string, chargeId: string): Promise<StripeCharge | null>;
   /** Payouts created since (ADR-0649), read only for a company keeping a gateway clearing account. */
   payouts(key: string, createdGte: number): Promise<readonly StripePayout[]>;
-  /** The charges one automatic payout paid out (ADR-0649). */
-  payoutChargeIds(key: string, payoutId: string): Promise<readonly string[]>;
+  /** What one automatic payout carried: its charges, refunds, disputes and failed payouts (ADR-0649, ADR-0658). */
+  payoutTransactions(key: string, payoutId: string): Promise<readonly StripePayoutTransaction[]>;
   record(tenantId: string, outcome: StripeSyncOutcome): Promise<void>;
   /** Adyen, or null where the deployment reads Stripe alone. */
   readonly adyen: AdyenGatewaySource | null;
@@ -699,6 +784,7 @@ export interface AdyenGatewaySource {
     outcome: {
       readonly lastSyncError: string | null;
       readonly settledBatchThrough?: WatermarkMove<number>;
+      readonly payoutItemsPending?: readonly PendingPayoutItem[];
     },
   ): Promise<void>;
 }
@@ -722,6 +808,7 @@ export function buildPaymentGatewaySource(input: {
         syncedThrough: c.syncedThrough,
         refundsSyncedThrough: c.refundsSyncedThrough,
         payoutsSyncedThrough: c.payoutsSyncedThrough,
+        payoutItemsPending: c.payoutItemsPending,
       };
     },
     charges: (key, createdGte) => input.reader.chargesSince(key, createdGte),
@@ -730,7 +817,7 @@ export function buildPaymentGatewaySource(input: {
     disputes: (key, createdGte) => input.reader.disputesSince(key, createdGte),
     charge: (key, chargeId) => input.reader.charge(key, chargeId),
     payouts: (key, createdGte) => input.reader.payoutsSince(key, createdGte),
-    payoutChargeIds: (key, payoutId) => input.reader.payoutChargeIds(key, payoutId),
+    payoutTransactions: (key, payoutId) => input.reader.payoutTransactions(key, payoutId),
     record: (tenantId, outcome) =>
       input.store.recordSync({ tenantId, provider: "stripe", ...outcome }),
     adyen:
@@ -748,6 +835,7 @@ export function buildPaymentGatewaySource(input: {
                 credentials,
                 environment: c.environment,
                 settledBatchThrough: c.settledBatchThrough,
+                payoutItemsPending: c.payoutItemsPending,
               };
             },
             batch: (credentials, environment, batch) =>

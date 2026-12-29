@@ -513,13 +513,14 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "updated_by",
     ]);
     // ADR-0604's payment-gateway connections: the last sync's refusal sentence and the actor, named for
-    // the same reason.
+    // the same reason, and ADR-0658's pending payout items' JSON shape.
     const paymentGatewayChecks = unclassified.filter(
       (d) => d.table === "meta.tenant_payment_gateways",
     );
     expect(paymentGatewayChecks.map((d) => d.column).sort()).toEqual([
       "created_by",
       "last_sync_error",
+      "payout_items_pending",
     ]);
     // ADR-0630's dispute ledger: the fee entry id's text bound, named for the same reason, and
     // ADR-0649's fee return entry id beside it.

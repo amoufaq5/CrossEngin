@@ -383,6 +383,12 @@ export const PAYMENT_ENTITY: Entity = {
     // company that books card money through a gateway clearing account; filling it moves the
     // payment's cash from that account to cash, and a refund reverses the move.
     { name: "payout_reference", type: { kind: "text", maxLength: 120 }, indexed: true },
+    // The gateway's payout that deducted this payment's refund (ADR-0658): a card payment refunded
+    // after its money was paid out is refunded out of the gateway's balance, not the bank, so its
+    // refund waits in the clearing account until the payout that carried it is recorded here, which
+    // moves it out of cash. Filled once while refunded, by the sync or a person; cleared if that
+    // payout failed.
+    { name: "refund_payout_reference", type: { kind: "text", maxLength: 120 }, indexed: true },
   ],
   indexes: [{ fields: ["direction", "state"] }, { fields: ["account_id"] }],
 };

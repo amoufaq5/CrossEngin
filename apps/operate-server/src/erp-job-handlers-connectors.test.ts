@@ -39,6 +39,7 @@ import {
   ERP_JOB_ABSENCES,
   ERP_JOB_SOURCE_ABSENCES,
   erpJobCoverage,
+  STRIPE_PAYOUT_FAILURE_LOOKBACK_SECONDS,
   stripeDisputeLostUnits,
   type CarrierTracking,
   type JobAccessResolver,
@@ -57,6 +58,7 @@ import {
   type StripeDispute,
   type StripeGatewayEvent,
   type StripePayout,
+  type StripePayoutTransaction,
   type StripeRefund,
   type StripeRefundEvent,
 } from "./payment-gateway.js";
@@ -69,10 +71,13 @@ import {
   type PaymentDisputeRecord,
   type PaymentDisputeUpsert,
   type PaymentGatewaySource,
+  type PendingPayoutItem,
   type StripeSyncOutcome,
 } from "./payment-gateway-store.js";
 import {
+  ADYEN_MODIFICATION_MERCHANT_REFERENCE_COLUMN,
   ADYEN_REQUIRED_COLUMNS,
+  AdyenUnavailable,
   buildAdyenReportReader,
   parseAdyenSettlementReport,
   type AdyenSettlementBatch,
@@ -603,8 +608,21 @@ class FakeGateway implements PaymentGatewaySource {
     private readonly gw: OpenedPaymentGateway | null,
     private readonly list: () => Promise<readonly StripeCharge[]>,
   ) {}
+  /** Overrides the connection's payout watermark from the next run on, as a stored row would. */
+  payoutsSyncedThrough: string | null | undefined = undefined;
   async open(): Promise<OpenedPaymentGateway | null> {
-    return this.gw;
+    if (this.gw === null) return null;
+    // The pending payout items the last run stored (ADR-0658), as the store would hand them back.
+    const last = [...this.recorded].reverse().find((o) => o.payoutItemsPending !== undefined);
+    return {
+      ...this.gw,
+      ...(last?.payoutItemsPending !== undefined
+        ? { payoutItemsPending: last.payoutItemsPending }
+        : {}),
+      ...(this.payoutsSyncedThrough !== undefined
+        ? { payoutsSyncedThrough: this.payoutsSyncedThrough }
+        : {}),
+    };
   }
   charges(): Promise<readonly StripeCharge[]> {
     return this.list();
@@ -625,16 +643,33 @@ class FakeGateway implements PaymentGatewaySource {
     this.reads.charges.push(id);
     return this.current.get(id) ?? null;
   }
-  /** `GET /v1/payouts` answers (ADR-0649), and each payout's charges by payout id. */
+  /**
+   * `GET /v1/payouts` answers (ADR-0649), and each payout's balance transactions by payout id
+   * (ADR-0658): explicit ones in `payoutTxns`, else one charge transaction per id in `payoutCharges`.
+   */
   payoutList: readonly StripePayout[] = [];
   payoutCharges = new Map<string, readonly string[]>();
+  payoutTxns = new Map<string, readonly StripePayoutTransaction[]>();
   readonly payoutReads: number[] = [];
+  readonly payoutTxnReads: string[] = [];
   async payouts(_k: string, from: number): Promise<readonly StripePayout[]> {
     this.payoutReads.push(from);
     return this.payoutList;
   }
-  async payoutChargeIds(_k: string, payoutId: string): Promise<readonly string[]> {
-    return this.payoutCharges.get(payoutId) ?? [];
+  async payoutTransactions(
+    _k: string,
+    payoutId: string,
+  ): Promise<readonly StripePayoutTransaction[]> {
+    this.payoutTxnReads.push(payoutId);
+    const explicit = this.payoutTxns.get(payoutId);
+    if (explicit !== undefined) return explicit;
+    return (this.payoutCharges.get(payoutId) ?? []).map((c, i) => ({
+      id: `txn_${payoutId.replace(/_/g, "")}${i.toString()}`,
+      kind: "charge" as const,
+      type: "charge",
+      chargeId: c,
+      ref: null,
+    }));
   }
   async record(_t: string, o: StripeSyncOutcome): Promise<void> {
     this.recorded.push(o);
@@ -1546,6 +1581,53 @@ describe("erp-core-payment-gateway-sync: disputes (ADR-0630)", () => {
       ["dp_b", null, null],
     ]);
   });
+
+  it("reads a payout's balance transactions as charges, refunds, disputes and failures (ADR-0658)", async () => {
+    const urls: string[] = [];
+    const reader = buildStripeChargeReader({
+      baseUrl: "http://127.0.0.1:9",
+      fetch: async (url: string) => {
+        urls.push(url);
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              data: [
+                { id: "txn_1", type: "charge", source: { id: "ch_a", object: "charge" } },
+                {
+                  id: "txn_2",
+                  type: "refund",
+                  source: { id: "re_a", object: "refund", charge: "ch_a" },
+                },
+                {
+                  id: "txn_3",
+                  type: "adjustment",
+                  source: { id: "dp_a", object: "dispute", charge: { id: "ch_b" } },
+                },
+                { id: "txn_4", type: "payout_failure", source: { id: "po_old", object: "payout" } },
+                { id: "txn_5", type: "stripe_fee", source: null },
+                { id: "txn_6", type: "refund", source: { id: "re_b", object: "refund" } },
+              ],
+              has_more: false,
+            }),
+        };
+      },
+    });
+    const got = await reader.payoutTransactions("rk_test_k", "po_1");
+    expect(got.map((t) => [t.kind, t.chargeId, t.ref])).toEqual([
+      ["charge", "ch_a", null],
+      ["refund", "ch_a", "re_a"],
+      ["dispute", "ch_b", "dp_a"],
+      ["payout_failure", null, "po_old"],
+      ["other", null, null],
+      ["other", null, null],
+    ]);
+    expect(urls[0]).toContain("/v1/balance_transactions?");
+    expect(urls[0]).toContain("payout=po_1");
+    expect(decodeURIComponent(urls[0]!)).toContain("expand[]=data.source");
+    expect(await reader.payoutTransactions("rk_test_k", "not-a-payout")).toEqual([]);
+  });
 });
 
 class FakeAdyen implements AdyenGatewaySource {
@@ -1554,10 +1636,21 @@ class FakeAdyen implements AdyenGatewaySource {
     private readonly gw: OpenedAdyenGateway | null,
     private readonly batches: Readonly<Record<number, AdyenSettlementBatch>>,
   ) {}
+  readonly batchReads: number[] = [];
   async open(): Promise<OpenedAdyenGateway | null> {
-    return this.gw;
+    if (this.gw === null) return null;
+    const last = [...this.recorded]
+      .reverse()
+      .find(
+        (o): o is { payoutItemsPending: readonly PendingPayoutItem[] } =>
+          typeof o === "object" && o !== null && "payoutItemsPending" in o,
+      );
+    return last === undefined
+      ? this.gw
+      : { ...this.gw, payoutItemsPending: last.payoutItemsPending };
   }
   async batch(_c: unknown, _e: unknown, n: number): Promise<AdyenSettlementBatch | null> {
+    this.batchReads.push(n);
     return this.batches[n] ?? null;
   }
   async record(_t: string, o: unknown): Promise<void> {
@@ -2603,23 +2696,220 @@ describe("erp-core-payment-gateway-sync: card follow-ups (ADR-0649)", () => {
     expect((await listPayments(c.h))[0]?.["payout_reference"] ?? null).toBeNull();
   });
 
-  it("a refund after the payout reverses the cash from the bank account it was moved to", async () => {
+  const tx = {
+    charge: (chargeId: string): StripePayoutTransaction => ({
+      id: `txn_c${chargeId.replace(/_/g, "")}`,
+      kind: "charge",
+      type: "charge",
+      chargeId,
+      ref: null,
+    }),
+    refund: (chargeId: string, ref: string): StripePayoutTransaction => ({
+      id: `txn_r${ref.replace(/_/g, "")}`,
+      kind: "refund",
+      type: "refund",
+      chargeId,
+      ref,
+    }),
+    dispute: (chargeId: string, ref: string): StripePayoutTransaction => ({
+      id: `txn_d${ref.replace(/_/g, "")}`,
+      kind: "dispute",
+      type: "adjustment",
+      chargeId,
+      ref,
+    }),
+    failure: (failed: string): StripePayoutTransaction => ({
+      id: `txn_f${failed.replace(/_/g, "")}`,
+      kind: "payout_failure",
+      type: "payout_failure",
+      chargeId: null,
+      ref: failed,
+    }),
+  };
+  const paidPayout = (id: string, created: number, status = "paid"): StripePayout => ({
+    id,
+    created,
+    status,
+    livemode: false,
+    automatic: true,
+  });
+
+  /** A card charge recorded and paid out in po_1, as the starting point of the ADR-0658 cases. */
+  async function paidOutCharge() {
     const c = await cardHarness(true);
     const invoice = await c.h.seed("Invoice", INVOICE_120);
-    const ch = charge({ id: "ch_p1", metadata: { crossengin_invoice_id: invoice["id"] as string } });
+    const ch = charge({
+      id: "ch_p1",
+      metadata: { crossengin_invoice_id: invoice["id"] as string },
+    });
     c.setCharges([ch]);
-    c.gateway.payoutList = [{ id: "po_1", created: T - 100, status: "paid", livemode: false, automatic: true }];
-    c.gateway.payoutCharges.set("po_1", ["ch_p1"]);
+    c.gateway.payoutList = [paidPayout("po_1", T - 100)];
+    c.gateway.payoutTxns.set("po_1", [tx.charge("ch_p1")]);
     await c.h.run("erp-core-payment-gateway-sync");
     c.setCharges([]);
+    return { ...c, ch };
+  }
+
+  it("a refund after the payout stays out of cash until the payout that deducted it (ADR-0658)", async () => {
+    const c = await paidOutCharge();
     expect((await balances(c.h)).get(c.accounts.cash)).toBe(116_220);
-    // A full refund: the payment is refunded, the settlement and the move are both mirrored.
+    // A full refund: the cash the payout moved stays in the bank, and the refund is owed to the
+    // gateway in clearing — Stripe takes it out of a later payout, not out of the bank.
     c.gateway.eventList = [refundEvent("evt_r", T - 10, "ch_p1", 12_000)];
-    c.gateway.current.set("ch_p1", { ...ch, amountRefunded: 12_000 });
-    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({ output: { refunds_applied: 1 } });
+    c.gateway.current.set("ch_p1", { ...c.ch, amountRefunded: 12_000 });
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { refunds_applied: 1 },
+    });
+    let b = await balances(c.h);
+    expect(b.get(c.clearing)).toBe(-116_220);
+    expect(b.get(c.accounts.cash)).toBe(116_220);
+    // The payout that deducted it: the refund leaves cash, and clearing is back to nothing.
+    c.gateway.eventList = [];
+    c.gateway.payoutList = [paidPayout("po_1", T - 100), paidPayout("po_2", T - 5)];
+    c.gateway.payoutTxns.set("po_2", [tx.refund("ch_p1", "re_1")]);
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { refund_payouts_recorded: 1 },
+    });
+    expect((await listPayments(c.h)).find((p) => p["reference"] === "ch_p1")).toMatchObject({
+      state: "refunded",
+      payout_reference: "po_1",
+      refund_payout_reference: "po_2",
+    });
+    b = await balances(c.h);
+    expect(b.get(c.clearing)).toBe(0);
+    expect(b.get(c.accounts.cash)).toBe(0);
+    // Read again: recorded already, nothing moves twice.
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { payout_deduction_already_recorded: 1 },
+    });
+    expect((await balances(c.h)).get(c.accounts.cash)).toBe(0);
+  });
+
+  it("a part refund after the payout leaves its replacement in clearing until the deducting payout", async () => {
+    const c = await paidOutCharge();
+    c.gateway.eventList = [refundEvent("evt_r", T - 10, "ch_p1", 5_000)];
+    c.gateway.current.set("ch_p1", { ...c.ch, amountRefunded: 5_000 });
+    await c.h.run("erp-core-payment-gateway-sync");
+    const replacement = (await listPayments(c.h)).find(
+      (p) => p["state"] === "completed" && p["reference"] !== "ch_p1",
+    );
+    expect(replacement?.["payout_reference"] ?? null).toBeNull();
+    // A later payout paying out the charge again before the refund's payout is known moves nothing.
+    c.gateway.eventList = [];
+    c.gateway.payoutList = [paidPayout("po_1", T - 100), paidPayout("po_2", T - 5)];
+    c.gateway.payoutTxns.set("po_2", [tx.refund("ch_p1", "re_1")]);
+    await c.h.run("erp-core-payment-gateway-sync");
+    const after = await listPayments(c.h);
+    expect(after.find((p) => p["reference"] === "ch_p1")).toMatchObject({
+      refund_payout_reference: "po_2",
+    });
+    expect(after.find((p) => p["id"] === replacement?.["id"])).toMatchObject({
+      payout_reference: "po_2",
+    });
     const b = await balances(c.h);
-    expect(b.get(c.clearing) ?? 0).toBe(0);
-    expect(b.get(c.accounts.cash) ?? 0).toBe(0);
+    // Everything the charge kept has left clearing, and cash holds what the two payouts paid net.
+    expect(b.get(c.clearing)).toBe(0);
+    let entryTotal = 0;
+    for (const e of await listAll(c.h, "JournalEntry")) expect(e["state"]).not.toBe("draft");
+    for (const l of await listAll(c.h, "JournalLine"))
+      entryTotal += Math.round(Number(l["debit"]) * 1000) - Math.round(Number(l["credit"]) * 1000);
+    expect(entryTotal).toBe(0);
+  });
+
+  it("undoes a payout that failed after it was paid, and marks the payout that pays it again (ADR-0658)", async () => {
+    const c = await paidOutCharge();
+    // po_1 failed: Stripe put the money back in the balance, so the payment returns to clearing.
+    c.gateway.payoutList = [paidPayout("po_1", T - 100, "failed")];
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { payouts_failed: 1, payouts_unmarked: 1 },
+    });
+    expect((await listPayments(c.h))[0]?.["payout_reference"] ?? null).toBeNull();
+    let b = await balances(c.h);
+    expect(b.get(c.clearing)).toBe(116_220);
+    expect(b.get(c.accounts.cash)).toBe(0);
+    // Read again: nothing names po_1 any more, so nothing moves twice.
+    const again = await c.h.run("erp-core-payment-gateway-sync");
+    expect(
+      (again as { output: Record<string, number> }).output["payouts_unmarked"],
+    ).toBeUndefined();
+    // po_3 pays the failed money again (its payout_failure transaction names po_1).
+    c.gateway.payoutList = [paidPayout("po_1", T - 100, "failed"), paidPayout("po_3", T - 5)];
+    c.gateway.payoutTxns.set("po_3", [tx.failure("po_1")]);
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { payout_failures_repaid: 1, payments_paid_out: 1 },
+    });
+    expect((await listPayments(c.h))[0]).toMatchObject({ payout_reference: "po_3" });
+    b = await balances(c.h);
+    expect(b.get(c.clearing)).toBe(0);
+    expect(b.get(c.accounts.cash)).toBe(116_220);
+    // The audit trail names the undoing as the job's write.
+    expect(
+      (await listAll(c.h, "JournalEntry")).filter((e) => String(e["memo"] ?? "").includes("po_1"))
+        .length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("reads payouts behind the watermark again only to find one that failed (ADR-0658)", async () => {
+    const c = await paidOutCharge();
+    const behind = T - 3 * 86_400;
+    c.gateway.payoutList = [paidPayout("po_1", behind)];
+    c.gateway.payoutsSyncedThrough = new Date(T * 1000).toISOString();
+    const steady = await c.h.run("erp-core-payment-gateway-sync");
+    expect(steady).toMatchObject({ output: { payouts_looked_back: 1 } });
+    expect(c.gateway.payoutReads.at(-1)).toBe(T - STRIPE_PAYOUT_FAILURE_LOOKBACK_SECONDS);
+    c.gateway.payoutList = [paidPayout("po_1", behind, "failed")];
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { payouts_unmarked: 1 },
+    });
+    expect((await balances(c.h)).get(c.clearing)).toBe(116_220);
+  });
+
+  it("marks a charge a payout carried once the ERP records it later (ADR-0658)", async () => {
+    const c = await cardHarness(true);
+    // The charge names an invoice that does not exist yet: not recorded, but po_2 paid it out.
+    c.setCharges([charge({ id: "ch_late", metadata: { crossengin_invoice_number: "INV-9" } })]);
+    c.gateway.payoutList = [paidPayout("po_2", T - 50)];
+    c.gateway.payoutTxns.set("po_2", [tx.charge("ch_late")]);
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { payout_charge_not_recorded: 1, payout_items_pending: 1 },
+    });
+    expect(c.gateway.recorded.at(-1)?.payoutItemsPending).toEqual([
+      { payout: "po_2", kind: "charge", charge: "ch_late", ref: null, since: FIRE },
+    ]);
+    // The invoice now exists and the charge is recorded; po_2 is no longer in the window read.
+    await c.h.seed("Invoice", INVOICE_120);
+    c.gateway.payoutList = [];
+    // The charge is recorded first in the run, and the payout pass then resolves the pending item.
+    const out = await c.h.run("erp-core-payment-gateway-sync");
+    expect(out).toMatchObject({ output: { payments_created: 1, payout_items_resolved: 1 } });
+    expect((await listPayments(c.h))[0]).toMatchObject({
+      reference: "ch_late",
+      payout_reference: "po_2",
+    });
+    expect((await balances(c.h)).get(c.accounts.cash)).toBe(116_220);
+    expect(c.gateway.recorded.at(-1)?.payoutItemsPending).toEqual([]);
+  });
+
+  it("drops a pending dispute deduction once the dispute is won, and expires old pending items", async () => {
+    const c = await paidOutCharge();
+    // po_2 withdrew a dispute's money; the ERP moves nothing for an open dispute, so it waits.
+    c.gateway.payoutList = [paidPayout("po_1", T - 100), paidPayout("po_2", T - 5)];
+    c.gateway.payoutTxns.set("po_2", [tx.dispute("ch_p1", "dp_9")]);
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { payout_deduction_awaiting: 1, payout_items_pending: 1 },
+    });
+    await (c.gateway.disputeLedger as FakeDisputeLedger).upsert({
+      tenantId: TENANT,
+      provider: "stripe",
+      disputeRef: "dp_9",
+      paymentRef: "ch_p1",
+      status: "won",
+    });
+    c.gateway.payoutList = [];
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { payout_deduction_dispute_won: 1 },
+    });
+    expect(c.gateway.recorded.at(-1)?.payoutItemsPending).toEqual([]);
   });
 
   describe("Adyen", () => {
@@ -2727,6 +3017,152 @@ describe("erp-core-payment-gateway-sync: card follow-ups (ADR-0649)", () => {
         ok: true,
         rows: [{ kind: "payout" }],
       });
+    });
+
+    it("reads a Balancetransfer row's batch from the Modification Merchant Reference column (ADR-0658)", () => {
+      const header = [...ADYEN_REQUIRED_COLUMNS, ADYEN_MODIFICATION_MERCHANT_REFERENCE_COLUMN].join(
+        ",",
+      );
+      const row = (text: string) =>
+        [
+          "AcmeECOM",
+          "",
+          "",
+          "Balancetransfer",
+          "",
+          "USD",
+          "",
+          "",
+          "USD",
+          "",
+          "",
+          "",
+          "",
+          "5",
+          text,
+        ].join(",");
+      expect(
+        parseAdyenSettlementReport(
+          [
+            header,
+            row("Balancetransfer to batch 6"),
+            row("Balancetransfer from batch 3"),
+            row("odd"),
+          ].join("\n"),
+          "AcmeECOM",
+          5,
+        ),
+      ).toMatchObject({
+        ok: true,
+        rows: [
+          { kind: "balance_transfer", direction: "to", batch: 6 },
+          { kind: "balance_transfer", direction: "from", batch: 3 },
+          { kind: "other", type: "Balancetransfer" },
+        ],
+      });
+      // Without the column a balance transfer cannot be followed, and is counted as another row.
+      const bare = [
+        "AcmeECOM",
+        "",
+        "",
+        "Balancetransfer",
+        "",
+        "USD",
+        "",
+        "",
+        "USD",
+        "",
+        "",
+        "",
+        "",
+        "5",
+      ].join(",");
+      expect(
+        parseAdyenSettlementReport(
+          [ADYEN_REQUIRED_COLUMNS.join(","), bare].join("\n"),
+          "AcmeECOM",
+          5,
+        ),
+      ).toMatchObject({ ok: true, rows: [{ kind: "other", type: "Balancetransfer" }] });
+    });
+
+    it("traces a batch carried forward to the later batch whose payout received its balance (ADR-0658)", async () => {
+      const c = await sync(
+        {
+          5: { batch: 5, rows: [settled, { kind: "balance_transfer", direction: "to", batch: 6 }] },
+          6: {
+            batch: 6,
+            rows: [{ kind: "payout" }, { kind: "balance_transfer", direction: "from", batch: 5 }],
+          },
+        },
+        true,
+      );
+      expect(c.out).toMatchObject({
+        output: {
+          "adyen_batch_carried_forward:5>6": 1,
+          adyen_carried_batches_traced: 1,
+          adyen_payments_paid_out: 1,
+        },
+      });
+      expect((await listPayments(c.h)).find((p) => p["reference"] === "PSP0001")).toMatchObject({
+        payout_reference: "adyen-batch-6",
+      });
+      const b = await balances(c.h);
+      expect(b.get(c.clearing) ?? 0).toBe(0);
+      expect(b.get(c.accounts.cash)).toBe(118_800);
+    });
+
+    it("holds the cursor when the batch a payout carried cannot be read", async () => {
+      const c = await cardHarness(true);
+      const unreadable = new FakeAdyen(ADYEN, {
+        5: { batch: 5, rows: [settled, { kind: "balance_transfer", direction: "to", batch: 6 }] },
+        6: {
+          batch: 6,
+          rows: [{ kind: "payout" }, { kind: "balance_transfer", direction: "from", batch: 5 }],
+        },
+      });
+      let reads = 0;
+      unreadable.batch = async (_c: unknown, _e: unknown, n: number) => {
+        reads += 1;
+        if (n === 5 && reads > 1) throw new AdyenUnavailable("report download refused", true);
+        return n === 5
+          ? { batch: 5, rows: [settled, { kind: "balance_transfer", direction: "to", batch: 6 }] }
+          : {
+              batch: 6,
+              rows: [{ kind: "payout" }, { kind: "balance_transfer", direction: "from", batch: 5 }],
+            };
+      };
+      c.gateway.adyen = unreadable;
+      await c.h.seed("Invoice", INVOICE_120);
+      const out = await c.h.run("erp-core-payment-gateway-sync");
+      expect(out).toMatchObject({ status: "failed" });
+      expect(unreadable.recorded.at(-1)).toMatchObject({ settledBatchThrough: { to: 5 } });
+    });
+
+    it("leaves a refund after the batch's payout in clearing until the batch that deducted it", async () => {
+      const refunded = {
+        kind: "refunded" as const,
+        pspReference: "PSP0001",
+        modificationReference: "RF0001",
+        currency: "USD",
+        amount: "120.00",
+      };
+      const c = await sync(
+        {
+          5: { batch: 5, rows: [settled, { kind: "payout" }] },
+          6: { batch: 6, rows: [refunded, { kind: "payout" }] },
+        },
+        true,
+      );
+      expect(c.out).toMatchObject({ output: { adyen_refund_payouts_recorded: 1 } });
+      expect((await listPayments(c.h)).find((p) => p["reference"] === "PSP0001")).toMatchObject({
+        state: "refunded",
+        payout_reference: "adyen-batch-5",
+        refund_payout_reference: "adyen-batch-6",
+      });
+      const b = await balances(c.h);
+      expect(b.get(c.clearing) ?? 0).toBe(0);
+      expect(b.get(c.accounts.cash) ?? 0).toBe(0);
     });
   });
 });

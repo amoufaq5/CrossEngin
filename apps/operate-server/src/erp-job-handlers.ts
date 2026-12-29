@@ -56,6 +56,7 @@ import {
   type StripeDispute,
   type StripeGatewayEvent,
   type StripePayout,
+  type StripePayoutTransaction,
   type StripeRefund,
 } from "./payment-gateway.js";
 import {
@@ -66,6 +67,9 @@ import {
 import {
   nextDisputeStatus,
   PAYMENT_DISPUTE_LIST_LIMIT,
+  PENDING_PAYOUT_ITEM_LIMIT,
+  PENDING_PAYOUT_ITEM_MAX_AGE_DAYS,
+  type PendingPayoutItem,
   type AdyenGatewaySource,
   type OpenedAdyenGateway,
   type OpenedPaymentGateway,
@@ -203,7 +207,7 @@ const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
   "erp-pharma-pv-deadlines":
     "raises an in-app notice to the tenant's pharmacovigilance officers two days before a reporting deadline and again when it is missed (and to its administrators when missed) only where the deployment has a notification store; without one it counts into the run's output alone; on a deployment selling the pack per company it runs for each company holding the pack and stops while the pack is lapsed (ADR-0541)",
   "erp-core-payment-gateway-sync":
-    "records a settled Stripe charge only when its metadata names an invoice (crossengin_invoice_id or crossengin_invoice_number), and an Adyen settled row only when its merchant reference names one (its number, else its id), in the payment's own currency; records the provider's fee only when it is in that currency; reads each charge once — one naming an invoice that does not exist yet is counted and passed, and a person records it or re-syncs the window from Settings (ADR-0622); a later refund reverses the recorded payment by recording what the charge kept and refunding the rest (a window older than Stripe's 30-day event retention is also read from Stripe's refund and dispute lists), and carries the provider's fee onto the replacement only where it still fits; a dispute or chargeback raises a notice to the finance roles, a lost Stripe dispute and every Adyen chargeback reverse the payment the same way and book the dispute fee to bank charges once, against the gateway clearing account when finance.paymentGatewayClearingAccountCode names one and cash otherwise (ADR-0630, ADR-0639); money Stripe gives back after a lost dispute is recorded again once, and an Adyen ChargebackReversed row closes the chargeback it reverses when its Dispute Reference, or the payment's one unreversed chargeback, says which (ADR-0639), and otherwise only the one open chargeback of its amount and currency, leaving it unmatched and named when that is not exactly one; with finance.paymentGatewayClearingAccountCode set, a card payment waits in that clearing account until an automatic Stripe payout or an Adyen batch with a MerchantPayout row says it was paid out, and a manual Stripe payout or an Adyen batch carrying no payout is named and not traced; a dispute fee Stripe returns on a win is reversed once (ADR-0649); the Stripe and Adyen clients have been verified against local stand-ins only",
+    "records a settled Stripe charge only when its metadata names an invoice (crossengin_invoice_id or crossengin_invoice_number), and an Adyen settled row only when its merchant reference names one (its number, else its id), in the payment's own currency; records the provider's fee only when it is in that currency; reads each charge once — one naming an invoice that does not exist yet is counted and passed, and a person records it or re-syncs the window from Settings (ADR-0622); a later refund reverses the recorded payment by recording what the charge kept and refunding the rest (a window older than Stripe's 30-day event retention is also read from Stripe's refund and dispute lists), and carries the provider's fee onto the replacement only where it still fits; a dispute or chargeback raises a notice to the finance roles, a lost Stripe dispute and every Adyen chargeback reverse the payment the same way and book the dispute fee to bank charges once, against the gateway clearing account when finance.paymentGatewayClearingAccountCode names one and cash otherwise (ADR-0630, ADR-0639); money Stripe gives back after a lost dispute is recorded again once, and an Adyen ChargebackReversed row closes the chargeback it reverses when its Dispute Reference, or the payment's one unreversed chargeback, says which (ADR-0639), and otherwise only the one open chargeback of its amount and currency, leaving it unmatched and named when that is not exactly one; with finance.paymentGatewayClearingAccountCode set, a card payment waits in that clearing account until an automatic Stripe payout or an Adyen batch with a MerchantPayout row says it was paid out, and a manual Stripe payout is named and not traced; a dispute fee Stripe returns on a win is reversed once (ADR-0649); a payout that later fails or is canceled is read again for 14 days and undoes what it marked, a refund or chargeback after a payout stays in clearing until the payout that deducted it is traced, a charge a payout names before the ERP records it is marked when it is recorded (items wait at most 180 days, 1000 a gateway), and an Adyen batch carrying no payout is traced through the later batch whose payout received its balance when the report's Modification Merchant Reference column says so (ADR-0658); the dispute fee itself is not moved out of clearing by any payout; the Stripe and Adyen clients have been verified against local stand-ins only",
   "erp-core-shipment-tracking-sync":
     "asks the configured carriers (DHL, FedEx, UPS) only about shipments in 'shipped' whose carrier text names one of them; it records the carrier's status and moves a delivered shipment to 'delivered', and asks at most --shipment-tracking-per-run shipments a run against each carrier's deployment-wide credentials, whose quota every company shares; UPS's GMT time is recorded as the status instant, and where UPS gives only a local time with no zone it is kept as tracking_status_local_time and no instant is invented (ADR-0630); every carrier client has been verified against a local stand-in only",
   "erp-construction-milestone-reminder":
@@ -3081,6 +3085,7 @@ async function stripeSync(
           },
         }
       : {}),
+    ...(payouts !== null ? { payoutItemsPending: payouts.pending } : {}),
     lastSyncError:
       refundError !== null
         ? `refunds were not read: ${refundError}`.slice(0, 500)
@@ -3106,41 +3111,72 @@ async function stripeSync(
  */
 export const STRIPE_PAYOUT_FIRST_WINDOW_SECONDS = 30 * 86_400;
 
+/**
+ * How far behind the payout watermark every run reads payouts again, only to find one Stripe
+ * reported `paid` and has since reported `failed` (ADR-0658). Stripe says a bank can return a
+ * payout several business days after it arrived; fourteen days covers that with room. A payout
+ * failing later than this is found only by a person, or when a later payout pays its money again
+ * (its `payout_failure` balance transaction names it).
+ */
+export const STRIPE_PAYOUT_FAILURE_LOOKBACK_SECONDS = 14 * 86_400;
+
 /** Stripe's payout statuses that are not final yet: the watermark holds at the earliest of them. */
 const STRIPE_PAYOUT_NOT_YET_PAID = new Set(["pending", "in_transit"]);
+/** Stripe's payout statuses whose money went back to the balance: anything recorded as paid in it is not. */
+const STRIPE_PAYOUT_RETURNED = new Set(["failed", "canceled"]);
+/** How many failed payouts deep a re-paid payout's own failures are followed. */
+const PAYOUT_FAILURE_DEPTH = 5;
 
 /**
- * Moves each card payment a Stripe payout paid out from the gateway clearing account to cash
- * (ADR-0649), by recording the payout on the payment ({@link markPaidOut}) — only for a company whose
- * `finance.paymentGatewayClearingAccountCode` names one; otherwise nothing is read and nothing
- * changes. Every `paid` automatic payout created since the payout watermark is read, and the charges
- * it paid out with it (Stripe lists them for automatic payouts only, so a manual payout is reported by
- * id and its payments are left for a person). A payout still `pending` or `in_transit` holds the
- * watermark, as does one whose payments a write refused; a `failed` or `canceled` one moves nothing.
+ * Moves each card payment a Stripe payout paid out between the gateway clearing account and cash
+ * (ADR-0649, ADR-0658) — only for a company whose `finance.paymentGatewayClearingAccountCode` names
+ * one; otherwise nothing is read and nothing changes.
  *
- * Returns the new watermark (Unix seconds, or null to leave it) and a read failure, or null when the
- * company keeps no clearing account.
+ * Every payout created since the payout watermark is read, and, in a look-back window behind it
+ * ({@link STRIPE_PAYOUT_FAILURE_LOOKBACK_SECONDS}), again — for one reported `paid` that has since
+ * failed. Then, in this order:
+ *
+ * 1. **A failed or canceled payout** has whatever was recorded as paid out in it undone
+ *    ({@link stripePayoutReturned}): the money is back in the gateway's balance.
+ * 2. **What earlier traces left pending** — a charge the ERP had not recorded, a refund it had not
+ *    applied — is looked at again ({@link resolvePendingPayoutItems}), before this run adds to it.
+ * 3. **A `paid` automatic payout** since the watermark is traced ({@link traceStripePayout}): the
+ *    refunds and disputes it deducted, the earlier failed payouts it pays again, and the charges it
+ *    paid out. A manual payout is named and left (Stripe lists balance transactions for automatic
+ *    payouts only). A payout still `pending` or `in_transit` holds the watermark, as does one whose
+ *    payments a write refused.
+ *
+ * Returns the new watermark (Unix seconds, or null to leave it), a read failure, and the pending
+ * items as the run leaves them; or null when the company keeps no clearing account.
  */
 async function stripePayouts(
   run: Run,
   source: PaymentGatewaySource,
   gw: OpenedPaymentGateway,
-): Promise<{ readonly mark: number | null; readonly error: string | null } | null> {
+): Promise<{
+  readonly mark: number | null;
+  readonly error: string | null;
+  readonly pending: readonly PendingPayoutItem[];
+} | null> {
   const finance = (await run.settings.get(run.access.tenantId)).finance;
   if (!financeAccountCodeIsSet(finance?.paymentGatewayClearingAccountCode)) return null;
+  const pending = new PendingPayouts(gw.payoutItemsPending ?? [], run.at);
   const fromIso = gw.payoutsSyncedThrough ?? null;
   const fromS =
     fromIso !== null
       ? Math.floor(Date.parse(fromIso) / 1000)
       : Math.floor(run.at.getTime() / 1000) - STRIPE_PAYOUT_FIRST_WINDOW_SECONDS;
-  const readFrom = Math.max(0, fromS - STRIPE_READ_OVERLAP_SECONDS);
+  const freshFrom = Math.max(0, fromS - STRIPE_READ_OVERLAP_SECONDS);
+  // Payouts before the watermark were traced already; they are read again only to find a failure.
+  const readFrom =
+    fromIso !== null ? Math.max(0, fromS - STRIPE_PAYOUT_FAILURE_LOOKBACK_SECONDS) : freshFrom;
   const live = gw.environment === "live";
   let read: readonly StripePayout[];
   try {
     read = await source.payouts(gw.key, readFrom);
   } catch (err) {
     if (!(err instanceof StripeUnavailable)) throw err;
-    return { mark: null, error: err.message };
+    return { mark: null, error: err.message, pending: pending.items };
   }
   run.tally.count("payouts_read", read.length);
   let latest: number | null = null;
@@ -3148,7 +3184,30 @@ async function stripePayouts(
   const hold = (at: number): void => {
     earliestHeld = earliestHeld === null ? at : Math.min(earliestHeld, at);
   };
+  // 1. Failures first, so a payout read in the same run that pays the money again finds it unmarked.
   for (const p of read) {
+    if (aborted(run) !== null) break;
+    if (p.livemode !== live || !STRIPE_PAYOUT_RETURNED.has(p.status)) continue;
+    run.tally.count(`payouts_${p.status}`);
+    if (!p.automatic) {
+      run.tally.count(`payout_manual_failed_not_traced:${p.id}`);
+      continue;
+    }
+    try {
+      await stripePayoutReturned(run, source, gw, p.id, null, pending, 0);
+    } catch (err) {
+      if (!(err instanceof StripeUnavailable)) throw err;
+      return { mark: earliestHeld ?? p.created, error: err.message, pending: pending.items };
+    }
+  }
+  // 2. What earlier traces could not act on, before this run adds to it (so nothing is asked twice).
+  if (aborted(run) === null) await resolvePendingPayoutItems(run, pending, "", source);
+  // 3. Paid payouts since the watermark.
+  for (const p of read) {
+    if (p.created < freshFrom) {
+      run.tally.count("payouts_looked_back");
+      continue;
+    }
     if (aborted(run) !== null) {
       hold(p.created);
       break;
@@ -3163,8 +3222,9 @@ async function stripePayouts(
       hold(p.created);
       continue;
     }
+    if (STRIPE_PAYOUT_RETURNED.has(p.status)) continue;
     if (p.status !== "paid") {
-      run.tally.count(`payouts_${p.status === "failed" || p.status === "canceled" ? p.status : "status_unknown"}`);
+      run.tally.count("payouts_status_unknown");
       continue;
     }
     if (!p.automatic) {
@@ -3172,19 +3232,161 @@ async function stripePayouts(
       run.tally.count(`payout_manual_not_traced:${p.id}`);
       continue;
     }
-    let charges: readonly string[];
+    const before = run.tally.refused.length;
     try {
-      charges = await source.payoutChargeIds(gw.key, p.id);
+      await traceStripePayout(run, source, gw, p.id, p.id, pending, 0);
     } catch (err) {
       if (!(err instanceof StripeUnavailable)) throw err;
-      return { mark: earliestHeld ?? p.created, error: err.message };
+      return { mark: earliestHeld ?? p.created, error: err.message, pending: pending.items };
     }
-    const before = run.tally.refused.length;
-    for (const chargeId of charges) await markPaidOut(run, chargeId, p.id, "");
     if (run.tally.refused.length > before) hold(p.created);
     run.tally.count("payouts_traced");
   }
-  return { mark: earliestHeld ?? latest ?? fromS, error: null };
+  return { mark: earliestHeld ?? latest ?? fromS, error: null, pending: pending.finish(run, "") };
+}
+
+/**
+ * Traces what one Stripe payout carried, as paid out in `payoutRef` (ADR-0649, ADR-0658): normally
+ * the payout itself; for a failed payout whose money a later payout pays again, the failed one's
+ * transactions traced as the later one's. Deductions — refunds and disputes the payout took out —
+ * come first, then failed payouts it pays again, then the charges it paid out; whatever the ERP
+ * cannot act on yet is left pending. Throws `StripeUnavailable` when a list cannot be read.
+ */
+async function traceStripePayout(
+  run: Run,
+  source: PaymentGatewaySource,
+  gw: OpenedPaymentGateway,
+  sourcePayoutId: string,
+  payoutRef: string,
+  pending: PendingPayouts,
+  depth: number,
+): Promise<void> {
+  const txns = await source.payoutTransactions(gw.key, sourcePayoutId);
+  await traceStripeTransactions(
+    run,
+    source,
+    gw,
+    withoutOwnFailure(txns, sourcePayoutId),
+    payoutRef,
+    pending,
+    depth,
+  );
+}
+
+async function traceStripeTransactions(
+  run: Run,
+  source: PaymentGatewaySource,
+  gw: OpenedPaymentGateway,
+  txns: readonly StripePayoutTransaction[],
+  payoutRef: string,
+  pending: PendingPayouts,
+  depth: number,
+): Promise<void> {
+  const charges = new Set<string>();
+  const deductions = new Map<string, string>();
+  for (const t of txns) {
+    if ((t.kind === "refund" || t.kind === "dispute") && t.chargeId !== null && t.ref !== null)
+      deductions.set(`${t.chargeId}|${t.ref}`, t.chargeId);
+    else if (t.kind === "charge" && t.chargeId !== null) charges.add(t.chargeId);
+    else if (t.kind === "other") run.tally.count("payout_transactions_other");
+  }
+  for (const [key, chargeId] of [...deductions.entries()].sort()) {
+    const ref = key.slice(chargeId.length + 1);
+    const outcome = await traceDeduction(run, chargeId, payoutRef, "");
+    if (outcome === "pending")
+      pending.add({ payout: payoutRef, kind: "deduction", charge: chargeId, ref });
+    if (outcome === "refused") return;
+  }
+  for (const t of txns) {
+    if (t.kind !== "payout_failure" || t.ref === null) continue;
+    if (depth >= PAYOUT_FAILURE_DEPTH) {
+      run.tally.count(`payout_failure_too_deep:${t.ref}`);
+      continue;
+    }
+    // The failed payout's money is paid again here: what it had marked is undone, then its
+    // transactions are traced as this payout's.
+    run.tally.count("payout_failures_repaid");
+    await stripePayoutReturned(run, source, gw, t.ref, payoutRef, pending, depth + 1);
+  }
+  for (const chargeId of [...charges].sort()) {
+    const outcome = await traceCharge(run, chargeId, payoutRef, "");
+    if (outcome === "pending")
+      pending.add({ payout: payoutRef, kind: "charge", charge: chargeId, ref: null });
+    if (outcome === "refused") return;
+  }
+}
+
+/**
+ * Undoes what was recorded as paid out in a Stripe payout that failed or was canceled (ADR-0658):
+ * every payment of every charge it carried that names it in `payout_reference` has the field
+ * cleared, and every refunded payment that names it in `refund_payout_reference` likewise — each a
+ * plain update the payment's lock admits, whose effect moves the cash back to the gateway clearing
+ * account (and is filed in the audit trail as the job's write). Idempotent: a payment naming another
+ * payout, or none, is left as it is. Its pending items are dropped. With `repaidIn`, the failed
+ * payout's transactions are then traced as that later payout's, which pays the money again.
+ */
+async function stripePayoutReturned(
+  run: Run,
+  source: PaymentGatewaySource,
+  gw: OpenedPaymentGateway,
+  failedId: string,
+  repaidIn: string | null,
+  pending: PendingPayouts,
+  depth: number,
+): Promise<void> {
+  const txns = await source.payoutTransactions(gw.key, failedId);
+  pending.removeWhere((i) => i.payout === failedId);
+  const charges = new Set<string>();
+  for (const t of txns) if (t.chargeId !== null) charges.add(t.chargeId);
+  for (const chargeId of [...charges].sort()) {
+    const found = await chargePayments(run, chargeId);
+    if (found === null) continue;
+    for (const p of found.siblings) {
+      const id = str(p, "id");
+      if (id === null) continue;
+      const state = str(p, "state");
+      const field =
+        state === "completed" && str(p, "payout_reference") === failedId
+          ? "payout_reference"
+          : state === "refunded" && str(p, "refund_payout_reference") === failedId
+            ? "refund_payout_reference"
+            : null;
+      if (field === null) {
+        // A refunded payment keeps its payout (its lock admits no change there): named, for a person
+        // to correct by journal, because its refund is the gateway's and the failed money is not.
+        if (state === "refunded" && str(p, "payout_reference") === failedId)
+          run.tally.count(`payout_failed_after_refund:${id}`);
+        continue;
+      }
+      const r = await run.access.update("Payment", id, { [field]: null });
+      if (r.kind === "refused") {
+        run.tally.refuse(`Payment ${id} (${str(p, "reference") ?? chargeId}) failed payout`, r);
+        return;
+      }
+      run.tally.count(
+        field === "payout_reference" ? "payouts_unmarked" : "refund_payouts_unmarked",
+      );
+    }
+  }
+  if (repaidIn !== null) {
+    await traceStripeTransactions(
+      run,
+      source,
+      gw,
+      withoutOwnFailure(txns, failedId),
+      repaidIn,
+      pending,
+      depth,
+    );
+  }
+}
+
+/** A payout's own failure transaction, where Stripe lists it with the payout, is not a payout it repays. */
+function withoutOwnFailure(
+  txns: readonly StripePayoutTransaction[],
+  payoutId: string,
+): readonly StripePayoutTransaction[] {
+  return txns.filter((t) => !(t.kind === "payout_failure" && t.ref === payoutId));
 }
 
 /** What a window older than Stripe's event retention was also read from (ADR-0630). */
@@ -3854,11 +4056,11 @@ async function reconcileChargeRefund(
   if (found === null) return "charge_not_recorded";
   const { original, siblings } = found;
   const invoiceId = str(original, "invoice_id");
-  // A replacement of a charge the gateway has already paid out is paid out too (ADR-0649): it
-  // carries the payout, so its settlement leaves no cash in the gateway clearing account.
-  const payout =
-    siblings.map((p) => str(p, "payout_reference")).find((v) => v !== null && v.length > 0) ??
-    null;
+  // The replacement carries no payout (ADR-0658). If the charge's money was already paid out, the
+  // refund comes out of the gateway's balance: the refunded payment's cash stays in the bank, its
+  // reversal sits in the clearing account, and the replacement's settlement sits beside it there —
+  // both leave clearing with the later payout that deducts the refund (`traceDeduction`). If it was
+  // not, the replacement is paid out with the charge (`traceCharge`).
   let target = siblings.find((p) => str(p, "reference") === args.targetRef) ?? null;
   const targetPreExisted = target !== null;
   if (target !== null && str(target, "state") === "refunded") return "already_applied";
@@ -3898,7 +4100,6 @@ async function reconcileChargeRefund(
         currency: str(original, "currency"),
         reference: args.targetRef,
         ...(feeFits ? { fee_amount: renderUnits(fee, LEDGER_SCALE) } : {}),
-        ...(payout !== null ? { payout_reference: payout } : {}),
       });
       if (created.kind === "refused" || created.record === null) {
         if (created.kind === "refused") run.tally.refuse(`Payment for ${args.targetRef}`, created);
@@ -3991,44 +4192,251 @@ async function chargePayments(
   return { original, siblings };
 }
 
+/** What tracing one payout item came to (ADR-0658). */
+type PayoutTraceOutcome =
+  /** Recorded on the payments it moves. */
+  | "marked"
+  /** This payout was recorded already, or there was nothing of it left to move. */
+  | "already"
+  /** Netted into the charge's own payout: nothing for this payout to move (a refund before payout). */
+  | "netted"
+  /** The ERP cannot act on it yet; looked at again on later runs. */
+  | "pending"
+  /** A write was refused; the run's watermark holds so the next run asks again. */
+  | "refused";
+
+const nonEmpty = (v: string | null): v is string => v !== null && v.length > 0;
+
 /**
- * Records on every completed card payment of one gateway charge that the gateway paid it out to the
- * bank in `payoutRef` (ADR-0649), through a plain update the payment's lock admits once — whose
- * effect moves the payment's cash from the gateway clearing account to cash. A payment already
- * carrying a payout is left as it is; a draft or pending one is counted and left (it is not settled
- * yet); a refusal is held, so the next run asks again.
+ * Records on the completed card payments of one gateway charge that the gateway paid them out in
+ * `payoutRef` (ADR-0649), through a plain update the payment's lock admits once — whose effect moves
+ * the payment's cash from the gateway clearing account to cash. A payment already carrying a payout
+ * is left as it is. A draft or pending one is not settled yet: the item stays pending. A charge the
+ * ERP has not recorded at all is pending too, so a payment recorded later — by the sync once its
+ * invoice exists, or by a person — is marked by this payout (ADR-0658).
+ *
+ * One exception (ADR-0658): when the charge's money was paid out once already and then refunded, and
+ * that refund's payout is not recorded yet, the charge's remaining payments (the refund's
+ * replacement) are not this payout's: they leave clearing with the payout that deducts the refund.
  */
-async function markPaidOut(
+async function traceCharge(
   run: Run,
   chargeRef: string,
   payoutRef: string,
   prefix: "" | "adyen_",
-): Promise<void> {
+): Promise<PayoutTraceOutcome> {
   const found = await chargePayments(run, chargeRef);
   if (found === null) {
     run.tally.count(`${prefix}payout_charge_not_recorded`);
-    return;
+    return "pending";
   }
+  const awaitingRefund = found.siblings.some(
+    (p) =>
+      str(p, "state") === "refunded" &&
+      nonEmpty(str(p, "payout_reference")) &&
+      !nonEmpty(str(p, "refund_payout_reference")),
+  );
+  let notSettled = false;
+  let marked = 0;
   for (const p of found.siblings) {
     const id = str(p, "id");
     const state = str(p, "state");
     if (id === null || state === "refunded" || state === "failed") continue;
     if (state !== "completed") {
       run.tally.count(`${prefix}payout_payment_not_completed`);
+      notSettled = true;
       continue;
     }
     if (str(p, "method") !== "card") continue;
-    const had = str(p, "payout_reference");
-    if (had !== null && had.length > 0) {
+    if (nonEmpty(str(p, "payout_reference"))) {
       run.tally.count(`${prefix}payout_already_recorded`);
+      continue;
+    }
+    if (awaitingRefund) {
+      run.tally.count(`${prefix}payout_awaits_refund_payout`);
       continue;
     }
     const r = await run.access.update("Payment", id, { payout_reference: payoutRef });
     if (r.kind === "refused") {
       run.tally.refuse(`Payment ${id} (${str(p, "reference") ?? chargeRef}) payout`, r);
-      return;
+      return "refused";
     }
     run.tally.count(`${prefix}payments_paid_out`);
+    marked += 1;
+  }
+  if (notSettled) return "pending";
+  return marked > 0 ? "marked" : "already";
+}
+
+/**
+ * Records that a gateway payout deducted a refund or a dispute of one charge (ADR-0658).
+ *
+ * A card refund made after the gateway paid the charge's money out is not taken from the bank: the
+ * gateway takes it from its balance and pays the company that much less in a later payout. So when
+ * the ERP refunds such a payment it leaves the cash where the payout put it and reverses the
+ * settlement into the clearing account, where the refund's replacement settles beside it; this is
+ * what moves both out of clearing when the payout that deducted the refund is known:
+ *
+ * - every refunded payment of the charge that was paid out and whose refund's payout is not recorded
+ *   gains `refund_payout_reference = payoutRef` — its refund leaves cash;
+ * - every completed card payment of the charge not yet paid out (the replacement) gains
+ *   `payout_reference = payoutRef` — what the charge still holds is paid out net in this payout.
+ *
+ * Nothing moves, and it is said why, when this payout's deductions for the charge are recorded
+ * already; when the charge was never paid out (a refund before the payout is netted into the charge's
+ * own payout, which {@link traceCharge} records); and when the ERP has not applied the refund or lost
+ * the dispute yet — then the item is pending, and the run that finds it applied moves it.
+ */
+async function traceDeduction(
+  run: Run,
+  chargeRef: string,
+  payoutRef: string,
+  prefix: "" | "adyen_",
+): Promise<PayoutTraceOutcome> {
+  const found = await chargePayments(run, chargeRef);
+  if (found === null) {
+    // A charge recorded later is recorded net of the refunds made on it (or with its refunds, from a
+    // re-read Adyen batch that traces this again): nothing for this payout to move now.
+    run.tally.count(`${prefix}payout_deduction_charge_not_recorded`);
+    return "netted";
+  }
+  const { siblings } = found;
+  if (
+    siblings.some(
+      (p) =>
+        str(p, "payout_reference") === payoutRef || str(p, "refund_payout_reference") === payoutRef,
+    )
+  ) {
+    run.tally.count(`${prefix}payout_deduction_already_recorded`);
+    return "already";
+  }
+  if (!siblings.some((p) => nonEmpty(str(p, "payout_reference")))) {
+    run.tally.count(`${prefix}payout_deduction_netted`);
+    return "netted";
+  }
+  const targets = siblings.filter(
+    (p) =>
+      str(p, "state") === "refunded" &&
+      nonEmpty(str(p, "payout_reference")) &&
+      !nonEmpty(str(p, "refund_payout_reference")),
+  );
+  const unpaid = siblings.filter(
+    (p) =>
+      str(p, "state") === "completed" &&
+      str(p, "method") === "card" &&
+      !nonEmpty(str(p, "payout_reference")),
+  );
+  if (targets.length === 0 && unpaid.length === 0) {
+    run.tally.count(`${prefix}payout_deduction_awaiting`);
+    return "pending";
+  }
+  for (const p of targets) {
+    const id = str(p, "id");
+    if (id === null) continue;
+    const r = await run.access.update("Payment", id, { refund_payout_reference: payoutRef });
+    if (r.kind === "refused") {
+      run.tally.refuse(`Payment ${id} (${str(p, "reference") ?? chargeRef}) refund payout`, r);
+      return "refused";
+    }
+    run.tally.count(`${prefix}refund_payouts_recorded`);
+  }
+  for (const p of unpaid) {
+    const id = str(p, "id");
+    if (id === null) continue;
+    const r = await run.access.update("Payment", id, { payout_reference: payoutRef });
+    if (r.kind === "refused") {
+      run.tally.refuse(`Payment ${id} (${str(p, "reference") ?? chargeRef}) payout`, r);
+      return "refused";
+    }
+    run.tally.count(`${prefix}payments_paid_out`);
+  }
+  return "marked";
+}
+
+/**
+ * The pending payout items a run reads, adds to and resolves (ADR-0658), as stored on the company's
+ * gateway connection. Deduplicated by payout, kind, charge and reference, so re-tracing a payout
+ * adds nothing twice.
+ */
+class PendingPayouts {
+  private list: PendingPayoutItem[];
+  constructor(
+    initial: readonly PendingPayoutItem[],
+    private readonly at: Date,
+  ) {
+    this.list = [...initial];
+  }
+  get items(): readonly PendingPayoutItem[] {
+    return this.list;
+  }
+  add(item: Omit<PendingPayoutItem, "since">): void {
+    if (
+      this.list.some(
+        (i) =>
+          i.payout === item.payout &&
+          i.kind === item.kind &&
+          i.charge === item.charge &&
+          i.ref === item.ref,
+      )
+    )
+      return;
+    this.list.push({ ...item, since: this.at.toISOString() });
+  }
+  removeWhere(pred: (i: PendingPayoutItem) => boolean): void {
+    this.list = this.list.filter((i) => !pred(i));
+  }
+  /** The list as stored: items older than the limit, then the oldest beyond the cap, dropped and counted. */
+  finish(run: Run, prefix: "" | "adyen_"): readonly PendingPayoutItem[] {
+    const cutoff = this.at.getTime() - PENDING_PAYOUT_ITEM_MAX_AGE_DAYS * 86_400_000;
+    const fresh = this.list.filter((i) => Date.parse(i.since) >= cutoff);
+    if (fresh.length < this.list.length)
+      run.tally.count(`${prefix}payout_items_expired`, this.list.length - fresh.length);
+    fresh.sort((a, b) => a.since.localeCompare(b.since));
+    const kept = fresh.slice(Math.max(0, fresh.length - PENDING_PAYOUT_ITEM_LIMIT));
+    if (kept.length < fresh.length)
+      run.tally.count(`${prefix}payout_items_dropped`, fresh.length - kept.length);
+    if (kept.length > 0) run.tally.count(`${prefix}payout_items_pending`, kept.length);
+    this.list = kept;
+    return kept;
+  }
+}
+
+/**
+ * Looks again at what earlier payout traces left pending (ADR-0658): a charge now recorded is marked
+ * paid out by the payout that carried it, and a refund or dispute now applied leaves cash with the
+ * payout that deducted it. A resolved item is removed; one a write refused stays, and stops the pass.
+ * A Stripe dispute pending against a payout that withdrew its money and since won moves nothing in
+ * the ERP (nothing was reversed), so it is dropped.
+ */
+async function resolvePendingPayoutItems(
+  run: Run,
+  pending: PendingPayouts,
+  prefix: "" | "adyen_",
+  source: PaymentGatewaySource,
+): Promise<void> {
+  for (const item of [...pending.items]) {
+    if (aborted(run) !== null) return;
+    const outcome =
+      item.kind === "charge"
+        ? await traceCharge(run, item.charge, item.payout, prefix)
+        : await traceDeduction(run, item.charge, item.payout, prefix);
+    if (outcome === "refused") return;
+    if (outcome === "pending") {
+      if (
+        item.kind === "deduction" &&
+        prefix === "" &&
+        item.ref !== null &&
+        item.ref.startsWith("dp_") &&
+        source.disputeLedger !== null &&
+        (await source.disputeLedger.get(run.access.tenantId, "stripe", item.ref))?.status === "won"
+      ) {
+        run.tally.count("payout_deduction_dispute_won");
+        pending.removeWhere((i) => i === item);
+      }
+      continue;
+    }
+    pending.removeWhere((i) => i === item);
+    run.tally.count(`${prefix}payout_items_resolved`);
   }
 }
 
@@ -4212,6 +4620,15 @@ async function adyenSync(
     run.tally.count("adyen_no_first_batch");
     return null;
   }
+  const finance = (await run.settings.get(tenantId)).finance;
+  // Payout tracing (ADR-0649, ADR-0658) only for a company keeping a gateway clearing account.
+  const pending = financeAccountCodeIsSet(finance?.paymentGatewayClearingAccountCode)
+    ? new PendingPayouts(gw.payoutItemsPending ?? [], run.at)
+    : null;
+  if (pending !== null && aborted(run) === null)
+    await resolvePendingPayoutItems(run, pending, "adyen_", gateway);
+  const pendingOutcome = (): { readonly payoutItemsPending?: readonly PendingPayoutItem[] } =>
+    pending === null ? {} : { payoutItemsPending: pending.finish(run, "adyen_") };
   let through = gw.settledBatchThrough;
   for (let i = 0; i < ADYEN_BATCHES_PER_RUN; i++) {
     if (aborted(run) !== null) break;
@@ -4224,6 +4641,7 @@ async function adyenSync(
       await source.record(tenantId, {
         lastSyncError: `settlement batch ${n.toString()}: ${err.message}`.slice(0, 500),
         settledBatchThrough: { to: through, readFrom: gw.settledBatchThrough },
+        ...pendingOutcome(),
       });
       return failed(
         err.retryable ? "payment_gateway_unavailable" : "payment_gateway_refused",
@@ -4234,12 +4652,33 @@ async function adyenSync(
     if (batch === null) break;
     run.tally.count("adyen_batches_read");
     const before = run.tally.refused.length;
-    await applyAdyenBatch(run, gateway, batch.rows, n);
+    try {
+      await applyAdyenBatch(run, gateway, batch.rows, n, {
+        source,
+        gw,
+        pending,
+      });
+    } catch (err) {
+      if (!(err instanceof AdyenCarriedBatchUnreadable)) throw err;
+      // A batch whose payout pays out an earlier batch's balance is not passed until that earlier
+      // batch can be read again: the cursor stays before it, and re-reading it is safe.
+      await source.record(tenantId, {
+        lastSyncError: err.message.slice(0, 500),
+        settledBatchThrough: { to: through, readFrom: gw.settledBatchThrough },
+        ...pendingOutcome(),
+      });
+      return failed(
+        err.cause.retryable ? "payment_gateway_unavailable" : "payment_gateway_refused",
+        err.message,
+        err.cause.retryable,
+      );
+    }
     if (run.tally.refused.length > before) break;
     through = n;
   }
   await source.record(tenantId, {
     settledBatchThrough: { to: through, readFrom: gw.settledBatchThrough },
+    ...pendingOutcome(),
     lastSyncError:
       run.tally.refused.length === 0
         ? null
@@ -4251,11 +4690,34 @@ async function adyenSync(
   return null;
 }
 
+/** An earlier settlement batch a payout pays out could not be read (ADR-0658). */
+class AdyenCarriedBatchUnreadable extends Error {
+  constructor(
+    readonly batch: number,
+    readonly payoutBatch: number,
+    override readonly cause: AdyenUnavailable,
+  ) {
+    super(
+      `settlement batch ${batch.toString()}, whose balance batch ${payoutBatch.toString()} pays out: ${cause.message}`,
+    );
+    this.name = "AdyenCarriedBatchUnreadable";
+  }
+}
+
+/** What tracing an Adyen batch's payout needs beyond its rows (ADR-0658). */
+interface AdyenPayoutTracing {
+  readonly source: AdyenGatewaySource;
+  readonly gw: OpenedAdyenGateway;
+  /** Null when the company keeps no gateway clearing account: nothing is traced. */
+  readonly pending: PendingPayouts | null;
+}
+
 async function applyAdyenBatch(
   run: Run,
   gateway: PaymentGatewaySource,
   rows: readonly AdyenSettlementRow[],
   batchNumber: number,
+  tracing: AdyenPayoutTracing,
 ): Promise<void> {
   for (const row of rows) {
     if (row.kind !== "settled") continue;
@@ -4293,7 +4755,7 @@ async function applyAdyenBatch(
     if (row.kind === "chargeback") await applyAdyenChargeback(run, gateway, row);
     else if (row.kind === "chargeback_reversed") await applyAdyenChargebackReversal(run, gateway, row);
   }
-  await adyenBatchPayout(run, rows, batchNumber);
+  await adyenBatchPayout(run, rows, batchNumber, tracing);
 }
 
 /** The payout reference an Adyen settlement batch's payout is recorded under (ADR-0649). */
@@ -4301,35 +4763,122 @@ export function adyenBatchPayoutReference(batchNumber: number): string {
   return `adyen-batch-${batchNumber.toString()}`;
 }
 
+/** How many batches back a payout's carried balances are followed. */
+const ADYEN_CARRIED_BATCH_DEPTH = 10;
+
 /**
- * Moves the card payments an Adyen settlement batch paid out from the gateway clearing account to cash
- * (ADR-0649), for a company keeping one: when the batch carries its `MerchantPayout` row, every payment
- * its `Settled` and `ChargebackReversed` rows recorded is marked paid out in the batch, last, after the
- * batch's refunds and chargebacks have made their replacements. A batch with settled money and no
- * payout row (Adyen carries the balance forward when it is below the payout threshold) is reported by
- * its number: its payments stay in clearing, because the later payout that pays them out cannot be
- * told apart from the settlement report alone.
+ * Moves the card payments an Adyen settlement batch paid out between the gateway clearing account and
+ * cash (ADR-0649, ADR-0658), for a company keeping one, when the batch carries its `MerchantPayout`
+ * row — last, after the batch's refunds and chargebacks have made their replacements:
+ *
+ * - the refunds and chargebacks the batch deducted ({@link traceDeduction}), then the payments its
+ *   `Settled` and `ChargebackReversed` rows recorded ({@link traceCharge}), all as paid out in the
+ *   batch's payout; what the ERP cannot act on yet is left pending;
+ * - every earlier batch whose balance a `Balancetransfer from batch K` row says this batch received
+ *   is read again and its rows traced the same way, as paid out in this batch's payout — and so on
+ *   back, at most {@link ADYEN_CARRIED_BATCH_DEPTH} batches.
+ *
+ * A batch with no payout row is reported by its number, naming the batch it carried its balance to
+ * when the report says so; its payments stay in clearing until that batch is read.
  */
 async function adyenBatchPayout(
   run: Run,
   rows: readonly AdyenSettlementRow[],
   batchNumber: number,
+  tracing: AdyenPayoutTracing,
 ): Promise<void> {
+  if (tracing.pending === null) return;
+  const pending = tracing.pending;
+  if (!rows.some((r) => r.kind === "payout")) {
+    const to = rows.find(
+      (r): r is Extract<AdyenSettlementRow, { kind: "balance_transfer" }> =>
+        r.kind === "balance_transfer" && r.direction === "to",
+    );
+    if (to !== undefined)
+      run.tally.count(
+        `adyen_batch_carried_forward:${batchNumber.toString()}>${to.batch.toString()}`,
+      );
+    else if (adyenPayoutItems(rows).size > 0)
+      run.tally.count(`adyen_batch_without_payout:${batchNumber.toString()}`);
+    return;
+  }
+  const reference = adyenBatchPayoutReference(batchNumber);
+  if ((await traceAdyenBatchItems(run, rows, reference, pending)) === "refused") return;
+  // Earlier batches whose balance this batch received: paid out in this batch's payout.
+  const visited = new Set<number>([batchNumber]);
+  let frontier = adyenCarriedFrom(rows, batchNumber);
+  for (let depth = 0; frontier.length > 0; depth++) {
+    if (depth >= ADYEN_CARRIED_BATCH_DEPTH) {
+      run.tally.count(`adyen_carried_batches_too_deep:${batchNumber.toString()}`);
+      break;
+    }
+    const next: number[] = [];
+    for (const k of frontier) {
+      if (visited.has(k)) continue;
+      visited.add(k);
+      let carried;
+      try {
+        carried = await tracing.source.batch(tracing.gw.credentials, tracing.gw.environment, k);
+      } catch (err) {
+        if (!(err instanceof AdyenUnavailable)) throw err;
+        throw new AdyenCarriedBatchUnreadable(k, batchNumber, err);
+      }
+      if (carried === null) {
+        run.tally.count(`adyen_carried_batch_missing:${k.toString()}`);
+        continue;
+      }
+      if ((await traceAdyenBatchItems(run, carried.rows, reference, pending)) === "refused") return;
+      run.tally.count("adyen_carried_batches_traced");
+      next.push(...adyenCarriedFrom(carried.rows, k));
+    }
+    frontier = next;
+  }
+  run.tally.count("adyen_payouts_traced");
+}
+
+/** The earlier batches a batch's `Balancetransfer from` rows name (only earlier ones can be followed). */
+function adyenCarriedFrom(rows: readonly AdyenSettlementRow[], batchNumber: number): number[] {
+  const from = new Set<number>();
+  for (const r of rows)
+    if (r.kind === "balance_transfer" && r.direction === "from" && r.batch < batchNumber)
+      from.add(r.batch);
+  return [...from].sort((a, b) => a - b);
+}
+
+/** The charges a batch paid out: its `Settled` rows naming an invoice and its `ChargebackReversed` rows. */
+function adyenPayoutItems(rows: readonly AdyenSettlementRow[]): Set<string> {
   const refs = new Set<string>();
   for (const row of rows) {
     if (row.kind === "settled" && row.merchantReference !== "") refs.add(row.pspReference);
     else if (row.kind === "chargeback_reversed") refs.add(row.pspReference);
   }
-  if (refs.size === 0) return;
-  const finance = (await run.settings.get(run.access.tenantId)).finance;
-  if (!financeAccountCodeIsSet(finance?.paymentGatewayClearingAccountCode)) return;
-  if (!rows.some((r) => r.kind === "payout")) {
-    run.tally.count(`adyen_batch_without_payout:${batchNumber.toString()}`);
-    return;
+  return refs;
+}
+
+/** Traces one batch's deductions, then its charges, as paid out in `reference` (ADR-0658). */
+async function traceAdyenBatchItems(
+  run: Run,
+  rows: readonly AdyenSettlementRow[],
+  reference: string,
+  pending: PendingPayouts,
+): Promise<"done" | "refused"> {
+  const deductions = new Map<string, string>();
+  for (const row of rows)
+    if (row.kind === "refunded" || row.kind === "chargeback")
+      deductions.set(`${row.pspReference}~${row.modificationReference}`, row.pspReference);
+  for (const [ref, psp] of [...deductions.entries()].sort()) {
+    const outcome = await traceDeduction(run, psp, reference, "adyen_");
+    if (outcome === "refused") return "refused";
+    if (outcome === "pending")
+      pending.add({ payout: reference, kind: "deduction", charge: psp, ref });
   }
-  const reference = adyenBatchPayoutReference(batchNumber);
-  for (const psp of [...refs].sort()) await markPaidOut(run, psp, reference, "adyen_");
-  run.tally.count("adyen_payouts_traced");
+  for (const psp of [...adyenPayoutItems(rows)].sort()) {
+    const outcome = await traceCharge(run, psp, reference, "adyen_");
+    if (outcome === "refused") return "refused";
+    if (outcome === "pending")
+      pending.add({ payout: reference, kind: "charge", charge: psp, ref: null });
+  }
+  return "done";
 }
 
 /**

@@ -182,13 +182,69 @@ describe("card payments and a gateway clearing account (ADR-0649)", () => {
     // An update that leaves a recorded payout alone moves nothing again.
     await run(store, [fx.payout], p.id, paidOut, { ...paidOut, bank_reference: "x" }, "update");
     expect(await numbers(store)).toEqual(["PAY-C-SETTLE", "PAY-C-BANK"]);
-    // A refund mirrors both the settlement and the move: nothing is left in either account.
-    await run(store, [fx.refundSettle, fx.refundBank], p.id, paidOut, {
-      ...paidOut,
-      state: "refunded",
-    });
+    // A refund after the payout (ADR-0658) is not taken from the bank: the gateway deducts it from a
+    // later payout. The cash stays; the settlement is reversed into clearing, owed to the gateway.
+    const refunded = { ...paidOut, state: "refunded" };
+    await run(store, [fx.refundSettle, fx.refundBank], p.id, paidOut, refunded);
+    b = await balances(store);
+    expect([b.get(acc.clearing), b.get(acc.cash)]).toEqual([-97, 97]);
+    // The payout that deducted the refund moves it out of cash, once.
+    const deducted = { ...refunded, refund_payout_reference: "po_2" };
+    await run(store, [fx.payout], p.id, refunded, deducted, "update");
     b = await balances(store);
     expect([b.get(acc.clearing), b.get(acc.cash)]).toEqual([0, 0]);
+    expect(await numbers(store)).toEqual([
+      "PAY-C-SETTLE",
+      "PAY-C-BANK",
+      "PAY-C-REFUND",
+      "PAY-C-BANK-2",
+    ]);
+    // That payout failing puts the refund back in clearing; nothing balances out of line.
+    await run(
+      store,
+      [fx.payout],
+      p.id,
+      deducted,
+      { ...deducted, refund_payout_reference: null },
+      "update",
+    );
+    b = await balances(store);
+    expect([b.get(acc.clearing), b.get(acc.cash)]).toEqual([-97, 97]);
+  });
+
+  it("moves a payment back to clearing when its payout is cleared (a payout that failed), once", async () => {
+    const store = new InMemoryEntityStore();
+    const acc = await chart(store);
+    const fx = effects({ cash: "1000", gatewayClearing: "1050" });
+    const p = await pending(store);
+    const completed = { ...p.record, state: "completed" };
+    await run(store, [fx.settle], p.id, p.record, completed);
+    const paidOut = { ...completed, payout_reference: "po_1" };
+    await run(store, [fx.payout], p.id, completed, paidOut, "update");
+    const failedBack = { ...paidOut, payout_reference: null };
+    await run(store, [fx.payout], p.id, paidOut, failedBack, "update");
+    let b = await balances(store);
+    expect([b.get(acc.clearing), b.get(acc.cash)]).toEqual([97, 0]);
+    // Paid again by a later payout: out of clearing once more.
+    const repaid = { ...failedBack, payout_reference: "po_9" };
+    await run(store, [fx.payout], p.id, failedBack, repaid, "update");
+    b = await balances(store);
+    expect([b.get(acc.clearing), b.get(acc.cash)]).toEqual([0, 97]);
+    expect(await numbers(store)).toEqual([
+      "PAY-C-SETTLE",
+      "PAY-C-BANK",
+      "PAY-C-BANK-2",
+      "PAY-C-BANK-3",
+    ]);
+    // A refund before any payout is netted: it reverses the settlement out of clearing as before.
+    const store2 = new InMemoryEntityStore();
+    const acc2 = await chart(store2);
+    const q = await pending(store2);
+    const qc = { ...q.record, state: "completed" };
+    await run(store2, [fx.settle], q.id, q.record, qc);
+    await run(store2, [fx.refundSettle, fx.refundBank], q.id, qc, { ...qc, state: "refunded" });
+    const b2 = await balances(store2);
+    expect([b2.get(acc2.clearing), b2.get(acc2.cash) ?? 0]).toEqual([0, 0]);
   });
 
   it("moves nothing for a card payment settled to cash before the clearing account was set", async () => {

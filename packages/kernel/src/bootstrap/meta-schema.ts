@@ -16077,6 +16077,16 @@ export const META_TENANT_PAYMENT_GATEWAYS: TableDefinition = {
     // company's payouts, to move the card payments each one paid out from the gateway clearing
     // account to cash. Null until the first run that found the clearing account set.
     { name: "payouts_synced_through", type: "TIMESTAMPTZ" },
+    // ADR-0658: what a traced payout carried that the ERP could not act on yet — a charge it never
+    // recorded, a refund or dispute it had not applied — looked at again on every run so a payment
+    // recorded later is marked paid out by the payout that really carried it. Bounded by the store.
+    {
+      name: "payout_items_pending",
+      type: "JSONB",
+      notNull: true,
+      default: "'[]'::jsonb",
+      check: "jsonb_typeof(payout_items_pending) = 'array'",
+    },
     { name: "last_synced_at", type: "TIMESTAMPTZ" },
     {
       name: "last_sync_error",

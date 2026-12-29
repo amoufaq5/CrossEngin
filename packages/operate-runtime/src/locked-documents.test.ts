@@ -205,3 +205,62 @@ describe("a completed payment may be linked to its bank statement line once (ADR
     ).toMatchObject({ error: "payment_locked" });
   });
 });
+
+describe("a payment's payout may be filled once and cleared once it failed (ADR-0649, ADR-0658)", () => {
+  const [guard] = lockedDocumentGuardsFor(CORE, namesOf(CORE), "Payment");
+  const store = new InMemoryEntityStore();
+  const paid = {
+    id: "p1",
+    state: "completed",
+    amount: "100.00",
+    payout_reference: null,
+    refund_payout_reference: null,
+    updated_by: "a",
+  };
+  const update = (before: Record<string, unknown>, patch: Record<string, unknown>) =>
+    guard!({
+      operation: "update",
+      entity: "Payment",
+      tenantId: TENANT,
+      id: "p1",
+      before,
+      after: { ...before, ...patch },
+      store,
+    } as WriteGuardInput);
+
+  it("fills and then clears a completed payment's payout, and nothing beside it", async () => {
+    expect(await update(paid, { payout_reference: "po_1", updated_by: "b" })).toBeNull();
+    const out = { ...paid, payout_reference: "po_1" };
+    expect(await update(out, { payout_reference: null, updated_by: "b" })).toBeNull();
+    expect(await update(out, { payout_reference: "po_2" })).toMatchObject({
+      error: "payment_locked",
+      detail: expect.stringMatching(/clear it first/),
+    });
+    expect(await update(out, { payout_reference: null, amount: "1.00" })).toMatchObject({
+      error: "payment_locked",
+    });
+  });
+
+  it("fills and clears a refunded payment's refund payout, and not its payout", async () => {
+    const refunded = { ...paid, state: "refunded", payout_reference: "po_1" };
+    expect(await update(refunded, { refund_payout_reference: "po_2" })).toBeNull();
+    expect(
+      await update(
+        { ...refunded, refund_payout_reference: "po_2" },
+        { refund_payout_reference: null },
+      ),
+    ).toBeNull();
+    expect(await update(refunded, { payout_reference: null })).toMatchObject({
+      error: "payment_locked",
+    });
+    expect(await update(paid, { refund_payout_reference: "po_2" })).toMatchObject({
+      error: "payment_locked",
+    });
+  });
+
+  it("does not let a cleared field be filled where the state does not admit it", async () => {
+    expect(
+      await update({ ...paid, state: "refunded" }, { payout_reference: "po_1" }),
+    ).toMatchObject({ error: "payment_locked" });
+  });
+});

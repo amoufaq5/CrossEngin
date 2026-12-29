@@ -317,6 +317,7 @@ const CORE_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "field.payment_number": "رقم الدفعة",
   "field.payment_terms": "شروط الدفع",
   "field.payout_reference": "مرجع التحويل إلى البنك",
+  "field.refund_payout_reference": "مرجع التحويل الذي خُصم منه الاسترداد",
   "field.period_end": "نهاية الفترة",
   "field.period_number": "رقم الفترة",
   "field.period_start": "بداية الفترة",

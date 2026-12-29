@@ -225,6 +225,28 @@ export interface StripePayout {
   readonly automatic: boolean;
 }
 
+/**
+ * One balance transaction a Stripe payout carried (`GET /v1/balance_transactions?payout=…`, its
+ * `source` expanded; ADR-0649, ADR-0658), reduced to what moves card money between the clearing
+ * account and cash:
+ *
+ * - `charge`: a charge the payout paid out (`chargeId` its id);
+ * - `refund`: a refund the payout deducted (`chargeId` the refunded charge, `ref` the refund's id);
+ * - `dispute`: a dispute's withdrawal or reinstatement the payout carried (`chargeId` the disputed
+ *   charge, `ref` the dispute's id) — Stripe books both as `adjustment` transactions whose source is
+ *   the dispute;
+ * - `payout_failure`: an earlier payout that failed and whose money this payout pays again (`ref`
+ *   the failed payout's id);
+ * - `other`: anything else (Stripe's own fees, transfers, a refund failure), counted by its type.
+ */
+export interface StripePayoutTransaction {
+  readonly id: string;
+  readonly kind: "charge" | "refund" | "dispute" | "payout_failure" | "other";
+  readonly type: string;
+  readonly chargeId: string | null;
+  readonly ref: string | null;
+}
+
 /** One Stripe refund (`GET /v1/refunds`, ADR-0630): only what finds its charge again. */
 export interface StripeRefund {
   readonly id: string;
@@ -280,10 +302,12 @@ export interface StripeChargeReader {
   /** Every payout created at or after `createdGte`, oldest first (`GET /v1/payouts`, ADR-0649). */
   payoutsSince(key: string, createdGte: number): Promise<readonly StripePayout[]>;
   /**
-   * The ids of the charges one automatic payout paid out: the `source` of each `charge` balance
-   * transaction Stripe lists for it (`GET /v1/balance_transactions?payout=…&type=charge`, ADR-0649).
+   * Every balance transaction one automatic payout carried, each read as the charge, refund, dispute
+   * or failed payout it moved (`GET /v1/balance_transactions?payout=…&expand[]=data.source`,
+   * ADR-0649, ADR-0658). Stripe lists them for automatic payouts only; a failed payout's list stays
+   * readable, which is how its payments are found again.
    */
-  payoutChargeIds(key: string, payoutId: string): Promise<readonly string[]>;
+  payoutTransactions(key: string, payoutId: string): Promise<readonly StripePayoutTransaction[]>;
 }
 
 /** One `charge.refunded` event (ADR-0622): its id, when it was raised, and the charge it carries. */
@@ -458,21 +482,18 @@ export function buildStripeChargeReader(opts: {
       const out = await listAll(key, "/v1/payouts", [since(createdGte)], parsePayout, "payouts");
       return out.sort(byCreated);
     },
-    async payoutChargeIds(key, payoutId) {
+    async payoutTransactions(key, payoutId) {
       if (!PAYOUT_ID.test(payoutId)) return [];
-      const txns = await listAll(
+      return listAll(
         key,
         "/v1/balance_transactions",
         [
           ["payout", payoutId],
-          ["type", "charge"],
+          ["expand[]", "data.source"],
         ],
-        parseBalanceTransactionSource,
+        parsePayoutTransaction,
         "balance transactions",
       );
-      const ids = new Set<string>();
-      for (const t of txns) if (CHARGE_ID.test(t.source)) ids.add(t.source);
-      return [...ids].sort();
     },
     async charge(key, chargeId) {
       if (!CHARGE_ID.test(chargeId)) return null;
@@ -516,26 +537,55 @@ function parsePayout(raw: unknown): StripePayout | null {
   };
 }
 
+/** An object's id, from a string or an expanded object; empty when it names none. */
+function objectId(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (v !== null && typeof v === "object" && typeof (v as { id?: unknown }).id === "string")
+    return (v as { id: string }).id;
+  return "";
+}
+
 /**
- * One balance transaction's id and the id of the object that caused it (`source`, a string unless
- * expanded). A transaction with no readable source is kept with an empty one rather than refusing the
- * list: only a charge's is acted on.
+ * One balance transaction of a payout (ADR-0658), as {@link StripePayoutTransaction} reads it. Its
+ * `source` is expanded, so a refund names its charge and a dispute adjustment its disputed charge; a
+ * source the list did not expand (a stand-in, an older answer) is read by its id's prefix, and a
+ * refund or dispute whose charge cannot be told is kept as `other` rather than refusing the list.
  */
-function parseBalanceTransactionSource(
-  raw: unknown,
-): { readonly id: string; readonly source: string } | null {
+function parsePayoutTransaction(raw: unknown): StripePayoutTransaction | null {
   if (raw === null || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
-  const id = typeof o["id"] === "string" && /^txn_[A-Za-z0-9]{1,200}$/.test(o["id"]) ? o["id"] : null;
+  const id =
+    typeof o["id"] === "string" && /^txn_[A-Za-z0-9]{1,200}$/.test(o["id"]) ? o["id"] : null;
   if (id === null) return null;
+  const type = typeof o["type"] === "string" ? o["type"].slice(0, 40) : "";
   const src = o["source"];
-  const source =
-    typeof src === "string"
-      ? src
-      : src !== null && typeof src === "object" && typeof (src as { id?: unknown }).id === "string"
-        ? (src as { id: string }).id
-        : "";
-  return { id, source };
+  const sourceId = objectId(src);
+  const sourceCharge =
+    src !== null && typeof src === "object"
+      ? objectId((src as Record<string, unknown>)["charge"])
+      : "";
+  const other: StripePayoutTransaction = { id, kind: "other", type, chargeId: null, ref: null };
+  if (type === "charge" || type === "payment") {
+    return CHARGE_ID.test(sourceId)
+      ? { id, kind: "charge", type, chargeId: sourceId, ref: null }
+      : other;
+  }
+  if (type === "refund" || type === "payment_refund") {
+    return /^(re|pyr)_[A-Za-z0-9]{1,200}$/.test(sourceId) && CHARGE_ID.test(sourceCharge)
+      ? { id, kind: "refund", type, chargeId: sourceCharge, ref: sourceId }
+      : other;
+  }
+  if (type === "adjustment" && DISPUTE_ID.test(sourceId)) {
+    return CHARGE_ID.test(sourceCharge)
+      ? { id, kind: "dispute", type, chargeId: sourceCharge, ref: sourceId }
+      : other;
+  }
+  if (type === "payout_failure") {
+    return PAYOUT_ID.test(sourceId)
+      ? { id, kind: "payout_failure", type, chargeId: null, ref: sourceId }
+      : other;
+  }
+  return other;
 }
 
 /**

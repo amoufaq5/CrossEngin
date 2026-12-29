@@ -2265,6 +2265,12 @@ export interface PaymentSettlementGlConfig {
   readonly cardMethod?: string;
   /** The field the gateway's payout is recorded in (ADR-0649). */
   readonly payoutReferenceField?: string;
+  /**
+   * The field the gateway payout that deducted a refunded payment's refund is recorded in
+   * (ADR-0658), and the state a refunded payment is in.
+   */
+  readonly refundPayoutReferenceField?: string;
+  readonly refundedState?: string;
   readonly cashAccountRef?: string;
   readonly arAccountRef?: string;
   readonly apAccountRef?: string;
@@ -2329,6 +2335,8 @@ const SETTLEMENT_FALLBACKS = {
   methodField: "method",
   cardMethod: "card",
   payoutReferenceField: "payout_reference",
+  refundPayoutReferenceField: "refund_payout_reference",
+  refundedState: "refunded",
 } as const;
 
 /**
@@ -2655,6 +2663,8 @@ export const SETTLEMENT_CASH_DESCRIPTION = "Settlement — cash";
 export const BANK_LINK_ENTRY_SUFFIX = "-BANK";
 /** Suffix appended to each such entry's number for its reversal when the payment is refunded. */
 export const BANK_LINK_REVERSAL_SUFFIX = "-REFUND";
+/** Suffix of a payment's settlement reversal when it is refunded (`postingReversalEffect`'s, in compile). */
+export const SETTLEMENT_REVERSAL_SUFFIX = "-REFUND";
 /** Most cash moves one payment can carry before refusing to number another. */
 const BANK_LINK_ENTRY_LIMIT = 100;
 
@@ -3009,98 +3019,361 @@ async function settledCashHoldings(
   return { current, next };
 }
 
-/** The memo and line descriptions of a gateway payout move (ADR-0649). */
+/** The line descriptions of a gateway payout move (ADR-0649). */
 export const GATEWAY_PAYOUT_CASH_IN = "Gateway payout — cash in";
 export const GATEWAY_PAYOUT_CASH_OUT = "Gateway payout — cash out";
+/** The line descriptions of the move back when that payout failed (ADR-0658). */
+export const GATEWAY_PAYOUT_FAILED_CASH_IN = "Gateway payout failed — cash in";
+export const GATEWAY_PAYOUT_FAILED_CASH_OUT = "Gateway payout failed — cash out";
+/**
+ * The line descriptions of the move that settles a refund the gateway took out of a later payout
+ * (ADR-0658), and of its move back when that payout failed.
+ */
+export const GATEWAY_REFUND_PAYOUT_CASH_IN = "Gateway refund payout — cash in";
+export const GATEWAY_REFUND_PAYOUT_CASH_OUT = "Gateway refund payout — cash out";
+export const GATEWAY_REFUND_PAYOUT_FAILED_CASH_IN = "Gateway refund payout failed — cash in";
+export const GATEWAY_REFUND_PAYOUT_FAILED_CASH_OUT = "Gateway refund payout failed — cash out";
+
+/** Whether a line is part of a gateway payout move or its failure — `payout_reference`'s moves. */
+function isGatewayPayoutLine(l: EntityRecord): boolean {
+  const d = l["description"];
+  return (
+    d === GATEWAY_PAYOUT_CASH_IN ||
+    d === GATEWAY_PAYOUT_CASH_OUT ||
+    d === GATEWAY_PAYOUT_FAILED_CASH_IN ||
+    d === GATEWAY_PAYOUT_FAILED_CASH_OUT
+  );
+}
+
+/** Whether a line is part of a refund's payout move or its failure — `refund_payout_reference`'s moves. */
+function isGatewayRefundPayoutLine(l: EntityRecord): boolean {
+  const d = l["description"];
+  return (
+    d === GATEWAY_REFUND_PAYOUT_CASH_IN ||
+    d === GATEWAY_REFUND_PAYOUT_CASH_OUT ||
+    d === GATEWAY_REFUND_PAYOUT_FAILED_CASH_IN ||
+    d === GATEWAY_REFUND_PAYOUT_FAILED_CASH_OUT
+  );
+}
+
+type AccountFigures = Map<string, { units: bigint; functional: bigint }>;
+
+function addLineTo(figures: AccountFigures, l: EntityRecord): void {
+  const account = String(l["ledger_account_id"]);
+  const was = figures.get(account) ?? { units: 0n, functional: 0n };
+  figures.set(account, {
+    units: was.units + unitsOf(l["debit"]) - unitsOf(l["credit"]),
+    functional: was.functional + unitsOf(l["functional_debit"]) - unitsOf(l["functional_credit"]),
+  });
+}
 
 /**
- * Moves a card payment's cash from the gateway clearing account to cash once the gateway has paid it
- * out to the bank (ADR-0649): when `payout_reference` is filled on a completed payment (the
- * payment-gateway sync fills it from a Stripe payout or an Adyen settlement batch that paid out), or
- * a payment is completed already carrying one (a refund's replacement of a charge already paid out).
+ * Every cash line a payment's postings hold, whatever state the payment is in (ADR-0658): its
+ * settlement's cash lines and their reversal (`-REFUND`), and every `-BANK-n` move and its reversal
+ * (`-BANK-n-REFUND`), in entries that are posted or reversed (a reversed entry's mirror is counted
+ * too, so the pair nets to nothing). `moves` are the `-BANK-n` entries' own lines, in order, and
+ * `next` the number of the next move. Null when the payment never posted a settlement.
+ */
+async function paymentCashLines(
+  input: WriteEffectInput,
+  c: { readonly entryEntity: string; readonly lineEntity: string; readonly entrySuffix: string },
+  payNumber: string,
+): Promise<{
+  readonly cash: readonly EntityRecord[];
+  readonly moves: readonly EntityRecord[];
+  readonly next: number;
+} | null> {
+  const shape = {
+    lineEntity: c.lineEntity,
+    lineEntryRefField: DEFAULTS.lineEntryRefField,
+    maxLines: DEFAULTS.maxLines,
+  };
+  const counted = (e: EntityRecord | null): e is EntityRecord =>
+    e !== null &&
+    (e[DEFAULTS.stateField] === DEFAULTS.postedState ||
+      e[DEFAULTS.stateField] === DEFAULTS.reversedState);
+  const settlement = await findEntryByNumber(input, c.entryEntity, `${payNumber}${c.entrySuffix}`);
+  if (!counted(settlement)) return null;
+  const cash: EntityRecord[] = [];
+  const moves: EntityRecord[] = [];
+  for (const l of await readEntryLines(input, String(settlement["id"]), shape)) {
+    if (l["description"] === SETTLEMENT_CASH_DESCRIPTION) cash.push(l);
+  }
+  // The settlement's reversal, which `postingReversalEffect` numbers `<payment>-REFUND`.
+  const reversal = await findEntryByNumber(
+    input,
+    c.entryEntity,
+    `${payNumber}${SETTLEMENT_REVERSAL_SUFFIX}`,
+  );
+  if (counted(reversal)) {
+    for (const l of await readEntryLines(input, String(reversal["id"]), shape)) {
+      if (l["description"] === `Reversal: ${SETTLEMENT_CASH_DESCRIPTION}`) cash.push(l);
+    }
+  }
+  let next = 1;
+  for (; next <= BANK_LINK_ENTRY_LIMIT; next++) {
+    const number = bankLinkEntryNumber(payNumber, next);
+    const moved = await findEntryByNumber(input, c.entryEntity, number);
+    if (moved === null) break;
+    if (counted(moved)) {
+      const lines = await readEntryLines(input, String(moved["id"]), shape);
+      cash.push(...lines);
+      moves.push(...lines);
+    }
+    const back = await findEntryByNumber(
+      input,
+      c.entryEntity,
+      `${number}${BANK_LINK_REVERSAL_SUFFIX}`,
+    );
+    if (counted(back)) cash.push(...(await readEntryLines(input, String(back["id"]), shape)));
+  }
+  if (next > BANK_LINK_ENTRY_LIMIT) {
+    throw new PostingRefused(
+      409,
+      "settlement_cash_unidentified",
+      `payment ${payNumber} already carries ${BANK_LINK_ENTRY_LIMIT.toString()} cash moves`,
+    );
+  }
+  return { cash, moves, next };
+}
+
+/**
+ * Whether a payment's money was paid out by its card gateway through the clearing account
+ * (ADR-0658): its gateway payout moves, net of any failure's move back, still put something in
+ * cash. Such a payment's refund is taken out of the gateway's balance — a later payout is smaller
+ * by it — so refunding it reverses its settlement into the clearing account and leaves its cash
+ * moves standing.
+ */
+function paidOutThroughClearing(moves: readonly EntityRecord[]): boolean {
+  const net: AccountFigures = new Map();
+  for (const l of moves) if (isGatewayPayoutLine(l)) addLineTo(net, l);
+  return [...net.values()].some((v) => v.units !== 0n || v.functional !== 0n);
+}
+
+/** Posts one cash move of a payment as its next `-BANK-n` entry: each account's signed figures. */
+async function postPaymentCashMove(
+  input: WriteEffectInput,
+  c: { readonly entryEntity: string; readonly lineEntity: string },
+  periods: PostingPeriodConfig | undefined,
+  o: {
+    readonly payNumber: string;
+    readonly next: number;
+    readonly memo: string;
+    readonly currency: unknown;
+    readonly diffs: readonly { account: string; units: bigint; functional: bigint }[];
+    readonly cashIn: string;
+    readonly cashOut: string;
+    readonly actor: EntityRecord;
+    readonly nowIso: string;
+  },
+): Promise<void> {
+  const diffs = o.diffs
+    .filter((d) => d.units !== 0n || d.functional !== 0n)
+    .sort((a, b) => (b.units > a.units ? 1 : b.units < a.units ? -1 : 0));
+  if (diffs.length === 0) return;
+  const entry = await createPostedEntry(
+    input,
+    c.entryEntity,
+    {
+      entry_number: bankLinkEntryNumber(o.payNumber, o.next),
+      entry_date: o.nowIso.slice(0, 10),
+      source: "payment",
+      state: "posted",
+      memo: o.memo,
+      posted_at: o.nowIso,
+      created_at: o.nowIso,
+      updated_at: o.nowIso,
+      ...o.actor,
+    },
+    periods,
+  );
+  for (const d of diffs) {
+    const u = d.units < 0n ? -d.units : d.units;
+    const f = d.functional < 0n ? -d.functional : d.functional;
+    await input.store.create(input.tenantId, c.lineEntity, {
+      journal_entry_id: String(entry["id"]),
+      ledger_account_id: d.account,
+      description: d.units > 0n || (d.units === 0n && d.functional > 0n) ? o.cashIn : o.cashOut,
+      currency: o.currency,
+      fx_rate: u === 0n || f === u ? 1 : quotientRate(f, u),
+      debit: unitsToNumber(d.units > 0n ? d.units : 0n),
+      credit: unitsToNumber(d.units < 0n ? -d.units : 0n),
+      functional_debit: unitsToNumber(d.functional > 0n ? d.functional : 0n),
+      functional_credit: unitsToNumber(d.functional < 0n ? -d.functional : 0n),
+      created_at: o.nowIso,
+      updated_at: o.nowIso,
+      ...o.actor,
+    });
+  }
+}
+
+/** Every account's figures negated: the move that undoes a set of moves. */
+function negated(
+  figures: AccountFigures,
+): { account: string; units: bigint; functional: bigint }[] {
+  return [...figures.entries()].map(([account, v]) => ({
+    account,
+    units: -v.units,
+    functional: -v.functional,
+  }));
+}
+
+function nonEmptyText(v: unknown): v is string {
+  return typeof v === "string" && v.length > 0;
+}
+
+/**
+ * Moves a card payment's cash between the gateway clearing account and cash as its gateway's payouts
+ * are recorded on it (ADR-0649, ADR-0658). Four writes move it, each read from the ledger and never
+ * recomputed, each its own `-BANK-n` entry:
  *
- * What is moved is read, not recomputed, as for a bank link (ADR-0507): whatever this payment's
- * settlement and its earlier moves left in the clearing account, at the rate it was posted at, as the
- * payment's next `-BANK` entry — so a refund reverses it with the other moves
- * ({@link bankCashPlacementReversalEffect}), and nothing is posted when the clearing account holds
- * none of it: a payment settled to cash before the company set the clearing account, or one a bank
- * line already moved to the bank. Nothing changes for a company that does not set the account.
+ * - **`payout_reference` filled** on a completed payment (or a payment completed already carrying
+ *   one): whatever its settlement and earlier moves left in the clearing account goes to cash. A
+ *   payment settled to cash before the company set the clearing account, or one a bank line already
+ *   moved to the bank, moves nothing. Nothing changes for a company that does not set the account.
+ * - **`payout_reference` cleared** on a completed payment — the payout failed, and the gateway took
+ *   the money back into its balance: every gateway payout move it carries, net of earlier failures,
+ *   is undone, so its cash is back in the clearing account until the payout that pays it again fills
+ *   the field anew.
+ * - **`refund_payout_reference` filled** on a refunded payment — the gateway took its refund out of a
+ *   later payout: what it still holds in the clearing account it was paid out of (negative: the
+ *   refund came out of the gateway's balance, ADR-0658) is moved out of the cash account that payout
+ *   paid into, so the refund leaves cash with the payout that carried it. A payment never paid out
+ *   through the clearing account moves nothing.
+ * - **`refund_payout_reference` cleared** — that payout failed: those refund moves are undone.
  */
 export function gatewayPayoutCashEffect(config: PaymentSettlementGlConfig = {}): WriteEffect {
   const c = { ...SETTLEMENT_FALLBACKS, ...config };
   return async (input) => {
     if (input.entity !== c.paymentEntity || input.operation === "delete") return;
-    const pay = input.after;
-    if (pay[c.stateField] !== c.completedState) return;
-    const payout = pay[c.payoutReferenceField];
-    if (typeof payout !== "string" || payout.length === 0) return;
-    const before = input.before;
-    const had = before?.[c.payoutReferenceField];
-    if (before?.[c.stateField] === c.completedState && typeof had === "string" && had.length > 0)
-      return;
     const payId = input.id;
     if (payId === null) return;
-    const codes = config.resolveAccountCodes
-      ? await config.resolveAccountCodes(input.tenantId)
-      : {};
-    const clearing = await gatewayClearingAccountFor(input, c, codes.gatewayClearing, pay);
-    if (clearing === null) return;
+    const pay = input.after;
+    const before = input.before;
+    const state = pay[c.stateField];
     const payNumber =
       typeof pay[c.numberField] === "string" ? (pay[c.numberField] as string) : payId;
-    const holdings = await settledCashHoldings(input, c, payNumber);
-    if (holdings === null) return;
-    const held = holdings.current.get(clearing);
-    if (held === undefined || (held.units === 0n && held.functional === 0n)) return;
-    const cash = (await resolveAccountId(input, c, codes.cash)) ?? c.cashAccountRef;
-    if (cash === clearing) return;
     const nowIso = (c.clock?.now() ?? new Date()).toISOString();
     const actor = attributedToTrigger(input.after);
-    const entry = await createPostedEntry(
-      input,
-      c.entryEntity,
-      {
-        entry_number: bankLinkEntryNumber(payNumber, holdings.next),
-        entry_date: nowIso.slice(0, 10),
-        source: "payment",
-        state: "posted",
-        memo: `Cash of ${payNumber} moved from the gateway clearing account to cash: paid out in ${payout}`,
-        posted_at: nowIso,
-        created_at: nowIso,
-        updated_at: nowIso,
-        ...actor,
-      },
-      config.periods,
-    );
     const currency = pay[c.currencyField];
-    const moves = [
-      { account: cash, units: held.units, functional: held.functional },
-      { account: clearing, units: -held.units, functional: -held.functional },
-    ].sort((a, b) => (b.units > a.units ? 1 : b.units < a.units ? -1 : 0));
-    for (const d of moves) {
-      const u = d.units < 0n ? -d.units : d.units;
-      const f = d.functional < 0n ? -d.functional : d.functional;
-      await input.store.create(input.tenantId, c.lineEntity, {
-        journal_entry_id: String(entry["id"]),
-        ledger_account_id: d.account,
-        description:
-          d.units > 0n || (d.units === 0n && d.functional > 0n)
-            ? GATEWAY_PAYOUT_CASH_IN
-            : GATEWAY_PAYOUT_CASH_OUT,
+    const field = (record: EntityRecord | null, name: string): unknown => record?.[name];
+
+    if (state === c.completedState) {
+      const payout = pay[c.payoutReferenceField];
+      const wasCompleted = before?.[c.stateField] === c.completedState;
+      const had = field(before, c.payoutReferenceField);
+      if (wasCompleted && nonEmptyText(had) && !nonEmptyText(payout)) {
+        // Cleared: the payout failed. Undo what its moves put in cash.
+        const lines = await paymentCashLines(input, c, payNumber);
+        if (lines === null) return;
+        const net: AccountFigures = new Map();
+        for (const l of lines.moves) if (isGatewayPayoutLine(l)) addLineTo(net, l);
+        await postPaymentCashMove(input, c, config.periods, {
+          payNumber,
+          next: lines.next,
+          memo: `Cash of ${payNumber} moved back to the gateway clearing account: payout ${had} failed`,
+          currency,
+          diffs: negated(net),
+          cashIn: GATEWAY_PAYOUT_FAILED_CASH_IN,
+          cashOut: GATEWAY_PAYOUT_FAILED_CASH_OUT,
+          actor,
+          nowIso,
+        });
+        return;
+      }
+      if (!nonEmptyText(payout)) return;
+      if (wasCompleted && nonEmptyText(had)) return;
+      const codes = config.resolveAccountCodes
+        ? await config.resolveAccountCodes(input.tenantId)
+        : {};
+      const clearing = await gatewayClearingAccountFor(input, c, codes.gatewayClearing, pay);
+      if (clearing === null) return;
+      const holdings = await settledCashHoldings(input, c, payNumber);
+      if (holdings === null) return;
+      const held = holdings.current.get(clearing);
+      if (held === undefined || (held.units === 0n && held.functional === 0n)) return;
+      const cash = (await resolveAccountId(input, c, codes.cash)) ?? c.cashAccountRef;
+      if (cash === clearing) return;
+      await postPaymentCashMove(input, c, config.periods, {
+        payNumber,
+        next: holdings.next,
+        memo: `Cash of ${payNumber} moved from the gateway clearing account to cash: paid out in ${payout}`,
         currency,
-        fx_rate: u === 0n || f === u ? 1 : quotientRate(f, u),
-        debit: unitsToNumber(d.units > 0n ? d.units : 0n),
-        credit: unitsToNumber(d.units < 0n ? -d.units : 0n),
-        functional_debit: unitsToNumber(d.functional > 0n ? d.functional : 0n),
-        functional_credit: unitsToNumber(d.functional < 0n ? -d.functional : 0n),
-        created_at: nowIso,
-        updated_at: nowIso,
-        ...actor,
+        diffs: [
+          { account: cash, units: held.units, functional: held.functional },
+          { account: clearing, units: -held.units, functional: -held.functional },
+        ],
+        cashIn: GATEWAY_PAYOUT_CASH_IN,
+        cashOut: GATEWAY_PAYOUT_CASH_OUT,
+        actor,
+        nowIso,
       });
+      return;
     }
+
+    if (state !== c.refundedState || before?.[c.stateField] !== c.refundedState) return;
+    const refundPayout = pay[c.refundPayoutReferenceField];
+    const hadRefundPayout = field(before, c.refundPayoutReferenceField);
+    if (nonEmptyText(refundPayout) === nonEmptyText(hadRefundPayout)) return;
+    const lines = await paymentCashLines(input, c, payNumber);
+    if (lines === null) return;
+    if (!nonEmptyText(refundPayout)) {
+      // Cleared: the payout that deducted the refund failed. Undo its moves.
+      const net: AccountFigures = new Map();
+      for (const l of lines.moves) if (isGatewayRefundPayoutLine(l)) addLineTo(net, l);
+      await postPaymentCashMove(input, c, config.periods, {
+        payNumber,
+        next: lines.next,
+        memo: `Refund of ${payNumber} moved back to the gateway clearing account: payout ${String(hadRefundPayout)} failed`,
+        currency,
+        diffs: negated(net),
+        cashIn: GATEWAY_REFUND_PAYOUT_FAILED_CASH_IN,
+        cashOut: GATEWAY_REFUND_PAYOUT_FAILED_CASH_OUT,
+        actor,
+        nowIso,
+      });
+      return;
+    }
+    // Filled: the refund left cash with this payout. The clearing account and the cash account are
+    // the ones its own gateway payout moved the money between — read from the ledger, so a setting
+    // changed since cannot send the refund somewhere the money never was.
+    let clearing: string | null = null;
+    let cash: string | null = null;
+    for (const l of lines.moves) {
+      if (l["description"] === GATEWAY_PAYOUT_CASH_OUT) clearing = String(l["ledger_account_id"]);
+      else if (l["description"] === GATEWAY_PAYOUT_CASH_IN) cash = String(l["ledger_account_id"]);
+    }
+    if (clearing === null || cash === null || clearing === cash) return;
+    const holdings: AccountFigures = new Map();
+    for (const l of lines.cash) addLineTo(holdings, l);
+    const held = holdings.get(clearing);
+    if (held === undefined || (held.units === 0n && held.functional === 0n)) return;
+    await postPaymentCashMove(input, c, config.periods, {
+      payNumber,
+      next: lines.next,
+      memo: `Refund of ${payNumber} taken out of cash: deducted from gateway payout ${refundPayout}`,
+      currency,
+      diffs: [
+        { account: clearing, units: -held.units, functional: -held.functional },
+        { account: cash, units: held.units, functional: held.functional },
+      ],
+      cashIn: GATEWAY_REFUND_PAYOUT_CASH_IN,
+      cashOut: GATEWAY_REFUND_PAYOUT_CASH_OUT,
+      actor,
+      nowIso,
+    });
   };
 }
 
-/** When a payment is refunded, reverses every cash move its bank lines caused, beside the settlement's own reversal. */
+/**
+ * When a payment is refunded, reverses every cash move its bank lines caused, beside the settlement's
+ * own reversal — unless its card gateway had already paid its money out through the clearing account
+ * (ADR-0658). Such a refund is the gateway's: it takes the money out of its balance and pays the
+ * company that much less in a later payout, so the money that reached the bank stays there. Its moves
+ * are left standing, the settlement's reversal credits the clearing account, and the refund leaves
+ * cash only when the payout that deducted it is recorded on the payment (`refund_payout_reference`,
+ * {@link gatewayPayoutCashEffect}).
+ */
 export function bankCashPlacementReversalEffect(
   config: PaymentSettlementGlConfig = {},
 ): WriteEffect {
@@ -3119,6 +3392,8 @@ export function bankCashPlacementReversalEffect(
       typeof input.after[c.numberField] === "string"
         ? (input.after[c.numberField] as string)
         : payId;
+    const lines = await paymentCashLines(input, c, payNumber);
+    if (lines !== null && paidOutThroughClearing(lines.moves)) return;
     const nowIso = (c.clock?.now() ?? new Date()).toISOString();
     for (let n = 1; n <= BANK_LINK_ENTRY_LIMIT; n++) {
       const number = bankLinkEntryNumber(payNumber, n);
