@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { stripComments } from "./pg-column-coverage.js";
+import { blankSourceLiterals } from "./source-lexer.js";
 import { REPO_ROOT, workspaceRoots } from "./workspace-sql-scan.js";
 
 /**
@@ -897,39 +898,15 @@ export function countUnreachableByReason(
  * Blanking rather than deleting, so every later line and column still names the real one. A
  * `${…}` interpolation is blanked with the rest of its template, which is why import specifiers are
  * read from the comment-stripped text instead — a specifier *is* a string literal.
+ *
+ * It is lexed, though, rather than skipped by pairing backticks (ADR-0660): a template nested in an
+ * interpolation used to close the outer one, and an apostrophe inside it then opened a string that
+ * blanked every construction after it in the file — which is how `node.ts` lost all of its
+ * `new Postgres…(` sites once (ADR-0645). A regex literal is copied as code too, since a pattern may
+ * hold a quote.
  */
 export function blankStringLiterals(code: string): string {
-  let out = "";
-  let i = 0;
-  const n = code.length;
-  while (i < n) {
-    const ch = code[i] ?? "";
-    if (ch !== '"' && ch !== "'" && ch !== "`") {
-      out += ch;
-      i += 1;
-      continue;
-    }
-    const quote = ch;
-    out += ch;
-    i += 1;
-    while (i < n) {
-      const c = code[i] ?? "";
-      i += 1;
-      if (c === "\\") {
-        const escaped = code[i] ?? "";
-        out += " ";
-        out += escaped === "\n" ? "\n" : " ";
-        i += 1;
-        continue;
-      }
-      if (c === quote) {
-        out += c;
-        break;
-      }
-      out += c === "\n" ? "\n" : " ";
-    }
-  }
-  return out;
+  return blankSourceLiterals(code);
 }
 
 /** Comments removed and string contents blanked. */
@@ -1607,6 +1584,38 @@ export const UNREACHABLE_STORES: readonly UnreachableDeclaration[] = Object.free
     consequence:
       "Nothing: `operate-server` resolves entitlements through `operate-runtime-pg`'s entitlement store, which is the production implementation of the same seam.",
     note: "The in-memory implementation of `EntitlementResolver`, constructed by 22 of its own tests. Declared rather than excused by `test_surface` because only this package's own tests build it, so the rule cannot distinguish it from a dead driver without the declaration — and that is the right place for the judgement, since the fact that no *other* package needs it is exactly what makes it a local fixture rather than public test surface.",
+  },
+
+  /* ---------------------------------------------------------- operate-server (3) */
+  {
+    scope: "symbol",
+    pkg: "apps/operate-server",
+    symbol: "InMemorySavedReportStore",
+    reason: "offline_implementation",
+    tables: [],
+    consequence:
+      "Nothing: `node.ts` constructs `PostgresSavedReportStore`, the production implementation of `SavedReportStorePort`, and this class is the in-memory one the report tests inject.",
+    note: 'Constructed only by the report builder, pushdown and schedule tests. **Invisible to this rule until ADR-0660**: an earlier line of the same file strips quotes with the regex `/"/g`, and the old blanking pass did not skip a regex, so it read that quote as opening a string and inverted the pairing of every quote after it, which blanked this class and its Postgres sibling.',
+  },
+  {
+    scope: "symbol",
+    pkg: "apps/operate-server",
+    symbol: "InMemoryReportScheduleStore",
+    reason: "offline_implementation",
+    tables: [],
+    consequence:
+      "Nothing: `node.ts` constructs `PostgresReportScheduleStore`, the production implementation of `ReportScheduleStorePort`, and this class is the in-memory one the report tests inject.",
+    note: 'Constructed only by `report-schedule-routes.test.ts` and `report-schedule-runner.test.ts`. **Invisible to this rule until ADR-0660**: an earlier line of the same file strips quotes with the regex `/"/g`, and the old blanking pass did not skip a regex, so it read that quote as opening a string and inverted the pairing of every quote after it, which blanked this class and its Postgres sibling.',
+  },
+  {
+    scope: "symbol",
+    pkg: "apps/operate-server",
+    symbol: "InMemoryDeclaredReportStore",
+    reason: "offline_implementation",
+    tables: [],
+    consequence:
+      "Nothing: `node.ts` constructs `PostgresDeclaredReportStore`, the production implementation of `DeclaredReportStorePort`, and this class is the in-memory one the report tests inject.",
+    note: 'Constructed only by the declared-report tests. **Invisible to this rule until ADR-0660**: an earlier line of the same file strips quotes with the regex `/"/g`, and the old blanking pass did not skip a regex, so it read that quote as opening a string and inverted the pairing of every quote after it, which blanked this class and its Postgres sibling.',
   },
 
   /* workflow-runtime-pg (0): `WorkflowReplayer` was declared here as a prerequisite of an unbuilt

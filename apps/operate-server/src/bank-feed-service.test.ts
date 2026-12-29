@@ -15,6 +15,7 @@ import {
 import {
   BankFeedRefusal,
   BankFeedService,
+  consentDatesStated,
   latestBalanceReadings,
   type RevocationTimerPort,
 } from "./bank-feed-service.js";
@@ -1251,6 +1252,44 @@ describe("ADR-0652: an expiry never stated under the two-date model is unconfirm
     const { s } = await legacy(async () => null);
     const view = (await s.service.overview(TENANT)).connections[0]!;
     expect(view).toMatchObject({ consentExpiryUnconfirmed: true, needsReconsent: false });
+  });
+
+  it("reads a row stored before ADR-0652 as stated when it holds a reconfirm-by date (ADR-0660)", async () => {
+    // Between ADR-0631 and ADR-0652 every write of the reconfirm-by date was one read of the consent
+    // resource, both dates together, with no instant recorded. The fact is read; no instant is written.
+    let asked = 0;
+    const { s, connectionId } = await legacy(async () => {
+      asked += 1;
+      return null;
+    }, "2027-06-01T00:00:00Z");
+    await s.store.updateConnection(TENANT, connectionId, {
+      consentReconfirmBy: "2026-12-01T00:00:00Z",
+    });
+    expect(s.store.conns.get(connectionId)?.consentStatedAt).toBeNull();
+    const view = (await s.service.overview(TENANT)).connections[0]!;
+    expect(view).toMatchObject({
+      consentExpiryUnconfirmed: false,
+      needsReconsent: false,
+      needsReconfirm: true,
+    });
+    expect(s.store.conns.get(connectionId)?.consentStatedAt).toBeNull();
+    expect(asked).toBe(0);
+  });
+
+  it("still calls a row with no reconfirm-by date unconfirmed: it may predate ADR-0631", async () => {
+    const { s } = await legacy(async () => null, "2027-06-01T00:00:00Z");
+    const view = (await s.service.overview(TENANT)).connections[0]!;
+    expect(view).toMatchObject({ consentExpiryUnconfirmed: true });
+  });
+
+  it("consentDatesStated answers from the stamp or the reconfirm-by date, and nothing else", () => {
+    expect(consentDatesStated({ consentStatedAt: null, consentReconfirmBy: null })).toBe(false);
+    expect(
+      consentDatesStated({ consentStatedAt: null, consentReconfirmBy: "2026-12-01T00:00:00.000Z" }),
+    ).toBe(true);
+    expect(
+      consentDatesStated({ consentStatedAt: "2026-12-29T00:00:00.000Z", consentReconfirmBy: null }),
+    ).toBe(true);
   });
 
   it("is answered from the stored date for a provider that keeps one date", async () => {

@@ -40,7 +40,8 @@ import {
   NAME_DERIVATIONS,
   type NameDerivation,
 } from "./pg-binding-names.js";
-import { opensRegexLiteral, stripComments, type CatalogTable } from "./pg-column-coverage.js";
+import { stripComments, type CatalogTable } from "./pg-column-coverage.js";
+import { blankSourceLiterals } from "./source-lexer.js";
 import type { WorkspaceSourceFile } from "./workspace-sql-scan.js";
 
 /* ------------------------------------------------------------------ source */
@@ -58,64 +59,13 @@ import type { WorkspaceSourceFile } from "./workspace-sql-scan.js";
  * Here the direction is conservative — a blanked region loses reads rather than inventing them —
  * but 19 of the scanned files put a quote inside a pattern, so it is a silent loss and not a
  * theoretical one.
+ *
+ * Since ADR-0660 it is the same pass as `pg-unreachable-stores.ts`' `blankStringLiterals`, through
+ * the shared `source-lexer.ts`: the two had diverged (only this one skipped a regex) and both paired
+ * backticks flatly, so a template nested in an interpolation ended the outer one early.
  */
 export function blankStringBodies(source: string): string {
-  let out = "";
-  let i = 0;
-  while (i < source.length) {
-    const ch = source[i] ?? "";
-    if (
-      ch === "/" &&
-      source[i + 1] !== "/" &&
-      source[i + 1] !== "*" &&
-      opensRegexLiteral(source, i)
-    ) {
-      // Copied verbatim and bounded by the line: a pattern is code, and an unterminated one must
-      // not swallow the rest of the file the way the quote it contains would.
-      out += ch;
-      i += 1;
-      let inClass = false;
-      while (i < source.length) {
-        const c = source[i] ?? "";
-        if (c === "\n") break;
-        out += c;
-        i += 1;
-        if (c === "\\") {
-          out += source[i] ?? "";
-          i += 1;
-          continue;
-        }
-        if (c === "[") inClass = true;
-        else if (c === "]") inClass = false;
-        else if (c === "/" && !inClass) break;
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      out += ch;
-      i += 1;
-      while (i < source.length) {
-        const c = source[i] ?? "";
-        if (c === "\\") {
-          out += "  ";
-          i += 2;
-          continue;
-        }
-        if (c === quote) {
-          out += c;
-          i += 1;
-          break;
-        }
-        out += c === "\n" ? "\n" : " ";
-        i += 1;
-      }
-      continue;
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
+  return blankSourceLiterals(source);
 }
 
 /** `row.some_column` and `row["some_column"]`, the two spellings this repo reads a column by. */
@@ -177,6 +127,20 @@ export const RowShapeSchema = z.object({
 });
 export type RowShape = z.infer<typeof RowShapeSchema>;
 
+/** Index of the `}` matching the `{` at `open` in literal-blanked code, or -1 when unbalanced. */
+function matchingBrace(blanked: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < blanked.length; i += 1) {
+    const c = blanked[i];
+    if (c === "{") depth += 1;
+    else if (c === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
 /**
  * Every declared row interface, resolved to its table.
  *
@@ -197,12 +161,23 @@ export function resolveRowShapes(
     // The `extends` clause is matched because omitting it is not a smaller scan but a silent one:
     // `StoredInstanceRow extends StoredCancellationColumns` was skipped entirely, so three reads
     // annotated with it resolved to no table and `tableForRead` answered `null` with nobody told.
-    for (const match of code.matchAll(
-      /\binterface\s+(\w*Row)(?:\s+extends\s+[\w\s,<>]+?)?\s*\{([\s\S]*?)\n\}/g,
+    //
+    // The body is the brace-matched span after the header, not "up to the next `\n}`" (ADR-0660):
+    // an interface declared inside a function is indented, so its own `}` never starts a line and
+    // the lazy match ran on to the next top-level brace — `bank-statement-routes.ts`'
+    // `OpenDocumentRow` swallowed the code after it, and its `amount`/`currency` reads became
+    // phantom fields of a phantom shape (ADR-0649).
+    const blanked = blankSourceLiterals(code);
+    for (const match of blanked.matchAll(
+      /\binterface\s+(\w*Row)(?:\s+extends\s+[\w\s,<>]+?)?\s*\{/g,
     )) {
-      const fields = [
-        ...(match[2] ?? "").matchAll(/^\s*readonly\s+([A-Za-z_$][\w$]*)\s*\??\s*:/gm),
-      ].map((f) => f[1] ?? "");
+      const open = match.index + match[0].length - 1;
+      const close = matchingBrace(blanked, open);
+      if (close === -1) continue;
+      const body = code.slice(open + 1, close);
+      const fields = [...body.matchAll(/^\s*readonly\s+([A-Za-z_$][\w$]*)\s*\??\s*:/gm)].map(
+        (f) => f[1] ?? "",
+      );
       if (fields.length < 3) continue;
       // Only a `snake_case` field the catalog has no column of anywhere is an alias. A single-word
       // one it does not have is an ordinary computed projection (`count(*) AS count`), which needs
