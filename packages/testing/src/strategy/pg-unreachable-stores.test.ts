@@ -727,6 +727,27 @@ describe("reading the source", () => {
     expect(findConstructions(code, new Set(["PostgresWidgetStore"])).constructs).toEqual([]);
   });
 
+  it("finds a construction after a template nested in another template's interpolation", () => {
+    // ADR-0645 lost every `new Postgres…(` after such a line in `node.ts`: read flatly, the inner
+    // backtick closed the outer template and the apostrophe opened a string to the next quote.
+    const code = codeOnly(
+      [
+        'const m = `refused: ${ok ? `payroll profile ${e.subject}\'s link` : "none"}`;',
+        "const store = new PostgresWidgetStore(conn);",
+      ].join("\n"),
+    );
+    expect(findConstructions(code, new Set(["PostgresWidgetStore"])).constructs).toEqual([
+      "PostgresWidgetStore",
+    ]);
+  });
+
+  it("finds a construction after a regex literal that holds a quote", () => {
+    const code = codeOnly(
+      'const v = s.replace(/"/g, "");\nconst store = new PostgresWidgetStore(c);',
+    );
+    expect(findConstructions(code, new Set(["PostgresWidgetStore"])).constructs).toHaveLength(1);
+  });
+
   it("keeps line numbers and quotes while blanking what is between them", () => {
     const blanked = codeOnly('const a = "one\\ntwo";\nconst b = 2;');
     // Two lines in, two lines out — an escape sequence is blanked character for character, so a

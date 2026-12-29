@@ -288,6 +288,24 @@ function sameInstant(a: string | null, b: string | null): boolean {
   return Date.parse(a) === Date.parse(b);
 }
 
+/**
+ * Whether the provider has stated this row's two consent dates (ADR-0660).
+ *
+ * `consentStatedAt` says so for every row written since ADR-0652. A row written between ADR-0631 and
+ * ADR-0652 has it null, and for one of them the fact is still in the row: every writer of
+ * `consent_reconfirm_by` there has ever been — connecting, a sync, and the restatement ADR-0641 added —
+ * wrote it in the same update as `consent_expires_at`, from one read of the provider's consent
+ * resource, so a non-null reconfirm-by date is that statement. What the row does not hold is *when*:
+ * the instant was never stored, so none is written here (any value would be a guess) and the next sync
+ * or consent check stamps the real one. A row with no reconfirm-by date cannot be told from one stored
+ * before ADR-0631, whose expiry may be the reconfirm-by date, and stays unconfirmed until it is asked.
+ */
+export function consentDatesStated(
+  c: Pick<BankFeedConnection, "consentStatedAt" | "consentReconfirmBy">,
+): boolean {
+  return c.consentStatedAt !== null || c.consentReconfirmBy !== null;
+}
+
 export class BankFeedService {
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
@@ -891,12 +909,13 @@ export class BankFeedService {
    * Whether the stored expiry may be another date (ADR-0652): the provider keeps two consent dates and
    * can be asked for them (`readConsentState`), and it has never stated them on this row. A provider
    * with one date, or one this deployment no longer configures, is answered from its stored date.
+   * "Never stated" is `consentDatesStated`, which also reads a row stored before ADR-0652 (ADR-0660).
    */
   private expiryUnconfirmed(c: BankFeedConnection): boolean {
     return (
       c.status === "active" &&
       c.consentExpiresAt !== null &&
-      c.consentStatedAt === null &&
+      !consentDatesStated(c) &&
       this.o.providers.get(c.provider)?.readConsentState !== undefined
     );
   }

@@ -791,7 +791,6 @@ import { BankFeedService } from "./bank-feed-service.js"; // Bank feeds (ADR-061
 import {
   BankFeedRevocationSweep,
   BankFeedRevocationTimers,
-  REVOCATION_SWEEP_INTERVAL_MS,
   armPendingRevocations,
 } from "./bank-feed-revocation-timers.js"; // ADR-0641, ADR-0652
 import { PostgresBankFeedStore, PostgresBankFeedWebhookDeliveries } from "./bank-feed-store.js"; // Bank feeds (ADR-0616, ADR-0619)
@@ -5807,6 +5806,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       const probeConn = conn;
       const service = bankFeeds.service;
       bankFeedRevocationSweep = new BankFeedRevocationSweep({
+        intervalMs: options.bankFeedRevocationSweepMs, // ADR-0660
         dueTenants: () =>
           listTenantsWithDueWork(probeConn, "bank_feed_revocation", new Date().toISOString()),
         retry: (tenantId) => service.retryRevocations(tenantId),
@@ -5819,7 +5819,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       });
       bankFeedRevocationSweep.start();
       console.info(
-        `[bank-feeds] revocation sweep: every ${String(REVOCATION_SWEEP_INTERVAL_MS / 1000)}s, the companies with a revocation due on any replica`,
+        `[bank-feeds] revocation sweep: every ${String(options.bankFeedRevocationSweepMs / 1000)}s (--bank-feed-revocation-sweep-ms), the companies with a revocation due on any replica`,
       );
     } else {
       console.warn(
@@ -6772,6 +6772,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   }
   // Bank feeds (ADR-0616): connect, link, sync now, disconnect.
   if (bankFeeds !== null) {
+    const bankFeedEmitter = requireEmitter("--bank-feeds");
     extraRouteList.push(
       ...buildBankFeedRoutes({
         service: bankFeeds.service,
@@ -6785,6 +6786,22 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             syncId: randomUUID(),
           });
           return resolved.kind === "access" ? resolved.access.read("BankAccount", id) : null;
+        },
+        // ADR-0660: each change is recorded in the tenant's own audit scope before it is made, and
+        // refused 503 when it cannot be (ADR-0313). The event carries ids and the provider's name only.
+        audit: async (event): Promise<void> => {
+          await bankFeedEmitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: event.at,
+              operation: event.operation,
+              entity: event.entity,
+              entityId: event.entityId,
+              actor: auditActor({ userId: event.personId }),
+              after: { ...event.detail },
+            }),
+          );
         },
       }),
     );

@@ -4651,3 +4651,36 @@ describe("--record-search-rate-limit and --record-search-rate-limit-policy (ADR-
     ).toThrow(/is not among the declared/);
   });
 });
+
+describe("--bank-feed-revocation-sweep-ms (ADR-0660)", () => {
+  const base = ["--pack", "erp-core", "--store", "pg", "--bank-feeds"];
+  it("defaults to a minute and takes a value inside its range", () => {
+    expect(parseServeArgs(base).bankFeedRevocationSweepMs).toBe(60_000);
+    expect(
+      parseServeArgs([...base, "--bank-feed-revocation-sweep-ms", "15000"])
+        .bankFeedRevocationSweepMs,
+    ).toBe(15_000);
+    expect(
+      parseServeArgs([...base, "--bank-feed-revocation-sweep-ms=3600000"])
+        .bankFeedRevocationSweepMs,
+    ).toBe(3_600_000);
+  });
+
+  it("refuses a value outside 10000..3600000, a fraction, and the flag without --bank-feeds", () => {
+    for (const v of ["9999", "3600001", "60000.5", "soon"]) {
+      expect(() => parseServeArgs([...base, "--bank-feed-revocation-sweep-ms", v])).toThrow(
+        /--bank-feed-revocation-sweep-ms must be an integer from 10000 to 3600000/,
+      );
+    }
+    expect(() =>
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--bank-feed-revocation-sweep-ms",
+        "30000",
+      ]),
+    ).toThrow(/--bank-feed-revocation-sweep-ms needs --bank-feeds/);
+  });
+});

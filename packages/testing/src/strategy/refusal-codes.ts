@@ -989,6 +989,16 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
       },
     ],
   },
+  [`${RUNTIME}/openapi.ts::{ type: "string", enum: [...listQueryRefusalCodes(cursorSealing)] }`]: {
+    occurrences: 1,
+    sources: [
+      {
+        kind: "not_a_code",
+        reason:
+          "a JSON Schema describing the list-query refusal body in the API description; invisible to this census until ADR-0660 fixed the lexer",
+      },
+    ],
+  },
   [`${RUNTIME}/openapi.ts::{ type: "string" }`]: {
     occurrences: 1,
     sources: [

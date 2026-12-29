@@ -1,5 +1,10 @@
 import { isIP } from "node:net";
 
+import {
+  BANK_FEED_REVOCATION_SWEEP_MAX_MS,
+  BANK_FEED_REVOCATION_SWEEP_MIN_MS,
+  REVOCATION_SWEEP_INTERVAL_MS,
+} from "./bank-feed-revocation-timers.js";
 import { DEFAULT_METRICS_HOST } from "./metrics-listener.js";
 import { DECLARED_SLOT_MIN_KEEP_DAYS } from "./report-declared-store.js";
 import { DEFAULT_RECORD_SEARCH_RATE_LIMIT } from "./record-search-routes.js";
@@ -859,6 +864,11 @@ export interface ServeOptions {
   readonly bankFeeds: boolean;
   readonly bankFeedAdminRoles: readonly string[];
   /**
+   * How often the bank-feed revocation sweep visits the companies with a revocation due (ADR-0660),
+   * `--bank-feed-revocation-sweep-ms`, 10 000..3 600 000; 60 000 when not passed.
+   */
+  readonly bankFeedRevocationSweepMs: number;
+  /**
    * Outbound integrations (ADR-0567) ── begin. Webhooks, Slack and Microsoft Teams: record events and
    * three user events queued in the write's own transaction, drained every `integrationsDrainMs`.
    * Needs a Postgres store and `WEBHOOK_SECRET`. `integrationsAllowLoopback` admits http and loopback
@@ -1403,6 +1413,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let shipmentTrackingPerRun: number | null = null; // ADR-0604
   let bankFeeds = false; // Bank feeds (ADR-0616)
   const bankFeedAdminRoles: string[] = []; // Bank feeds (ADR-0616)
+  let bankFeedRevocationSweepMs: number | null = null; // ADR-0660
   let integrations = false; // Outbound integrations (ADR-0567)
   let messageSenders = false; // A company's own email domain and SMS sender (ADR-0587)
   let integrationsDrainMs = 5_000; // Outbound integrations (ADR-0567)
@@ -2455,6 +2466,23 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--bank-feed-admin-role" || arg.startsWith("--bank-feed-admin-role=")) {
       bankFeedAdminRoles.push(takeValue(arg, next, "--bank-feed-admin-role")); // Bank feeds (ADR-0616)
       i += consumed();
+    } else if (
+      arg === "--bank-feed-revocation-sweep-ms" ||
+      arg.startsWith("--bank-feed-revocation-sweep-ms=")
+    ) {
+      const raw = takeValue(arg, next, "--bank-feed-revocation-sweep-ms");
+      const n = Number(raw);
+      if (
+        !Number.isInteger(n) ||
+        n < BANK_FEED_REVOCATION_SWEEP_MIN_MS ||
+        n > BANK_FEED_REVOCATION_SWEEP_MAX_MS
+      ) {
+        throw new CliUsageError(
+          `--bank-feed-revocation-sweep-ms must be an integer from ${String(BANK_FEED_REVOCATION_SWEEP_MIN_MS)} to ${String(BANK_FEED_REVOCATION_SWEEP_MAX_MS)}, got '${raw}'`,
+        );
+      }
+      bankFeedRevocationSweepMs = n;
+      i += consumed();
     } else if (arg === "--track-trace") {
       trackTrace = true; // Drug track-and-trace (ADR-0543)
     } else if (arg === "--track-trace-role" || arg.startsWith("--track-trace-role=")) {
@@ -3235,6 +3263,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   }
   if (!bankFeeds && bankFeedAdminRoles.length > 0) {
     throw new CliUsageError("--bank-feed-admin-role needs --bank-feeds");
+  }
+  if (!bankFeeds && bankFeedRevocationSweepMs !== null) {
+    throw new CliUsageError("--bank-feed-revocation-sweep-ms needs --bank-feeds");
   }
   if ((aiDesign || perTenantManifests) && store === "memory") {
     throw new CliUsageError(
@@ -4465,6 +4496,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     shipmentTrackingPerRun: shipmentTrackingPerRun ?? 5,
     bankFeeds,
     bankFeedAdminRoles: bankFeedAdminRoles.length > 0 ? bankFeedAdminRoles : ["erp_admin"],
+    bankFeedRevocationSweepMs: bankFeedRevocationSweepMs ?? REVOCATION_SWEEP_INTERVAL_MS,
     integrations,
     messageSenders,
     integrationsDrainMs,
@@ -5953,6 +5985,9 @@ Options:
                        (ADR-0619)
   --bank-feed-admin-role <role>  May connect, link, sync and disconnect bank feeds, and is told when a
                        feed stops (repeatable; default erp_admin)
+  --bank-feed-revocation-sweep-ms <ms>  How often any replica retries the bank-feed revocations that
+                       are due (default 60000, 10000..3600000; needs the due-work probe). The hourly
+                       job retries them regardless (ADR-0660)
   --message-senders    A company's own sender: email from its verified domain in the platform's SES
                        account, SMS from a platform number assigned to it or from its own Twilio
                        subaccount (Settings → Email and SMS sender, --admin-role; the operator assigns

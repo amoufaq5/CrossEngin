@@ -207,6 +207,14 @@ export interface RevocationSweepOptions {
 /** Matches the timers' floor: a due attempt is picked up within about a minute on any replica. */
 export const REVOCATION_SWEEP_INTERVAL_MS = 60_000;
 
+/**
+ * The range `--bank-feed-revocation-sweep-ms` accepts (ADR-0660). Ten seconds keeps the due-work probe
+ * from running more often than that; an hour is the job that retries every pending revocation anyway,
+ * so a slower sweep would only be a later backstop than the one already there.
+ */
+export const BANK_FEED_REVOCATION_SWEEP_MIN_MS = 10_000;
+export const BANK_FEED_REVOCATION_SWEEP_MAX_MS = 3_600_000;
+
 export class BankFeedRevocationSweep {
   private handle: unknown = null;
   private running: Promise<number> | null = null;

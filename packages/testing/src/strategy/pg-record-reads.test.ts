@@ -367,6 +367,34 @@ describe("resolveRowShapes", () => {
     ]);
   });
 
+  it("reads an indented interface's own body, not everything up to the next top-level brace", () => {
+    // ADR-0649: an interface declared inside a function never puts its `}` at the start of a line,
+    // so a lazy match ran on into the code after it. Here that swallowed the second interface whole.
+    const shapes = resolveRowShapes(
+      [
+        source(`function load() {
+  interface WidgetRow {
+    readonly widget_id: string;
+    readonly tenant_id: string;
+    readonly created_at: unknown;
+  }
+  interface GadgetRow {
+    readonly widget_id: string;
+    readonly note: string;
+    readonly kind: string;
+  }
+  return 1;
+}`),
+      ],
+      CAT,
+    );
+    expect(shapes.map((s) => [s.name, s.fields])).toEqual([
+      ["WidgetRow", ["widget_id", "tenant_id", "created_at"]],
+      ["GadgetRow", ["widget_id", "note", "kind"]],
+    ]);
+    expect(shapes.map((s) => s.table)).toEqual(["widgets", "gadgets"]);
+  });
+
   it("reads a row that extends another, because skipping it is silent rather than smaller", () => {
     const shapes = resolveRowShapes(
       [
