@@ -52,6 +52,10 @@ import {
 } from "../src/subject-erasure-period-backfill.js";
 import { runStripeCatalogCommand } from "../src/stripe-catalog.js";
 import { fxBackfillCommand, runFxBackfill } from "../src/fx-backfill.js";
+import {
+  gratuityReceivableBackfillCommand,
+  runGratuityReceivableBackfill,
+} from "../src/gratuity-receivable-backfill.js";
 import { cardReferenceSurveyCommand, runCardReferenceSurvey } from "../src/card-reference-survey.js";
 import {
   aiPseudonymLookupHelpText,
@@ -357,6 +361,14 @@ async function main(): Promise<number> {
   if (argv[0] === "backfill-erasure-periods") {
     return erasurePeriodBackfillCommand(argv.slice(1), {
       run: (options) => runErasurePeriodBackfill(options),
+      stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text),
+    });
+  }
+  // ADR-0655: stamp what leavers still owe on settlements reversed to the receivable before ADR-0645.
+  if (argv[0] === "backfill-gratuity-receivables") {
+    return gratuityReceivableBackfillCommand(argv.slice(1), {
+      run: (options) => runGratuityReceivableBackfill(options),
       stdout: (text) => process.stdout.write(text),
       stderr: (text) => process.stderr.write(text),
     });

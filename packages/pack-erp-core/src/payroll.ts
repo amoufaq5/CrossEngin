@@ -208,6 +208,10 @@ export const EMPLOYEE_PAY_COMPONENT_ENTITY: Entity = {
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
     { name: "effective_from", type: { kind: "date" }, required: true },
     { name: "effective_to", type: { kind: "date" } },
+    // The directorship these earnings are for (ADR-0655): its position (1 for the first) in the UK
+    // profile's directorships. Read by the UK rules only, which decide earnings for a directorship
+    // that ended before the tax year by CA44 paragraph 35 rather than paying them as ordinary pay.
+    { name: "directorship", type: { kind: "integer", min: 1, max: 8 } },
   ],
   indexes: [{ fields: ["profile_id"] }],
 };
@@ -1063,6 +1067,7 @@ export const PAYROLL_ENGLISH_LABELS: Readonly<Record<string, string>> = {
   "entity.GratuityRepayment": "End-of-service repayments",
   "entity.GratuityRepayment.singular": "End-of-service repayment",
   "field.receivable_outstanding": "Still owed by the leaver",
+  "field.directorship": "For directorship (number)",
 };
 
 /**
@@ -1190,6 +1195,7 @@ export const PAYROLL_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "entity.GratuityRepayment": "مبالغ نهاية الخدمة المستردة",
   "entity.GratuityRepayment.singular": "مبلغ نهاية خدمة مسترد",
   "field.receivable_outstanding": "المتبقي على الموظف المنتهية خدمته",
+  "field.directorship": "عن منصب المدير (رقمه)",
   "field.settlement_id": "التسوية",
   "field.repaid_on": "تاريخ الرد",
   "field.posted_by": "رحّله",

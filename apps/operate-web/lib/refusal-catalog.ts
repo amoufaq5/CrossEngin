@@ -2823,6 +2823,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The component's end date is before its start date.",
     FIX_INPUT,
   ),
+  payroll_component_directorship_invalid: e(
+    "This pay component names a directorship it cannot name.",
+    "Give the directorship's position (1 for the first) in a UK payroll profile's directorships, on an earning only, or clear it.",
+  ),
   payroll_component_flags_invalid: e(
     "A deduction cannot be part of basic wage.",
     "Untick basic on this deduction; basic is set only on an earning.",
@@ -2872,6 +2876,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "This settlement has no posted entry.",
     "Post the settlement first.",
   ),
+  payroll_directorship_span_unknown: e(
+    "A pay line names a directorship the employee's payroll details do not list.",
+    "Name the directorship by its position in the profile's directorships (1 for the first), or record it there first, then calculate again.",
+  ),
   payroll_end_of_service_not_supported: e(
     "This payroll country's rules define no end-of-service award.",
     "Nothing to calculate: an end-of-service award applies in Saudi Arabia and the UAE.",
@@ -2884,6 +2892,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   payroll_filing_facts_missing: e(
     "A payslip in this run was calculated without the details the filing or transfer file reads.",
     "Calculate the run again (reverse a posted run first), then ask for the file again.",
+  ),
+  payroll_former_directorship_earnings_uncoded: e(
+    "A pay line names a directorship that ended before this tax year, under an ordinary earning code; such earnings are not ordinary pay.",
+    "Pay those earnings outside this run and work out their National Insurance by CA44 paragraph 35, or, if the line is not for that directorship, correct the directorship it names.",
   ),
   payroll_former_directorship_earnings_unsupported: e(
     "This payment carries earnings for a directorship that ended before this tax year, whose National Insurance is worked out separately on an annual basis, which this payroll does not do.",
@@ -2996,6 +3008,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   payroll_repayment_not_receivable: e(
     "This settlement was not reversed with the award left owed back by the leaver, so there is nothing to repay against it.",
     'Record a repayment only against a reversed settlement whose recovery is "owed back".',
+  ),
+  payroll_repayment_receivable_unreadable: e(
+    "The entries recording what the leaver owes back do not agree with the settlement, so this repayment cannot be posted without guessing.",
+    "Check the settlement's receivable entry and its posted repayments' entries; nothing was posted.",
   ),
   payroll_repayment_settlement_missing: e(
     "The settlement this repayment names cannot be found.",

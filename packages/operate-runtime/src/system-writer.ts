@@ -44,9 +44,15 @@ export type SystemWriteOrigin =
        * - `fx_rate_backfill` (ADR-0537) records the ECB's past rates, which the daily refresh would
        *   have recorded on those days. An `ExchangeRate` is an ordinary record, so this pass **does**
        *   dispatch through the handlers, exactly as the refresh job does, and only its origin differs.
+       * - `gratuity_receivable_backfill` (ADR-0655) stamps what a leaver still owes on a settlement
+       *   reversed to the receivable before ADR-0645. Like the bill pass, the field is server-owned,
+       *   so it writes through the store directly under this origin.
        */
       readonly kind: "maintenance";
-      readonly operation: "bill_withholding_backfill" | "fx_rate_backfill";
+      readonly operation:
+        | "bill_withholding_backfill"
+        | "fx_rate_backfill"
+        | "gratuity_receivable_backfill";
       /** The invocation this pass ran as, so every row one run wrote joins to the run. */
       readonly runId: string;
     }
