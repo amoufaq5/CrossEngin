@@ -46,6 +46,7 @@ function connection(over: Partial<PaymentGatewayConnection> = {}): PaymentGatewa
     refundsSyncedThrough: "2026-12-19T00:00:00.000Z",
     settledBatchThrough: null,
     payoutsSyncedThrough: null,
+    payoutItemsPending: [],
     lastSyncedAt: "2026-12-19T00:15:00.000Z",
     lastSyncError: "1 charge write(s) refused",
     createdBy: "operator:cli",
@@ -340,6 +341,9 @@ describe("PostgresPaymentGatewayStore watermarks (ADR-0622)", () => {
       false,
       null,
       null,
+      // ADR-0658's pending payout items, left as they are.
+      false,
+      "[]",
     ]);
   });
 
@@ -355,7 +359,31 @@ describe("PostgresPaymentGatewayStore watermarks (ADR-0622)", () => {
     expect(update.sql).toMatch(
       /payouts_synced_through = CASE WHEN \$13::boolean AND payouts_synced_through IS NOT DISTINCT FROM \$15::timestamptz/,
     );
-    expect(update.params.slice(12)).toEqual([true, "2026-12-21T00:00:00.000Z", null]);
+    expect(update.params.slice(12)).toEqual([true, "2026-12-21T00:00:00.000Z", null, false, "[]"]);
+  });
+
+  it("stores the pending payout items whole when a run says what they are (ADR-0658)", async () => {
+    const c = conn();
+    const items = [
+      {
+        payout: "po_2",
+        kind: "charge" as const,
+        charge: "ch_late",
+        ref: null,
+        since: "2026-12-20T00:00:00.000Z",
+      },
+    ];
+    await new PostgresPaymentGatewayStore(c).recordSync({
+      tenantId: TENANT,
+      provider: "stripe",
+      lastSyncError: null,
+      payoutItemsPending: items,
+    });
+    const update = c.calls.find((x) => /UPDATE meta\.tenant_payment_gateways/.test(x.sql))!;
+    expect(update.sql).toMatch(
+      /payout_items_pending = CASE WHEN \$16::boolean THEN \$17::jsonb ELSE payout_items_pending END/,
+    );
+    expect(update.params.slice(15)).toEqual([true, JSON.stringify(items)]);
   });
 
   it("rewinds Stripe's two watermarks to one instant, and Adyen's cursor to the batch before", async () => {

@@ -2957,9 +2957,7 @@ lump. The money moves from clearing to cash when the gateway says it was paid ou
 payment-gateway sync records the Stripe payout id (or `adyen-batch-<n>` for an Adyen settlement batch
 that carries its `MerchantPayout` row) in the payment's new `payout_reference` field, and setting that
 field posts a `-BANK` entry moving the payment's cash out of clearing. A refund or lost dispute
-afterwards reverses both entries, so it comes out of cash at once — although the gateway takes it from
-a later payout, so until that payout is recorded cash reads that much low and clearing that much high.
-A company that leaves the setting unset sees no change, and the sync then reads no payouts at all.
+afterwards no longer reverses both entries since ADR-0658: see the next section. A company that leaves the setting unset sees no change, and the sync then reads no payouts at all.
 
 What a company that **already set it** (for dispute fees) should know before upgrading:
 
@@ -2982,6 +2980,41 @@ What a company that **already set it** (for dispute fees) should know before upg
 The new columns (`meta.tenant_payment_gateways.payouts_synced_through`, three on
 `meta.payment_gateway_disputes`) are added by `crossengin apply` with no manual SQL; on
 `--store pg-columns` run `column-schema` for `Payment.payout_reference`, as the compose order does.
+
+### Upgrading to payouts that follow refunds and failures (ADR-0658)
+
+For a company with `finance.paymentGatewayClearingAccountCode` set, four things change:
+
+- **A refund or lost dispute after the payout stays out of cash until the payout that took it.** The
+  card processor takes a refund from its balance and pays the company that much less later, so the
+  ERP now leaves the cash the payout moved where it is and reverses the settlement into the clearing
+  account, which reads negative (owed to the processor) until the payout that deducted the refund is
+  traced. That sets the refunded payment's new `refund_payout_reference` field and posts a `-BANK-n`
+  entry moving the refund out of cash. A part refund's replacement payment no longer copies the
+  charge's payout: it waits in clearing and leaves with that same payout. A refund on a payment that
+  was never paid out is netted, as before. A refund recorded by a person rather than the sync on a
+  paid-out card payment also stays in clearing: set `refund_payout_reference` on the refunded payment
+  to the payout that deducted it.
+- **A Stripe payout that fails after it was paid is undone.** Payouts created up to 14 days before
+  the payout watermark are read again; one now `failed` or `canceled` has `payout_reference` (and
+  `refund_payout_reference`) cleared on every payment naming it, which moves their money back to
+  clearing, and the later payout whose `payout_failure` balance transaction names it marks them again.
+  A completed payment's `payout_reference` may now be cleared as well as filled once; changing it from
+  one payout to another still needs clearing it first.
+- **A charge a payout carried before the ERP recorded it is marked when it is recorded.** Such items,
+  and refunds or disputes a payout deducted before the ERP applied them, are kept on the gateway
+  connection (`meta.tenant_payment_gateways.payout_items_pending`, at most 1000, dropped after 180
+  days, counted in the run's output as `payout_items_pending` / `_resolved` / `_expired` /
+  `_dropped`) and looked at on every run. A payment a person records is marked on the next run.
+- **An Adyen batch with no payout row is traced through the batch that paid its balance out**, when
+  the settlement details report carries the optional `Modification Merchant Reference` column (Adyen
+  writes `Balancetransfer from batch <n>` there). Add the column to the report in Adyen's Customer
+  Area; without it such a batch is still named (`adyen_batch_without_payout:<n>`). A batch whose
+  payout carries an earlier batch that cannot be downloaded holds the batch cursor before it.
+
+The new column is added by `crossengin apply` with no manual SQL; on `--store pg-columns` run
+`column-schema` for `Payment.refund_payout_reference`, as the compose order does. Cash read before
+the upgrade is not restated: a refund reversed under ADR-0649 stays out of cash as it was posted.
 
 **Finding payments recorded on a refunded card reference.** Since ADR-0639 a live payment may not
 carry the reference of a refunded card payment (`409 payment_reference_refunded`). Payments written

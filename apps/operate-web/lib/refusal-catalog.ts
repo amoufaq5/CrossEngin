@@ -2376,6 +2376,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "A payment's bank fee must be zero or more, and on money in less than the amount.",
     "Correct the fee.",
   ),
+  payment_refund_payout_not_refunded: e(
+    "The refund payout names the gateway payout that took a refund out of what it paid the company, so only a refunded payment can carry one.",
+    "Leave the refund payout empty on this payment, or refund the payment first.",
+  ),
   bank_line_unknown: e(
     "The bank line this payment names does not exist.",
     "Choose the line again from the bank page.",

@@ -65,6 +65,8 @@ export interface LockedDocumentSpec {
    */
   /** Fields a plain update may fill from empty while locked, per locked state (ADR-0507). */
   readonly fillableWhileLocked?: Readonly<Record<string, readonly string[]>>;
+  /** Fields a plain update may clear while locked, per locked state (ADR-0658). */
+  readonly clearableWhileLocked?: Readonly<Record<string, readonly string[]>>;
   readonly withoutLifecycle?: {
     readonly allowedUpdateTransitions: Readonly<Record<string, readonly string[]>>;
     readonly ignoredFields: readonly string[];
@@ -166,7 +168,18 @@ export const LOCKED_DOCUMENT_SPECS: readonly LockedDocumentSpec[] = [
     // refunded payment cannot be linked at all.
     // Its gateway payout likewise (ADR-0649): filled once, by the payment-gateway sync, when the card
     // gateway paid the payment's money out to the bank.
-    fillableWhileLocked: { completed: ["bank_statement_line_id", "payout_reference"] },
+    fillableWhileLocked: {
+      completed: ["bank_statement_line_id", "payout_reference"],
+      refunded: ["refund_payout_reference"],
+    },
+    // A payout the gateway reported paid and later failed (ADR-0658): the money came back to the
+    // gateway, so the payout recorded on the payment is cleared and its cash moves back to the
+    // clearing account; the later payout that pays it again fills it anew. The same for the payout
+    // recorded as deducting a refunded payment's refund.
+    clearableWhileLocked: {
+      completed: ["payout_reference"],
+      refunded: ["refund_payout_reference"],
+    },
   },
   // No lifecycle in any shipped pack, so its state moves by a plain update: `confirmed → draft →
   // confirmed` posted the clearing entry once per arrival. The one move left open is
@@ -287,6 +300,9 @@ export function lockedDocumentConfigs(
         : correctionHints(manifest, spec.entity, spec.lockedStates, spec.corrections),
     ...(spec.fillableWhileLocked !== undefined
       ? { fillableWhileLocked: spec.fillableWhileLocked }
+      : {}),
+    ...(spec.clearableWhileLocked !== undefined
+      ? { clearableWhileLocked: spec.clearableWhileLocked }
       : {}),
   };
   const present = spec.children.filter((c) => entityNames.has(c.entity));

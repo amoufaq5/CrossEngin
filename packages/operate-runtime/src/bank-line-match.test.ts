@@ -7,6 +7,7 @@ import {
   paymentBankLineGuard,
   paymentFeeGuard,
   paymentNetCents,
+  paymentRefundPayoutGuard,
 } from "./bank-line-match.js";
 import { InMemoryEntityStore } from "./store.js";
 import type { WriteGuardInput } from "./write-guards.js";
@@ -274,6 +275,28 @@ describe("paymentFeeGuard", () => {
     ).toBeNull();
     expect(await guard(write({ direction: "inbound", amount: "100", fee_amount: "2" }))).toBeNull();
     expect(await guard(write({ direction: "inbound", amount: "100" }))).toBeNull();
+  });
+});
+
+describe("paymentRefundPayoutGuard (ADR-0658)", () => {
+  const guard = paymentRefundPayoutGuard();
+  const store = new InMemoryEntityStore();
+  const write = (after: Record<string, unknown>, operation: "create" | "update" = "create") =>
+    guard({ operation, entity: "Payment", tenantId: T, id: "p1", before: null, after, store });
+
+  it("refuses a refund payout on a payment that is not refunded, and admits it or its absence otherwise", async () => {
+    expect(await write({ state: "completed", refund_payout_reference: "po_1" })).toMatchObject({
+      status: 422,
+      error: "payment_refund_payout_not_refunded",
+    });
+    expect(
+      await write({ state: "draft", refund_payout_reference: "po_1" }, "update"),
+    ).toMatchObject({ error: "payment_refund_payout_not_refunded" });
+    expect(
+      await write({ state: "refunded", refund_payout_reference: "po_1" }, "update"),
+    ).toBeNull();
+    expect(await write({ state: "completed", refund_payout_reference: null })).toBeNull();
+    expect(await write({ state: "completed" })).toBeNull();
   });
 });
 

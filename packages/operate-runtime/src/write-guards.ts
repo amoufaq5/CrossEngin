@@ -959,6 +959,15 @@ export interface LockedDocumentConfig {
    * out to be (ADR-0507): that records where the money already went and changes nothing it posted.
    */
   readonly fillableWhileLocked?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Fields a plain update may **clear** while the document is locked, per locked state: set from a
+   * value to empty, with nothing else changing but the server's own stamps — the inverse of
+   * `fillableWhileLocked`, for a fact that turned out to be false. A completed payment's gateway
+   * payout is cleared when that payout failed (ADR-0658): the money came back to the gateway, and the
+   * payment's cash moves back to the clearing account. A field that is both may be filled from empty
+   * or cleared, but never changed from one value to another in one write.
+   */
+  readonly clearableWhileLocked?: Readonly<Record<string, readonly string[]>>;
 }
 
 /** The stamps a write carries that are the server's and not the caller's edit. */
@@ -1077,23 +1086,39 @@ export function lockedDocumentGuard(config: LockedDocumentConfig): WriteGuard {
         return null;
       }
       const fillable = config.fillableWhileLocked?.[beforeState] ?? [];
-      if (fillable.length > 0) {
+      const clearable = config.clearableWhileLocked?.[beforeState] ?? [];
+      const open = [...new Set([...fillable, ...clearable])];
+      if (open.length > 0) {
         const before = input.before ?? {};
-        const touched = fillable.filter((f) => before[f] !== input.after[f]);
+        const touched = open.filter((f) => before[f] !== input.after[f]);
         if (
           touched.length > 0 &&
-          onlyChange(before, input.after, new Set([...fillable, ...SERVER_STAMPED_ON_UPDATE]))
+          onlyChange(before, input.after, new Set([...open, ...SERVER_STAMPED_ON_UPDATE]))
         ) {
-          const refilled = touched.filter((f) => !isEmptyValue(before[f]));
-          if (refilled.length === 0 && touched.every((f) => !isEmptyValue(input.after[f])))
-            return null;
+          // Each touched field must be a fill (empty → value) it may be filled in, or a clear
+          // (value → empty) it may be cleared in — never a change from one value to another.
+          const filled = (f: string) =>
+            fillable.includes(f) && isEmptyValue(before[f]) && !isEmptyValue(input.after[f]);
+          const cleared = (f: string) =>
+            clearable.includes(f) && !isEmptyValue(before[f]) && isEmptyValue(input.after[f]);
+          if (touched.every((f) => filled(f) || cleared(f))) return null;
+          const refilled = touched.filter(
+            (f) => !isEmptyValue(before[f]) && !isEmptyValue(input.after[f]),
+          );
+          const wronglyCleared = touched.filter(
+            (f) => !isEmptyValue(before[f]) && isEmptyValue(input.after[f]),
+          );
           return {
             status: 422,
             error: lockedError,
             detail:
               refilled.length > 0
-                ? `${nounFor(beforeState)} already names its ${refilled.join(", ")}, which cannot be changed or cleared once set${hintFor(beforeState)}`
-                : `${nounFor(beforeState)} may have its ${touched.join(", ")} filled in, but not cleared${hintFor(beforeState)}`,
+                ? refilled.every((f) => clearable.includes(f))
+                  ? `${nounFor(beforeState)} already names its ${refilled.join(", ")}, which cannot be changed once set (clear it first, if it was wrong)${hintFor(beforeState)}`
+                  : `${nounFor(beforeState)} already names its ${refilled.join(", ")}, which cannot be changed or cleared once set${hintFor(beforeState)}`
+                : wronglyCleared.length > 0
+                  ? `${nounFor(beforeState)} may have its ${wronglyCleared.join(", ")} filled in, but not cleared${hintFor(beforeState)}`
+                  : `${nounFor(beforeState)} may not have its ${touched.join(", ")} filled in${hintFor(beforeState)}`,
           };
         }
       }

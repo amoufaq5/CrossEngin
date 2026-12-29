@@ -111,6 +111,8 @@ import {
   bankStatementGuard,
   bankStatementsWired,
   paymentFeeGuard,
+  paymentRefundPayoutGuard,
+  paymentRefundPayoutWired,
   paymentFeeWired,
 } from "./bank-line-match.js";
 import {
@@ -828,6 +830,8 @@ function defaultWriteGuards(
   // A statement's stated balances hold still once written (ADR-0594).
   if (bankStatementsWired(manifest)) guards.push(bankStatementGuard());
   if (paymentFeeWired(manifest)) guards.push(paymentFeeGuard());
+  // A refund's payout is named only on a refunded payment (ADR-0658).
+  if (paymentRefundPayoutWired(manifest)) guards.push(paymentRefundPayoutGuard());
   // A card payment's reference is the processor's transaction id, recorded once (ADR-0630).
   if (paymentReferenceWired(manifest)) guards.push(paymentReferenceGuard());
   guards.push(...lockedDocumentGuardsFor(manifest, names, "WhtCertificate"));

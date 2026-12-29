@@ -539,6 +539,34 @@ export function paymentFeeGuard(): WriteGuard {
   };
 }
 
+/** The field recording the gateway payout that deducted a refunded payment's refund (ADR-0658). */
+export const PAYMENT_REFUND_PAYOUT_FIELD = "refund_payout_reference";
+
+export function paymentRefundPayoutWired(manifest: Manifest): boolean {
+  return paymentHasField(manifest, PAYMENT_REFUND_PAYOUT_FIELD);
+}
+
+/**
+ * Only a refunded payment has a refund for a payout to deduct (ADR-0658): naming one on a payment in
+ * any other state would say the gateway took back money it never took, and — because the move that
+ * takes the refund out of cash fires only on a refunded payment — would sit there moving nothing.
+ */
+export function paymentRefundPayoutGuard(): WriteGuard {
+  return async (input) => {
+    if (input.entity !== PAYMENT_ENTITY) return null;
+    if (input.operation !== "create" && input.operation !== "update") return null;
+    const v = input.after[PAYMENT_REFUND_PAYOUT_FIELD];
+    if (v === undefined || v === null || v === "") return null;
+    if (input.after["state"] === "refunded") return null;
+    return {
+      status: 422,
+      error: "payment_refund_payout_not_refunded",
+      detail:
+        "refund_payout_reference names the gateway payout that deducted this payment's refund, so it may be set only on a refunded payment",
+    };
+  };
+}
+
 /** The line side: what the bank reported is not edited after import. */
 export function bankStatementLineFixedGuard(): WriteGuard {
   return async (input) => {

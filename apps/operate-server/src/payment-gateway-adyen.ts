@@ -145,7 +145,42 @@ export type AdyenSettlementRow =
    * carries one were paid out to the bank with it. Only its presence is read.
    */
   | { readonly kind: "payout" }
+  /**
+   * A balance carried between batches (`Balancetransfer`, ADR-0658): when a batch's net is below the
+   * payout threshold, Adyen moves it to the next batch rather than paying it out. The report says
+   * which in the {@link ADYEN_MODIFICATION_MERCHANT_REFERENCE_COLUMN} column — "Balancetransfer to
+   * batch 124" in the batch that carried its balance forward, "Balancetransfer from batch 123" in the
+   * batch that received it. Read only from that column; a row without it is `other`.
+   */
+  | {
+      readonly kind: "balance_transfer";
+      readonly direction: "to" | "from";
+      readonly batch: number;
+    }
   | { readonly kind: "other"; readonly type: string };
+
+/** The settlement row type for a balance carried between batches (ADR-0658). */
+export const ADYEN_BALANCE_TRANSFER_TYPE = "Balancetransfer";
+
+/**
+ * An optional settlement report column (ADR-0658): for a `Balancetransfer` row, Adyen writes which
+ * batch the balance went to or came from here. Never required, because the default report may not
+ * carry it; without it a balance transfer cannot be followed and is counted as unread.
+ */
+export const ADYEN_MODIFICATION_MERCHANT_REFERENCE_COLUMN = "Modification Merchant Reference";
+
+const BALANCE_TRANSFER_TEXT = /^Balancetransfer (to|from) batch ([0-9]{1,10})$/i;
+
+/** A `Balancetransfer` row's direction and batch, from the text Adyen writes, or null when unreadable. */
+export function parseAdyenBalanceTransfer(
+  text: string,
+): { readonly direction: "to" | "from"; readonly batch: number } | null {
+  const m = BALANCE_TRANSFER_TEXT.exec(text.trim());
+  if (m === null) return null;
+  const batch = Number(m[2]);
+  if (!Number.isSafeInteger(batch) || batch < 1) return null;
+  return { direction: m[1]!.toLowerCase() === "to" ? "to" : "from", batch };
+}
 
 /** The settlement row type that pays a batch out to the merchant's bank account (ADR-0649). */
 export const ADYEN_PAYOUT_TYPE = "MerchantPayout";
@@ -313,6 +348,13 @@ export function parseAdyenSettlementReport(
     const chargeback = ADYEN_CHARGEBACK_TYPES[type];
     if (type === ADYEN_PAYOUT_TYPE) {
       rows.push({ kind: "payout" });
+      continue;
+    }
+    if (type === ADYEN_BALANCE_TRANSFER_TYPE) {
+      const at = col.get(ADYEN_MODIFICATION_MERCHANT_REFERENCE_COLUMN);
+      const transfer = at === undefined ? null : parseAdyenBalanceTransfer(r.cells[at] ?? "");
+      if (transfer === null) rows.push({ kind: "other", type });
+      else rows.push({ kind: "balance_transfer", ...transfer });
       continue;
     }
     if (type !== "Settled" && type !== "Refunded" && chargeback === undefined) {
