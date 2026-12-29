@@ -1,10 +1,10 @@
 # ADR index
 
-647 records. Generated from the ADR files themselves — regenerate rather than
+654 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 568  **Proposed:** 79
+- **Accepted:** 575  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -659,3 +659,10 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0651](0651-record-search-follow-ups.md) | Record search is limited per person, ranked, usable on a phone, and can keep to fields the person can see | — | Accepted | 2026-12-28 |
 | [0652](0652-bank-feed-revocation-probe-consent-dates-and-in-write-job-enqueue.md) | Bank-feed revocation probe, honest consent dates, and job enqueue inside the write | — | Accepted | 2026-12-28 |
 | [0653](0653-payroll-filing-envelopes-contribution-schedules.md) | Payroll filing envelopes, contribution schedules and settlement snapshots | — | Accepted | 2026-12-28 |
+| [0654](0654-payroll-console-actions-and-stale-link-reminders.md) | Console buttons for a settlement's payment file and the opening conversion; stale sign-in link notices once per person, with reminders | — | Accepted | 2026-12-29 |
+| [0655](0655-payroll-repayment-fx-receivable-backfill-and-directorship-lines.md) | Clearing a foreign-currency receivable to zero, filling in older receivables' balances, and naming the directorship on a pay line | — | Accepted | 2026-12-29 |
+| [0656](0656-cohort-percentages-design-time-fields-paged-margins-three-row-pivots.md) | Cohort percentages in the grid, report time fields in the designer, pivot margins read in pages, and three row fields | — | Accepted | 2026-12-29 |
+| [0657](0657-storage-erasure-versions-bounded-report-writes-backfill-audit.md) | A tenant erasure removes every object version; a report write is bounded; the period back-fill is audited and attributed | — | Accepted | 2026-12-29 |
+| [0658](0658-card-payouts-follow-refunds-failures-and-carried-batches.md) | Card payouts that follow refunds, failures, late charges and carried Adyen batches | — | Accepted | 2026-12-29 |
+| [0659](0659-search-candidates-readable-matching-idle-sweeps.md) | Search ranks past the first page and matches every readable field; two more sweeps leave idle tenants alone | — | Accepted | 2026-12-29 |
+| [0660](0660-scanner-lexer-and-bank-feed-audit.md) | One lexer for the workspace rules, and an audited, tunable bank-feed surface | — | Accepted | 2026-12-29 |

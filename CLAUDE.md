@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**92 packages + 3 apps, 190 meta-schema tables, 36,326 tests**, all green, no
+**92 packages + 3 apps, 190 meta-schema tables, 36,503 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (94 of the 95
@@ -17989,6 +17989,59 @@ without employer facts, a bad delivery page size 400, a re-date dry run changing
 carrying its payout reference, the six new probe kinds answering as the confined role, and both new
 commands exiting 0. Search was then checked live: `match=readable` still found the employee by a readable field, a garbage cursor was 400 `search_request_invalid`, and a burst of 34 searches by one person gave 30 × 200 and 4 × 429 `search_rate_limited` with `retry-after: 59`. Not verified here: any real provider, HMRC, bank, bucket, or Docker.
 
+**Follow-ups from that batch: seven ERP slices and one CRM slice (ERP ADR-0654 – ADR-0660, CRM
+ADR-0033).** Built in parallel worktrees from `eb68b282` and merged with one conflict (the OpenAPI
+field census, which two slices each moved by one field: 710 own, 986 resolved).
+
+- **ADR-0654, payroll console.** Buttons for a settlement's WPS/SIF payment file and for the opening
+  year-to-date conversion; a stale sign-in link is told once per person (the union of
+  `payroll_officer` holders and administrators, not once per audience) and reminded weekly while it
+  stays stale (`PAYROLL_LINK_STALE_REMINDER_EVERY_MS`, exactly once across replicas through the
+  notice ledger). The console panels were not clicked in a browser.
+- **ADR-0655, payroll money.** A gratuity repayment in a foreign currency clears the receivable to
+  zero in both currencies, the difference posted as realized FX; a repayment credits the account the
+  receivable entry debited. `operate-server backfill-gratuity-receivables` fills
+  `receivable_outstanding` for settlements reversed before ADR-0645 (`--plan`, audit row per stamp,
+  never overwrites a differing stamp). A UK pay line can name its directorship span, and a former
+  directorship under an ordinary code is refused by name instead of warned.
+- **ADR-0656, reports.** Cohort grids add a `Period N %` column after each count (a consumer
+  checking the column count sees more columns); the AI designer is taught report time fields with a
+  corrective retry; pivot margins are read in pages of 20,000 up to 100,000; a pivot takes three row
+  fields with subtotals at each level; and a 2×2 pivot, which answered 400 on both stores, runs.
+- **ADR-0657, storage and erasure.** The Article 17 erasure empties a versioned bucket version by
+  version and says so in the attestation (not yet in the signed content); report uploads are bounded
+  at 60 s and lock waits by `lock_timeout`; the erasure-period back-fill writes one audit row per
+  tenant; `meta.subject_erasure_retentions.retain_until_request_id` names the request that set the
+  current date.
+- **ADR-0658, card payouts.** A payout that fails after being paid moves its payments back to
+  clearing; a refund or chargeback after a payout stays out of cash until the payout that took it off
+  (`Payment.refund_payout_reference`); charges a payout carried before the ERP recorded them wait in
+  `meta.tenant_payment_gateways.payout_items_pending`; an Adyen batch with no payout row is traced to
+  the later batch that paid it. Local stand-ins only.
+- **ADR-0659, search and idle work.** Ranking reads up to 100 rows per entity (`rankingComplete`);
+  `match=readable` matches fields that are searchable but not filterable, exactly as typed;
+  continuation past 80 entities was checked live; an `idempotency_retention` probe kind; a late
+  subject-access answer is reported once (`late_answer_reported_at`).
+- **ADR-0660, scanners and bank feeds.** One source lexer (`source-lexer.ts`) handles nested template
+  literals and regex literals for every workspace rule, which surfaced three hidden in-memory stores,
+  one refusal site and four record reads; the record-reads scan brace-matches interfaces; every
+  bank-feed route that changes something writes an audit row first (503 if it cannot);
+  `--bank-feed-revocation-sweep-ms`; a Yapily row with a stored reconfirm-by date counts as stated.
+- **CRM ADR-0033**: marketing approvals follow a chain of up to three delegates; a delegate can post,
+  reimburse or withdraw an expense claim for an away supervisor, recorded as such; four-eyes
+  refusals shown in the reader's words; territory writes from scripts with no tenant context settle
+  each tenant's spells.
+
+**Verified after the merge**: the full sweep green (build, typecheck and **36,503** tests across 94
+members). Live on PG 16 in compose order (`document-indexes` 74 of 74), the API as `crossengin_app`
+with the shipped compose command plus `--subject-access-role erp_admin --subject-erasure
+--payment-gateway-sync`: the previous flow 66 of 67 with the 67th the correct named refusal
+(`payroll_employer_facts_unset`), plus 12 of 12 new checks — a three-row pivot with subtotals, four
+row fields refused, `rankingComplete` on search, the conversion route answering 404 for an unknown
+profile, and the API description built. Each slice's deeper flows were verified live by that slice.
+The CRM merge passed 4,353 of 4,355 tests (the two SMTP timeouts). Not verified here: any real
+provider, HMRC, bank, bucket, or Docker.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -18012,7 +18065,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 647 records; 568 Accepted, 79 Proposed (the
+title or status change cannot drift. 654 records; 575 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 
