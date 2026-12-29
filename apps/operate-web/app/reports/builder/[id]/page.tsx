@@ -21,7 +21,8 @@ import {
   DATE_BUCKETS,
   FILTER_OPS,
   FUNNEL_MAX_STEPS,
-  PIVOT_MAX_FIELDS_PER_SIDE,
+  PIVOT_MAX_COLUMN_FIELDS,
+  PIVOT_MAX_ROW_FIELDS,
   REPORT_KINDS,
   TIME_BUCKETS,
   ROW_LIMIT_MAX,
@@ -387,7 +388,7 @@ function Builder({
   const kind = kindOf(d);
   const grouped = d.groupBy.length > 0;
   const dateFields = fields.filter(isDateField);
-  const maxGroups = kind === "pivot" ? PIVOT_MAX_FIELDS_PER_SIDE * 2 : 2;
+  const maxGroups = kind === "pivot" ? PIVOT_MAX_ROW_FIELDS + PIVOT_MAX_COLUMN_FIELDS : 2;
   const filterable = fields.filter((f) => entity?.filterableFields.includes(f.name));
   const targetOf = (name: string): UiEntitySchema | undefined => {
     const t = fields.find((f) => f.name === name)?.referenceTarget;
@@ -461,7 +462,7 @@ function Builder({
                 onChange={(e) => onChange({ ...d, pivot: { rows: Number(e.target.value) } })}
                 className={`ms-2 ${inputClass}`}
               >
-                {Array.from({ length: PIVOT_MAX_FIELDS_PER_SIDE }, (_, k) => k + 1).map((n) => (
+                {Array.from({ length: PIVOT_MAX_ROW_FIELDS }, (_, k) => k + 1).map((n) => (
                   <option key={n} value={n}>
                     {formatCount(n)}
                   </option>

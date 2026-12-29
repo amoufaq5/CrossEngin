@@ -58,6 +58,7 @@ import {
   normalizeDesignI18n,
   type DesignParentLabels,
 } from "./design-labels.js";
+import { reportFields } from "./report-builder-model.js";
 import { compareJobDeclaration } from "./tenant-jobs.js";
 
 export interface DesignCompletionProvider {
@@ -553,7 +554,9 @@ export function buildDesignSystemPrompt(opts: {
     '- views: record keyed by view id like "customer.list". Give EVERY entity exactly one list view: { kind: "list", entity: EntityName, columns: [{ field: field_name, sortable?: boolean, filterable?: boolean }], sort: [{ field: field_name, direction: "asc"|"desc" }], pageSize: 25 }.',
     "- A view's columns are what the list screen shows, in order: name 3 to 6 of that entity's own declared fields. Only a column can be sorted on, and sort must name a column.",
     "- A classified field may be a column but must carry sortable: false and filterable: false and never appear in sort, so its value is not exposed through sorting or filtering.",
-    "- Every reference target, relation endpoint, permission entity, workflow entity, view entity, and granted role must resolve to something declared in the same manifest.",
+    '- reports (optional, only when asked for): keyed by id. A funnel: { kind: "funnel", entity, steps: [{ name, filter: { field, operator: "eq", value } }, ...] (2 or more), timeWindow: "P30D", timeField?: field_name }.',
+    "- A report time field (a funnel's timeField, a cohort's cohortField, a KPI or timeseries timeField) MUST name one of that entity's own date or datetime fields; a funnel without one counts by created_at.",
+    "- Every reference target, relation endpoint, permission entity, workflow entity, view entity, report entity, and granted role must resolve to something declared in the same manifest.",
     ...designLabelSpecLines(parent !== null),
     ...designJobSpecLines(parent),
     "",
@@ -726,6 +729,53 @@ export function designErasureIssues(manifest: Manifest): readonly string[] {
     issues.push(
       `${name} holds a person's data (a "dataSubject" field, or owned by an entity that has one) but declares no "erasure" — add "erasure": { "action": "delete" | "anonymise" | "retain", "reason": "<one line>" } to ${name} (anonymise needs "anonymiseFields"; retain needs an "obligation")`,
     );
+  }
+  return issues;
+}
+
+/**
+ * Every time field a design's report names that its entity does not hold as a date or an instant
+ * (ADR-0656): a funnel's `timeField` (the date its window bounds, ADR-0646), a cohort's
+ * `cohortField`, a KPI's and its sparkline's `timeField`, and a timeseries' `timeField`. The run
+ * refuses each of them as not runnable (`report-declared.ts`' `temporal`, by the same reading of the
+ * entity's own fields, `reportFields`), so a design that names one would be approved and activated
+ * and its report would never run; the designer asks for a correction while the model still has the
+ * design open. A field read through a reference (a dotted path) is refused here as the run refuses it.
+ * Runs after validation, which has already refused a report naming an entity the design lacks.
+ */
+export function designReportTimeFieldIssues(manifest: Manifest): readonly string[] {
+  const issues: string[] = [];
+  for (const [id, r] of Object.entries(manifest.reports ?? {})) {
+    const named: { readonly role: string; readonly path: string }[] = [];
+    if (r.kind === "funnel" && r.timeField !== undefined)
+      named.push({ role: "timeField", path: r.timeField });
+    if (r.kind === "cohort") named.push({ role: "cohortField", path: r.cohortField });
+    if (r.kind === "timeseries") named.push({ role: "timeField", path: r.timeField });
+    if (r.kind === "kpi") {
+      if (r.timeField !== undefined) named.push({ role: "timeField", path: r.timeField });
+      if (r.sparkline !== undefined)
+        named.push({ role: "sparkline.timeField", path: r.sparkline.timeField });
+    }
+    if (named.length === 0) continue;
+    const fields = reportFields(manifest, r.entity);
+    const dates =
+      fields === null
+        ? []
+        : [...fields.values()].filter((f) => f.use === "date" || f.use === "datetime");
+    const offer =
+      dates.length === 0
+        ? `${r.entity} has no date or datetime field — add one, or give ${r.entity} the "auditable" trait for created_at`
+        : `use one of ${r.entity}'s date or datetime fields: ${dates.map((f) => f.name).join(", ")}`;
+    for (const n of named) {
+      const f = n.path.includes(".") ? undefined : fields?.get(n.path);
+      if (f !== undefined && (f.use === "date" || f.use === "datetime")) continue;
+      const why = n.path.includes(".")
+        ? "is read through a reference, and a report's time field must be the entity's own"
+        : f === undefined
+          ? `is not a field of ${r.entity}`
+          : `is a ${f.kind} field, not a date or datetime`;
+      issues.push(`reports.${id}.${n.role}: "${n.path}" ${why} — ${offer}`);
+    }
   }
   return issues;
 }
@@ -1580,7 +1630,11 @@ export async function designManifest(opts: {
       // After validation, so the removal check runs on a manifest the platform accepts and a
       // corrective message about removals is never mixed with one about broken references.
       const moneyIssues = result.ok
-        ? [...moneyMarkerIssues(manifest), ...designErasureIssues(manifest)]
+        ? [
+            ...moneyMarkerIssues(manifest),
+            ...designErasureIssues(manifest),
+            ...designReportTimeFieldIssues(manifest),
+          ]
         : [];
       if (moneyIssues.length > 0) {
         record(

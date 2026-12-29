@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { percentOf } from "./report-analytics.js";
 import {
   csvCell,
   type AggregateValue,
@@ -30,6 +31,8 @@ const aggregateValue: z.ZodType<AggregateValue> = z.union([
 ]);
 const figures = z.record(aggregateValue);
 const pivotLine = z.object({
+  /** A subtotal's level (ADR-0656); absent on a row, and on a subtotal stored before it, which is level 1. */
+  level: z.number().int().min(1).optional(),
   keys: z.array(scalar),
   labels: z.array(scalar),
   cells: z.array(figures.nullable()),
@@ -99,6 +102,8 @@ export interface GridCsvHeadings {
   readonly cohort: string;
   readonly size: string;
   readonly period: (offset: number) => string;
+  /** A period's percentage of the cohort's size (ADR-0656). */
+  readonly periodPercent: (offset: number) => string;
   readonly beforeCohort: string;
   readonly beyondWindow: string;
   readonly withoutEvent: string;
@@ -111,6 +116,28 @@ function text(v: Scalar | undefined): string {
 /** A group's value as a heading or a row cell: the label read through a reference when shown, else the key. */
 function shownValue(key: Scalar | undefined, label: Scalar | undefined): string {
   return label !== null && label !== undefined ? String(label) : text(key);
+}
+
+/**
+ * The subtotals a pivot shows after row `ri` (ADR-0646, ADR-0656): one per leading prefix of the row
+ * fields whose last row this is, deepest first, as the run answered them. A subtotal with no `level`
+ * was stored before ADR-0656 and is the first row field's. Nothing is recomputed: a prefix whose
+ * subtotal the run did not answer has no line.
+ */
+export function pivotSubtotalsAfterRow(pv: GridPivot, ri: number): GridPivot["rows"] {
+  const subtotals = pv.subtotals ?? null;
+  const row = pv.rows[ri];
+  if (subtotals === null || row === undefined || pv.rowKeys.length < 2) return [];
+  const next = pv.rows[ri + 1];
+  const prefix = (keys: readonly Scalar[], level: number) => JSON.stringify(keys.slice(0, level));
+  const out: GridPivot["rows"][number][] = [];
+  for (let level = pv.rowKeys.length - 1; level >= 1; level -= 1) {
+    const id = prefix(row.keys, level);
+    if (next !== undefined && prefix(next.keys, level) === id) continue;
+    const s = subtotals.find((x) => (x.level ?? 1) === level && prefix(x.keys, level) === id);
+    if (s !== undefined) out.push(s);
+  }
+  return out;
 }
 
 /**
@@ -173,27 +200,26 @@ export function pivotGridCsv(
       ]);
     }
   };
-  const subtotals = pv.subtotals ?? null;
-  const subtotalOf = (first: Scalar) =>
-    subtotals?.find((s) => JSON.stringify(s.keys[0] ?? null) === JSON.stringify(first)) ?? null;
   pv.rows.forEach((row, i) => {
     emit(
       row.keys.map((k, j) => shownValue(k, row.labels[j])),
       row.cells,
       row.total,
     );
-    if (subtotals === null || pv.rowKeys.length < 2) return;
-    const first = row.keys[0] ?? null;
-    const next = pv.rows[i + 1];
-    if (next !== undefined && JSON.stringify(next.keys[0] ?? null) === JSON.stringify(first))
-      return;
-    const s = subtotalOf(first);
-    if (s === null) return;
-    emit(
-      [shownValue(s.keys[0], s.labels[0]), h.subtotal, ...pv.rowKeys.slice(2).map(() => "")],
-      s.cells,
-      s.total,
-    );
+    // Each subtotal ending at this row (ADR-0646, ADR-0656), deepest first: its prefix's values, the
+    // word in the column after them, and blanks for the row fields it does not fix.
+    for (const s of pivotSubtotalsAfterRow(pv, i)) {
+      const level = s.level ?? 1;
+      emit(
+        [
+          ...s.keys.slice(0, level).map((k, j) => shownValue(k, s.labels[j])),
+          h.subtotal,
+          ...pv.rowKeys.slice(level + 1).map(() => ""),
+        ],
+        s.cells,
+        s.total,
+      );
+    }
   });
   emit(
     pv.rowKeys.map((_, i) => (i === 0 ? h.total : "")),
@@ -219,7 +245,9 @@ export function funnelGridCsv(f: GridFunnel, h: GridCsvHeadings): string {
 
 /**
  * A cohort as a grid: one line per cohort, its size, how many of its records had their activity in
- * each period after it, and the records placed outside those periods.
+ * each period after it, the records placed outside those periods, and then each period's count as a
+ * percentage of the cohort's size (ADR-0656). The percentages are appended after every column the
+ * grid wrote before, so a reader of the earlier columns by position or by heading reads what it read.
  */
 export function cohortGridCsv(c: GridCohort, h: GridCsvHeadings): string {
   const periods = Array.from({ length: c.retentionBuckets }, (_, i) => i);
@@ -231,16 +259,24 @@ export function cohortGridCsv(c: GridCohort, h: GridCsvHeadings): string {
       h.beforeCohort,
       h.beyondWindow,
       h.withoutEvent,
+      ...periods.map((p) => h.periodPercent(p)),
     ],
   ];
   c.rows.forEach((r) => {
+    const counts = periods.map((p) => r.cells.find((x) => x.offset === p)?.count ?? 0);
     lines.push([
       r.cohort,
       String(r.size),
-      ...periods.map((p) => String(r.cells.find((x) => x.offset === p)?.count ?? 0)),
+      ...counts.map(String),
       String(r.beforeCohort),
       String(r.beyondWindow),
       String(r.withoutEvent),
+      // Of the cohort's size, as the run route and the console show it (`percentOf`), from the counts
+      // in this line; blank for an empty cohort, which has no share to state.
+      ...counts.map((n) => {
+        const pct = percentOf(n, r.size);
+        return pct === null ? "" : String(pct);
+      }),
     ]);
   });
   return lines.map((l) => l.map(csvCell).join(",")).join("\r\n");

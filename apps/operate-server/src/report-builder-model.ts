@@ -57,12 +57,18 @@ export const REPORT_HOP_READ_CEILING = 500;
 export const REPORT_MAX_COLUMNS = 30;
 export const REPORT_MAX_FILTERS = 20;
 export const REPORT_MAX_AGGREGATES = 10;
-/** Groups a table report takes; a pivot takes up to two row fields and two column fields (ADR-0636). */
+/** Groups a table report takes; a pivot takes up to three row fields and two column fields (ADR-0656). */
 export const REPORT_MAX_GROUPS = 2;
-/** Fields one side of a pivot takes at most (ADR-0636). */
-export const PIVOT_MAX_FIELDS_PER_SIDE = 2;
+/**
+ * Row fields a pivot takes at most (ADR-0656; two before it, ADR-0636). Each row field past the first
+ * adds a subtotal level, and each level is two more margin groupings, so three row fields is six
+ * margin statements beside the cells.
+ */
+export const PIVOT_MAX_ROW_FIELDS = 3;
+/** Column fields a pivot takes at most (ADR-0636). */
+export const PIVOT_MAX_COLUMN_FIELDS = 2;
 /** Groups any definition carries at most: a pivot's two sides. Only a pivot reaches past `REPORT_MAX_GROUPS`. */
-export const REPORT_MAX_GROUPS_ANY_KIND = PIVOT_MAX_FIELDS_PER_SIDE * 2;
+export const REPORT_MAX_GROUPS_ANY_KIND = PIVOT_MAX_ROW_FIELDS + PIVOT_MAX_COLUMN_FIELDS;
 export const REPORT_MAX_SORTS = 3;
 /** Steps one funnel may declare; past it the report is not runnable. */
 export const FUNNEL_MAX_STEPS = 10;
@@ -118,7 +124,7 @@ export const ReportDefinitionSchema = z
     kind: z.enum(REPORT_KINDS).optional(),
     /** A pivot's split of `groupBy`: the first `rows` groups are its row fields, the rest its columns. */
     pivot: z
-      .object({ rows: z.number().int().min(1).max(PIVOT_MAX_FIELDS_PER_SIDE) })
+      .object({ rows: z.number().int().min(1).max(PIVOT_MAX_ROW_FIELDS) })
       .strict()
       .optional(),
     /**
@@ -377,6 +383,13 @@ export interface ReportPlanInput {
   readonly listConfig: ListConfig | null;
   /** The fields of an entity this viewer is not shown, as the gateway would redact them from a list or a read. */
   readonly withheldFor: (entity: string) => ReadonlySet<string>;
+  /**
+   * A pivot's margin or subtotal grouping (ADR-0656), planned as a table report beside the pivot's
+   * cells. Such a grouping groups by a prefix of the row fields and the column fields together — up to
+   * four fields with three row fields — which a table report a person saves may not, so the table's
+   * group limit is the pivot's here. Every other check is the table report's own.
+   */
+  readonly pivotMargin?: boolean;
 }
 
 export function columnKey(field: string, via: string | null | undefined): string {
@@ -460,7 +473,7 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
   }
 
   // ---- kind (ADR-0636) ----
-  const kindRefusal = kindShapeRefusal(d, fields, withheld);
+  const kindRefusal = kindShapeRefusal(d, fields, withheld, input.pivotMargin === true);
   if (kindRefusal !== null) return kindRefusal;
 
   // ---- filters ----
@@ -738,6 +751,7 @@ function kindShapeRefusal(
   d: ReportDefinition,
   fields: ReadonlyMap<string, ReportFieldInfo>,
   withheld: ReadonlySet<string>,
+  pivotMargin: boolean,
 ): ReportPlanRefused | null {
   const kind = reportKindOf(d);
   for (const k of ["pivot", "funnel", "cohort"] as const) {
@@ -750,10 +764,10 @@ function kindShapeRefusal(
       return refused("report_definition_invalid", `a ${k} report names its ${k} part`);
   }
   if (kind === "table") {
-    if (d.groupBy.length > REPORT_MAX_GROUPS)
+    if (d.groupBy.length > (pivotMargin ? REPORT_MAX_GROUPS_ANY_KIND : REPORT_MAX_GROUPS))
       return refused(
         "report_definition_invalid",
-        `a table groups by at most ${REPORT_MAX_GROUPS.toString()} things; a pivot takes up to ${PIVOT_MAX_FIELDS_PER_SIDE.toString()} row and ${PIVOT_MAX_FIELDS_PER_SIDE.toString()} column fields`,
+        `a table groups by at most ${REPORT_MAX_GROUPS.toString()} things; a pivot takes up to ${PIVOT_MAX_ROW_FIELDS.toString()} row and ${PIVOT_MAX_COLUMN_FIELDS.toString()} column fields`,
       );
     return null;
   }
@@ -765,10 +779,10 @@ function kindShapeRefusal(
   if (kind === "pivot") {
     const rows = d.pivot!.rows;
     const cols = d.groupBy.length - rows;
-    if (cols < 1 || cols > PIVOT_MAX_FIELDS_PER_SIDE)
+    if (cols < 1 || cols > PIVOT_MAX_COLUMN_FIELDS)
       return refused(
         "report_definition_invalid",
-        `a pivot of ${rows.toString()} row field(s) takes 1 to ${PIVOT_MAX_FIELDS_PER_SIDE.toString()} column fields after them in its groups; it has ${Math.max(0, cols).toString()}`,
+        `a pivot of ${rows.toString()} row field(s) takes 1 to ${PIVOT_MAX_COLUMN_FIELDS.toString()} column fields after them in its groups; it has ${Math.max(0, cols).toString()}`,
       );
     return null;
   }

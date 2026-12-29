@@ -16,6 +16,7 @@ import { formatCell, formatCount } from "@/lib/format";
 import { tr } from "@/lib/i18n";
 import {
   isAnalyticsNotComputedReason,
+  pivotSubtotalsAfterRow,
   type AggregateValue,
   type AnalysedResult,
   type AnalyticsNotComputed,
@@ -69,19 +70,9 @@ function PivotView({
     if (group.via !== null && label !== null) return <>{String(label)}</>;
     return <ValueCell schema={schema} entity={entity} field={group.field} value={key} />;
   };
-  // A subtotal sits after the last row of its first row field's value (ADR-0646); rows arrive ordered
-  // field by field, so that row is the one whose next row names a different value.
-  const sameFirst = (a: readonly Scalar[] | undefined, b: readonly Scalar[] | undefined) =>
-    a !== undefined &&
-    b !== undefined &&
-    JSON.stringify(a[0] ?? null) === JSON.stringify(b[0] ?? null);
-  const subtotalAfter = (ri: number) => {
-    const subtotals = pivot.subtotals ?? null;
-    const row = pivot.rows[ri];
-    if (subtotals === null || row === undefined || sameFirst(row.keys, pivot.rows[ri + 1]?.keys))
-      return null;
-    return subtotals.find((st) => sameFirst(st.keys, row.keys)) ?? null;
-  };
+  // The subtotals after a row (ADR-0646, ADR-0656): one per leading prefix of the row fields whose
+  // last row it is, deepest first; rows arrive ordered field by field.
+  const subtotalsAfter = (ri: number) => pivotSubtotalsAfterRow(pivot, ri);
   const figures = (cell: Readonly<Record<string, AggregateValue>> | null, strong = false) =>
     cell === null ? (
       <span className="text-ink-faint">{tr("reportBuilder.pivotEmptyCell")}</span>
@@ -123,7 +114,7 @@ function PivotView({
           </thead>
           <tbody>
             {pivot.rows.map((r, ri) => {
-              const subtotal = subtotalAfter(ri);
+              const subtotals = subtotalsAfter(ri);
               return (
                 <Fragment key={ri}>
                   <tr className="border-t border-line">
@@ -141,31 +132,35 @@ function PivotView({
                       {figures(r.total, true)}
                     </td>
                   </tr>
-                  {subtotal !== null && (
-                    <tr className="border-t border-line bg-surface-soft">
-                      <th className="px-3 py-2 text-start font-semibold text-ink">
-                        {keyCell(
-                          rowGroups[0],
-                          subtotal.keys[0] ?? null,
-                          subtotal.labels[0] ?? null,
-                        )}
-                      </th>
-                      <th
-                        colSpan={Math.max(1, pivot.rowKeys.length - 1)}
-                        className="px-3 py-2 text-start font-semibold text-ink-muted"
+                  {subtotals.map((subtotal) => {
+                    const level = subtotal.level ?? 1;
+                    return (
+                      <tr
+                        key={`subtotal-${level.toString()}`}
+                        className="border-t border-line bg-surface-soft"
                       >
-                        {tr("reportBuilder.pivotSubtotal")}
-                      </th>
-                      {subtotal.cells.map((cell, i) => (
-                        <td key={i} className="px-3 py-2 text-end align-top">
-                          {figures(cell, true)}
+                        {subtotal.keys.slice(0, level).map((key, i) => (
+                          <th key={i} className="px-3 py-2 text-start font-semibold text-ink">
+                            {keyCell(rowGroups[i], key, subtotal.labels[i] ?? null)}
+                          </th>
+                        ))}
+                        <th
+                          colSpan={Math.max(1, pivot.rowKeys.length - level)}
+                          className="px-3 py-2 text-start font-semibold text-ink-muted"
+                        >
+                          {tr("reportBuilder.pivotSubtotal")}
+                        </th>
+                        {subtotal.cells.map((cell, i) => (
+                          <td key={i} className="px-3 py-2 text-end align-top">
+                            {figures(cell, true)}
+                          </td>
+                        ))}
+                        <td className="px-3 py-2 text-end align-top">
+                          {figures(subtotal.total, true)}
                         </td>
-                      ))}
-                      <td className="px-3 py-2 text-end align-top">
-                        {figures(subtotal.total, true)}
-                      </td>
-                    </tr>
-                  )}
+                      </tr>
+                    );
+                  })}
                 </Fragment>
               );
             })}

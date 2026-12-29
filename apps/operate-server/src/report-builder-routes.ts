@@ -82,7 +82,10 @@ import {
   cohortOf as cohortTableOf,
   funnelSteps,
   funnelWindowStart,
+  pivotKeyId,
+  pivotMarginNeeds,
   pivotOf,
+  readMarginPages,
 } from "./report-analytics.js";
 import {
   comparisonWindows,
@@ -153,10 +156,19 @@ export const REPORT_BUILDER_REFUSAL_CODES = [
 type Rec = Readonly<Record<string, unknown>>;
 
 /**
- * Groups one pivot margin grouping reads at most (ADR-0646): the group ceiling a database run reads,
- * where it read the row limit (5,000). The cost is measured in ADR-0646.
+ * Groups one page of a pivot margin grouping reads (ADR-0656): the group ceiling one database
+ * statement reads (ADR-0646).
  */
-export const PIVOT_MARGIN_GROUP_CEILING = REPORT_GROUP_CEILING;
+export const PIVOT_MARGIN_PAGE_SIZE = REPORT_GROUP_CEILING;
+
+/**
+ * Groups one pivot margin grouping reads at most across its pages (ADR-0656), five pages. A grouping
+ * stops paging as soon as it has found every margin a shown cell needs, so a pivot whose shown
+ * columns rank among the first 20,000 still costs one statement per margin; only one whose shown
+ * columns rank further pays for more pages, each a full re-aggregation. Past this ceiling a shown
+ * column keeps no margin and `marginsComplete` says so. The cost is measured in ADR-0656.
+ */
+export const PIVOT_MARGIN_GROUP_CEILING = 100_000;
 
 /**
  * A reading a run makes beside its own figures (ADR-0636): a pivot's margins, a funnel's steps, a
@@ -165,7 +177,15 @@ export const PIVOT_MARGIN_GROUP_CEILING = REPORT_GROUP_CEILING;
  * the record path `memory` is given the records the run drained, when it drained them.
  */
 interface RunExtra<T> {
-  readonly database: (agg: EntityAggregator, snapshot: boolean) => Promise<T | null>;
+  /**
+   * `run` is the report's own figures, read just before — in the same snapshot when the store offers
+   * one: a pivot's margins page until they have found every margin its shown cells need (ADR-0656).
+   */
+  readonly database: (
+    agg: EntityAggregator,
+    snapshot: boolean,
+    run: ComputedReport,
+  ) => Promise<T | null>;
   readonly memory: (drained: {
     /** The run's own records, or null when the run was computed by the database. */
     readonly records: readonly Rec[] | null;
@@ -425,6 +445,7 @@ const AGGREGATE_WORDS: Readonly<Record<string, Readonly<Record<string, string>>>
     cohort: "Cohort",
     size: "Size",
     period: "Period {n}",
+    periodPercent: "Period {n} %",
     beforeCohort: "Before the cohort",
     beyondWindow: "Beyond the periods shown",
     withoutEvent: "Without the activity",
@@ -451,6 +472,7 @@ const AGGREGATE_WORDS: Readonly<Record<string, Readonly<Record<string, string>>>
     cohort: "المجموعة",
     size: "الحجم",
     period: "الفترة {n}",
+    periodPercent: "الفترة {n} ٪",
     beforeCohort: "قبل المجموعة",
     beyondWindow: "بعد الفترات المعروضة",
     withoutEvent: "دون النشاط",
@@ -682,7 +704,11 @@ export function buildReportBuilder(
   };
 
   /** A plan for this viewer, or the refusal that stops it. */
-  const plan = (c: Caller, d: ReportDefinition): ReportPlan | HandlerOutput => {
+  const plan = (
+    c: Caller,
+    d: ReportDefinition,
+    reading: { readonly pivotMargin?: boolean } = {},
+  ): ReportPlan | HandlerOutput => {
     const entry = c.facts.recordQuery.catalog.get(d.entity);
     if (entry !== undefined && !listable(c, d.entity)) {
       return refuse(
@@ -696,6 +722,7 @@ export function buildReportBuilder(
       manifest,
       listConfig: entry?.listConfig ?? null,
       withheldFor: (entity) => withheldOn(c, entity, entity === d.entity ? "list" : "read"),
+      ...(reading.pivotMargin === true ? { pivotMargin: true } : {}),
     });
     if (!planned.ok) return refuse(planned.status, planned.code, planned.detail);
     return planned;
@@ -853,7 +880,8 @@ export function buildReportBuilder(
       const answers = await readHops(c, figures.computed);
       // And the run's extra reading (ADR-0636) — a pivot's margins, a funnel's steps, a cohort's
       // periods — so it describes the moment the report's own figures do.
-      const read = extra === undefined ? null : await extra.database(agg, snapshot);
+      const read =
+        extra === undefined ? null : await extra.database(agg, snapshot, figures.computed);
       return { ...figures, answers, extra: read === null ? null : { value: read } };
     };
     try {
@@ -1389,8 +1417,12 @@ export function buildReportBuilder(
   };
 
   /** A plan for a definition derived from a report, refused exactly as the report's own. */
-  const derivedPlan = (c: Caller, d: ReportDefinition): ReportPlan => {
-    const p = plan(c, d);
+  const derivedPlan = (
+    c: Caller,
+    d: ReportDefinition,
+    reading: { readonly pivotMargin?: boolean } = {},
+  ): ReportPlan => {
+    const p = plan(c, d, reading);
     if ("kind" in p) throw new Answered(p);
     return p;
   };
@@ -1438,12 +1470,19 @@ export function buildReportBuilder(
     readonly total: number;
   }
 
+  /** One subtotal level's groupings as read (ADR-0656): by its prefix and the columns, and by it alone. */
+  interface SubtotalLevelRead {
+    readonly level: number;
+    readonly cells: MarginGrouping;
+    readonly totals: MarginGrouping;
+  }
+
   /** What a pivot's margins read: the row and column groupings, and where they were computed. */
   interface PivotMarginsRead {
     readonly rows: MarginGrouping;
     readonly columns: MarginGrouping;
-    /** With two row fields (ADR-0646): by the first row field and the columns, and by it alone. */
-    readonly subtotals: { readonly cells: MarginGrouping; readonly totals: MarginGrouping } | null;
+    /** With two or more row fields (ADR-0646, ADR-0656): one entry per leading prefix of the row fields. */
+    readonly subtotals: readonly SubtotalLevelRead[] | null;
     readonly path: "database" | "memory";
     readonly snapshot: boolean;
   }
@@ -1452,15 +1491,16 @@ export function buildReportBuilder(
    * A pivot's margins (ADR-0636): the same report grouped by its row fields alone and by its column
    * fields alone, read beside the cells — inside the run's own snapshot on the database path, and over
    * the run's own records on the record path — so a margin is that grouping's own figure and never a
-   * sum of cells. With two row fields the subtotals per first row field are two more groupings read
-   * the same way (ADR-0646). Every plan is derived from the viewer's report before anything is read, so
-   * it is refused exactly as the report is.
+   * sum of cells. With two or more row fields the subtotals at each leading prefix of the row fields
+   * are two more groupings each, read the same way (ADR-0646, ADR-0656). Every plan is derived from the
+   * viewer's report before anything is read, so it is refused exactly as the report is.
    *
-   * A margin grouping reads up to `PIVOT_MARGIN_GROUP_CEILING` groups (ADR-0646), where it read the row
-   * limit (5,000), and the answer says how many it read of how many there were. A shown row is always
-   * among the first groups by key — the cells are read in key order and cut at the report's limit — so
-   * only a pivot of more distinct column values than the ceiling can leave a shown column without its
-   * margin, which `marginsComplete` then says.
+   * On the database path a margin grouping reads in pages of `PIVOT_MARGIN_PAGE_SIZE` groups, in key
+   * order, and stops as soon as it has found every margin the run's shown cells need — so a shown
+   * column ranking past the first page still gets its margin — or when the groups run out, or at
+   * `PIVOT_MARGIN_GROUP_CEILING` (ADR-0656). The pages are read inside the run's snapshot, so they
+   * neither repeat nor skip a group; outside one (`snapshot: false`) they can, which the answer already
+   * says. The record path groups at most `REPORT_READ_CEILING` records, so its margins are never cut.
    */
   const pivotExtra = (
     c: Caller,
@@ -1471,44 +1511,94 @@ export function buildReportBuilder(
     const table = tableDefinitionOf(d);
     const rows = pv.rowKeys.length;
     const marginPlan = (groupBy: ReportDefinition["groupBy"]): ReportPlan => ({
-      ...derivedPlan(c, { ...table, groupBy, sort: [], limit: REPORT_ROW_LIMIT_MAX }),
+      // Planned as a pivot's margin, so a prefix of the row fields and the column fields together
+      // (up to four) is not refused by a saved table's group limit (ADR-0656).
+      ...derivedPlan(
+        c,
+        { ...table, groupBy, sort: [], limit: REPORT_ROW_LIMIT_MAX },
+        { pivotMargin: true },
+      ),
       // Past the row limit a saved definition may name: a margin is read to the group ceiling.
       limit: PIVOT_MARGIN_GROUP_CEILING,
     });
     const rowPlan = marginPlan(d.groupBy.slice(0, rows));
     const colPlan = marginPlan(d.groupBy.slice(rows));
-    const subPlans =
-      rows >= 2
-        ? {
-            cells: marginPlan([d.groupBy[0]!, ...d.groupBy.slice(rows)]),
-            totals: marginPlan([d.groupBy[0]!]),
-          }
-        : null;
+    const subPlans: { level: number; cells: ReportPlan; totals: ReportPlan }[] = [];
+    for (let level = 1; level < rows; level += 1) {
+      subPlans.push({
+        level,
+        cells: marginPlan([...d.groupBy.slice(0, level), ...d.groupBy.slice(rows)]),
+        totals: marginPlan(d.groupBy.slice(0, level)),
+      });
+    }
     return {
-      database: async (agg, snapshot) => {
+      database: async (agg, snapshot, run) => {
         const entry = c.facts.recordQuery.catalog.get(p.entity);
         if (entry === undefined) return null;
-        const read = async (mp: ReportPlan): Promise<MarginGrouping | null> => {
-          const dec = pushdownFor(mp, manifest, entry.listConfig, PIVOT_MARGIN_GROUP_CEILING);
-          if (dec.kind === "memory") return null;
-          const res = await agg.aggregateRecords(c.tenantId, mp.entity, dec.query);
-          return {
-            groups: reportFromAggregate(mp, dec, res, null, snapshot).computed.groupedRows,
-            read: res.groups.length,
-            total: Math.max(res.groupCount, res.groups.length),
-          };
+        const needs = pivotMarginNeeds({
+          rowKeys: pv.rowKeys,
+          columnKeys: pv.columnKeys,
+          groups: run.groupedRows,
+        });
+        /**
+         * One margin grouping, read page by page (ADR-0656) until every id in `needed` was read (the
+         * margins the shown cells need, keyed over `keys`), the groups run out, or the ceiling.
+         */
+        const read = async (
+          mp: ReportPlan,
+          keys: readonly string[],
+          needed: ReadonlySet<string>,
+        ): Promise<MarginGrouping | null> => {
+          const out = await readMarginPages({
+            needed,
+            idOf: (g) => pivotKeyId(g, keys),
+            pageSize: PIVOT_MARGIN_PAGE_SIZE,
+            ceiling: PIVOT_MARGIN_GROUP_CEILING,
+            fetch: async (offset, limit) => {
+              const pagePlan = { ...mp, limit };
+              const dec = pushdownFor(pagePlan, manifest, entry.listConfig, limit);
+              if (dec.kind === "memory") return null;
+              const res = await agg.aggregateRecords(c.tenantId, mp.entity, {
+                ...dec.query,
+                ...(offset > 0 ? { groupOffset: offset } : {}),
+              });
+              return {
+                groups: reportFromAggregate(pagePlan, dec, res, null, snapshot).computed
+                  .groupedRows,
+                returned: res.groups.length,
+                groupCount: res.groupCount,
+              };
+            },
+          });
+          return out === null ? null : { groups: out.groups, read: out.read, total: out.total };
         };
-        const r = await read(rowPlan);
-        const col = await read(colPlan);
+        const rowFields = pv.rowKeys;
+        const r = await read(rowPlan, rowFields, needs.rows);
+        const col = await read(colPlan, pv.columnKeys, needs.columns);
         if (r === null || col === null) return null;
-        let subtotals: PivotMarginsRead["subtotals"] = null;
-        if (subPlans !== null) {
-          const cells = await read(subPlans.cells);
-          const totals = await read(subPlans.totals);
+        const subtotals: SubtotalLevelRead[] = [];
+        for (const sp of subPlans) {
+          const prefix = rowFields.slice(0, sp.level);
+          const cells = await read(
+            sp.cells,
+            [...prefix, ...pv.columnKeys],
+            needs.subtotalCells.get(sp.level) ?? new Set(),
+          );
+          const totals = await read(
+            sp.totals,
+            prefix,
+            needs.subtotalTotals.get(sp.level) ?? new Set(),
+          );
           if (cells === null || totals === null) return null;
-          subtotals = { cells, totals };
+          subtotals.push({ level: sp.level, cells, totals });
         }
-        return { rows: r, columns: col, subtotals, path: "database", snapshot };
+        return {
+          rows: r,
+          columns: col,
+          subtotals: subPlans.length === 0 ? null : subtotals,
+          path: "database",
+          snapshot,
+        };
       },
       memory: async ({ records }) => {
         const recs = records ?? (await drain(c, p)).records;
@@ -1524,9 +1614,13 @@ export function buildReportBuilder(
           rows: grouping(rowPlan),
           columns: grouping(colPlan),
           subtotals:
-            subPlans === null
+            subPlans.length === 0
               ? null
-              : { cells: grouping(subPlans.cells), totals: grouping(subPlans.totals) },
+              : subPlans.map((sp) => ({
+                  level: sp.level,
+                  cells: grouping(sp.cells),
+                  totals: grouping(sp.totals),
+                })),
           path: "memory",
           snapshot: false,
         };
@@ -1565,23 +1659,31 @@ export function buildReportBuilder(
           subtotals:
             margins.subtotals === null
               ? null
-              : {
-                  cells: margins.subtotals.cells.groups,
-                  totals: margins.subtotals.totals.groups,
-                },
+              : margins.subtotals.map((l) => ({
+                  level: l.level,
+                  cells: l.cells.groups,
+                  totals: l.totals.groups,
+                })),
         },
       }),
-      // How far each margin grouping looked (ADR-0646): a grouping that read fewer groups than there
-      // were may leave a shown row or column without its margin, which `marginsComplete` says.
+      // How far each margin grouping looked (ADR-0646, ADR-0656): a grouping that read fewer groups
+      // than there were stopped once it had every margin a shown cell needs, or at the ceiling — the
+      // second leaves a shown row or column without its margin, which `marginsComplete` says.
       marginReads: {
         ceiling: PIVOT_MARGIN_GROUP_CEILING,
+        pageSize: PIVOT_MARGIN_PAGE_SIZE,
         rows: reads(margins.rows),
         columns: reads(margins.columns),
-        ...(margins.subtotals === null
+        ...(margins.subtotals === null || margins.subtotals[0] === undefined
           ? {}
           : {
-              subtotalCells: reads(margins.subtotals.cells),
-              subtotalTotals: reads(margins.subtotals.totals),
+              subtotalCells: reads(margins.subtotals[0].cells),
+              subtotalTotals: reads(margins.subtotals[0].totals),
+              subtotalLevels: margins.subtotals.map((l) => ({
+                level: l.level,
+                cells: reads(l.cells),
+                totals: reads(l.totals),
+              })),
             }),
       },
     };
@@ -2189,6 +2291,7 @@ export function buildReportBuilder(
         cohort: words["cohort"]!,
         size: words["size"]!,
         period: (n) => words["period"]!.replace("{n}", String(n)),
+        periodPercent: (n) => words["periodPercent"]!.replace("{n}", String(n)),
         beforeCohort: words["beforeCohort"]!,
         beyondWindow: words["beyondWindow"]!,
         withoutEvent: words["withoutEvent"]!,

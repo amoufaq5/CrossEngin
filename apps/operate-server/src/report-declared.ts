@@ -2,7 +2,8 @@ import { cronExpressionCanEverMatch, isResolvableTimeZone } from "@crossengin/jo
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import {
-  PIVOT_MAX_FIELDS_PER_SIDE,
+  PIVOT_MAX_COLUMN_FIELDS,
+  PIVOT_MAX_ROW_FIELDS,
   REPORT_MAX_GROUPS,
   REPORT_ROW_LIMIT_MAX,
   ReportDefinitionSchema,
@@ -659,15 +660,12 @@ function translate(
       break;
     }
     case "pivot": {
-      // Up to two row fields by up to two column fields (ADR-0636): the grouped run groups by all of
-      // them, which only a pivot may.
-      if (
-        r.rows.length > PIVOT_MAX_FIELDS_PER_SIDE ||
-        r.columns.length > PIVOT_MAX_FIELDS_PER_SIDE
-      ) {
+      // Up to three row fields by up to two column fields (ADR-0636, ADR-0656): the grouped run groups
+      // by all of them, which only a pivot may.
+      if (r.rows.length > PIVOT_MAX_ROW_FIELDS || r.columns.length > PIVOT_MAX_COLUMN_FIELDS) {
         throw new NotRunnable(
           "shape_not_runnable",
-          `${id} pivots ${r.rows.length.toString()} row field(s) by ${r.columns.length.toString()} column field(s); a pivot here takes at most ${PIVOT_MAX_FIELDS_PER_SIDE.toString()} on each side`,
+          `${id} pivots ${r.rows.length.toString()} row field(s) by ${r.columns.length.toString()} column field(s); a pivot here takes at most ${PIVOT_MAX_ROW_FIELDS.toString()} row and ${PIVOT_MAX_COLUMN_FIELDS.toString()} column fields`,
         );
       }
       const sides = [...r.rows, ...r.columns].map((f) => pathOf(id, f));

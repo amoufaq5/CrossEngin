@@ -91,6 +91,14 @@ export interface EntityAggregateQuery {
   /** Groups returned at most, in `order`. The result says when there were more. */
   readonly groupCeiling: number;
   /**
+   * Groups skipped first, in `order` (ADR-0656), so a caller can read the groups past one ceiling in
+   * pages. Absent or 0 reads from the first group. The order is total (the keys follow as the
+   * tie-break), so inside one snapshot consecutive pages neither repeat nor skip a group; across
+   * separate reads they can, which a caller that pages outside a snapshot must say. `groupCount` is
+   * still every group there is.
+   */
+  readonly groupOffset?: number;
+  /**
    * The order groups are returned and cut in. Absent or empty is every group key ascending; either
    * way the keys follow as the tie-break, so the order is total.
    */
