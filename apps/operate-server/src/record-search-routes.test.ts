@@ -12,11 +12,13 @@ import {
   RECORD_SEARCH_ROUTE_REFUSALS,
   RecordSearchRateLimiter,
   buildRecordSearchRoutes,
+  containsAsWritten,
   fieldWeight,
   foldForMatch,
   matchTier,
   recordSearchScore,
   searchHitOf,
+  termComparableAsWritten,
   type RecordSearchAnswer,
   type RecordSearchWiring,
 } from "./record-search-routes.js";
@@ -558,5 +560,132 @@ describe("record search readable-only matching (ADR-0651)", () => {
     const hr = await get(server, "/v1/search?q=secretive&match=readable", "key-hr");
     const employees = (hr.json as RecordSearchAnswer).groups.find((g) => g.entity === "Employee");
     expect(employees?.records[0]?.match?.field).toBe("work_email");
+  });
+});
+
+describe("record search ranks past the list's first page (ADR-0659)", () => {
+  it("ranks an exact match that sits past the first 20 rows of the list's default order", async () => {
+    const { server, seed } = await harness();
+    for (let i = 1; i <= 25; i++)
+      await seed("Account", { name: `Alpha zed ${String(i).padStart(2, "0")}`, status: "active" });
+    // Sorts after every "Alpha …" row under the Account list's name order, so a 20-row read missed it.
+    await seed("Account", { name: "Zed", status: "active" });
+    const answer = (await get(server, "/v1/search?q=zed&entity=Account", "key-admin"))
+      .json as RecordSearchAnswer;
+    const accounts = answer.groups.find((g) => g.entity === "Account");
+    expect(accounts?.records[0]?.label).toBe("Zed");
+    expect(accounts?.records[0]?.score).toBe(43);
+    expect(accounts?.rankingComplete).toBe(true);
+    expect(accounts?.hasMore).toBe(true);
+    expect(RECORD_SEARCH_BOUNDS.rankCandidates).toBe(100);
+  });
+
+  it("says the ranking is incomplete when the list has more matching rows than it read", async () => {
+    const { server, seed } = await harness();
+    for (let i = 1; i <= RECORD_SEARCH_BOUNDS.rankCandidates + 1; i++)
+      await seed("Account", { name: `Beta qux ${String(i).padStart(3, "0")}`, status: "active" });
+    const answer = (await get(server, "/v1/search?q=qux&entity=Account", "key-admin"))
+      .json as RecordSearchAnswer;
+    const accounts = answer.groups.find((g) => g.entity === "Account");
+    expect(accounts?.rankingComplete).toBe(false);
+    expect(accounts?.hasMore).toBe(true);
+    expect(accounts?.records).toHaveLength(RECORD_SEARCH_BOUNDS.defaultPerEntity);
+  });
+});
+
+describe("record search matches a readable field the list cannot filter by, as written (ADR-0659)", () => {
+  it("compares ASCII letters but I case-insensitively, and everything else exactly", () => {
+    expect(containsAsWritten("Acme Operating", "acme")).toBe(true);
+    expect(containsAsWritten("ACME", "acme")).toBe(true);
+    // `I` and `i` lower differently under a Turkish collation, so they match only as written.
+    expect(containsAsWritten("ISTANBUL", "istanbul")).toBe(false);
+    expect(containsAsWritten("Istanbul", "Istanbul")).toBe(true);
+    // An accent is not folded: narrower than the store's match, never wider.
+    expect(containsAsWritten("Ácme", "acme")).toBe(false);
+    expect(containsAsWritten("Ácme", "Ácme")).toBe(true);
+    expect(containsAsWritten("anything", "")).toBe(false);
+    expect(termComparableAsWritten("acme")).toBe(true);
+    expect(termComparableAsWritten("a\\b")).toBe(false);
+    expect(termComparableAsWritten("e\u0301")).toBe(false);
+  });
+
+  async function bankWorld() {
+    const h = await harness();
+    // BankAccount has no list view, so its text fields are searchable and none is filterable; the
+    // viewer may not read `account_identifier` (commercial_sensitive).
+    await h.seed("BankAccount", {
+      name: "Acme Operating",
+      currency: "USD",
+      account_identifier: "GB33ZEBU0000001",
+      is_active: true,
+    });
+    await h.seed("BankAccount", {
+      name: "Payroll",
+      currency: "EUR",
+      account_identifier: "GB33ACME0000002",
+      is_active: true,
+    });
+    return h;
+  }
+
+  it("finds a record by a readable field the list cannot filter by", async () => {
+    const { server } = await bankWorld();
+    const res = await get(
+      server,
+      "/v1/search?q=ACME&match=readable&entity=BankAccount",
+      "key-viewer",
+    );
+    const answer = res.json as RecordSearchAnswer;
+    expect(answer.skipped).toEqual([]);
+    const banks = answer.groups.find((g) => g.entity === "BankAccount");
+    // "Payroll" matched `?q=acme` only through the hidden identifier, so it is dropped.
+    expect(banks?.records.map((r) => r.label)).toEqual(["Acme Operating"]);
+    expect(banks?.records[0]?.match).toEqual({ field: "name", text: "Acme Operating" });
+    expect(banks?.matchedAsWritten).toEqual(["name", "currency"]);
+    expect(banks?.unmatchedFields).toBeUndefined();
+    // The `?q=` list's fullness counts hidden matches, so it is never told.
+    expect(banks?.rankingComplete).toBe(false);
+    expect(banks?.hasMore).toBe(true);
+    expect(res.text).not.toContain("GB33");
+    expect(res.text).not.toContain("account_identifier");
+  });
+
+  it("returns nothing for a term only a hidden field holds", async () => {
+    const { server } = await bankWorld();
+    const res = await get(
+      server,
+      "/v1/search?q=zebu&match=readable&entity=BankAccount",
+      "key-viewer",
+    );
+    const answer = res.json as RecordSearchAnswer;
+    expect(answer.groups.find((g) => g.entity === "BankAccount")).toBeUndefined();
+    // The default still answers as the list's own ?q= does, which matches the hidden field.
+    const all = (await get(server, "/v1/search?q=zebu&entity=BankAccount", "key-viewer"))
+      .json as RecordSearchAnswer;
+    expect(all.groups.find((g) => g.entity === "BankAccount")?.records).toHaveLength(1);
+  });
+
+  it("does not compare a term the store reads differently, and says so", async () => {
+    const { server } = await bankWorld();
+    const res = await get(
+      server,
+      `/v1/search?q=${encodeURIComponent("acme\\")}&match=readable&entity=BankAccount`,
+      "key-viewer",
+    );
+    const answer = res.json as RecordSearchAnswer;
+    expect(answer.groups).toEqual([]);
+    expect(answer.skipped).toEqual([{ entity: "BankAccount", reason: "no_readable_match" }]);
+  });
+
+  it("answers as the default for a caller who may read every searchable field", async () => {
+    const { server } = await bankWorld();
+    const res = await get(
+      server,
+      "/v1/search?q=acme&match=readable&entity=BankAccount",
+      "key-admin",
+    );
+    const banks = (res.json as RecordSearchAnswer).groups.find((g) => g.entity === "BankAccount");
+    expect(banks?.records.map((r) => r.label).sort()).toEqual(["Acme Operating", "Payroll"]);
+    expect(banks?.matchedAsWritten).toBeUndefined();
   });
 });

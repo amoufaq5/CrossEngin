@@ -538,6 +538,18 @@ function Group({
           })}
         </p>
       ) : null}
+      {group.rankingComplete === false ? (
+        <p className="ms-2 text-ink-faint">{tr("recordSearch.rankingPartial")}</p>
+      ) : null}
+      {group.matchedAsWritten !== undefined && group.matchedAsWritten.length > 0 ? (
+        <p className="ms-2 text-ink-faint">
+          {tr("recordSearch.matchedAsWritten", {
+            fields: group.matchedAsWritten
+              .map((f) => fieldLabel(schema, group.entity, f))
+              .join(", "),
+          })}
+        </p>
+      ) : null}
       {group.unmatchedFields !== undefined && group.unmatchedFields.length > 0 ? (
         <p className="ms-2 text-ink-faint">
           {tr("recordSearch.unmatched", {

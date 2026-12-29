@@ -273,15 +273,17 @@ export class PostgresSubjectAccessRequestStore implements SubjectAccessRequestSt
   }
 
   /**
-   * Answers recorded after the deadline (Art. 12(3), and Art. 12(4) for a refusal), newest first —
-   * a comparison between two stored columns, so the finding is a property of the rows and not of
-   * when anyone asks.
+   * Answers recorded after the deadline (Art. 12(3), and Art. 12(4) for a refusal) that the sweep has
+   * not yet reported, newest first — a comparison between two stored columns, so the finding is a
+   * property of the rows and not of when anyone asks. A reported one is left out (ADR-0659): an
+   * answer is terminal, so its lateness is said once rather than every hour for ever.
    */
   async answeredLate(tenantId: string, limit: number): Promise<SubjectAccessRequestPage> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query<SubjectAccessRequestRow>(
         `SELECT ${this.cols} FROM ${this.table}
           WHERE tenant_id = $1::uuid
+            AND late_answer_reported_at IS NULL
             AND ((status = 'complete' AND completed_at > deadline_at)
               OR (status = 'rejected' AND rejected_at > deadline_at))
           ORDER BY coalesce(completed_at, rejected_at) DESC, request_id DESC
@@ -289,6 +291,33 @@ export class PostgresSubjectAccessRequestStore implements SubjectAccessRequestSt
         [tenantId, limit],
       );
       return readRowsWithUnreadable(res.rows, rowToRequest, (r) => textIdentity(r, "request_id"));
+    });
+  }
+
+  /**
+   * Records that the deadline sweep reported these requests' late answers (ADR-0659), so neither the
+   * sweep's late read nor the due-work probe returns them again. Guarded by the late predicate and by
+   * `late_answer_reported_at IS NULL`, so it marks only a request that is late and not yet marked —
+   * an id that names an unanswered request, an answer in time, or another tenant's request marks
+   * nothing. Answers how many rows it marked.
+   */
+  async markLateAnswersReported(
+    tenantId: string,
+    requestIds: readonly string[],
+    at: Date,
+  ): Promise<number> {
+    if (requestIds.length === 0) return 0;
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const res = await tx.query(
+        `UPDATE ${this.table} SET late_answer_reported_at = $3::timestamptz
+          WHERE tenant_id = $1::uuid
+            AND request_id = ANY($2::text[])
+            AND late_answer_reported_at IS NULL
+            AND ((status = 'complete' AND completed_at > deadline_at)
+              OR (status = 'rejected' AND rejected_at > deadline_at))`,
+        [tenantId, [...requestIds], at.toISOString()],
+      );
+      return res.rowCount;
     });
   }
 

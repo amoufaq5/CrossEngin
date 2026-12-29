@@ -267,8 +267,9 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     // `subject_access_requests.extension_notice_queued_at`, plus ADR-0621's
     // `subject_erasure_retentions.retain_until`, plus ADR-0629's
     // `subject_erasure_retention_periods.set_at`, plus ADR-0638's
-    // `subject_erasure_retentions.closed_at`.
-    expect(instantRanges.length).toBe(70);
+    // `subject_erasure_retentions.closed_at`, plus ADR-0659's
+    // `subject_access_requests.late_answer_reported_at`.
+    expect(instantRanges.length).toBe(71);
     // ADR-0464's six text-length bounds use the catalog's `char_length(x) BETWEEN …` idiom, which
     // this taxonomy leaves unclassified like the nine siblings already in the tail. Named rather
     // than absorbed into the ceiling, so the fence still holds at 25 for everything else.

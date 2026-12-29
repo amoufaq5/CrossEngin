@@ -5739,6 +5739,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // ADR-0650: the access-request deadline sweep and the track-and-trace drain.
       ...(subjectAccessRequests !== null ? ["the access-request deadline sweep"] : []),
       ...(trackTrace !== null ? ["the track-and-trace drain"] : []),
+      // ADR-0659: the gateway's idempotency-record reaper.
+      ...(options.pgIdempotencyStore ? ["the idempotency-record reaper"] : []),
     ];
     if (
       conn !== undefined &&
@@ -8892,9 +8894,29 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     console.info(`[idempotency] ${IDEMPOTENCY_FK_HINT}`);
     // Not a second flag: a durable store that needs another opt-in to stop growing is a feature
     // with a trap in it, so mounting the store mounts the reaper.
+    // ADR-0659: with the due-work probe, the hourly reap deletes only for tenants holding a lapsed
+    // record; a probe that fails is reported and that pass deletes for every active tenant.
+    const idempotencyProbeConn = conn;
     idempotencyPrune = new IdempotencyPruneScheduler({
       store: pgIdempotency,
       tenants: new PostgresTenantSource(conn),
+      ...(workProbe.dueWork === "available"
+        ? {
+            dueTenants: async (at: Date) => {
+              const due = await dueTenantSet(
+                idempotencyProbeConn,
+                "idempotency_retention",
+                at.toISOString(),
+              );
+              if (due.ok) return due.ids;
+              console.warn(
+                "[idempotency] due-work probe failed; this reap visited every active tenant",
+                due.error,
+              );
+              return null;
+            },
+          }
+        : {}),
       onError: (err) =>
         console.error(
           `[idempotency] prune failed: ${err instanceof Error ? err.message : String(err)}`,

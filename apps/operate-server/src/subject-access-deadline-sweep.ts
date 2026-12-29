@@ -35,6 +35,7 @@ export interface SubjectAccessDeadlineSource {
     readonly records: readonly SubjectAccessRequest[];
     readonly unreadable: readonly UnreadableRow[];
   }>;
+  /** Answers recorded after their deadline that have not yet been reported (ADR-0659). */
   answeredLate(
     tenantId: string,
     limit: number,
@@ -42,6 +43,26 @@ export interface SubjectAccessDeadlineSource {
     readonly records: readonly SubjectAccessRequest[];
     readonly unreadable: readonly UnreadableRow[];
   }>;
+  /**
+   * Records that these late answers were reported, so `answeredLate` and the due-work probe stop
+   * returning them (ADR-0659). Required: a source that cannot mark would leave its company listed
+   * by the probe, and its late answers reported, every hour for ever.
+   */
+  markLateAnswersReported(
+    tenantId: string,
+    requestIds: readonly string[],
+    at: Date,
+  ): Promise<number>;
+}
+
+/**
+ * The requests a report's findings say were answered late, which the scheduler marks reported once
+ * the report has been said (ADR-0659). Only `answered_late`: an unanswered request can still change,
+ * and an unreadable row has no id to mark and goes on being reported, which is the honest answer for
+ * a row nobody can assess.
+ */
+export function lateAnswerIds(report: SubjectAccessDeadlineReport): readonly string[] {
+  return report.findings.filter((f) => f.standing === "answered_late").map((f) => f.requestId);
 }
 
 export interface SubjectAccessDeadlineFinding {

@@ -492,6 +492,7 @@ describe("the access-request deadline sweep on the scheduler (ADR-0595)", () => 
             return { records: [], unreadable: [] };
           },
           answeredLate: async () => ({ records: [], unreadable: [] }),
+          markLateAnswersReported: () => Promise.resolve(0),
         },
         warningDays: 7,
         everyMs: 60 * 60 * 1000,
@@ -525,6 +526,7 @@ describe("the access-request deadline sweep on the scheduler (ADR-0595)", () => 
             throw new Error("read refused");
           },
           answeredLate: async () => ({ records: [], unreadable: [] }),
+          markLateAnswersReported: () => Promise.resolve(0),
         },
         warningDays: 7,
         everyMs: 1,
@@ -610,6 +612,7 @@ describe("the access-request deadline sweep on the scheduler (ADR-0595)", () => 
             unreadable: [],
           }),
           answeredLate: async () => ({ records: [], unreadable: [] }),
+          markLateAnswersReported: () => Promise.resolve(0),
         },
         warningDays: 7,
         everyMs: 1,
@@ -642,6 +645,127 @@ describe("the access-request deadline sweep on the scheduler (ADR-0595)", () => 
       "subject_access_deadline:sar_test00000001:2",
     ]);
     expect(asked[0]).toEqual(["dpo"]);
+  });
+
+  describe("a late answer is reported once and then marked (ADR-0659)", () => {
+    const late = (id: string) =>
+      ({
+        id,
+        tenantId: TENANT,
+        subjectId: null,
+        subjectEntity: "Person",
+        subjectField: "email",
+        subjectIdentifierDigest: "a".repeat(64),
+        digestKeyVersion: 1,
+        legalBasis: "gdpr_article_15",
+        status: "complete",
+        submittedAt: "2026-01-01T10:00:00.000Z",
+        submittedBy: "u1",
+        submittedByContact: null,
+        deadlineAt: "2026-02-01T10:00:00.000Z",
+        deadlineTimeZone: null,
+        extensionNoticeQueuedAt: null,
+        deadlineExtendedAt: null,
+        deadlineExtendedBy: null,
+        deadlineExtensionReason: null,
+        verifiedAt: "2026-01-02T00:00:00.000Z",
+        verifiedBy: "u2",
+        inProgressAt: "2026-01-03T00:00:00.000Z",
+        completedAt: "2026-02-10T00:00:00.000Z",
+        completedBy: "u2",
+        rejectedAt: null,
+        rejectedBy: null,
+        rejectedReason: null,
+        deferredUntil: null,
+        deferralReason: null,
+        requestedFormat: "json",
+        includeDerivedData: false,
+        nodeCount: 0,
+        edgeCount: 0,
+        bytesProduced: 10,
+        bundleSha256: "b".repeat(64),
+        bundleStorageUri: null,
+        bundleEncryptionKeyFingerprint: null,
+        deliveredAt: null,
+      }) as never;
+
+    function scheduler(opts: {
+      readonly lateIds: string[];
+      readonly marked: { tenantId: string; ids: readonly string[] }[];
+      readonly order: string[];
+      readonly markFails?: boolean;
+      readonly errors?: string[];
+    }) {
+      let clock = 0;
+      return new AutomationNoticeScheduler({
+        tenants: { activeTenantIds: () => [] },
+        notices: { record: async () => false },
+        failures: null,
+        scan: null,
+        // Each tick a minute on, so the one-millisecond interval lets every tick sweep.
+        now: () => new Date(Date.parse("2026-03-15T00:00:00.000Z") + 60_000 * clock++),
+        subjectAccessDeadlines: {
+          tenants: { activeTenantIds: () => [TENANT] },
+          source: {
+            unanswered: async () => ({ records: [], unreadable: [] }),
+            answeredLate: async () => ({
+              records: opts.lateIds.map((id) => late(id)),
+              unreadable: [],
+            }),
+            markLateAnswersReported: async (tenantId, ids) => {
+              opts.order.push("mark");
+              if (opts.markFails === true) throw new Error("write refused");
+              opts.marked.push({ tenantId, ids });
+              // The mark takes the rows out of the late read, as the store's predicate does.
+              opts.lateIds.splice(0, opts.lateIds.length);
+              return ids.length;
+            },
+          },
+          warningDays: 7,
+          everyMs: 1,
+          notifyRoles: [],
+          recipients: { usersHolding: async () => [] },
+          onReport: (r) =>
+            opts.order.push(`report:${r.findings.map((f) => f.standing).join(",") || "none"}`),
+        },
+        onError: (_e, where) => opts.errors?.push(where.pass),
+      });
+    }
+
+    it("marks the reported late answers after the report, so the next sweep says nothing", async () => {
+      const marked: { tenantId: string; ids: readonly string[] }[] = [];
+      const order: string[] = [];
+      const s = scheduler({ lateIds: ["sar_late00000001"], marked, order });
+      await s.tick();
+      expect(order).toEqual(["report:answered_late", "mark"]);
+      expect(marked).toEqual([{ tenantId: TENANT, ids: ["sar_late00000001"] }]);
+      await s.tick();
+      // Nothing late is left to read, so nothing is reported and nothing is marked.
+      expect(order).toEqual(["report:answered_late", "mark", "report:none"]);
+    });
+
+    it("a mark that fails is reported, and the late answer is said again next sweep", async () => {
+      const order: string[] = [];
+      const errors: string[] = [];
+      const s = scheduler({
+        lateIds: ["sar_late00000001"],
+        marked: [],
+        order,
+        markFails: true,
+        errors,
+      });
+      await s.tick();
+      await s.tick();
+      expect(errors).toEqual(["subject_access_late_answers", "subject_access_late_answers"]);
+      expect(order).toEqual(["report:answered_late", "mark", "report:answered_late", "mark"]);
+    });
+
+    it("marks nothing when no answer was late", async () => {
+      const order: string[] = [];
+      const s = scheduler({ lateIds: [], marked: [], order });
+      await s.tick();
+      expect(order).toEqual(["report:none"]);
+    });
   });
 });
 

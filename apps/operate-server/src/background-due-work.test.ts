@@ -1,3 +1,4 @@
+import { PostgresIdempotencyStore } from "@crossengin/api-gateway-pg";
 import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
 import {
   DUE_WORK_PREDICATES,
@@ -413,7 +414,13 @@ describe("nextDeclaredVisitMs", () => {
 
   it("answers the next slot once the live one was seen done", () => {
     const seen = new Map();
-    const next = nextDeclaredVisitMs({ tenantId: T(1), schedules, runs: [run({})], now: NOW, seen });
+    const next = nextDeclaredVisitMs({
+      tenantId: T(1),
+      schedules,
+      runs: [run({})],
+      now: NOW,
+      seen,
+    });
     expect(new Date(next).toISOString()).toBe("2026-12-24T08:00:00.000Z");
     // A later visit that the runner skipped (its own memo) still trusts what was seen.
     const later = nextDeclaredVisitMs({
@@ -507,7 +514,9 @@ describe("the ADR-0650 due-work predicates are the sweeps' own deletes and reads
     await new PostgresIntegrationStore(conn).sweepFinished(T(1), "2026-12-01T00:00:00.000Z", 500);
     const store = squash(sql.join("\n"));
     expect(store).toContain("d.status IN ('delivered', 'failed', 'dropped')");
-    expect(store).toContain("COALESCE(d.delivered_at, d.failed_at, d.created_at) < $2::timestamptz");
+    expect(store).toContain(
+      "COALESCE(d.delivered_at, d.failed_at, d.created_at) < $2::timestamptz",
+    );
     expect(squash(DUE_WORK_PREDICATES.webhook_retention)).toBe(
       "w.status IN ('delivered', 'failed', 'dropped') AND COALESCE(w.delivered_at, w.failed_at, w.created_at) < p_now",
     );
@@ -523,10 +532,36 @@ describe("the ADR-0650 due-work predicates are the sweeps' own deletes and reads
     const store = squash(sql.join("\n"));
     expect(store).toContain("(status = 'complete' AND completed_at > deadline_at)");
     expect(store).toContain("(status = 'rejected' AND rejected_at > deadline_at)");
+    // ADR-0659: a late answer already reported is in neither the read nor the probe.
+    expect(store).toContain("AND late_answer_reported_at IS NULL");
     const p = squash(DUE_WORK_PREDICATES.subject_access_deadline);
     expect(p).toContain("s.status NOT IN ('complete', 'rejected')");
-    expect(p).toContain("(s.status = 'complete' AND s.completed_at > s.deadline_at)");
-    expect(p).toContain("(s.status = 'rejected' AND s.rejected_at > s.deadline_at)");
+    expect(p).toContain(
+      "OR (s.late_answer_reported_at IS NULL AND ((s.status = 'complete' AND s.completed_at > s.deadline_at)",
+    );
+    expect(p).toContain("OR (s.status = 'rejected' AND s.rejected_at > s.deadline_at))))");
+    // The mark writes only a late, unmarked answer: the same predicate, guarded the same way.
+    const marked = recording(() => ({ rows: [], rowCount: 1 }));
+    await new PostgresSubjectAccessRequestStore(marked.conn).markLateAnswersReported(
+      T(1),
+      ["sar_a"],
+      new Date("2026-12-01T00:00:00.000Z"),
+    );
+    const update = squash(marked.sql.find((q) => q.includes("UPDATE")) ?? "");
+    expect(update).toContain("SET late_answer_reported_at = $3::timestamptz");
+    expect(update).toContain("AND late_answer_reported_at IS NULL");
+    expect(update).toContain("(status = 'complete' AND completed_at > deadline_at)");
+    expect(update).toContain("(status = 'rejected' AND rejected_at > deadline_at)");
+  });
+
+  it("idempotency retention: deleteExpired's lapsed-TTL test, against the later of both clocks", async () => {
+    const { conn, sql } = recording();
+    await new PostgresIdempotencyStore(conn).deleteExpired(new Date(), T(1));
+    const store = squash(sql.join("\n"));
+    expect(store).toContain("WHERE tenant_id = $1 AND expires_at < $2");
+    expect(squash(DUE_WORK_PREDICATES.idempotency_retention)).toBe(
+      "i.expires_at < GREATEST(p_now, now())",
+    );
   });
 
   it("track and trace: claimDue's pending, due and lapsed-claim test, against the later of both clocks", async () => {
@@ -611,6 +646,7 @@ describe("the access-request deadline sweep visits only companies holding a requ
           Promise.resolve({ records: [], unreadable: [] })
         ),
         answeredLate: () => Promise.resolve({ records: [], unreadable: [] }),
+        markLateAnswersReported: () => Promise.resolve(0),
       },
       warningDays: 7,
       everyMs: 60 * 60 * 1000,

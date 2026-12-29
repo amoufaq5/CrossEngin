@@ -41,9 +41,12 @@ export const recordSearch: TranslationOf<typeof en> = {
   "recordSearch.matchReadable": "طابِق الحقول التي أراها فقط",
   "recordSearch.matchReadableHint": "يُستبعد السجل الذي لا يطابق إلا في حقل مخفي عنك.",
   "recordSearch.bestFirst": "الأكثر مطابقة أولًا.",
-  "recordSearch.unmatched": "لم يُبحث فيها، للاقتصار على الحقول التي تراها: {fields}",
+  "recordSearch.unmatched": "لم يُبحث فيها: {fields}",
+  "recordSearch.matchedAsWritten": "طوبقت كما كُتبت، مع مقارنة التشكيل والعلامات حرفيًا: {fields}",
+  "recordSearch.rankingPartial":
+    "رُتّبت من أوائل المطابقات فقط؛ قد تكون مطابقة أفضل أبعد في القائمة.",
   "recordSearch.skipNoReadableMatch":
-    "{entity}: لا يمكن البحث بأي من الحقول التي تراها وحدها، فلم يُبحث فيها.",
+    "{entity}: لا يمكن البحث بأي من الحقول التي تراها دون الحقول المخفية، فلم يُبحث فيها.",
   "recordSearch.searchNext": {
     zero: "ابحث في أنواع سجلات أخرى",
     one: "ابحث في نوع سجلات آخر",

@@ -70,6 +70,7 @@ export const DUE_WORK_KINDS = [
   "webhook_retention",
   "subject_access_deadline",
   "track_trace",
+  "idempotency_retention",
 ] as const;
 export type DueWorkKind = (typeof DUE_WORK_KINDS)[number];
 
@@ -210,8 +211,11 @@ const BANK_FEED_REVOCATION_PREDICATE = `c.revocation_status = 'pending'
  *   an event kept longer is listed and visited for nothing; never the other way round.
  * - **Subject access deadline** (`p_now` unused): the sweep's two reads — a request not yet answered
  *   (any status other than the two answers, a superset of `UNANSWERED_SUBJECT_ACCESS_STATUSES`), or one
- *   answered after its deadline. Whether an unanswered request is approaching its deadline depends on
- *   the warning days and the clock, so every unanswered request lists its tenant.
+ *   answered after its deadline whose late answer the sweep has not yet reported (ADR-0659: an answer
+ *   is terminal, so once its lateness has been reported nothing about that row can become a new
+ *   finding, and `late_answer_reported_at` is what the sweep writes after its report). Whether an
+ *   unanswered request is approaching its deadline depends on the warning days and the clock, so
+ *   every unanswered request lists its tenant.
  * - **Track and trace** (`p_now` = now): `PostgresTrackTraceStore.claimDue` — a pending event whose
  *   attempt time has come and whose claim, if any, lapsed; the per-authority ordering guard is left
  *   out, which only widens it. Compared against the later of the caller's clock and the database's,
@@ -228,11 +232,23 @@ const REPORT_RUN_RETENTION_PREDICATE = `r.status <> 'running' AND r.started_at <
 const WEBHOOK_RETENTION_PREDICATE = `w.status IN ('delivered', 'failed', 'dropped')
          AND COALESCE(w.delivered_at, w.failed_at, w.created_at) < p_now`;
 const SUBJECT_ACCESS_DEADLINE_PREDICATE = `(s.status NOT IN ('complete', 'rejected')
-          OR (s.status = 'complete' AND s.completed_at > s.deadline_at)
-          OR (s.status = 'rejected' AND s.rejected_at > s.deadline_at))`;
+          OR (s.late_answer_reported_at IS NULL
+              AND ((s.status = 'complete' AND s.completed_at > s.deadline_at)
+                OR (s.status = 'rejected' AND s.rejected_at > s.deadline_at))))`;
 const TRACK_TRACE_PREDICATE = `e.status = 'pending'
          AND e.next_attempt_at <= GREATEST(p_now, now())
          AND (e.claimed_until IS NULL OR e.claimed_until < GREATEST(p_now, now()))`;
+
+/**
+ * `PostgresIdempotencyStore.deleteExpired`'s predicate (ADR-0659; `p_now` = now): a gateway
+ * idempotency record whose TTL has lapsed. The reaper (`apps/operate-server/src/gateway-idempotency.ts`)
+ * issued that `DELETE` once per active tenant per hour whether or not the tenant held a record, which
+ * ADR-0650 measured at 1,000 statements an hour at 1,000 tenants; with this kind it deletes only where a
+ * lapsed record exists. Compared against the later of the caller's clock and the database's, for the
+ * webhook drain's reason: a skewed caller widens the list and never narrows it. `idx_gateway_idempotency_expires`
+ * serves it. `background-due-work.test.ts` pins it against the store's SQL.
+ */
+const IDEMPOTENCY_RETENTION_PREDICATE = `i.expires_at < GREATEST(p_now, now())`;
 
 /** The predicates, exported for the tests that pin them against the claim and store SQL. */
 export const DUE_WORK_PREDICATES: Readonly<
@@ -269,6 +285,7 @@ export const DUE_WORK_PREDICATES: Readonly<
   webhook_retention: WEBHOOK_RETENTION_PREDICATE,
   subject_access_deadline: SUBJECT_ACCESS_DEADLINE_PREDICATE,
   track_trace: TRACK_TRACE_PREDICATE,
+  idempotency_retention: IDEMPOTENCY_RETENTION_PREDICATE,
 };
 
 const DUE_WORK_BODY = `
@@ -404,6 +421,14 @@ BEGIN
            SELECT e.tenant_id FROM meta.track_trace_events e
             WHERE ${TRACK_TRACE_PREDICATE})
        ORDER BY t.id;
+  ELSIF p_kind = 'idempotency_retention' THEN
+    RETURN QUERY
+      SELECT t.id FROM meta.tenants t
+       WHERE t.status <> 'deleted'
+         AND t.id IN (
+           SELECT i.tenant_id FROM meta.gateway_idempotency_records i
+            WHERE ${IDEMPOTENCY_RETENTION_PREDICATE})
+       ORDER BY t.id;
   ELSE
     RAISE EXCEPTION 'unknown due-work kind %', p_kind USING ERRCODE = '22023';
   END IF;
@@ -432,7 +457,7 @@ const FINGERPRINT_BODY = `
  * is safe here (nothing is built from a function's output, unlike `ce_unaccent`'s indexes), and it is
  * what keeps a deployment's function in step with the binary on the next `up`.
  */
-export const WORK_PROBE_FUNCTIONS_SQL = `-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640, ADR-0650, ADR-0652). Generated
+export const WORK_PROBE_FUNCTIONS_SQL = `-- The two SECURITY DEFINER functions the API's background workers read (ADR-0623, ADR-0632, ADR-0640, ADR-0650, ADR-0652, ADR-0659). Generated
 -- from packages/workflow-runtime-pg/src/due-work-probe.ts, which a test compares this file against
 -- byte for byte: edit the TypeScript and copy its WORK_PROBE_FUNCTIONS_SQL here, never this file
 -- alone. Included from app-role.sql, which runs it as the catalog owner on every \`up\`.

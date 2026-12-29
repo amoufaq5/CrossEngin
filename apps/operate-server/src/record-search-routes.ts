@@ -46,6 +46,15 @@ import { refusalOf, type OperationDispatcher } from "./operation-dispatch.js";
  * term. With `match=readable` an entity with a hidden searchable field is searched instead by one
  * `<field>[contains]=` list per readable searchable field the list can filter by, and the rows are
  * merged: each such list answers a subset of what `?q=` answers, so this narrows and never widens.
+ * A readable searchable field the list cannot filter by is matched from one `?q=` list's rows, keeping
+ * a row only where that field contains the term as written (ADR-0659), which implies the store's own
+ * match on it — so a row returned because a hidden field matched is dropped, and plain lists accept
+ * nothing they did not before.
+ *
+ * **Ranked from more than the first page** (ADR-0659). Each list run is asked for up to
+ * `rankCandidates` rows in the same statement, so a better match past the list's first page is
+ * ranked; a group whose lists had more matching rows than that says `rankingComplete: false`, and so
+ * does every group matched as written, whose `?q=` list's fullness also counts hidden matches.
  *
  * **Never silent.** An entity that is searched and refused is named with the list's own code; an
  * entity the caller may list that declares no searchable field is named; an entity left out by the
@@ -66,10 +75,15 @@ export const RECORD_SEARCH_BOUNDS = {
   defaultPerEntity: 5,
   maxPerEntity: 10,
   /**
-   * Rows each entity's list is asked for, so the ranking has more than the shown hits to choose
-   * from (never fewer than the hits asked for, never more than the list's own `maxLimit`).
+   * Rows each list run is asked for, so the ranking chooses from up to this many matching rows rather
+   * than only the first page of the list's default order (ADR-0659; it was 20). One list run per
+   * field set either way: the rows come back in the same statement, never a second page, so a search
+   * still costs at most `maxFieldListsPerEntity` list runs per entity, which is what the per-person
+   * limit is sized against. Never fewer than the hits asked for, never more than the list's own
+   * `maxLimit`. When the list had more matching rows than this, the group says `rankingComplete:
+   * false`: a better match may sit past them, unread.
    */
-  rankPool: 20,
+  rankCandidates: 100,
   /** Hits in one answer across every entity; the lowest-ranked are cut and the answer says so. */
   maxTotal: 50,
   /**
@@ -85,8 +99,10 @@ export const RECORD_SEARCH_BOUNDS = {
   /** Characters of a matching field's text returned beside a hit. */
   snippetLength: 120,
   /**
-   * With `match=readable`, the most `[contains]` lists run for one entity; readable fields past it
-   * are named in the group's `unmatchedFields` as `field_cap`.
+   * With `match=readable`, the most list runs for one entity. Up to this many `[contains]` lists when
+   * every readable searchable field is filterable; otherwise one fewer, plus one `?q=` list whose rows
+   * are kept only where a readable field the `[contains]` lists did not cover contains the term as
+   * written (ADR-0659).
    */
   maxFieldListsPerEntity: 6,
 } as const;
@@ -204,8 +220,9 @@ export const RECORD_SEARCH_SKIP_REASONS = [
   /** The caller may list it; it declares no searchable field, so `?q=` would be refused. */
   "no_searchable_fields",
   /**
-   * `match=readable` only: the caller may read none of its searchable fields that its list can
-   * filter by, so nothing could be matched without matching a field the caller is not shown.
+   * `match=readable` only: no searchable field the caller may read could be matched — none is
+   * readable, or every readable one is one the store cannot search or the term cannot be compared
+   * on (ADR-0659) — so nothing could be matched without matching a field the caller is not shown.
    */
   "no_readable_match",
   /** Its list refused the search; the list's own code and detail ride beside. */
@@ -223,8 +240,24 @@ export type RecordSearchNotSearchedReason = (typeof RECORD_SEARCH_NOT_SEARCHED_R
 export const RECORD_SEARCH_MATCH_MODES = ["all", "readable"] as const;
 export type RecordSearchMatchMode = (typeof RECORD_SEARCH_MATCH_MODES)[number];
 
-/** Why a readable searchable field was not matched under `match=readable`. */
-export const RECORD_SEARCH_UNMATCHED_REASONS = ["not_filterable", "field_cap"] as const;
+/**
+ * Why a readable searchable field was not matched under `match=readable` (ADR-0659). A readable field
+ * the list cannot filter by is matched as written from the `?q=` list's rows now, so the two earlier
+ * reasons (`not_filterable`, `field_cap`) have no case left and are gone. What remains:
+ *
+ * - `store_narrowed`: the store answered the `?q=` list without that field (an encrypted column,
+ *   ADR-0359), so a row it returned matched on some other field — possibly a hidden one.
+ * - `search_refused`: the `?q=` list was refused (its code is the entity's own on a plain search);
+ *   the `[contains]` lists still ran.
+ * - `term_not_comparable`: the term holds a backslash, which the store's `ILIKE` reads as an escape,
+ *   or a combining mark, which its accent fold may remove — so a match as written would not imply
+ *   the store's own match, and a row matched only on a hidden field could pass.
+ */
+export const RECORD_SEARCH_UNMATCHED_REASONS = [
+  "store_narrowed",
+  "search_refused",
+  "term_not_comparable",
+] as const;
 export type RecordSearchUnmatchedReason = (typeof RECORD_SEARCH_UNMATCHED_REASONS)[number];
 
 export interface RecordSearchHit {
@@ -250,6 +283,13 @@ export interface RecordSearchGroup {
   readonly hasMore: boolean;
   /** The total cap cut this group's hits short. */
   readonly cutByTotal: boolean;
+  /**
+   * Every row the entity's lists match was ranked (ADR-0659). False when a list had more matching
+   * rows than `rankCandidates`, so a better match than the ones shown may sit past them, unread — and
+   * always false (with `hasMore` true) for a group with `matchedAsWritten` fields, because the `?q=`
+   * list those come from also counts rows matching a hidden field, so its fullness is not told.
+   */
+  readonly rankingComplete: boolean;
   /** Searchable fields the store left out of the match (ADR-0359), as the list reported them. */
   readonly searchNarrowedBy?: readonly string[];
   /** `match=readable` only: readable searchable fields that were not matched, and why. */
@@ -257,6 +297,12 @@ export interface RecordSearchGroup {
     readonly field: string;
     readonly reason: RecordSearchUnmatchedReason;
   }[];
+  /**
+   * `match=readable` only: readable searchable fields matched as written rather than by the store's
+   * accent-folded match, because the list cannot filter by them (ADR-0659). A value spelled with an
+   * accent the term lacks is not found through these.
+   */
+  readonly matchedAsWritten?: readonly string[];
 }
 
 export interface RecordSearchSkip {
@@ -433,13 +479,15 @@ export const RECORD_SEARCH_ROUTE_DESCRIPTION: OpenApiRouteDescription = {
             type: "array",
             items: {
               type: "object",
-              required: ["entity", "slug", "records", "hasMore", "cutByTotal"],
+              required: ["entity", "slug", "records", "hasMore", "cutByTotal", "rankingComplete"],
               properties: {
                 entity: { type: "string" },
                 slug: { type: "string" },
                 hasMore: { type: "boolean" },
                 cutByTotal: { type: "boolean" },
+                rankingComplete: { type: "boolean" },
                 searchNarrowedBy: STRING_ARRAY,
+                matchedAsWritten: STRING_ARRAY,
                 unmatchedFields: {
                   type: "array",
                   items: {
@@ -581,6 +629,34 @@ export function fieldWeight(field: string): 1 | 2 | 3 {
 export function recordSearchScore(field: string, value: string, term: string): number {
   const tier = matchTier(foldForMatch(value), foldForMatch(term.trim()));
   return tier === 0 ? 0 : tier * 10 + fieldWeight(field);
+}
+
+/** ASCII letters lowered except `I`, the one whose lowering differs between collations (ADR-0659). */
+function lowerAsciiExceptI(s: string): string {
+  return s.replace(/[A-HJ-Z]/g, (c) => c.toLowerCase());
+}
+
+/**
+ * Whether a term can be compared as written (ADR-0659). A backslash is the store's `ILIKE` escape, so
+ * `a\b` there means the literal `ab`; a combining mark may be removed by its accent fold. For any
+ * other term, a value containing it as written is one the store's match contains too.
+ */
+export function termComparableAsWritten(term: string): boolean {
+  return !/[\\\p{M}]/u.test(term);
+}
+
+/**
+ * Whether `value` contains `term` as written: exactly, except that ASCII letters other than `I`
+ * compare case-insensitively (ADR-0659). Chosen so it can only be **stricter** than the store's
+ * `fold(value) ILIKE '%' || fold(term) || '%'` and the in-memory store's lowercase match: both apply a
+ * per-character mapping to both sides, so a value holding the term as written holds it after the
+ * mapping too. ASCII case is safe in every collation but for `I`/`i`, which a Turkish or Azeri
+ * collation lowers to the dotless `ı` and leaves `i` alone, so those two must match exactly.
+ * Anything wider would let a row the `?q=` list returned for a hidden field pass as a readable match.
+ */
+export function containsAsWritten(value: string, term: string): boolean {
+  if (term === "") return false;
+  return lowerAsciiExceptI(value).includes(lowerAsciiExceptI(term));
 }
 
 function snakeOf(entity: string): string {
@@ -815,11 +891,13 @@ type EntityOutcome =
       /** In ranked order, best first, at most the hits asked for. */
       readonly records: readonly RecordSearchHit[];
       readonly hasMore: boolean;
+      readonly rankingComplete: boolean;
       readonly searchNarrowedBy: readonly string[];
       readonly unmatchedFields: readonly {
         readonly field: string;
         readonly reason: RecordSearchUnmatchedReason;
       }[];
+      readonly matchedAsWritten: readonly string[];
     }
   | { readonly kind: "skip"; readonly skip: RecordSearchSkip }
   | { readonly kind: "time_budget" };
@@ -941,7 +1019,10 @@ export function buildRecordSearchRoutes(
     deadline: number,
   ): Promise<EntityOutcome> => {
     const limit = Math.max(1, Math.min(perEntity, entry.listConfig.maxLimit));
-    const pool = Math.max(limit, Math.min(RECORD_SEARCH_BOUNDS.rankPool, entry.listConfig.maxLimit));
+    const pool = Math.max(
+      limit,
+      Math.min(RECORD_SEARCH_BOUNDS.rankCandidates, entry.listConfig.maxLimit),
+    );
     const withheld = withheldOn(facts, principal, entry.entity);
     const readable = new Set(entry.listConfig.fields.filter((f) => f !== "id" && !withheld.has(f)));
     const allSearchable = entry.listConfig.searchableFields;
@@ -952,24 +1033,31 @@ export function buildRecordSearchRoutes(
     let more: boolean;
     let narrowed: unknown = undefined;
     const unmatchedFields: { field: string; reason: RecordSearchUnmatchedReason }[] = [];
+    let matchedAsWritten: readonly string[] = [];
+    // Set when rows were matched as written from a `?q=` list: how full that list was depends on rows
+    // matching a hidden field, so neither `hasMore` nor `rankingComplete` may be read off it.
+    let unknowable = false;
     if (match === "readable" && hidesASearchableField) {
       // The list's `?q=` would also match the hidden searchable fields. Each readable field the list
       // can filter by is asked on its own with `[contains]`, which folds as one disjunct of `?q=`
       // does (`list-sql.ts`), so the union is a subset of `?q=`'s answer: narrower, never wider.
+      // A readable field the list cannot filter by (or past the list budget) is matched from one
+      // `?q=` list's rows instead: a row is kept only where such a field contains the term as written
+      // (`containsAsWritten`), which implies the store's own match on that field — so a row the `?q=`
+      // list returned because a hidden field matched is dropped, and nothing hidden decides (ADR-0659).
       const filterable = new Set(entry.listConfig.filterableFields);
-      const usable: string[] = [];
-      for (const f of searchable) {
-        if (!filterable.has(f)) unmatchedFields.push({ field: f, reason: "not_filterable" });
-        else if (usable.length >= RECORD_SEARCH_BOUNDS.maxFieldListsPerEntity)
-          unmatchedFields.push({ field: f, reason: "field_cap" });
-        else usable.push(f);
-      }
-      if (usable.length === 0)
-        return { kind: "skip", skip: { entity: entry.entity, reason: "no_readable_match" } };
+      const filterableReadable = searchable.filter((f) => filterable.has(f));
+      const others = searchable.filter((f) => !filterable.has(f));
+      const budget = RECORD_SEARCH_BOUNDS.maxFieldListsPerEntity;
+      const needsQ = others.length > 0 || filterableReadable.length > budget;
+      const containsFields = needsQ ? filterableReadable.slice(0, budget - 1) : filterableReadable;
+      const asWrittenFields = needsQ
+        ? [...filterableReadable.slice(budget - 1), ...others]
+        : ([] as string[]);
       rows = [];
       more = false;
       const seen = new Set<string>();
-      for (const f of usable) {
+      for (const f of containsFields) {
         const run = await listOnce(
           facts,
           principal,
@@ -987,6 +1075,59 @@ export function buildRecordSearchRoutes(
           rows.push(r);
         }
       }
+      if (asWrittenFields.length > 0 && !termComparableAsWritten(term)) {
+        for (const f of asWrittenFields)
+          unmatchedFields.push({ field: f, reason: "term_not_comparable" });
+      } else if (asWrittenFields.length > 0) {
+        const run = await listOnce(
+          facts,
+          principal,
+          entry.entity,
+          { q: term, limit: String(pool) },
+          requestId,
+          deadline,
+        );
+        if (run.kind === "time_budget") return run;
+        if (run.kind === "skip") {
+          // Refused or failed: with no `[contains]` list either, the entity's answer is the refusal,
+          // exactly as on a plain search; otherwise the `[contains]` rows stand and these fields say
+          // they were not asked.
+          if (containsFields.length === 0) return run;
+          for (const f of asWrittenFields)
+            unmatchedFields.push({ field: f, reason: "search_refused" });
+        } else {
+          const storeNarrowed = new Set(
+            Array.isArray(run.page?.["searchNarrowedBy"])
+              ? (run.page["searchNarrowedBy"] as readonly unknown[]).filter(
+                  (f): f is string => typeof f === "string",
+                )
+              : [],
+          );
+          // A field the store did not search cannot have matched, so a row's text in it says nothing
+          // about why the store returned the row: it is not matched as written.
+          const usable = asWrittenFields.filter((f) => !storeNarrowed.has(f));
+          for (const f of asWrittenFields)
+            if (storeNarrowed.has(f)) unmatchedFields.push({ field: f, reason: "store_narrowed" });
+          matchedAsWritten = usable;
+          // The `?q=` list's `nextCursor` counts rows that matched only a hidden field, so saying
+          // whether there were more would tell the caller something about hidden values. Both
+          // signals are answered conservatively and the same way whatever the list said.
+          unknowable = usable.length > 0;
+          for (const r of run.data) {
+            const id = r["id"];
+            if (typeof id !== "string" || seen.has(id)) continue;
+            const visible = usable.some((f) => {
+              const v = textOf(r[f]);
+              return v !== null && containsAsWritten(v, term);
+            });
+            if (!visible) continue;
+            seen.add(id);
+            rows.push(r);
+          }
+        }
+      }
+      if (containsFields.length === 0 && matchedAsWritten.length === 0)
+        return { kind: "skip", skip: { entity: entry.entity, reason: "no_readable_match" } };
     } else {
       const run = await listOnce(
         facts,
@@ -1012,13 +1153,15 @@ export function buildRecordSearchRoutes(
     return {
       kind: "hits",
       records,
-      hasMore: more || ranked.length > records.length,
+      hasMore: more || unknowable || ranked.length > records.length,
+      rankingComplete: !more && !unknowable,
       // Field names only, and only ones the caller may read: a narrowed field the caller is not shown
       // is not named, so the answer does not say which hidden field the store could not search.
       searchNarrowedBy: Array.isArray(narrowed)
         ? narrowed.filter((f): f is string => typeof f === "string" && readable.has(f))
         : [],
       unmatchedFields,
+      matchedAsWritten,
     };
   };
 
@@ -1212,10 +1355,14 @@ export function buildRecordSearchRoutes(
         records,
         hasMore: outcome.hasMore || cut,
         cutByTotal: cut,
+        rankingComplete: outcome.rankingComplete,
         ...(outcome.searchNarrowedBy.length > 0
           ? { searchNarrowedBy: outcome.searchNarrowedBy }
           : {}),
         ...(outcome.unmatchedFields.length > 0 ? { unmatchedFields: outcome.unmatchedFields } : {}),
+        ...(outcome.matchedAsWritten.length > 0
+          ? { matchedAsWritten: outcome.matchedAsWritten }
+          : {}),
       };
     };
     const groups: RecordSearchGroup[] = [
@@ -1225,7 +1372,8 @@ export function buildRecordSearchRoutes(
     // A group with no hit at all is omitted, unless readable-only matching left a field unmatched:
     // then "no hit" is not the whole truth, and the group says which readable fields were not asked.
     for (const [i, outcome] of hitsByEntity) {
-      if (outcome.records.length === 0 && outcome.unmatchedFields.length > 0) groups.push(groupOf(i));
+      if (outcome.records.length === 0 && outcome.unmatchedFields.length > 0)
+        groups.push(groupOf(i));
     }
 
     return {
