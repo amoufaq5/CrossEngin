@@ -20,6 +20,7 @@ import { stripComments } from "@crossengin/testing/strategy";
 import {
   DESIGN_EXAMPLE_MANIFEST,
   designErasureIssues,
+  designReportTimeFieldIssues,
   designJobIssues,
   designJobSpecLines,
   moneyMarkerIssues,
@@ -398,7 +399,10 @@ describe("buildDesignSystemPrompt", () => {
     // erasure line — `dataSubject`, the three actions, the obligation list and a reference clear — and
     // the example's declaration on Customer cost 1,084 more (15,337 → 16,421 with the 51-name parent and
     // erp-core's jobs; standalone 14,119, measured on the built prompt), about 310 tokens per attempt:
-    // the price of a design a person's erasure can act on.
+    // the price of a design a person's erasure can act on. ADR-0656's two report lines — a funnel's
+    // shape and that every report time field must be the entity's own date — cost 434 more (16,421 →
+    // 16,855 with the 51-name parent and erp-core's jobs, measured on the built prompt), about 125
+    // tokens per attempt: the price of a design whose funnel window counts by a date that exists.
     const core = buildErpCorePack();
     const runnable = [
       "erp-core-overdue-invoice-reminder",
@@ -415,9 +419,9 @@ describe("buildDesignSystemPrompt", () => {
         labels: NO_PARENT_LABELS,
       },
     });
-    expect(buildDesignSystemPrompt({ parentPack: null }).length).toBeLessThan(16_750);
-    expect(withParent.length).toBeLessThan(16_750);
-    expect(withJobs.length).toBeLessThan(16_750);
+    expect(buildDesignSystemPrompt({ parentPack: null }).length).toBeLessThan(17_200);
+    expect(withParent.length).toBeLessThan(17_200);
+    expect(withJobs.length).toBeLessThan(17_200);
     expect(withParent.length).toBeGreaterThan(buildDesignSystemPrompt({ parentPack: null }).length);
   });
 });
@@ -2989,5 +2993,88 @@ describe("the erasure declaration in a design (ADR-0621)", () => {
     expect(result.attempts).toBe(2);
     expect(result.diagnosis[0]?.failure).toBe("cross_validation_failed");
     expect(requests[1]?.messages.at(-1)?.content ?? "").toContain('declares no "erasure"');
+  });
+});
+
+// ADR-0656: the designer is taught a declared report's time field, and a design naming one its entity
+// does not hold as a date is sent back with the issue.
+describe("a report's time field in a design (ADR-0656)", () => {
+  type Raw = Record<string, unknown> & {
+    entities: Array<Record<string, unknown> & { name: string }>;
+  };
+  const raw = (): Raw => JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as Raw;
+  const funnel = (timeField?: string) => ({
+    kind: "funnel",
+    entity: "ServiceVisit",
+    steps: [
+      { name: "Opened", filter: { field: "status", operator: "eq", value: "open" } },
+      { name: "Closed", filter: { field: "status", operator: "eq", value: "closed" } },
+    ],
+    timeWindow: "P30D",
+    ...(timeField !== undefined ? { timeField } : {}),
+  });
+  const withReports = (reports: Record<string, unknown>): Raw => ({ ...raw(), reports });
+
+  it("teaches a funnel's timeField and that it must be the entity's own date", () => {
+    const prompt = buildDesignSystemPrompt({ parentPack: null });
+    expect(prompt).toContain('{ kind: "funnel"');
+    expect(prompt).toContain("timeField?: field_name");
+    expect(prompt).toContain(
+      "a KPI or timeseries timeField) MUST name one of that entity's own date or datetime fields; a funnel without one counts by created_at",
+    );
+  });
+
+  it("accepts a funnel on a date field, one on created_at from the auditable trait, and one with none", () => {
+    const m = withReports({
+      on_created: funnel("created_at"),
+      by_default: funnel(),
+    });
+    const parsed = ManifestSchema.parse(m);
+    expect(tryValidateManifest(parsed).ok).toBe(true);
+    expect(designReportTimeFieldIssues(parsed)).toEqual([]);
+  });
+
+  it("names a time field that does not exist, is not a date, or is read through a reference", () => {
+    const parsed = ManifestSchema.parse(
+      withReports({
+        missing: funnel("closed_on"),
+        text: funnel("title"),
+        hop: funnel("customer.created_at"),
+        cohort: {
+          kind: "cohort",
+          entity: "ServiceVisit",
+          cohortField: "status",
+          retentionEvent: { field: "status", operator: "eq", value: "closed" },
+        },
+      }),
+    );
+    const issues = designReportTimeFieldIssues(parsed);
+    expect(issues).toHaveLength(4);
+    expect(issues[0]).toContain(
+      'reports.missing.timeField: "closed_on" is not a field of ServiceVisit',
+    );
+    expect(issues[0]).toContain("created_at");
+    expect(issues[1]).toContain("is a text field, not a date or datetime");
+    expect(issues[2]).toContain("is read through a reference");
+    expect(issues[3]).toContain("reports.cohort.cohortField");
+  });
+
+  it("retries a design whose funnel names a field that is not a date, with the issue as feedback", async () => {
+    const { provider, requests } = scriptedProvider([
+      textTurn(JSON.stringify(withReports({ visits: funnel("title") }))),
+      textTurn(JSON.stringify(withReports({ visits: funnel("created_at") }))),
+    ]);
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
+    expect(result.ok).toBe(true);
+    expect(result.attempts).toBe(2);
+    expect(result.diagnosis[0]?.failure).toBe("cross_validation_failed");
+    expect(requests[1]?.messages.at(-1)?.content ?? "").toContain(
+      'reports.visits.timeField: "title"',
+    );
   });
 });

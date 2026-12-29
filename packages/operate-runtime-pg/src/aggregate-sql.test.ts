@@ -53,6 +53,18 @@ describe("buildAggregateSql over the document store", () => {
     expect(built.sql).toMatch(/LIMIT \$3$/);
   });
 
+  it("binds a page's offset after the ceiling, and only for a grouped statement (ADR-0656)", () => {
+    const paged = doc(query({ groupOffset: 20_000 }));
+    expect(paged.sql).toMatch(/LIMIT \$3 OFFSET \$4$/);
+    expect(paged.params.slice(-2)).toEqual([100, 20_000]);
+    // The first page carries no offset, so a statement that does not page is the one it always was.
+    expect(doc(query({ groupOffset: 0 })).sql).toMatch(/LIMIT \$3$/);
+    // Without groups the one row is the whole set; an offset could only drop it.
+    expect(doc(query({ groups: [], groupOffset: 5 })).sql).toMatch(/LIMIT \$3$/);
+    expect(() => doc(query({ groupOffset: -1 }))).toThrow(/whole number/);
+    expect(() => doc(query({ groupOffset: 1.5 }))).toThrow(/whole number/);
+  });
+
   it("rounds every value to the field's scale before summing, and counts the unreadable ones", () => {
     const built = doc(query());
     expect(built.sql).toContain(", 3) AS m0v");

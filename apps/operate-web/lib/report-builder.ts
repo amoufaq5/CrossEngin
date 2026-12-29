@@ -23,8 +23,10 @@ export const ROW_LIMIT_MAX = 5000;
 /** What a saved report lays its figures out as (ADR-0636); a definition naming none is a table. */
 export const REPORT_KINDS = ["table", "pivot", "funnel", "cohort"] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
-/** Fields one side of a pivot takes at most. */
-export const PIVOT_MAX_FIELDS_PER_SIDE = 2;
+/** Row fields a pivot takes at most (ADR-0656), mirroring the server's `PIVOT_MAX_ROW_FIELDS`. */
+export const PIVOT_MAX_ROW_FIELDS = 3;
+/** Column fields a pivot takes at most (ADR-0636), mirroring the server's `PIVOT_MAX_COLUMN_FIELDS`. */
+export const PIVOT_MAX_COLUMN_FIELDS = 2;
 export const FUNNEL_MAX_STEPS = 10;
 export const COHORT_MAX_RETENTION_BUCKETS = 36;
 /** The buckets a cohort is cut by. */
@@ -106,9 +108,9 @@ export function withKind(d: ReportDefinition, kind: ReportKind): ReportDefinitio
         sort: [],
         limit: ROW_LIMIT_MAX,
         aggregates: table.aggregates.length === 0 ? count : table.aggregates,
-        groupBy: table.groupBy.slice(0, PIVOT_MAX_FIELDS_PER_SIDE * 2),
+        groupBy: table.groupBy.slice(0, PIVOT_MAX_ROW_FIELDS + PIVOT_MAX_COLUMN_FIELDS),
         kind,
-        pivot: { rows: Math.min(PIVOT_MAX_FIELDS_PER_SIDE, Math.max(1, table.groupBy.length - 1)) },
+        pivot: { rows: Math.min(PIVOT_MAX_ROW_FIELDS, Math.max(1, table.groupBy.length - 1)) },
       };
     case "funnel":
       return {
@@ -381,7 +383,7 @@ export type AnalyticsPath = "database" | "memory";
 type Figures = Readonly<Record<string, AggregateValue>>;
 
 /**
- * A pivot (ADR-0627, ADR-0636): up to two row fields by up to two column fields, a cell per
+ * A pivot (ADR-0627, ADR-0636, ADR-0656): up to three row fields by up to two column fields, a cell per
  * intersection, and each row's and column's own margin beside it. Absent margins (`total: null`) are
  * said by `marginsComplete`.
  */
@@ -406,11 +408,14 @@ export interface PivotAnswer {
   readonly grandTotal: Figures;
   readonly marginsComplete: boolean;
   /**
-   * With two row fields, one subtotal per value of the first row field (ADR-0646), each its own
-   * grouping's figure; null with one row field, absent from a server before ADR-0646.
+   * With two or more row fields, one subtotal per value of each leading prefix of the row fields
+   * (ADR-0646, ADR-0656), each its own grouping's figure, in the order shown; null with one row
+   * field, absent from a server before ADR-0646. `level` is how many leading row fields it fixes,
+   * absent from a server before ADR-0656, where every subtotal is the first field's.
    */
   readonly subtotals?:
     | readonly {
+        readonly level?: number;
         readonly keys: readonly Scalar[];
         readonly labels: readonly Scalar[];
         readonly cells: readonly (Figures | null)[];
@@ -422,6 +427,30 @@ export interface PivotAnswer {
   readonly cellsTotal: number;
   readonly columnsCut: number;
   readonly truncated: boolean;
+}
+
+/**
+ * The subtotals a pivot shows after row `ri` (ADR-0646, ADR-0656): one per leading prefix of the row
+ * fields whose last row this is, deepest first, as the server answered them. The server's grid writer
+ * (`pivotSubtotalsAfterRow`) places them by the same rule, so the screen and the export agree.
+ */
+export function pivotSubtotalsAfterRow(
+  pivot: PivotAnswer,
+  ri: number,
+): NonNullable<PivotAnswer["subtotals"]> {
+  const subtotals = pivot.subtotals ?? null;
+  const row = pivot.rows[ri];
+  if (subtotals === null || row === undefined || pivot.rowKeys.length < 2) return [];
+  const next = pivot.rows[ri + 1];
+  const prefix = (keys: readonly Scalar[], level: number) => JSON.stringify(keys.slice(0, level));
+  const out: NonNullable<PivotAnswer["subtotals"]>[number][] = [];
+  for (let level = pivot.rowKeys.length - 1; level >= 1; level -= 1) {
+    const id = prefix(row.keys, level);
+    if (next !== undefined && prefix(next.keys, level) === id) continue;
+    const s = subtotals.find((x) => (x.level ?? 1) === level && prefix(x.keys, level) === id);
+    if (s !== undefined) out.push(s);
+  }
+  return out;
 }
 
 /** A funnel (ADR-0627): each step within every step before it. */
@@ -662,7 +691,7 @@ export function tidyDefinition(d: ReportDefinition): ReportDefinition {
   const pivot =
     kind === "pivot" && d.pivot !== undefined
       ? {
-          rows: Math.max(1, Math.min(d.pivot.rows, PIVOT_MAX_FIELDS_PER_SIDE, d.groupBy.length)),
+          rows: Math.max(1, Math.min(d.pivot.rows, PIVOT_MAX_ROW_FIELDS, d.groupBy.length)),
         }
       : d.pivot;
   return {

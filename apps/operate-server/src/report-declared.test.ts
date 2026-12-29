@@ -618,6 +618,21 @@ describe("declared pivot, funnel and cohort reports (ADR-0627)", () => {
   it("refuses a pivot it cannot lay out, naming why", async () => {
     const all = declaredReports(
       await withReports({
+        // Three row fields are runnable since ADR-0656; four are not.
+        fourRows: {
+          kind: "pivot",
+          entity: "Invoice",
+          rows: ["state", "document_type", "account_id", "invoice_number"],
+          columns: ["currency"],
+          measures: [{ name: "n", kind: "count" }],
+        },
+        threeColumns: {
+          kind: "pivot",
+          entity: "Invoice",
+          rows: ["state"],
+          columns: ["currency", "document_type", "account_id"],
+          measures: [{ name: "n", kind: "count" }],
+        },
         threeRows: {
           kind: "pivot",
           entity: "Invoice",
@@ -651,8 +666,10 @@ describe("declared pivot, funnel and cohort reports (ADR-0627)", () => {
     expect(Object.fromEntries(all.map((r) => [r.id, r.runnable ? "runnable" : r.reason]))).toEqual({
       byInstant: "shape_not_runnable",
       byItself: "shape_not_runnable",
+      fourRows: "shape_not_runnable",
       median: "aggregation_not_runnable",
-      threeRows: "shape_not_runnable",
+      threeColumns: "shape_not_runnable",
+      threeRows: "runnable",
     });
   });
 

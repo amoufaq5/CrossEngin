@@ -86,8 +86,7 @@ export function guardedDateText(expr: string): string {
  * `toTimeWire` does to the same value: both paths read a seven-digit stored fraction as its first
  * six digits. Truncating before the cast matters because `::time` itself **rounds** a seventh digit.
  */
-export const SQL_TIME_TEXT_PATTERN =
-  "^([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]+)?)?$";
+export const SQL_TIME_TEXT_PATTERN = "^([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]+)?)?$";
 
 /** Drops every fraction digit past the sixth, the `TIME` type's precision (`TIME_WIRE_FRACTION_DIGITS`). */
 const SQL_TIME_FRACTION_TRUNCATE = "(\\.[0-9]{6})[0-9]+$";
@@ -353,6 +352,19 @@ export function buildAggregateSql(
     `'m', jsonb_build_array(${measureJson.join(", ")}), ` +
     `'b', jsonb_build_array(${bucketCounts.map((_, i) => `b${i.toString()}`).join(", ")}))`;
   const ceiling = `$${(params.push(query.groupCeiling), params.length).toString()}`;
+  // A page past the first (ADR-0656). Only a grouped statement pages: without groups the one row is
+  // the whole set, and an offset there could only drop it. Refused rather than coerced, because a
+  // fractional or negative offset is a caller's bug and a coerced one reads the wrong page.
+  const groupOffset = query.groupOffset ?? 0;
+  if (!Number.isSafeInteger(groupOffset) || groupOffset < 0) {
+    throw new Error(
+      `aggregate group offset ${String(groupOffset)} is not a whole number of groups to skip`,
+    );
+  }
+  const offset =
+    groupOffset > 0 && keys.length > 0
+      ? ` OFFSET $${(params.push(groupOffset), params.length).toString()}`
+      : "";
   const outerKeys = keys.length > 0 ? `${keys.join(", ")}, ` : "";
   // The order the ceiling cuts in: the query's terms, then every key ascending as the tie-break, so
   // the order is total and a cut is the same on every run (ADR-0598).
@@ -366,7 +378,7 @@ export function buildAggregateSql(
     `parts AS (SELECT ${partSelect.join(", ")} FROM src GROUP BY ${[...keys, "cur"].join(", ")}) ` +
     `SELECT ${outerKeys}jsonb_agg(${part} ORDER BY cur) AS parts, count(*) OVER () AS group_count FROM parts` +
     (keys.length > 0 ? ` GROUP BY ${keys.join(", ")} ORDER BY ${orderBy.join(", ")}` : "") +
-    ` LIMIT ${ceiling}`;
+    ` LIMIT ${ceiling}${offset}`;
   return { sql, params };
 }
 

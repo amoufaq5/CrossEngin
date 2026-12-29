@@ -9,8 +9,12 @@ import {
   parseFunnelWindow,
   percentOf,
   periodOffset,
+  pivotMarginNeeds,
   pivotOf,
+  pivotShownColumnIds,
   PIVOT_MAX_COLUMNS,
+  readMarginPages,
+  type MarginPage,
 } from "./report-analytics.js";
 import type { GroupedRow } from "./report-builder-model.js";
 
@@ -225,21 +229,26 @@ describe("pivot subtotals (ADR-0646)", () => {
       ...base,
       margins: {
         ...noMargins,
-        subtotals: {
-          cells: [sub("x", "p", 3), sub("x", "q", 4), sub("y", "q", 8)],
-          // Its own figure, which a test can tell from a sum of the rows: 9 is not 1 + 2 + 4.
-          totals: [sub("x", null, 9), sub("y", null, 8)],
-        },
+        subtotals: [
+          {
+            level: 1,
+            cells: [sub("x", "p", 3), sub("x", "q", 4), sub("y", "q", 8)],
+            // Its own figure, which a test can tell from a sum of the rows: 9 is not 1 + 2 + 4.
+            totals: [sub("x", null, 9), sub("y", null, 8)],
+          },
+        ],
       },
     });
     expect(t.subtotals).toEqual([
       {
+        level: 1,
         keys: ["x"],
         labels: [null],
         cells: [{ count: { count: 3 } }, { count: { count: 4 } }],
         total: { count: { count: 9 } },
       },
       {
+        level: 1,
         keys: ["y"],
         labels: [null],
         cells: [null, { count: { count: 8 } }],
@@ -254,7 +263,7 @@ describe("pivot subtotals (ADR-0646)", () => {
       ...base,
       margins: {
         ...noMargins,
-        subtotals: { cells: [sub("x", "p", 3)], totals: [sub("x", null, 7)] },
+        subtotals: [{ level: 1, cells: [sub("x", "p", 3)], totals: [sub("x", null, 7)] }],
       },
     });
     expect(t.subtotals![0]!.cells).toEqual([{ count: { count: 3 } }, null]);
@@ -272,6 +281,182 @@ describe("pivot subtotals (ADR-0646)", () => {
       margins: noMargins,
     });
     expect([t.subtotals, t.subtotalsComplete]).toEqual([null, true]);
+  });
+});
+
+describe("pivot subtotals at three row fields (ADR-0656)", () => {
+  const g = (a: string, b: string, d: string, c: string, n: number): GroupedRow => ({
+    keys: { a, b, d, c },
+    labels: {},
+    values: { count: { count: n } },
+  });
+  const m = (keys: Record<string, string>, n: number): GroupedRow => ({
+    keys,
+    labels: {},
+    values: { count: { count: n } },
+  });
+  const groups = [
+    g("x", "1", "i", "p", 1),
+    g("x", "1", "j", "p", 2),
+    g("x", "2", "i", "q", 4),
+    g("y", "1", "i", "q", 8),
+  ];
+
+  it("shows each prefix's subtotal after its last row, the deeper level first", () => {
+    const t = pivotOf({
+      rowKeys: ["a", "b", "d"],
+      columnKeys: ["c"],
+      measureKeys: ["count"],
+      groups,
+      groupsTotal: 4,
+      margins: {
+        ...noMargins,
+        subtotals: [
+          {
+            level: 1,
+            cells: [m({ a: "x", c: "p" }, 3), m({ a: "x", c: "q" }, 4), m({ a: "y", c: "q" }, 8)],
+            totals: [m({ a: "x" }, 7), m({ a: "y" }, 8)],
+          },
+          {
+            level: 2,
+            cells: [
+              m({ a: "x", b: "1", c: "p" }, 3),
+              m({ a: "x", b: "2", c: "q" }, 4),
+              m({ a: "y", b: "1", c: "q" }, 8),
+            ],
+            totals: [m({ a: "x", b: "1" }, 3), m({ a: "x", b: "2" }, 4), m({ a: "y", b: "1" }, 8)],
+          },
+        ],
+      },
+    });
+    expect(t.subtotals!.map((s) => [s.level, s.keys])).toEqual([
+      [2, ["x", "1"]],
+      [2, ["x", "2"]],
+      [1, ["x"]],
+      [2, ["y", "1"]],
+      [1, ["y"]],
+    ]);
+    expect(t.subtotals![0]!.cells).toEqual([{ count: { count: 3 } }, null]);
+    expect(t.subtotals![2]!.total).toEqual({ count: { count: 7 } });
+    expect(t.subtotalsComplete).toBe(true);
+  });
+
+  it("says a missing second-level subtotal is cut, not empty", () => {
+    const t = pivotOf({
+      rowKeys: ["a", "b", "d"],
+      columnKeys: ["c"],
+      measureKeys: ["count"],
+      groups,
+      groupsTotal: 4,
+      margins: {
+        ...noMargins,
+        subtotals: [
+          { level: 1, cells: [], totals: [m({ a: "x" }, 7), m({ a: "y" }, 8)] },
+          { level: 2, cells: [], totals: [] },
+        ],
+      },
+    });
+    expect(t.subtotalsComplete).toBe(false);
+  });
+});
+
+describe("pivot margin needs (ADR-0656)", () => {
+  it("names the shown columns and each level's ids, one definition with pivotOf's columns", () => {
+    const groups: GroupedRow[] = [
+      { keys: { a: "x", b: "1", c: "p" }, labels: {}, values: {} },
+      { keys: { a: "x", b: "2", c: "q" }, labels: {}, values: {} },
+      { keys: { a: "y", b: "1", c: "r" }, labels: {}, values: {} },
+    ];
+    expect(pivotShownColumnIds(groups, ["c"], 2)).toEqual(['["p"]', '["q"]']);
+    const needs = pivotMarginNeeds({
+      rowKeys: ["a", "b"],
+      columnKeys: ["c"],
+      groups,
+      maxColumns: 2,
+    });
+    expect([...needs.columns]).toEqual(['["p"]', '["q"]']);
+    expect([...needs.rows]).toEqual(['["x","1"]', '["x","2"]', '["y","1"]']);
+    // The (y, r) cell is in no shown column, so its subtotal cell is not needed.
+    expect([...needs.subtotalCells.get(1)!]).toEqual(['["x","p"]', '["x","q"]']);
+    expect([...needs.subtotalTotals.get(1)!]).toEqual(['["x"]', '["y"]']);
+    expect(needs.subtotalCells.has(2)).toBe(false);
+  });
+});
+
+describe("readMarginPages (ADR-0656)", () => {
+  const all: GroupedRow[] = Array.from({ length: 25 }, (_, i) => ({
+    keys: { c: `k${String(i).padStart(2, "0")}` },
+    labels: {},
+    values: {},
+  }));
+  const fetcher = () => {
+    const asked: [number, number][] = [];
+    const fetch = async (offset: number, limit: number): Promise<MarginPage> => {
+      asked.push([offset, limit]);
+      const groups = all.slice(offset, offset + limit);
+      return { groups, returned: groups.length, groupCount: groups.length === 0 ? 0 : all.length };
+    };
+    return { asked, fetch };
+  };
+  const idOf = (g: GroupedRow) => JSON.stringify([g.keys["c"] ?? null]);
+
+  it("pages past the first page until it has every margin a shown cell needs", async () => {
+    const f = fetcher();
+    const out = await readMarginPages({
+      fetch: f.fetch,
+      needed: new Set(['["k22"]']),
+      idOf,
+      pageSize: 10,
+      ceiling: 100,
+    });
+    expect(f.asked).toEqual([
+      [0, 10],
+      [10, 10],
+      [20, 10],
+    ]);
+    expect([out!.read, out!.total, out!.pages]).toEqual([25, 25, 3]);
+  });
+
+  it("stops after the first page when nothing further is needed, and still counts every group", async () => {
+    const f = fetcher();
+    const out = await readMarginPages({
+      fetch: f.fetch,
+      needed: new Set(['["k03"]']),
+      idOf,
+      pageSize: 10,
+      ceiling: 100,
+    });
+    expect(f.asked).toEqual([[0, 10]]);
+    expect([out!.read, out!.total]).toEqual([10, 25]);
+  });
+
+  it("stops at the ceiling, leaving a needed margin unread", async () => {
+    const f = fetcher();
+    const out = await readMarginPages({
+      fetch: f.fetch,
+      needed: new Set(['["k24"]']),
+      idOf,
+      pageSize: 10,
+      ceiling: 15,
+    });
+    expect(f.asked).toEqual([
+      [0, 10],
+      [10, 5],
+    ]);
+    expect([out!.read, out!.total]).toEqual([15, 25]);
+    expect(out!.groups.some((g) => idOf(g) === '["k24"]')).toBe(false);
+  });
+
+  it("answers null when a page cannot be read in the database", async () => {
+    expect(
+      await readMarginPages({
+        fetch: async () => null,
+        needed: new Set(),
+        idOf,
+        pageSize: 10,
+        ceiling: 100,
+      }),
+    ).toBeNull();
   });
 });
 

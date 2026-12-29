@@ -16,6 +16,7 @@ import type { RawHttpRequest } from "./http.js";
 import { loadBuiltinPack } from "./manifest-source.js";
 import { parseApiKeySpec } from "./principals.js";
 import { renderUnits, scaledUnits, type ReportPlan } from "./report-builder-model.js";
+import { PIVOT_MARGIN_GROUP_CEILING } from "./report-builder-routes.js";
 import { InMemorySavedReportStore } from "./report-builder-store.js";
 import { pushdownFor, REPORT_GROUP_CEILING } from "./report-pushdown.js";
 import { buildOperateHttpServer, type OperateHttpServer } from "./server.js";
@@ -255,7 +256,13 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
       }
       return 0;
     });
-    return { groups: ordered.slice(0, q.groupCeiling), groupCount: ordered.length };
+    // A page past the first (ADR-0656): the offset skips groups in the same total order, and only a
+    // grouped query pages, as the SQL does.
+    const offset = q.groups.length > 0 ? (q.groupOffset ?? 0) : 0;
+    return {
+      groups: ordered.slice(offset, offset + q.groupCeiling),
+      groupCount: ordered.length,
+    };
   }
 }
 
@@ -2103,11 +2110,13 @@ describe("pivot subtotals, margin reads, grid exports, a funnel read at one mome
     });
     // And how far each margin grouping looked, against the raised ceiling.
     expect(pivot["marginReads"]).toEqual({
-      ceiling: REPORT_GROUP_CEILING,
+      ceiling: PIVOT_MARGIN_GROUP_CEILING,
+      pageSize: REPORT_GROUP_CEILING,
       rows: { read: 3, total: 3 },
       columns: { read: 3, total: 3 },
       subtotalCells: { read: 3, total: 3 },
       subtotalTotals: { read: 2, total: 2 },
+      subtotalLevels: [{ level: 1, cells: { read: 3, total: 3 }, totals: { read: 2, total: 2 } }],
     });
   });
 
@@ -2123,6 +2132,119 @@ describe("pivot subtotals, margin reads, grid exports, a funnel read at one mome
     });
     expect(res.json["pivot"]).toMatchObject({ subtotals: null, subtotalsComplete: true });
     expect(res.json["pivot"]).not.toHaveProperty("marginReads.subtotalCells");
+  });
+
+  it("reads a subtotal at each level of three row fields, the same on both paths (ADR-0656)", async () => {
+    const { database, memory, seed } = await harness({ snapshots: true });
+    await seedInvoices(seed);
+    const THREE_ROWS = {
+      ...BASE,
+      groupBy: [
+        { field: "state" },
+        { field: "document_type" },
+        { field: "account_id" },
+        { field: "currency" },
+      ],
+      aggregates: [{ fn: "count" }, { fn: "avg", field: "total" }],
+      limit: 5000,
+      kind: "pivot",
+      pivot: { rows: 3 },
+    };
+    const viaDatabase = await send(database, "key-acct", { definition: THREE_ROWS });
+    const viaMemory = await send(memory, "key-acct", { definition: THREE_ROWS });
+    expect(viaDatabase.status).toBe(200);
+    const pivot = viaDatabase.json["pivot"] as Record<string, unknown>;
+    const strip = (v: Record<string, unknown>) => ({ ...v, path: null, snapshot: null });
+    expect(strip(pivot)).toEqual(strip(viaMemory.json["pivot"] as Record<string, unknown>));
+    expect(pivot["subtotalsComplete"]).toBe(true);
+    const subtotals = pivot["subtotals"] as {
+      level: number;
+      keys: unknown[];
+      total: Record<string, unknown>;
+    }[];
+    // After each (state, document type) prefix its level-2 subtotal, and after each state its level 1.
+    expect(subtotals.map((s) => s.level)).toContain(2);
+    expect(subtotals.filter((s) => s.level === 1).map((s) => s.keys)).toEqual([
+      ["draft"],
+      ["sent"],
+    ]);
+    const rows = pivot["rows"] as { keys: unknown[] }[];
+    const prefixes = [...new Set(rows.map((r) => JSON.stringify(r.keys.slice(0, 2))))];
+    expect(subtotals.filter((s) => s.level === 2).map((s) => JSON.stringify(s.keys))).toEqual(
+      prefixes,
+    );
+    // A level-2 total is the report grouped by state and document type, never the rows added up.
+    const byPrefix = await send(database, "key-acct", {
+      definition: {
+        ...BASE,
+        groupBy: [{ field: "state" }, { field: "document_type" }],
+        aggregates: THREE_ROWS.aggregates,
+        limit: 100,
+      },
+    });
+    const groups = byPrefix.json["rows"] as {
+      keys: Record<string, unknown>;
+      values: Record<string, unknown>;
+    }[];
+    for (const s of subtotals.filter((x) => x.level === 2)) {
+      const g = groups.find(
+        (x) => x.keys["state"] === s.keys[0] && x.keys["document_type"] === s.keys[1],
+      );
+      expect(s.total).toEqual(g!.values);
+    }
+    const reads = pivot["marginReads"] as { subtotalLevels: { level: number }[] };
+    expect(reads.subtotalLevels.map((l) => l.level)).toEqual([1, 2]);
+    // And the export lays both levels out, the deeper first.
+    const id = await save(database, "Three", { ...THREE_ROWS, aggregates: [{ fn: "count" }] });
+    const out = lines((await get(database, `/v1/report-builder/reports/${id}/export`)).text);
+    const subtotalLines = out.filter((l) => l.includes(",Subtotal"));
+    expect(subtotalLines.length).toBe(subtotals.length);
+  });
+
+  it("reads the subtotals of two row fields by two column fields, which a table's limit refused (ADR-0656)", async () => {
+    const { database, memory, seed } = await harness({ snapshots: true });
+    await seedInvoices(seed);
+    const TWO_BY_TWO = {
+      ...BASE,
+      groupBy: [
+        { field: "state" },
+        { field: "account_id" },
+        { field: "currency" },
+        { field: "document_type" },
+      ],
+      aggregates: [{ fn: "count" }],
+      limit: 5000,
+      kind: "pivot",
+      pivot: { rows: 2 },
+    };
+    const viaDatabase = await send(database, "key-acct", { definition: TWO_BY_TWO });
+    const viaMemory = await send(memory, "key-acct", { definition: TWO_BY_TWO });
+    expect([viaDatabase.status, viaMemory.status]).toEqual([200, 200]);
+    const pivot = viaDatabase.json["pivot"] as Record<string, unknown>;
+    expect(pivot["subtotalsComplete"]).toBe(true);
+    expect((pivot["subtotals"] as unknown[]).length).toBeGreaterThan(0);
+  });
+
+  it("refuses a pivot of four row fields", async () => {
+    const { database, seed } = await harness();
+    await seedInvoices(seed);
+    const res = await send(database, "key-acct", {
+      definition: {
+        ...BASE,
+        groupBy: [
+          { field: "state" },
+          { field: "document_type" },
+          { field: "account_id" },
+          { field: "invoice_number" },
+          { field: "currency" },
+        ],
+        aggregates: [{ fn: "count" }],
+        limit: 5000,
+        kind: "pivot",
+        pivot: { rows: 4 },
+      },
+    });
+    expect(res.status).toBe(400);
   });
 
   it("exports a saved pivot as its grid, with subtotal and total lines", async () => {
@@ -2206,15 +2328,16 @@ describe("pivot subtotals, margin reads, grid exports, a funnel read at one mome
     });
     const en = lines((await get(database, `/v1/report-builder/reports/${id}/export`)).text);
     expect(en).toEqual([
-      "Cohort,Size,Period 0,Period 1,Before the cohort,Beyond the periods shown,Without the activity",
-      "2025-06,1,1,0,0,0,0",
-      "2026-11,1,1,0,0,0,0",
-      "2026-12,3,3,0,0,0,0",
+      "Cohort,Size,Period 0,Period 1,Before the cohort,Beyond the periods shown,Without the activity,Period 0 %,Period 1 %",
+      "2025-06,1,1,0,0,0,0,100,0",
+      "2026-11,1,1,0,0,0,0,100,0",
+      "2026-12,3,3,0,0,0,0,100,0",
     ]);
     const ar = lines(
       (await get(database, `/v1/report-builder/reports/${id}/export?locale=ar`)).text,
     );
     expect(ar[0]!.startsWith("المجموعة,الحجم,الفترة 0")).toBe(true);
+    expect(ar[0]!.endsWith("الفترة 0 ٪,الفترة 1 ٪")).toBe(true);
     // A cohort range is taken on the export as on the run, and refused there by the same rule.
     const older = await get(
       database,
