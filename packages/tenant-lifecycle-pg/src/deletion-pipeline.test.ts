@@ -1048,6 +1048,74 @@ describe("deleteTenantAtomically", () => {
 
   describe("the object-storage erasure (ADR-0487)", () => {
     const OBJECT_CAPS: DeletionCapabilities = { ...CAPABILITIES, object_storage: "erases" };
+    const UNVERSIONED = {
+      bucketVersioning: "unversioned",
+      versionsDeleted: 0,
+      deleteMarkersDeleted: 0,
+    } as const;
+
+    it("records on the attestation whether the bucket was versioned and the versions it removed (ADR-0657)", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const out = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: OBJECT_CAPS,
+          objectStorage: async () => ({
+            bucket: "crossengin-files",
+            fileCount: 2,
+            storageBytes: 30,
+            erasedAt: AT,
+            versioning: {
+              bucketVersioning: "enabled",
+              versionsDeleted: 5,
+              deleteMarkersDeleted: 1,
+            },
+          }),
+        }),
+      );
+      expect(out.ok).toBe(true);
+      if (!out.ok) return;
+      const objects = out.stored.attestations.find((a) => a.subsystem === "object_storage");
+      expect(objects?.outcome).toBe("erased");
+      expect(objects?.objectStorageVersioning).toEqual({
+        bucketVersioning: "enabled",
+        versionsDeleted: 5,
+        deleteMarkersDeleted: 1,
+      });
+      // The block composes into nothing, so the signed scope is unchanged by it.
+      expect(out.stored.record.scope.fileCount).toBe(2);
+      expect(verifyTombstoneHashes(out.stored.record).proofOk).toBe(true);
+    });
+
+    it("attests an erasure, not nothing to erase, when only earlier versions were stored (ADR-0657)", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const out = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: OBJECT_CAPS,
+          objectStorage: async () => ({
+            bucket: "crossengin-files",
+            fileCount: 0,
+            storageBytes: 0,
+            erasedAt: AT,
+            versioning: {
+              bucketVersioning: "suspended",
+              versionsDeleted: 2,
+              deleteMarkersDeleted: 2,
+            },
+          }),
+        }),
+      );
+      expect(out.ok).toBe(true);
+      if (!out.ok) return;
+      const objects = out.stored.attestations.find((a) => a.subsystem === "object_storage");
+      expect(objects?.outcome).toBe("erased");
+      expect(out.stored.record.scope.objectStorageBuckets).toEqual(["crossengin-files"]);
+    });
 
     it("erases the objects after both database erasures and signs what it removed", async () => {
       const h = harness({}, { sharedRows: SHARED_ROWS });
@@ -1061,7 +1129,13 @@ describe("deleteTenantAtomically", () => {
           objectStorage: async (tenantId) => {
             expect(tenantId).toBe(TENANT);
             seenAt.push(h.sql().length);
-            return { bucket: "crossengin-files", fileCount: 3, storageBytes: 4096, erasedAt: AT };
+            return {
+              bucket: "crossengin-files",
+              fileCount: 3,
+              storageBytes: 4096,
+              erasedAt: AT,
+              versioning: UNVERSIONED,
+            };
           },
         }),
       );
@@ -1085,7 +1159,13 @@ describe("deleteTenantAtomically", () => {
         h.erase,
         inputOf({
           capabilities: OBJECT_CAPS,
-          objectStorage: async () => ({ bucket: "b", fileCount: 0, storageBytes: 0, erasedAt: AT }),
+          objectStorage: async () => ({
+            bucket: "b",
+            fileCount: 0,
+            storageBytes: 0,
+            erasedAt: AT,
+            versioning: UNVERSIONED,
+          }),
         }),
       );
       expect(out.ok).toBe(true);
@@ -1130,7 +1210,13 @@ describe("deleteTenantAtomically", () => {
         h.erase,
         inputOf({
           capabilities: OBJECT_CAPS,
-          objectStorage: async () => ({ bucket: "b", fileCount: 0, storageBytes: 0, erasedAt: AT }),
+          objectStorage: async () => ({
+            bucket: "b",
+            fileCount: 0,
+            storageBytes: 0,
+            erasedAt: AT,
+            versioning: UNVERSIONED,
+          }),
           attestations: [
             {
               subsystem: "object_storage",
@@ -1157,7 +1243,13 @@ describe("deleteTenantAtomically", () => {
           capabilities: { ...CAPABILITIES, object_storage: "absent" },
           objectStorage: async () => {
             called = true;
-            return { bucket: "b", fileCount: 0, storageBytes: 0, erasedAt: AT };
+            return {
+              bucket: "b",
+              fileCount: 0,
+              storageBytes: 0,
+              erasedAt: AT,
+              versioning: UNVERSIONED,
+            };
           },
         }),
       );

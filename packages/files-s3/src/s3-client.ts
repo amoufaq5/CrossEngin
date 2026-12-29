@@ -22,6 +22,7 @@ import {
   type BucketVersioningState,
   type DeleteVersionsResult,
   type ListedObject,
+  type ListedVersion,
   type ListObjectsPage,
   type ListVersionsPage,
   type VersionToDelete,
@@ -186,6 +187,7 @@ export class S3ObjectStore {
     query: readonly (readonly [string, string])[],
     extraHeaders: Record<string, string>,
     body: string | null,
+    signal?: AbortSignal,
   ): Promise<S3Response> {
     const t = this.target(key);
     const canonicalQuery = canonicalQueryString(query);
@@ -207,10 +209,16 @@ export class S3ObjectStore {
     try {
       response = await this.fetchImpl(
         `${t.origin}${t.uri}${canonicalQuery === "" ? "" : `?${canonicalQuery}`}`,
-        { method, headers: sent, ...(body !== null ? { body } : {}) },
+        {
+          method,
+          headers: sent,
+          ...(body !== null ? { body } : {}),
+          ...(signal !== undefined ? { signal } : {}),
+        },
       );
     } catch {
-      throw new S3RequestFailed(operation, 0, "unreachable");
+      // An abort the caller asked for is named as one, so a timeout is not read as an outage.
+      throw new S3RequestFailed(operation, 0, signal?.aborted === true ? "aborted" : "unreachable");
     }
     return response;
   }
@@ -334,7 +342,18 @@ export class S3ObjectStore {
    * at `S3_SERVER_PUT_MAX_BYTES`, because a body held in memory and signed whole is not how a large
    * object is written — a client upload takes a presigned `PUT` instead.
    */
-  async putObject(key: string, body: string, contentType: string): Promise<void> {
+  async putObject(
+    key: string,
+    body: string,
+    contentType: string,
+    options: {
+      /**
+       * Aborts the request (ADR-0657): a caller holding a lock across the write bounds it with this,
+       * and the abort reads as `S3RequestFailed` with code `aborted`.
+       */
+      readonly signal?: AbortSignal;
+    } = {},
+  ): Promise<void> {
     if (Buffer.byteLength(body, "utf8") > S3_SERVER_PUT_MAX_BYTES) {
       throw new S3RequestFailed("PutObject", 0, "body_too_large");
     }
@@ -345,6 +364,7 @@ export class S3ObjectStore {
       [],
       { "content-type": contentType },
       body,
+      options.signal,
     );
     if (response.status < 200 || response.status >= 300) await this.fail("PutObject", response);
   }
@@ -485,6 +505,55 @@ export class S3ObjectStore {
       deleted += result.deleted.length;
     }
     return deleted;
+  }
+
+  /**
+   * `erasePrefix` for a versioned bucket (ADR-0657): deletes **every version and every delete marker**
+   * under `prefix`, then lists the versions again and refuses unless none is left.
+   *
+   * In a bucket whose versioning is enabled or suspended, `erasePrefix`'s plain `DeleteObjects` adds a
+   * delete marker per key and leaves every version in place, so the plain listing comes back empty
+   * while the objects are still stored and readable by anyone who can list versions. This walks
+   * `ListObjectVersions` instead and names each version by id.
+   *
+   * Like `erasePrefix` it re-lists from the start after each batch rather than following a marker past
+   * versions it has just removed, and it refuses rather than loops on a store that answers "deleted"
+   * and goes on listing a version. The empty listing it ends on is the evidence.
+   */
+  async eraseAllVersionsUnderPrefix(
+    prefix: string,
+    hooks: {
+      /** Called with each batch before it is deleted, `erasePrefix`'s hook for its reason. */
+      readonly beforeDelete?: (batch: readonly ListedVersion[]) => Promise<void>;
+    } = {},
+  ): Promise<{ readonly erased: readonly ListedVersion[] }> {
+    const erased: ListedVersion[] = [];
+    const reportedDeleted = new Set<string>();
+    const id = (v: { readonly key: string; readonly versionId: string }): string =>
+      JSON.stringify([v.key, v.versionId]);
+    for (;;) {
+      const page = await this.listVersionsPage(prefix, null);
+      if (page.versions.length === 0) return { erased };
+      if (page.versions.some((v) => reportedDeleted.has(id(v)))) {
+        throw new S3PrefixNotEmpty(page.versions.length);
+      }
+      const batch = page.versions.slice(0, S3_DELETE_BATCH_LIMIT);
+      if (hooks.beforeDelete !== undefined) await hooks.beforeDelete(batch);
+      const result = await this.deleteVersions(
+        batch.map((v) => ({ key: v.key, versionId: v.versionId })),
+      );
+      if (result.errors.length > 0) {
+        throw new S3RequestFailed("DeleteObjects", 200, result.errors[0]?.code ?? "per_key_error");
+      }
+      const deleted = new Set(result.deleted.map(id));
+      if (deleted.size === 0) throw new S3PrefixNotEmpty(page.versions.length);
+      for (const v of batch) {
+        if (deleted.has(id(v))) {
+          erased.push(v);
+          reportedDeleted.add(id(v));
+        }
+      }
+    }
   }
 
   /**

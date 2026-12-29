@@ -99,34 +99,68 @@ describe("PostgresSubjectErasureRetentionStore (ADR-0621)", () => {
 
   it("stores the period a deletion's date was counted with, and none for a review (ADR-0638)", async () => {
     const { conn, captured } = fakeConn([{ match: /INSERT INTO/, rowCount: 1 }]);
-    await new PostgresSubjectErasureRetentionStore(conn).scheduleWithin(conn, T, "sar_follow00001", [
-      {
-        entity: "Patient",
-        recordId: "rec_1",
-        obligation: "medical_records_10y",
-        retainUntil: "2037-03-02T10:00:00.000Z",
-        depth: 2,
-        action: "delete",
-        periodYears: 10,
-      },
-      {
-        entity: "Case",
-        recordId: "c1",
-        obligation: "pharmacovigilance_records",
-        retainUntil: "2027-03-02T10:00:00.000Z",
-        depth: 0,
-        action: "review",
-        periodYears: 10,
-      },
-    ]);
+    await new PostgresSubjectErasureRetentionStore(conn).scheduleWithin(
+      conn,
+      T,
+      "sar_follow00001",
+      [
+        {
+          entity: "Patient",
+          recordId: "rec_1",
+          obligation: "medical_records_10y",
+          retainUntil: "2037-03-02T10:00:00.000Z",
+          depth: 2,
+          action: "delete",
+          periodYears: 10,
+        },
+        {
+          entity: "Case",
+          recordId: "c1",
+          obligation: "pharmacovigilance_records",
+          retainUntil: "2027-03-02T10:00:00.000Z",
+          depth: 0,
+          action: "review",
+          periodYears: 10,
+        },
+      ],
+    );
     expect(captured[1]?.params.at(-1)).toBe(10);
     expect(captured[2]?.params.at(-1)).toBeNull();
     expect(captured[1]?.sql).toMatch(/period_years = CASE/);
   });
 
+  it("records which request set the kept date, and keeps it when an earlier date stays (ADR-0657)", async () => {
+    const { conn, captured } = fakeConn([{ match: /INSERT INTO/, rowCount: 1 }]);
+    await new PostgresSubjectErasureRetentionStore(conn).scheduleWithin(conn, T, "sar_second0001", [
+      {
+        entity: "Patient",
+        recordId: "rec_1",
+        obligation: "medical_records_10y",
+        retainUntil: "2037-03-02T10:00:00.000Z",
+        depth: 0,
+        action: "delete",
+        periodYears: 10,
+      },
+    ]);
+    const sql = captured[1]?.sql ?? "";
+    // A new row is attributed to the request that scheduled it, bound from the same parameter.
+    expect(sql).toMatch(/period_years, retain_until_request_id\)/);
+    expect(sql).toMatch(/\$9::integer, \$2\)/);
+    // On conflict it follows the date the row keeps, exactly as `period_years` does, never `request_id`.
+    expect(sql).toMatch(
+      /retain_until_request_id = CASE\s+WHEN EXCLUDED\.retain_until >= subject_erasure_retentions\.retain_until\s+THEN EXCLUDED\.retain_until_request_id\s+ELSE subject_erasure_retentions\.retain_until_request_id/,
+    );
+    expect(captured[1]?.params[1]).toBe("sar_second0001");
+  });
+
   it("writes nothing for an erasure that scheduled nothing", async () => {
     const { conn, captured } = fakeConn([]);
-    await new PostgresSubjectErasureRetentionStore(conn).scheduleWithin(conn, T, "sar_x0000001", []);
+    await new PostgresSubjectErasureRetentionStore(conn).scheduleWithin(
+      conn,
+      T,
+      "sar_x0000001",
+      [],
+    );
     expect(captured).toEqual([]);
   });
 
@@ -245,7 +279,11 @@ describe("PostgresSubjectErasureRetentionStore (ADR-0621)", () => {
   it("reads one row, and answers null for a row the tenant does not have (ADR-0638)", async () => {
     const { conn, captured } = fakeConn([{ match: /AND id = \$2::uuid$/, rows: [ROW] }]);
     const store = new PostgresSubjectErasureRetentionStore(conn);
-    expect(await store.read(T, ROW.id)).toMatchObject({ id: ROW.id, periodYears: 10, closedBy: null });
+    expect(await store.read(T, ROW.id)).toMatchObject({
+      id: ROW.id,
+      periodYears: 10,
+      closedBy: null,
+    });
     expect(captured.at(-1)?.params).toEqual([T, ROW.id]);
     const none = fakeConn([{ match: /AND id = \$2::uuid$/, rows: [] }]);
     expect(await new PostgresSubjectErasureRetentionStore(none.conn).read(T, ROW.id)).toBeNull();
@@ -293,14 +331,19 @@ describe("PostgresSubjectErasureRetentionStore (ADR-0621)", () => {
       "2026-12-26T00:00:00.000Z",
       "dealt with by hand",
     );
-    expect(out).toMatchObject({ kind: "written", row: { status: "closed", closeReason: "dealt with by hand" } });
+    expect(out).toMatchObject({
+      kind: "written",
+      row: { status: "closed", closeReason: "dealt with by hand" },
+    });
     const update = captured.at(-1);
     expect(update?.sql).toMatch(/AND status = ANY\(\$6::text\[\]\)/);
     expect(update?.params.at(-1)).toEqual(["failed"]);
     // One transaction, under the row's tenant: the lock and the write.
     expect(captured.filter((c) => /set_config/.test(c.sql))).toHaveLength(1);
 
-    const claimed = fakeConn([{ match: /FOR UPDATE$/, rows: [{ status: "scheduled", claimed: true }] }]);
+    const claimed = fakeConn([
+      { match: /FOR UPDATE$/, rows: [{ status: "scheduled", claimed: true }] },
+    ]);
     expect(
       await new PostgresSubjectErasureRetentionStore(claimed.conn).close(
         T,
@@ -313,7 +356,9 @@ describe("PostgresSubjectErasureRetentionStore (ADR-0621)", () => {
     ).toEqual({ kind: "claimed" });
     expect(claimed.captured.some((c) => /SET status = 'closed'/.test(c.sql))).toBe(false);
 
-    const moved = fakeConn([{ match: /FOR UPDATE$/, rows: [{ status: "scheduled", claimed: false }] }]);
+    const moved = fakeConn([
+      { match: /FOR UPDATE$/, rows: [{ status: "scheduled", claimed: false }] },
+    ]);
     expect(
       await new PostgresSubjectErasureRetentionStore(moved.conn).close(
         T,

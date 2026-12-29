@@ -1929,7 +1929,12 @@ docker compose exec api node apps/operate-server/dist/bin/operate-server.js \
 It records a row's period only when the erasure's own instant and that period produce the row's
 date to the millisecond **and** the company's period changes in `meta.audit_log` say the same period
 was in force; every other row stays as it was and is named with the reason, and the command exits 1
-while any is left.
+while any is left. Each tenant whose rows it fills gets one `subject_access.erasure_period_backfill`
+row in `meta.audit_log` with the counts (ADR-0657), anchored in the chain when
+`AUDIT_CHAIN_SIGNING_KEY` is set in the container's environment; if that row cannot be written the
+tenant's fills are rolled back and the report says so. A row scheduled after ADR-0657 records which
+request set its date (`retain_until_request_id`), so a record a second erasure re-scheduled is asked
+about the right erasure; rows scheduled before it carry none and are asked about `request_id`.
 
 ## Rate limiting
 
@@ -2041,15 +2046,24 @@ To make the proof say so, declare `--deletion-capability object_storage=erases`;
 configured, declaring it `absent` or `present_not_erased` refuses to boot, because the proof would
 then claim no files exist. **This step cannot be undone and is not part of the database
 transaction**: if a later step of the deletion fails, the database rolls back and the objects stay
-deleted, and the retry finds nothing left and attests the same count of completed files (an object of an upload never completed is counted only by the attempt that saw it). Bucket versioning, replication
-and the provider's own backups keep copies this deletion does not reach — turn versioning off for
-this bucket, or set a lifecycle rule that expires noncurrent versions, if the proof must hold for them.
+deleted, and the retry finds nothing left and attests the same count of completed files (an object of an upload never completed is counted only by the attempt that saw it). The erasure asks the
+bucket whether it keeps versions first: in a versioned (or suspended) bucket it deletes **every
+version and delete marker** under the tenant's prefix, and the attestation in the tombstone says the
+bucket was versioned and how many versions and markers it removed (ADR-0657). That needs
+`s3:GetBucketVersioning`, `s3:ListBucketVersions` and `s3:DeleteObjectVersion` on the key; without
+them the deletion is refused and released to be tried again. Replication and the provider's own
+backups still keep copies this deletion does not reach, and so does an object written under an
+earlier bucket or key prefix — the erasure empties the current bucket's current prefix only.
 
 A scheduled report's stored copy (`r2` delivery) is different: when `--report-run-retention-days`
 expires it, the sweep asks the bucket whether it is versioned and, if it is (or versioning is
 suspended), deletes **every version** of that key, not only the current one (ADR-0647). That needs
 the key to hold `s3:GetBucketVersioning`, `s3:ListBucketVersions` and `s3:DeleteObjectVersion` as
 well; without them the delete fails, the delivery row is kept, and the sweep tries again and warns.
+Writing a stored copy is bounded to 60 s (ADR-0657): past it the request is aborted and the delivery
+is recorded refused `r2_put_timed_out`, and a run or a sweep that waits more than 90 s for another's
+hold on the same key records `r2_object_busy` (a run) or tries again next sweep (a sweep), so a store
+that stops answering no longer holds a database connection and the slot for as long as it is silent.
 
 ## The listener, and stopping it
 

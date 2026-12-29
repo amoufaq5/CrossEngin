@@ -9,6 +9,7 @@ import {
   type DeletionCapabilities,
   type DeletionAttestation,
   type DeletionSubsystem,
+  type ObjectStorageVersioningEvidence,
   type TombstoneAnchor,
   type TenantLifecycleState,
   type TombstoneKind,
@@ -171,6 +172,13 @@ export interface ObjectStorageErasure {
   readonly fileCount: number;
   readonly storageBytes: number;
   readonly erasedAt: string;
+  /**
+   * Whether the bucket keeps versions, and the versions and delete markers removed one by one
+   * (ADR-0657). Required: an eraser that never asked whether the bucket was versioned cannot say its
+   * delete reached the stored bytes, so it has no default to fall back on. Per attempt, like the
+   * figure for objects no row names — a retry that finds the prefix empty reports none removed.
+   */
+  readonly versioning: ObjectStorageVersioningEvidence;
 }
 
 /**
@@ -922,11 +930,15 @@ export async function deleteTenantAtomically(
             },
           ]);
         }
+        // A deleted version is stored bytes destroyed even when no file was current (a file deleted
+        // earlier, behind a delete marker, kept its versions): that is an erasure, not nothing to
+        // erase (ADR-0657). A delete marker alone holds no bytes and does not count.
         objectAttestation =
-          objects.fileCount === 0
+          objects.fileCount === 0 && objects.versioning.versionsDeleted === 0
             ? {
                 subsystem: "object_storage",
                 outcome: "nothing_to_erase",
+                objectStorageVersioning: objects.versioning,
                 attestedBy,
                 attestedAt: objects.erasedAt,
               }
@@ -938,6 +950,7 @@ export async function deleteTenantAtomically(
                   fileCount: objects.fileCount,
                   storageBytes: objects.storageBytes,
                 },
+                objectStorageVersioning: objects.versioning,
                 attestedBy,
                 attestedAt: objects.erasedAt,
               };

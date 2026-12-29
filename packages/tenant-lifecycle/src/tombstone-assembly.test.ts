@@ -644,6 +644,71 @@ describe("DeletionAttestationSchema", () => {
   it("rejects unknown keys", () => {
     expect(DeletionAttestationSchema.safeParse({ ...attest(), extra: 1 }).success).toBe(false);
   });
+
+  describe("objectStorageVersioning (ADR-0657)", () => {
+    const objects = (over: Partial<DeletionAttestation> = {}): DeletionAttestation =>
+      attest({
+        subsystem: "object_storage",
+        scope: { objectStorageBuckets: ["b"], fileCount: 1, storageBytes: 9 },
+        ...over,
+      });
+
+    it("accepts the evidence on an object-storage attestation, versioned or not", () => {
+      for (const v of [
+        { bucketVersioning: "enabled", versionsDeleted: 4, deleteMarkersDeleted: 1 },
+        { bucketVersioning: "suspended", versionsDeleted: 0, deleteMarkersDeleted: 0 },
+        { bucketVersioning: "unversioned", versionsDeleted: 0, deleteMarkersDeleted: 0 },
+      ] as const) {
+        expect(
+          DeletionAttestationSchema.safeParse(objects({ objectStorageVersioning: v })).success,
+        ).toBe(true);
+      }
+    });
+
+    it("refuses versions removed from an unversioned bucket", () => {
+      const r = DeletionAttestationSchema.safeParse(
+        objects({
+          objectStorageVersioning: {
+            bucketVersioning: "unversioned",
+            versionsDeleted: 2,
+            deleteMarkersDeleted: 0,
+          },
+        }),
+      );
+      expect(r.success).toBe(false);
+    });
+
+    it("refuses the evidence on any other subsystem", () => {
+      const r = DeletionAttestationSchema.safeParse(
+        attest({
+          objectStorageVersioning: {
+            bucketVersioning: "enabled",
+            versionsDeleted: 0,
+            deleteMarkersDeleted: 0,
+          },
+        }),
+      );
+      expect(r.success).toBe(false);
+      if (!r.success) expect(r.error.issues[0]?.message).toContain("keeps no bucket");
+    });
+
+    it("refuses nothing_to_erase beside deleted versions, and admits it beside markers alone", () => {
+      const nothing = (versionsDeleted: number, deleteMarkersDeleted: number): boolean =>
+        DeletionAttestationSchema.safeParse({
+          subsystem: "object_storage",
+          outcome: "nothing_to_erase",
+          objectStorageVersioning: {
+            bucketVersioning: "enabled",
+            versionsDeleted,
+            deleteMarkersDeleted,
+          },
+          attestedBy: "x",
+          attestedAt: AT,
+        }).success;
+      expect(nothing(1, 0)).toBe(false);
+      expect(nothing(0, 3)).toBe(true);
+    });
+  });
 });
 
 describe("composeDeletionScope", () => {

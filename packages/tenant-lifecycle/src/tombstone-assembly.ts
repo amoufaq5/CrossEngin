@@ -504,6 +504,49 @@ export const ScopeContributionSchema = z
   .strict();
 export type ScopeContribution = z.infer<typeof ScopeContributionSchema>;
 
+/**
+ * What `GetBucketVersioning` said of the bucket an object-storage erasure emptied (ADR-0657). Restated
+ * here rather than imported, because this package does not depend on the object store's client;
+ * `@crossengin/files-s3`'s `BUCKET_VERSIONING_STATES` is the same three words.
+ */
+export const OBJECT_STORAGE_VERSIONING_STATES = ["unversioned", "enabled", "suspended"] as const;
+export type ObjectStorageVersioningState = (typeof OBJECT_STORAGE_VERSIONING_STATES)[number];
+
+/**
+ * How an object-storage erasure reached the stored bytes (ADR-0657): whether the bucket keeps
+ * versions, and — when it does — how many object versions and delete markers it removed one by one.
+ *
+ * In a versioned bucket a plain delete hides an object behind a delete marker and keeps every version,
+ * so "the prefix lists empty" says nothing on its own. This block says which kind of delete was done.
+ * It carries counts of versions, never keys: a key names a tenant's file, and the counts are the claim.
+ *
+ * It is **evidence beside the proof, not inside the signed bytes**: the content manifest commits to the
+ * composed scope, and this block composes into nothing. Putting it under a digest would need a new
+ * content tag (ADR-0329's rule); until then a tamper of this block is visible only by comparing it with
+ * the erasure's own log line.
+ */
+export const ObjectStorageVersioningEvidenceSchema = z
+  .object({
+    bucketVersioning: z.enum(OBJECT_STORAGE_VERSIONING_STATES),
+    /** Object versions (not delete markers) deleted by id, the current ones included. */
+    versionsDeleted: z.number().int().nonnegative(),
+    /** Delete markers deleted by id. A marker holds no bytes, so it never makes an erasure "erased". */
+    deleteMarkersDeleted: z.number().int().nonnegative(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    // An unversioned bucket is emptied by plain deletes; a count of versions there would claim a
+    // version-by-version delete that did not happen.
+    if (v.bucketVersioning === "unversioned" && v.versionsDeleted + v.deleteMarkersDeleted > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["bucketVersioning"],
+        message: "an unversioned bucket is emptied by plain deletes, so it removes no versions",
+      });
+    }
+  });
+export type ObjectStorageVersioningEvidence = z.infer<typeof ObjectStorageVersioningEvidenceSchema>;
+
 export const DeletionAttestationSchema = z
   .object({
     subsystem: DeletionSubsystemSchema,
@@ -530,6 +573,8 @@ export const DeletionAttestationSchema = z
     retainedObligations: z.array(z.enum(RETENTION_OBLIGATIONS)).optional(),
     /** Required for both retention-bearing outcomes: where the retained data is, for the audit trail. */
     retainedDataReference: z.string().min(1).optional(),
+    /** `object_storage` only (ADR-0657): whether the bucket kept versions and which delete was done. */
+    objectStorageVersioning: ObjectStorageVersioningEvidenceSchema.optional(),
     /** Who or what attested. Free text: a subsystem is not a `meta.users` row (ADR-0289). */
     attestedBy: z.string().min(1),
     attestedAt: z.string().datetime({ offset: true }),
@@ -611,6 +656,25 @@ export const DeletionAttestationSchema = z
         path: ["retainedDataReference"],
         message: `outcome '${v.outcome}' must not declare retainedDataReference`,
       });
+    }
+    if (v.objectStorageVersioning !== undefined) {
+      if (v.subsystem !== "object_storage") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["objectStorageVersioning"],
+          message: `${v.subsystem} keeps no bucket, so it cannot report a bucket's versioning`,
+        });
+      } else if (
+        v.outcome === "nothing_to_erase" &&
+        v.objectStorageVersioning.versionsDeleted > 0
+      ) {
+        // A deleted version is stored bytes destroyed, which is an erasure, not nothing to erase.
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["objectStorageVersioning", "versionsDeleted"],
+          message: "a 'nothing_to_erase' attestation cannot report object versions deleted",
+        });
+      }
     }
     if (bearsScope(v.outcome) && v.scope !== undefined) {
       const permitted = new Set<string>(SUBSYSTEM_SCOPE_FIELDS[v.subsystem]);

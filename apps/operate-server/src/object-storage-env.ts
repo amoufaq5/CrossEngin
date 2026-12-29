@@ -220,6 +220,13 @@ export function formatObjectStorage(resolved: ObjectStorageEnv, routesMounted: b
  * the prefix already empty reports it again. The second half is per attempt, since after the first
  * attempt nothing records that those objects existed.
  *
+ * **It asks the bucket whether it keeps versions first** (ADR-0657). A plain delete in a bucket whose
+ * versioning is enabled or suspended adds a delete marker and keeps every version, so the prefix
+ * would list empty while every object the tenant ever stored was still there for anyone who can list
+ * versions. A versioned bucket is emptied version by version, delete markers included, and the
+ * attestation says which kind of delete was done and how many versions it removed. A probe that fails
+ * is a failed erasure: guessing "unversioned" would attest a deletion of bytes that are still stored.
+ *
  * Every read here is a plain `SELECT` on the serving connection. The deletion has already deleted
  * these rows inside its own uncommitted transaction, so an `UPDATE` would wait on that transaction
  * while it waits on this (ADR-0487's first draft marked rows `deleting` and hung exactly so).
@@ -232,26 +239,60 @@ export function buildObjectStorageEraser(opts: {
 }): ObjectStorageEraser {
   return async (tenantId) => {
     const extra = { count: 0, bytes: 0 };
-    await opts.objects.erasePrefix(tenantObjectPrefix(opts.keyPrefix, tenantId), {
-      beforeDelete: async (batch) => {
-        const known = await opts.store.knownKeys(
-          tenantId,
-          batch.map((o) => o.key),
-        );
-        for (const o of batch) {
-          if (known.get(o.key)?.status !== "available") {
-            extra.count += 1;
-            extra.bytes += o.size;
+    const prefix = tenantObjectPrefix(opts.keyPrefix, tenantId);
+    const notAvailable = async (keys: readonly string[]): Promise<Set<string>> => {
+      const known = await opts.store.knownKeys(tenantId, keys);
+      return new Set(keys.filter((k) => known.get(k)?.status !== "available"));
+    };
+    const bucketVersioning = await opts.objects.versioning();
+    let versionsDeleted = 0;
+    let deleteMarkersDeleted = 0;
+    if (bucketVersioning === "unversioned") {
+      await opts.objects.erasePrefix(prefix, {
+        beforeDelete: async (batch) => {
+          const stray = await notAvailable(batch.map((o) => o.key));
+          for (const o of batch) {
+            if (stray.has(o.key)) {
+              extra.count += 1;
+              extra.bytes += o.size;
+            }
           }
-        }
-      },
-    });
+        },
+      });
+    } else {
+      // A key is counted as an object once, from its current version, the first time any version of
+      // it is listed: the walk re-lists from the start after each batch, and S3 promotes the next
+      // older version when the current one is deleted by id, so a later round would otherwise count
+      // that promoted version as an object of its own.
+      const keysSeen = new Set<string>();
+      const { erased } = await opts.objects.eraseAllVersionsUnderPrefix(prefix, {
+        beforeDelete: async (batch) => {
+          const current = batch.filter(
+            (v) => v.isLatest && !v.deleteMarker && !keysSeen.has(v.key),
+          );
+          for (const v of batch) keysSeen.add(v.key);
+          if (current.length === 0) return;
+          const stray = await notAvailable(current.map((v) => v.key));
+          for (const v of current) {
+            if (stray.has(v.key)) {
+              extra.count += 1;
+              extra.bytes += v.size;
+            }
+          }
+        },
+      });
+      for (const v of erased) {
+        if (v.deleteMarker) deleteMarkersDeleted += 1;
+        else versionsDeleted += 1;
+      }
+    }
     const tally = await opts.store.availableTally(tenantId);
     return {
       bucket: opts.objects.bucket,
       fileCount: tally.fileCount + extra.count,
       storageBytes: tally.storageBytes + extra.bytes,
       erasedAt: (opts.clock ?? ((): Date => new Date()))().toISOString(),
+      versioning: { bucketVersioning, versionsDeleted, deleteMarkersDeleted },
     };
   };
 }
@@ -262,4 +303,7 @@ export const globalS3Fetch: S3Fetch = (url, init) =>
     method: init.method,
     headers: init.headers,
     ...(init.body !== undefined ? { body: init.body } : {}),
+    // A bounded put aborts its request (ADR-0657); dropping the signal here would leave the upload
+    // running after its caller gave up and released the lock it was written under.
+    ...(init.signal !== undefined ? { signal: init.signal } : {}),
   });
