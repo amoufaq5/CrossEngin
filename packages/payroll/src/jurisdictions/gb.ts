@@ -7,6 +7,7 @@ import {
   sumMinor,
   type CalculatedPayLine,
   type JurisdictionModule,
+  type PayLineInput,
   type PayFrequency,
   type PayrollCalculationInput,
   type PayrollCalculationResult,
@@ -250,6 +251,62 @@ export function gbDirectorshipSpans(facts: GbPayrollFacts): readonly Directorshi
 }
 
 /**
+ * The pay lines that name their directorship (ADR-0655), checked against the facts' spans: a line
+ * naming a span the facts do not list is refused `directorship_span_unknown`; a deduction, or a span
+ * that has not begun by the payment, is `facts_invalid`; and a span that ended before the tax year
+ * makes the earnings paragraph 35's, refused `former_directorship_earnings_unsupported` under the
+ * reserved code and `former_directorship_earnings_uncoded` under an ordinary one, so the rule decides
+ * them rather than a warning. Returns the lines that named a span reaching the year, which are a
+ * director's pay (CA44 2026-27, paragraph 34) whatever their code.
+ */
+function checkNamedDirectorships(
+  lines: readonly PayLineInput[],
+  spans: readonly DirectorshipSpan[],
+  payDate: string,
+): ReadonlySet<PayLineInput> {
+  const named = new Set<PayLineInput>();
+  for (const line of lines) {
+    const position = line.directorship;
+    if (position === undefined) continue;
+    const span = spans[position - 1];
+    if (span === undefined) {
+      refuse(
+        "directorship_span_unknown",
+        spans.length === 0
+          ? `the line ${line.code} names directorship ${position.toString()}, and this employee's facts record no directorship`
+          : `the line ${line.code} names directorship ${position.toString()}, and this employee's facts list ${spans.length.toString()}: name a directorship by its position in the directorships list (1 for the first), or record it there first`,
+      );
+    }
+    if (line.kind !== "earning") {
+      refuse(
+        "facts_invalid",
+        `the line ${line.code} is a deduction and names a directorship; only earnings are paid for a directorship`,
+      );
+    }
+    if (span.since !== undefined && span.since > payDate) {
+      refuse(
+        "facts_invalid",
+        `the line ${line.code} names directorship ${position.toString()}, which begins on ${span.since}, after this payment's date ${payDate}`,
+      );
+    }
+    if (span.until !== undefined && span.until < GB_TAX_YEAR_2026_27.start) {
+      if (line.code === GB_FORMER_DIRECTORSHIP_EARNINGS_CODE) {
+        refuse(
+          "former_directorship_earnings_unsupported",
+          `the line ${line.code} is earnings for directorship ${position.toString()}, which ended on ${span.until}, before this tax year; CA44 2026-27 paragraph 35 says their NICs are worked out on an annual earnings period separately from all other pay, which this payroll does not calculate or report: pay those earnings outside this run and work out their NICs by that rule`,
+        );
+      }
+      refuse(
+        "former_directorship_earnings_uncoded",
+        `the line ${line.code} names directorship ${position.toString()}, which ended on ${span.until}, before this tax year, and is entered under an ordinary earning code; earnings for a former directorship are not ordinary pay (CA44 2026-27, paragraph 35): pay them outside this run and work out their NICs by that rule, or, if the line is not for that directorship, correct the directorship it names`,
+      );
+    }
+    named.add(line);
+  }
+  return named;
+}
+
+/**
  * The NIC method a director's facts give for one tax year (ADR-0644): `alternative` pays on account
  * until it is reassessed, `standard` (or an alternative reassessed early in that year) uses the
  * annual earnings period. `reassessedEarly` is true only in the year `directorEarlyReassessment`
@@ -467,17 +524,24 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
       : null;
   if (facts.director && directorshipBeforeYear) {
     warnings.push(
-      "the directorship ended before this tax year, so this person is paid as an ordinary employee in it; earnings for that directorship paid in this tax year need their NICs worked out separately on an annual earnings period (CA44 2026-27, paragraph 35), which this payroll does not do: enter any such earnings under the code former_directorship_earnings so the payment is refused rather than miscalculated",
+      "the directorship ended before this tax year, so this person is paid as an ordinary employee in it; earnings for that directorship paid in this tax year need their NICs worked out separately on an annual earnings period (CA44 2026-27, paragraph 35), which this payroll does not do: name the directorship on any such pay line (its directorship field), or enter it under the code former_directorship_earnings, so the payment is refused rather than miscalculated",
     );
   }
   // CA44 2026-27, paragraph 35: earnings for a directorship that ended before this tax year are not
   // added to anything else and have NICs of their own on an annual earnings period, worked out
   // separately from any pay as an employee. One payslip cannot carry two NIC calculations here, and
   // the RTI FPS reports one set of NI figures per letter, so such a payment is refused by name
-  // (ADR-0644). A line cannot say which directorship it is for, so while any directorship ended
-  // before the year the earnings may be for it, and the payment is refused too.
+  // (ADR-0644). A line that names its directorship (ADR-0655) is decided by that span: one that ended
+  // before the year is paragraph 35 earnings, refused whatever its code; one that reaches the year is
+  // a director's pay under paragraph 34, whatever other directorship ended before the year.
+  const namedDirectorshipLines = checkNamedDirectorships(lines, spans, period.payDate);
+  // An unnamed line under the reserved code cannot say which directorship it is for, so while any
+  // directorship ended before the year the earnings may be for it, and the payment is refused too.
   const formerDirectorshipLines = lines.filter(
-    (l) => l.kind === "earning" && l.code === GB_FORMER_DIRECTORSHIP_EARNINGS_CODE,
+    (l) =>
+      l.kind === "earning" &&
+      l.code === GB_FORMER_DIRECTORSHIP_EARNINGS_CODE &&
+      !namedDirectorshipLines.has(l),
   );
   if (formerDirectorshipLines.length > 0) {
     if (spans.length === 0) {
@@ -489,7 +553,7 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
     if (directorPeriod === null || dyear.someEndedBeforeYear) {
       refuse(
         "former_directorship_earnings_unsupported",
-        "this payment carries earnings for a directorship that may have ended before this tax year; CA44 2026-27 paragraph 35 says their NICs are worked out on an annual earnings period separately from all other pay, which this payroll does not calculate or report: pay those earnings outside this run and work out their NICs by that rule, or, if they are for a directorship that reached this tax year, enter them under an ordinary earning code",
+        "this payment carries earnings for a directorship that may have ended before this tax year; CA44 2026-27 paragraph 35 says their NICs are worked out on an annual earnings period separately from all other pay, which this payroll does not calculate or report: pay those earnings outside this run and work out their NICs by that rule, or, if they are for a directorship that reached this tax year, name that directorship on the line (its directorship field) or enter them under an ordinary earning code",
       );
     }
   }
@@ -1014,6 +1078,7 @@ export const gbPayroll: JurisdictionModule = {
   currency: "GBP",
   implemented: true,
   yearToDatePerEmployment: true,
+  readsLineDirectorship: true,
   payrollIdOf,
   ruleSets: [GB_2026_27_RULE_SET],
   factsSchema: GbPayrollFactsSchema,

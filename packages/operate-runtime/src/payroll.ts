@@ -5,6 +5,7 @@ import { z } from "zod";
 import { resolvedFields } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import {
+  PAY_LINE_DIRECTORSHIP_MAX,
   PAYROLL_JURISDICTIONS,
   PAYROLL_LIABILITIES,
   PAYROLL_MODULES,
@@ -54,11 +55,18 @@ export {
 
 import { readSettlementFacts, SETTLEMENT_FACTS_VERSION } from "./end-of-service-facts.js";
 import { drainList } from "./list-drain.js";
-import { convertBalanced, LEDGER_MONEY_SCALE, quantumOfCurrency, rateWire } from "./money.js";
+import {
+  convertBalanced,
+  convertUnits,
+  LEDGER_MONEY_SCALE,
+  quantumOfCurrency,
+  rateWire,
+} from "./money.js";
 import { PostingRefused, type PostingPeriodConfig } from "./posting-period.js";
 import type { EntityRecord, EntityStore, ListFilter } from "./store.js";
 import {
   createPostedEntry,
+  postingFunctionalQuantum,
   resolveAccountId,
   resolvePostingConversion,
   type PostingFxConfig,
@@ -342,6 +350,12 @@ export const PAYROLL_ACCOUNT_SETTINGS = Object.freeze({
    * leaver owes back, instead of cash the company does not have.
    */
   employeeReceivable: "payrollEmployeeReceivableAccountCode",
+  /**
+   * Realized exchange gain or loss (ADR-0655): a repayment in a currency other than the functional
+   * one clears the receivable at the rate it was booked at while the cash arrives at the day's, and
+   * the difference goes here, as a payment's settlement books its own.
+   */
+  fxGainLoss: "fxGainLossAccountCode",
 } as const);
 
 /** The finance setting naming the account each liability is credited to. Total over the liabilities. */
@@ -1015,6 +1029,33 @@ async function employeeComponentGuard(input: WriteGuardInput): Promise<WriteGuar
         },
       );
     }
+    // The directorship a line is for (ADR-0655) is read by a module whose facts list directorships;
+    // anywhere else it would be ignored in silence, so it is refused where it is written.
+    const directorship = lineDirectorshipOf(r["directorship"]);
+    if (directorship === "unreadable") {
+      return refusal(
+        422,
+        "payroll_component_directorship_invalid",
+        `directorship is the position of the directorship in the payroll profile's directorships, a whole number from 1 to ${PAY_LINE_DIRECTORSHIP_MAX.toString()}`,
+        { field: "directorship" },
+      );
+    }
+    if (directorship !== null && PAYROLL_MODULES[jurisdiction].readsLineDirectorship !== true) {
+      return refusal(
+        422,
+        "payroll_component_directorship_invalid",
+        `${jurisdiction} payroll reads no directorships, so a pay component cannot name one; clear directorship`,
+        { field: "directorship" },
+      );
+    }
+    if (directorship !== null && component?.["kind"] === "deduction") {
+      return refusal(
+        422,
+        "payroll_component_directorship_invalid",
+        "only earnings are paid for a directorship; clear directorship on a deduction",
+        { field: "directorship" },
+      );
+    }
   }
   return null;
 }
@@ -1339,8 +1380,11 @@ function reversalFourEyesRefusal(
 /** The most repayments one settlement's outstanding balance is summed over; more is refused, not summed in part. */
 export const END_OF_SERVICE_REPAYMENT_CEILING = 1_000;
 
-/** The key every posting or reversal of one settlement's repayments takes, so they decide in turn. */
-function repaymentLockKey(settlementId: string): string {
+/**
+ * The key every posting or reversal of one settlement's repayments takes, so they decide in turn.
+ * Exported so ADR-0655's backfill stamps a settlement's outstanding balance under the same key.
+ */
+export function endOfServiceRepaymentLockKey(settlementId: string): string {
   return `payroll_end_of_service_repayment:${settlementId}`;
 }
 
@@ -1410,6 +1454,100 @@ async function receivableOutstanding(
   return award - repaid;
 }
 
+/** Why a settlement's outstanding receivable cannot be filled in (ADR-0655's backfill). */
+export const RECEIVABLE_BACKFILL_REFUSALS = [
+  "not_receivable",
+  "award_unreadable",
+  "repayment_unreadable",
+  "repayment_currency_mismatch",
+  "repaid_exceeds_award",
+  "receivable_entry_unreadable",
+  "stamp_disagrees",
+] as const;
+export type ReceivableBackfillRefusal = (typeof RECEIVABLE_BACKFILL_REFUSALS)[number];
+
+/** The backfill's answer for one settlement. */
+export type ReceivableOutstandingDerivation =
+  | {
+      readonly kind: "derived";
+      readonly award: bigint;
+      readonly repaid: bigint;
+      readonly outstanding: bigint;
+      readonly postedRepayments: number;
+    }
+  | {
+      readonly kind: "refused";
+      readonly reason: ReceivableBackfillRefusal;
+      readonly detail: string;
+    };
+
+/**
+ * What a reversed settlement owed back by the leaver still owes (ADR-0655): the award, read as the
+ * reversal stamped it (`paidAmount`), less every posted repayment of it. Pure. Nothing is guessed: a
+ * settlement that is not a receivable, an award that does not read, a posted repayment whose amount
+ * does not read or is in another currency, and repayments that add up to more than the award are
+ * each refused by name rather than filled in. The repayments are this settlement's, in any status;
+ * only posted ones count, as `receivableOutstanding` counts them.
+ */
+export function deriveReceivableOutstanding(
+  settlement: EntityRecord,
+  repayments: readonly EntityRecord[],
+): ReceivableOutstandingDerivation {
+  const refused = (
+    reason: ReceivableBackfillRefusal,
+    detail: string,
+  ): ReceivableOutstandingDerivation => ({ kind: "refused", reason, detail });
+  if (receivableSettlementRefusal(settlement) !== null) {
+    return refused(
+      "not_receivable",
+      "the settlement is not one reversed after it was paid with reversal_recovery receivable",
+    );
+  }
+  let award: { currency: string; units: bigint };
+  try {
+    award = paidAmount(settlement);
+  } catch (err) {
+    return refused(
+      "award_unreadable",
+      err instanceof PostingRefused ? err.error : "the award could not be read",
+    );
+  }
+  const settlementId = String(settlement["id"]);
+  let repaid = 0n;
+  let posted = 0;
+  for (const r of repayments) {
+    if (str(r, "settlement_id") !== settlementId || str(r, "status") !== "posted") continue;
+    const units = ledgerUnits(r["amount"]);
+    if (units === null || units <= 0n) {
+      return refused(
+        "repayment_unreadable",
+        `posted repayment ${String(r["id"])} carries no readable positive amount`,
+      );
+    }
+    if (str(r, "currency") !== award.currency) {
+      return refused(
+        "repayment_currency_mismatch",
+        `posted repayment ${String(r["id"])} is in ${str(r, "currency") ?? "no currency"} and the award in ${award.currency}`,
+      );
+    }
+    repaid += units;
+    posted += 1;
+  }
+  if (repaid > award.units) {
+    return refused(
+      "repaid_exceeds_award",
+      `posted repayments of ${renderLedgerUnits(repaid)} exceed the award of ${renderLedgerUnits(award.units)}`,
+    );
+  }
+  return {
+    kind: "derived",
+    award: award.units,
+    repaid,
+    outstanding: award.units - repaid,
+    postedRepayments: posted,
+  };
+}
+
 const REPAYMENT_FIXED: WriteGuardBlock = {
   status: 409,
   error: "payroll_repayment_fixed",
@@ -1441,7 +1579,7 @@ async function repaymentGuard(input: WriteGuardInput): Promise<WriteGuardBlock |
     // Two repayments of one settlement decide against the same outstanding balance in turn: the
     // second reads what the first committed, so together they never repay more than was owed.
     if (typeof input.store.lockKey !== "function") return LOCK_UNAVAILABLE;
-    await input.store.lockKey(input.tenantId, repaymentLockKey(settlementId));
+    await input.store.lockKey(input.tenantId, endOfServiceRepaymentLockKey(settlementId));
   }
   if (reversing) {
     return fourEyes(
@@ -1626,6 +1764,7 @@ async function lineInputsFor(
   end: string,
   currency: string,
   components: ReadonlyMap<string, EntityRecord>,
+  readsDirectorship: boolean,
 ): Promise<PayLineInput[] | PayslipRefusal> {
   const rows = await drainAll(
     input.store,
@@ -1662,6 +1801,21 @@ async function lineInputsFor(
     const code = str(component, "code") ?? "";
     if (!COMPONENT_CODE.test(code))
       return refused("facts_invalid", "a pay component's code is not a valid payslip line code");
+    // The directorship the line is for (ADR-0655). Read only where the module reads it: elsewhere a
+    // line naming one would be calculated as though it named nothing, so it is refused instead.
+    const directorship = lineDirectorshipOf(row["directorship"]);
+    if (directorship === "unreadable") {
+      return refused(
+        "facts_invalid",
+        `a pay component's directorship is not a whole number from 1 to ${PAY_LINE_DIRECTORSHIP_MAX.toString()}`,
+      );
+    }
+    if (directorship !== null && !readsDirectorship) {
+      return refused(
+        "facts_invalid",
+        "a pay component names a directorship, and this payroll country's rules read no directorships; clear it",
+      );
+    }
     lines.push({
       code,
       label: (str(component, "label") ?? code).slice(0, 200),
@@ -1671,9 +1825,19 @@ async function lineInputsFor(
       insurable: bool(component, "insurable"),
       pensionable: bool(component, "pensionable"),
       basic: bool(component, "basic"),
+      ...(directorship === null ? {} : { directorship }),
     });
   }
   return lines;
+}
+
+/** A stored directorship position: null when absent, the position when it is one, else unreadable. */
+function lineDirectorshipOf(value: unknown): number | null | "unreadable" {
+  if (value === undefined || value === null) return null;
+  const n = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : value;
+  return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= PAY_LINE_DIRECTORSHIP_MAX
+    ? n
+    : "unreadable";
 }
 
 /**
@@ -1943,7 +2107,15 @@ async function calculateRun(input: WriteEffectInput, config: PayrollConfig): Pro
     if (isRefusal(facts)) {
       outcome = facts;
     } else {
-      const lines = await lineInputsFor(input, profileId, start, end, currency, components);
+      const lines = await lineInputsFor(
+        input,
+        profileId,
+        start,
+        end,
+        currency,
+        components,
+        module.readsLineDirectorship === true,
+      );
       const ytd = isRefusal(lines)
         ? lines
         : await yearToDateFor(input, profile, runId, taxYear, start, module);
@@ -3069,12 +3241,204 @@ async function receivableSettlementOf(input: WriteEffectInput): Promise<EntityRe
   return settlement;
 }
 
+/** What a settlement's receivable carries, read from the entry that recorded it (ADR-0655). */
+export interface BookedReceivable {
+  /** The ledger account the award was debited to when it was recorded as owed back. */
+  readonly account: string;
+  /** The award owed back, in the settlement's currency. */
+  readonly units: bigint;
+  /** The same award in the functional currency, at the rate the payment was made at. */
+  readonly functional: bigint;
+}
+
+/** What one entry moves on one account: the transaction and functional amounts it credits. */
+function creditedTo(
+  lines: readonly EntityRecord[],
+  account: string,
+): { readonly units: bigint; readonly functional: bigint } | null {
+  let units = 0n;
+  let functional = 0n;
+  for (const l of lines) {
+    if (String(l["ledger_account_id"] ?? "") !== account) continue;
+    const d = ledgerUnits(l["debit"] ?? 0);
+    const c = ledgerUnits(l["credit"] ?? 0);
+    const fd = ledgerUnits(l["functional_debit"] ?? 0);
+    const fc = ledgerUnits(l["functional_credit"] ?? 0);
+    if (d === null || c === null || fd === null || fc === null) return null;
+    units += c - d;
+    functional += fc - fd;
+  }
+  return { units, functional };
+}
+
+const RECEIVABLE_UNREADABLE_HINT =
+  "check the settlement's receivable entry and its posted repayments' entries by hand; nothing was posted";
+
+/**
+ * The receivable a settlement recorded when it was reversed (`postPaymentAsReceivable`), from that
+ * entry's lines: its account and the award in both currencies, or why it cannot be read. Pure, and
+ * read from the entry itself, never from today's settings, so a changed receivable setting cannot
+ * move the account a repayment clears. Refused when the entry debits no account or more than one, or
+ * does not carry the award.
+ */
+export function bookedReceivableFrom(
+  settlement: EntityRecord,
+  lines: readonly EntityRecord[],
+): BookedReceivable | { readonly refused: string } {
+  const entryId = str(settlement, "payment_reversal_entry_id");
+  const own = lines.filter((l) => entryId !== null && str(l, "journal_entry_id") === entryId);
+  const debited = own.filter((l) => (ledgerUnits(l["debit"] ?? 0) ?? 0n) > 0n);
+  const accounts = new Set(debited.map((l) => String(l["ledger_account_id"] ?? "")));
+  const award = ledgerUnits(settlement["amount"]);
+  const account = [...accounts][0];
+  if (award === null) return { refused: "the settlement carries no readable award amount" };
+  if (accounts.size !== 1 || account === undefined || account === "") {
+    return {
+      refused: `the entry that recorded the award as owed back debits ${accounts.size.toString()} accounts, where it debits one`,
+    };
+  }
+  const moved = creditedTo(own, account);
+  if (moved === null || -moved.units !== award) {
+    return {
+      refused: `the entry that recorded the award as owed back does not debit the award of ${renderLedgerUnits(award)} to one account`,
+    };
+  }
+  return { account, units: award, functional: -moved.functional };
+}
+
+async function bookedReceivable(
+  input: WriteEffectInput,
+  settlement: EntityRecord,
+): Promise<BookedReceivable> {
+  const entryId = str(settlement, "payment_reversal_entry_id") ?? "";
+  const lines = await drainAll(
+    input.store,
+    input.tenantId,
+    "JournalLine",
+    [{ field: "journal_entry_id", op: "eq", value: entryId }],
+    100,
+    "the settlement's receivable entry lines",
+  );
+  const booked = bookedReceivableFrom(settlement, lines);
+  if ("refused" in booked) {
+    throw new PostingRefused(
+      409,
+      "payroll_repayment_receivable_unreadable",
+      `${booked.refused}; ${RECEIVABLE_UNREADABLE_HINT}`,
+    );
+  }
+  return booked;
+}
+
+/**
+ * How much of the receivable's functional amount one repayment clears (ADR-0655): the part of what
+ * is still carried in proportion to the part of what is still owed that it repays, rounded half away
+ * from zero to the functional currency's minor unit — and, for the repayment that settles the rest,
+ * exactly what is left. So however the repayments fall, and whatever rates they arrive at, a fully
+ * repaid receivable carries nothing in either currency. Pure.
+ */
+export function repaymentReceivableClearing(input: {
+  /** The functional amount the receivable still carries before this repayment. */
+  readonly remainingFunctional: bigint;
+  /** What the leaver still owes before this repayment, in the settlement's currency. */
+  readonly outstanding: bigint;
+  /** This repayment, in the settlement's currency. */
+  readonly units: bigint;
+  /** The functional currency's minor unit, in ledger units. */
+  readonly quantum: bigint;
+}): bigint {
+  const { remainingFunctional, outstanding, units, quantum } = input;
+  if (units >= outstanding) return remainingFunctional;
+  const numerator = remainingFunctional * units;
+  const divisor = outstanding * quantum;
+  const negative = numerator < 0n;
+  const abs = negative ? -numerator : numerator;
+  const q = abs / divisor;
+  const rounded = ((abs % divisor) * 2n >= divisor ? q + 1n : q) * quantum;
+  return negative ? -rounded : rounded;
+}
+
+/**
+ * The functional amount the receivable still carries: what it was booked at, less what every other
+ * posted repayment's entry cleared from its account. The repayments' transaction amounts must add up
+ * to what those entries cleared, or the figure would be a guess, and it is refused by name.
+ */
+async function remainingReceivableFunctional(
+  input: WriteEffectInput,
+  settlement: EntityRecord,
+  booked: BookedReceivable,
+  excluding: string,
+): Promise<bigint> {
+  const settlementId = String(settlement["id"]);
+  const repayments = (
+    await drainAll(
+      input.store,
+      input.tenantId,
+      PAYROLL_ENTITY.repayment,
+      [{ field: "settlement_id", op: "eq", value: settlementId }],
+      END_OF_SERVICE_REPAYMENT_CEILING,
+      "the settlement's repayments",
+    )
+  ).filter(
+    (r) =>
+      str(r, "settlement_id") === settlementId &&
+      str(r, "status") === "posted" &&
+      String(r["id"]) !== excluding,
+  );
+  let repaid = 0n;
+  let clearedUnits = 0n;
+  let clearedFunctional = 0n;
+  for (const r of repayments) {
+    const entryId = str(r, "journal_entry_id");
+    const amount = ledgerUnits(r["amount"]);
+    const lines =
+      entryId === null
+        ? []
+        : (
+            await drainAll(
+              input.store,
+              input.tenantId,
+              "JournalLine",
+              [{ field: "journal_entry_id", op: "eq", value: entryId }],
+              100,
+              "a repayment's journal lines",
+            )
+          ).filter((l) => str(l, "journal_entry_id") === entryId);
+    const moved = creditedTo(lines, booked.account);
+    if (entryId === null || amount === null || moved === null) {
+      throw new PostingRefused(
+        409,
+        "payroll_repayment_receivable_unreadable",
+        `a posted repayment of this settlement has no readable entry or amount; ${RECEIVABLE_UNREADABLE_HINT}`,
+      );
+    }
+    repaid += amount;
+    clearedUnits += moved.units;
+    clearedFunctional += moved.functional;
+  }
+  if (clearedUnits !== repaid) {
+    throw new PostingRefused(
+      409,
+      "payroll_repayment_receivable_unreadable",
+      `this settlement's posted repayments repay ${renderLedgerUnits(repaid)}, and their entries clear ${renderLedgerUnits(clearedUnits)} from the receivable account; ${RECEIVABLE_UNREADABLE_HINT}`,
+    );
+  }
+  return booked.functional - clearedFunctional;
+}
+
 /**
  * Posting a repayment (`post`, ADR-0645): Dr cash, Cr the employee receivable, dated the day it was
  * repaid, through the same guarded posting every payroll entry takes (period lock, currency
  * conversion, minor units). The guard has already checked, under the settlement's repayment lock,
  * that it is no more than the leaver owes; this re-checks under the same lock rather than trust it,
  * then stamps the repayment and the settlement's outstanding balance.
+ *
+ * In a currency other than the functional one (ADR-0655) the cash arrives at the repayment day's
+ * rate while the receivable was booked at the payment's, so the two lines carry the cash's functional
+ * amount and a functional-only line on the receivable moves it to what the repayment clears
+ * ({@link repaymentReceivableClearing}), against realized foreign exchange gain or loss
+ * (`fxGainLossAccountCode`, the account a payment's settlement books its difference to). Every entry
+ * balances in both currencies, and a receivable repaid in full is zero in both.
  */
 async function postRepayment(input: WriteEffectInput, config: PayrollConfig): Promise<void> {
   const id = input.id!;
@@ -3091,39 +3455,102 @@ async function postRepayment(input: WriteEffectInput, config: PayrollConfig): Pr
       { outstanding: renderLedgerUnits(before), currency },
     );
   }
+  const booked = await bookedReceivable(input, settlement);
+  const remaining = await remainingReceivableFunctional(input, settlement, booked, id);
   const codes =
     config.resolveAccountCodes !== undefined
       ? await config.resolveAccountCodes(input.tenantId)
       : {};
   const cash = await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.cash);
-  const receivable = await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.employeeReceivable);
   const now = nowIso(config);
-  const actor = str(r, "updated_by");
-  const entryId = await postSignedEntry(
+  const date = day(r, "repaid_on") ?? now.slice(0, 10);
+  const conversion = await resolvePostingConversion(
     input,
-    config,
-    {
-      number: endOfServiceRepaymentEntryNumber(id),
-      memo: `Repayment ${id} of end of service settlement ${String(settlement["id"])} (${str(r, "method") ?? ""})`,
-      date: day(r, "repaid_on") ?? now.slice(0, 10),
-      currency,
-    },
-    [
-      {
-        account: cash,
-        description: "End of service award repaid by the leaver",
-        units,
-        natural: "debit",
-      },
-      {
-        account: receivable,
-        description: "End of service award owed back by the leaver, repaid",
-        units,
-        natural: "credit",
-      },
-    ],
-    actor,
+    config.fx,
+    {},
+    currency,
+    date,
+    `the repayment ${endOfServiceRepaymentEntryNumber(id)}`,
   );
+  const cashFunctional = convertUnits(units, conversion.rate, conversion.quantum);
+  const cleared = repaymentReceivableClearing({
+    remainingFunctional: remaining,
+    outstanding: before,
+    units,
+    quantum: await postingFunctionalQuantum(input, config.fx, currency),
+  });
+  // Positive when the receivable carried more than the cash brought in: a loss.
+  const difference = cleared - cashFunctional;
+  const fx =
+    difference === 0n ? null : await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.fxGainLoss);
+  const actor = str(r, "updated_by");
+  const stamp = actor === null ? {} : { created_by: actor, updated_by: actor };
+  const entry = await createPostedEntry(
+    input,
+    "JournalEntry",
+    {
+      entry_number: endOfServiceRepaymentEntryNumber(id),
+      entry_date: date,
+      source: "payroll",
+      state: "posted",
+      memo: `Repayment ${id} of end of service settlement ${String(settlement["id"])} (${str(r, "method") ?? ""})`,
+      posted_at: now,
+      created_at: now,
+      updated_at: now,
+      ...stamp,
+    },
+    config.periods,
+  );
+  const entryId = String(entry["id"]);
+  const line = (
+    account: string,
+    description: string,
+    amount: { readonly debit: bigint; readonly credit: bigint },
+    functional: { readonly debit: bigint; readonly credit: bigint },
+  ): Promise<EntityRecord> =>
+    input.store.create(input.tenantId, "JournalLine", {
+      journal_entry_id: entryId,
+      ledger_account_id: account,
+      description,
+      debit: renderLedgerUnits(amount.debit),
+      credit: renderLedgerUnits(amount.credit),
+      currency,
+      fx_rate: rateWire(conversion.rate),
+      functional_debit: renderLedgerUnits(functional.debit),
+      functional_credit: renderLedgerUnits(functional.credit),
+      created_at: now,
+      updated_at: now,
+      ...stamp,
+    });
+  await line(
+    cash,
+    "End of service award repaid by the leaver",
+    { debit: units, credit: 0n },
+    { debit: cashFunctional, credit: 0n },
+  );
+  await line(
+    booked.account,
+    "End of service award owed back by the leaver, repaid",
+    { debit: 0n, credit: units },
+    { debit: 0n, credit: cashFunctional },
+  );
+  if (fx !== null) {
+    const loss = difference > 0n;
+    const abs = loss ? difference : -difference;
+    // Functional-only lines: an exchange difference has no transaction amount for a rate to multiply.
+    await line(
+      booked.account,
+      "End of service award owed back — exchange difference on repayment",
+      { debit: 0n, credit: 0n },
+      loss ? { debit: 0n, credit: abs } : { debit: abs, credit: 0n },
+    );
+    await line(
+      fx,
+      "Realized FX gain/loss on end of service repayment",
+      { debit: 0n, credit: 0n },
+      loss ? { debit: abs, credit: 0n } : { debit: 0n, credit: abs },
+    );
+  }
   await input.store.update(input.tenantId, PAYROLL_ENTITY.repayment, id, {
     posted_by: actor,
     posted_at: now,

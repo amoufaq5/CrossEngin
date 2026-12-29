@@ -50,9 +50,20 @@ export const PayLineInputSchema = z
     pensionable: z.boolean(),
     /** Part of basic wage, which end-of-service and some contributions are computed from. */
     basic: z.boolean(),
+    /**
+     * The directorship these earnings are for (ADR-0655): the 1-based position of the span in the
+     * employee's directorships, as the facts list them. Read by the UK module only, where it lets
+     * CA44's rules decide earnings for a directorship that ended before the tax year (paragraph 35)
+     * instead of a warning; a module that reads no directorships refuses a line naming one
+     * ({@link JurisdictionModule.readsLineDirectorship}).
+     */
+    directorship: z.number().int().min(1).max(8).optional(),
   })
   .strict();
 export type PayLineInput = z.infer<typeof PayLineInputSchema>;
+
+/** The largest directorship position a pay line may name: the UK facts list at most eight. */
+export const PAY_LINE_DIRECTORSHIP_MAX = 8;
 
 /** The four flags a pay line carries. */
 export const PAY_LINE_FLAGS = ["taxable", "insurable", "pensionable", "basic"] as const;
@@ -411,6 +422,12 @@ export interface JurisdictionModule {
    */
   readonly yearToDatePerEmployment?: boolean;
   /**
+   * The module reads {@link PayLineInput.directorship} (ADR-0655): the UK module, whose facts list a
+   * person's directorships. A caller refuses a line naming a directorship for any other module, which
+   * would otherwise ignore it in silence.
+   */
+  readonly readsLineDirectorship?: boolean;
+  /**
    * The payroll ID a payslip was reported under, read from the filing facts it stored (ADR-0634):
    * the ID, `null` when it carried none, `undefined` when the filing facts are absent or unreadable
    * (nothing can be said, which is not the same as "none"). The caller uses it to fill
@@ -447,6 +464,8 @@ export const PAYROLL_REFUSAL_CODES = [
   "bank_account_invalid",
   "filing_facts_missing",
   "former_directorship_earnings_unsupported",
+  "directorship_span_unknown",
+  "former_directorship_earnings_uncoded",
 ] as const;
 export type PayrollRefusalCode = (typeof PAYROLL_REFUSAL_CODES)[number];
 

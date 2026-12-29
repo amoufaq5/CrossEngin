@@ -10,7 +10,10 @@ import { routeFromSpec } from "./operations.js";
 import {
   PAYROLL_EFFECT_STAMPS,
   PAYROLL_LIABILITY_SETTINGS,
+  bookedReceivableFrom,
+  deriveReceivableOutstanding,
   endOfServiceEntryNumber,
+  repaymentReceivableClearing,
   payrollPeriodFor,
   payrollWired,
   SINGLE_FORM_OPENING_NOT_READ_WARNING,
@@ -53,6 +56,7 @@ const CODES: Record<string, [string, "asset" | "liability" | "expense"]> = {
   payrollEmployerCostAccountCode: ["6310", "expense"],
   payrollEndOfServiceExpenseAccountCode: ["6320", "expense"],
   payrollEmployeeReceivableAccountCode: ["1150", "asset"],
+  fxGainLossAccountCode: ["7100", "expense"],
 };
 
 /** The sign-ins the harness's directory knows (ADR-0617): id → email and standing in TENANT. */
@@ -93,7 +97,7 @@ type Opts = {
 };
 
 async function harness(
-  functional: "GBP" | "SAR" | "AED",
+  functional: "GBP" | "SAR" | "AED" | "USD",
   options: {
     signIns?: PayrollSignInDirectory | null;
     store?: InMemoryEntityStore;
@@ -2309,7 +2313,7 @@ describe("ADR-0626: one live settlement per profile, and a paid one reversed by 
     ).toMatchObject({ status: 422 });
   });
 
-  it("ADR-0645: refuses to post when the receivable account is unset, writing nothing", async () => {
+  it("ADR-0645: refuses to post when the cash account is unset, writing nothing", async () => {
     const h = await harness("SAR");
     const { id } = await receivableSettlement(h, 38);
     const rid = String(
@@ -2319,10 +2323,247 @@ describe("ADR-0626: one live settlement per profile, and a paid one reversed by 
         })
       )["id"],
     );
-    await h.unsetSetting("payrollEmployeeReceivableAccountCode");
+    const entries = (await h.list("JournalEntry")).length;
+    await h.unsetSetting("cashAccountCode");
     const out = await h.refused("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B });
     expect(out).toMatchObject({ status: 422, error: "payroll_account_unset" });
+    expect(out.body["setting"]).toBe("finance.cashAccountCode");
     expect((await h.get("GratuityRepayment", rid))["status"]).toBe("draft");
+    expect(await h.list("JournalEntry")).toHaveLength(entries);
+  });
+
+  it("ADR-0655: credits the account the receivable was booked to, whatever the receivable setting says now", async () => {
+    const h = await harness("SAR");
+    const { id, amount } = await receivableSettlement(h, 39);
+    await h.store.create(TENANT, "LedgerAccount", {
+      account_code: "1160",
+      name: "Account 1160",
+      account_type: "asset",
+      status: "active",
+      is_postable: true,
+    });
+    const current = await h.settingsStore.get(TENANT);
+    await h.settingsStore.put(TENANT, {
+      ...current,
+      finance: { ...current.finance, payrollEmployeeReceivableAccountCode: "1160" },
+    } as TenantSettings);
+    const rid = String(
+      (
+        await h.ok("gratuityRepayment.create", {
+          body: { ...REPAYMENT, settlement_id: id, amount: render(units(amount)) },
+        })
+      )["id"],
+    );
+    await h.ok("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B });
+    const net = await netByAccount(h);
+    expect(net.get("1150")).toBe(0);
+    expect(net.get("1160") ?? 0).toBe(0);
+  });
+
+  // ---- a repayment in a currency other than the functional one (ADR-0655) ----
+
+  const RATE_AT_PAYMENT = "0.2666666667";
+  async function usdTenant(): Promise<{
+    h: Awaited<ReturnType<typeof harness>>;
+    rate: (date: string, value: string) => Promise<void>;
+  }> {
+    const h = await harness("USD");
+    const usd = await h.store.create(TENANT, "Currency", { code: "USD", name: "US Dollar" });
+    const sar = await h.store.create(TENANT, "Currency", { code: "SAR", name: "Saudi Riyal" });
+    const rate = async (date: string, value: string): Promise<void> => {
+      await h.store.create(TENANT, "ExchangeRate", {
+        from_currency_id: String(sar["id"]),
+        to_currency_id: String(usd["id"]),
+        rate: value,
+        rate_date: date,
+      });
+    };
+    // In force when the award is posted (30 November), paid and reversed (24 December).
+    await rate("2026-11-01", RATE_AT_PAYMENT);
+    return { h, rate };
+  }
+  /** Transaction and functional nets per account code, in thousandths. */
+  async function netsByAccount(
+    h: Awaited<ReturnType<typeof harness>>,
+  ): Promise<Map<string, { units: number; functional: number }>> {
+    const net = new Map<string, { units: number; functional: number }>();
+    for (const l of await h.list("JournalLine")) {
+      const code = String(
+        (await h.get("LedgerAccount", String(l["ledger_account_id"])))["account_code"],
+      );
+      const n = net.get(code) ?? { units: 0, functional: 0 };
+      n.units += units(l["debit"]) - units(l["credit"]);
+      n.functional += units(l["functional_debit"]) - units(l["functional_credit"]);
+      net.set(code, n);
+    }
+    return net;
+  }
+  async function balancedInBothCurrencies(
+    h: Awaited<ReturnType<typeof harness>>,
+    entryId: string,
+  ): Promise<[number, number]> {
+    let t = 0;
+    let f = 0;
+    for (const l of await h.lines(entryId)) {
+      t += units(l["debit"]) - units(l["credit"]);
+      f += units(l["functional_debit"]) - units(l["functional_credit"]);
+    }
+    return [t, f];
+  }
+  async function repay(
+    h: Awaited<ReturnType<typeof harness>>,
+    settlementId: string,
+    amount: string,
+    repaidOn: string,
+  ): Promise<string> {
+    const rid = String(
+      (
+        await h.ok("gratuityRepayment.create", {
+          body: { ...REPAYMENT, settlement_id: settlementId, amount, repaid_on: repaidOn },
+        })
+      )["id"],
+    );
+    await h.ok("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B });
+    return rid;
+  }
+
+  it("ADR-0655: clears a foreign-currency receivable to zero in both currencies, booking the difference as realized FX", async () => {
+    const { h, rate } = await usdTenant();
+    const { id, amount } = await receivableSettlement(h, 41);
+    const booked = (await netsByAccount(h)).get("1150")!;
+    expect(booked.units).toBe(units(amount));
+    // The riyal strengthens, then weakens: one repayment at a gain, the rest at a loss.
+    await rate("2026-12-25", "0.2700000000");
+    await rate("2026-12-27", "0.2600000000");
+    const third = render(halalas(units(amount) / 3));
+    const first = await repay(h, id, third, "2026-12-25");
+    const rest = render(units(amount) - units(third));
+    const second = await repay(h, id, rest, "2026-12-27");
+    for (const rid of [first, second]) {
+      const entryId = String((await h.get("GratuityRepayment", rid))["journal_entry_id"]);
+      expect(await balancedInBothCurrencies(h, entryId)).toEqual([0, 0]);
+    }
+    const net = await netsByAccount(h);
+    expect(net.get("1150")).toEqual({ units: 0, functional: 0 });
+    expect(units((await h.get("GratuitySettlement", id))["receivable_outstanding"])).toBe(0);
+    // The cash that came back, valued at each day's rate, against what the receivable carried.
+    const cashIn =
+      Math.round((units(third) * 0.27) / 10) * 10 + Math.round((units(rest) * 0.26) / 10) * 10;
+    expect(net.get("7100")!.units).toBe(0);
+    expect(net.get("7100")!.functional).toBe(booked.functional - cashIn);
+    // Every entry the settlement wrote balances in both currencies.
+    for (const e of await h.list("JournalEntry")) {
+      expect(await balancedInBothCurrencies(h, String(e["id"]))).toEqual([0, 0]);
+    }
+  });
+
+  it("ADR-0655: a reversed repayment puts back what it cleared, and the rest still clears to zero", async () => {
+    const { h, rate } = await usdTenant();
+    const { id, amount } = await receivableSettlement(h, 42);
+    await rate("2026-12-25", "0.2700000000");
+    const half = render(halalas(units(amount) / 2));
+    const first = await repay(h, id, half, "2026-12-25");
+    await h.ok("gratuityRepayment.reverse", { params: { id: first } });
+    await rate("2026-12-28", "0.2500000000");
+    const quarter = render(halalas(units(amount) / 4));
+    await repay(h, id, quarter, "2026-12-28");
+    await repay(h, id, render(units(amount) - units(quarter)), "2026-12-28");
+    const net = await netsByAccount(h);
+    expect(net.get("1150")).toEqual({ units: 0, functional: 0 });
+    for (const e of await h.list("JournalEntry")) {
+      expect(await balancedInBothCurrencies(h, String(e["id"]))).toEqual([0, 0]);
+    }
+  });
+
+  it("ADR-0655: posts no exchange line when nothing moved, and refuses an unset gain/loss account by name when something did", async () => {
+    const { h, rate } = await usdTenant();
+    const { id, amount } = await receivableSettlement(h, 43);
+    // Repaid at the rate it was booked at: two lines, as before.
+    const same = await repay(h, id, render(halalas(units(amount) / 2)), "2026-12-24");
+    const sameEntry = String((await h.get("GratuityRepayment", same))["journal_entry_id"]);
+    expect(await h.lines(sameEntry)).toHaveLength(2);
+    await rate("2026-12-26", "0.2800000000");
+    await h.unsetSetting("fxGainLossAccountCode");
+    const rid = String(
+      (
+        await h.ok("gratuityRepayment.create", {
+          body: { ...REPAYMENT, settlement_id: id, amount: "100.000", repaid_on: "2026-12-26" },
+        })
+      )["id"],
+    );
+    const entries = (await h.list("JournalEntry")).length;
+    const out = await h.refused("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B });
+    expect(out).toMatchObject({ status: 422, error: "payroll_account_unset" });
+    expect(out.body["setting"]).toBe("finance.fxGainLossAccountCode");
+    expect((await h.get("GratuityRepayment", rid))["status"]).toBe("draft");
+    expect(await h.list("JournalEntry")).toHaveLength(entries);
+  });
+
+  it("ADR-0655: refuses to post when a posted repayment's entry no longer agrees with what it repaid", async () => {
+    const h = await harness("SAR");
+    const { id, amount } = await receivableSettlement(h, 44);
+    const first = await repay(h, id, render(halalas(units(amount) / 3)), "2026-12-20");
+    // Something rewrote the posted repayment's amount after its entry was written.
+    await h.store.update(TENANT, "GratuityRepayment", first, { amount: "1.000" });
+    const rid = String(
+      (
+        await h.ok("gratuityRepayment.create", {
+          body: { ...REPAYMENT, settlement_id: id, amount: "10.000" },
+        })
+      )["id"],
+    );
+    const out = await h.refused("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B });
+    expect(out).toMatchObject({ status: 409, error: "payroll_repayment_receivable_unreadable" });
+    expect((await h.get("GratuityRepayment", rid))["status"]).toBe("draft");
+  });
+
+  // ---- the backfill's derivation (ADR-0655) ----
+
+  it("ADR-0655: derives what a receivable settlement still owes from its award and posted repayments, and refuses what it cannot", async () => {
+    const h = await harness("SAR");
+    const { id, amount } = await receivableSettlement(h, 45);
+    const settlement = await h.get("GratuitySettlement", id);
+    const part = render(halalas(units(amount) / 3));
+    const rid = await repay(h, id, part, "2026-12-20");
+    const draft = await h.ok("gratuityRepayment.create", {
+      body: { ...REPAYMENT, settlement_id: id, amount: "5.000" },
+    });
+    const repayments = await h.list("GratuityRepayment");
+    const derived = deriveReceivableOutstanding(settlement, repayments);
+    expect(derived).toMatchObject({ kind: "derived", postedRepayments: 1 });
+    if (derived.kind !== "derived") throw new Error("not derived");
+    expect(Number(derived.outstanding)).toBe(units(amount) - units(part));
+    expect(draft["status"]).toBe("draft");
+    // A posted repayment whose amount does not read is refused, never counted as nothing.
+    const broken = repayments.map((r) => (r["id"] === rid ? { ...r, amount: "n/a" } : r));
+    expect(deriveReceivableOutstanding(settlement, broken)).toMatchObject({
+      kind: "refused",
+      reason: "repayment_unreadable",
+    });
+    const foreign = repayments.map((r) => (r["id"] === rid ? { ...r, currency: "USD" } : r));
+    expect(deriveReceivableOutstanding(settlement, foreign)).toMatchObject({
+      kind: "refused",
+      reason: "repayment_currency_mismatch",
+    });
+    const over = repayments.map((r) =>
+      r["id"] === rid ? { ...r, amount: render(units(amount) + HALALA) } : r,
+    );
+    expect(deriveReceivableOutstanding(settlement, over)).toMatchObject({
+      kind: "refused",
+      reason: "repaid_exceeds_award",
+    });
+    expect(deriveReceivableOutstanding({ ...settlement, status: "paid" }, [])).toMatchObject({
+      kind: "refused",
+      reason: "not_receivable",
+    });
+    expect(
+      deriveReceivableOutstanding({ ...settlement, calculation_facts: { bad: true } }, []),
+    ).toMatchObject({ kind: "refused", reason: "award_unreadable" });
+    // The receivable entry it is checked against reads back the award, in both currencies.
+    const recvLines = await h.lines(String(settlement["payment_reversal_entry_id"]));
+    const booked = bookedReceivableFrom(settlement, recvLines);
+    expect(booked).toMatchObject({ units: BigInt(units(amount)) });
+    expect(bookedReceivableFrom(settlement, [])).toHaveProperty("refused");
   });
 });
 
@@ -2846,5 +3087,172 @@ describe("ADR-0653: an end-of-service settlement keeps the facts it was calculat
       params: { id },
     });
     expect(file).toMatchObject({ status: 422, error: "payroll_filing_facts_missing" });
+  });
+});
+
+describe("ADR-0655: how much of the receivable's functional amount a repayment clears", () => {
+  it("clears in proportion, rounded half away from zero, and the rest exactly on the last repayment", () => {
+    // 1,000.000 owed, carried at 266.670 functional; cents of the functional currency are 10.
+    const q = 10n;
+    const first = repaymentReceivableClearing({
+      remainingFunctional: 266_670n,
+      outstanding: 1_000_000n,
+      units: 333_330n,
+      quantum: q,
+    });
+    expect(first).toBe(88_890n);
+    const last = repaymentReceivableClearing({
+      remainingFunctional: 266_670n - first,
+      outstanding: 1_000_000n - 333_330n,
+      units: 666_670n,
+      quantum: q,
+    });
+    expect(first + last).toBe(266_670n);
+    expect(
+      repaymentReceivableClearing({
+        remainingFunctional: -15n,
+        outstanding: 2n,
+        units: 1n,
+        quantum: 10n,
+      }),
+    ).toBe(-10n);
+  });
+});
+
+describe("ADR-0655: a pay component names the directorship its earnings are for", () => {
+  async function gbProfile(
+    h: Awaited<ReturnType<typeof harness>>,
+    facts: Record<string, unknown>,
+  ): Promise<string> {
+    const emp = await h.employee(1);
+    const profile = await h.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "GB",
+        nationality: "GB",
+        hire_date: "2024-01-15",
+        jurisdiction_facts: { ...GB_FACTS, ...facts },
+      },
+    });
+    return String(profile["id"]);
+  }
+  const EARNING = { taxable: true, insurable: true, pensionable: false, basic: false };
+  async function payment(
+    h: Awaited<ReturnType<typeof harness>>,
+    profileId: string,
+    componentId: string,
+    amount: string,
+    directorship?: number,
+  ): Promise<void> {
+    await h.ok("employeePayComponent.create", {
+      body: {
+        profile_id: profileId,
+        component_id: componentId,
+        amount,
+        currency: "GBP",
+        effective_from: "2026-01-01",
+        ...(directorship === undefined ? {} : { directorship }),
+      },
+    });
+  }
+  async function calculatedSlip(h: Awaited<ReturnType<typeof harness>>): Promise<EntityRecord> {
+    const run = await h.ok("payrollRun.create", {
+      body: {
+        jurisdiction: "GB",
+        pay_frequency: "monthly",
+        period_start: "2026-04-06",
+        period_end: "2026-05-05",
+        pay_date: "2026-04-25",
+      },
+    });
+    await h.ok("payrollRun.calculate", { params: { id: String(run["id"]) } });
+    const [slip] = await h.list("Payslip");
+    return slip!;
+  }
+
+  it("refuses former directorship earnings entered under an ordinary code, so CA44 paragraph 35 decides them", async () => {
+    const h = await harness("GBP");
+    const profileId = await gbProfile(h, {
+      director: true,
+      directorships: [{ until: "2026-03-31" }],
+    });
+    const basic = await h.component("basic", "earning", { ...EARNING, basic: true });
+    const bonus = await h.component("bonus", "earning", EARNING);
+    await payment(h, profileId, basic, "3000.000");
+    await payment(h, profileId, bonus, "5000.000", 1);
+    const slip = await calculatedSlip(h);
+    expect(slip).toMatchObject({
+      status: "refused",
+      refusal_code: "former_directorship_earnings_uncoded",
+    });
+  });
+
+  it("refuses a line naming a directorship the facts do not list", async () => {
+    const h = await harness("GBP");
+    const profileId = await gbProfile(h, { director: true, directorSince: "2020-01-01" });
+    const basic = await h.component("basic", "earning", { ...EARNING, basic: true });
+    await payment(h, profileId, basic, "3000.000", 2);
+    expect(await calculatedSlip(h)).toMatchObject({
+      status: "refused",
+      refusal_code: "directorship_span_unknown",
+    });
+  });
+
+  it("calculates a line naming the directorship it is paid under exactly as one naming none", async () => {
+    const h = await harness("GBP");
+    const profileId = await gbProfile(h, { director: true, directorSince: "2020-01-01" });
+    const basic = await h.component("basic", "earning", { ...EARNING, basic: true });
+    await payment(h, profileId, basic, "3000.000", 1);
+    const slip = await calculatedSlip(h);
+    expect(slip["status"]).toBe("calculated");
+  });
+
+  it("refuses at writing a directorship on a deduction, or on a country that reads none", async () => {
+    const h = await harness("GBP");
+    const profileId = await gbProfile(h, { director: true, directorSince: "2020-01-01" });
+    const loan = await h.component("staff_loan", "deduction", {});
+    const deduction = await h.refused("employeePayComponent.create", {
+      body: {
+        profile_id: profileId,
+        component_id: loan,
+        amount: "10.000",
+        currency: "GBP",
+        effective_from: "2026-01-01",
+        directorship: 1,
+      },
+    });
+    expect(deduction).toMatchObject({
+      status: 422,
+      error: "payroll_component_directorship_invalid",
+    });
+
+    const sa = await harness("SAR");
+    const emp = await sa.employee(2);
+    const saProfile = await sa.ok("payrollProfile.create", {
+      body: {
+        employee_id: emp,
+        jurisdiction: "SA",
+        nationality: "SA",
+        hire_date: "2016-01-01",
+        jurisdiction_facts: {
+          gosiNumber: "123456789",
+          gosiRegistrationDate: "2016-01-01",
+          housingAllowanceInContributoryWage: true,
+          iqamaOrNationalId: "1012345678",
+        },
+      },
+    });
+    const saBasic = await sa.component("basic", "earning", { ...EARNING, basic: true });
+    const gulf = await sa.refused("employeePayComponent.create", {
+      body: {
+        profile_id: saProfile["id"],
+        component_id: saBasic,
+        amount: "8000.000",
+        currency: "SAR",
+        effective_from: "2026-01-01",
+        directorship: 1,
+      },
+    });
+    expect(gulf).toMatchObject({ status: 422, error: "payroll_component_directorship_invalid" });
   });
 });

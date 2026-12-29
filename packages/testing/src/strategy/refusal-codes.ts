@@ -127,6 +127,8 @@ const PAYROLL_MODULE_REFUSALS: readonly string[] = [
   "bank_account_invalid",
   "filing_facts_missing",
   "former_directorship_earnings_unsupported",
+  "directorship_span_unknown",
+  "former_directorship_earnings_uncoded",
 ].map((c) => `payroll_${c}`);
 
 /** ADR-0577: the codes a received e-invoice's reading, buyer and content refusals carry. */
