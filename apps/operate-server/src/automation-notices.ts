@@ -603,9 +603,7 @@ export const DEVICE_TOKEN_PROVIDER_LABEL: Readonly<
 > = Object.freeze({ apns: "Apple (APNs)", expo: "Expo", fcm: "Firebase (FCM)" });
 
 /** The token ending a device-moved notice carries, or null when the correlation id does not parse. */
-export function deviceTokenMovedParts(
-  correlationId: string | null,
-): {
+export function deviceTokenMovedParts(correlationId: string | null): {
   readonly provider: (typeof DEVICE_TOKEN_MOVED_PROVIDERS)[number];
   readonly ending: string;
 } | null {
@@ -1177,15 +1175,26 @@ export function buildErasureReviewDispatches(
  * A payroll profile whose linked sign-in no longer links it to the employee (ADR-0645): the employee's
  * own payslip read is then refused `payroll_user_link_stale`, and payroll staff are told so they can
  * repair the link before the employee meets the refusal. Told to the payroll officers and to the
- * company's administrators, **once per stale link**: the idempotency key names the profile, the
- * sign-in and when the profile and the employee were last changed, so the hourly scan over a link
- * that stays stale raises nothing new, and a link repaired (by changing either record) and broken
- * again is a new notice. The correlation id is the profile id and why the link is stale — never an
- * address, a name or the sign-in's email.
+ * company's administrators — **one notice per person** (ADR-0654), to the union of the two sets, so a
+ * person holding both roles is told once. The first notice for a stale link is keyed on the person,
+ * the profile and a fingerprint of the sign-in and when the profile and the employee were last
+ * changed, so the hourly scan over a link that stays stale raises nothing new, and a link repaired
+ * (by changing either record) and broken again is a new notice. While it stays stale, the person is
+ * reminded every {@link PAYROLL_LINK_STALE_REMINDER_EVERY_MS}, counted from when their first notice
+ * was recorded. The correlation id is the profile id, why the link is stale and, on a reminder, how
+ * many days it has been — never an address, a name or the sign-in's email.
  */
 export const PAYROLL_LINK_STALE_NOTICE_ROLE = "payroll_officer";
 /** How often each tenant's payroll sign-in links are checked (ADR-0645). */
 export const PAYROLL_LINK_SCAN_EVERY_MS = 60 * 60 * 1000;
+/**
+ * How long after a person's first notice about a stale link they are reminded, and again each time
+ * this much more passes while the link stays stale and unedited (ADR-0654). A whole number of days.
+ */
+export const PAYROLL_LINK_STALE_REMINDER_EVERY_MS = 7 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** The largest reminder day count a notice carries: ten years of weekly reminders. */
+const PAYROLL_LINK_STALE_MAX_DAYS = 3660;
 export const PAYROLL_LINK_STALE_STANDINGS = [
   "sign_in_missing",
   "membership_inactive",
@@ -1213,41 +1222,101 @@ export function payrollLinkStaleFingerprint(notice: PayrollLinkStaleNotice): str
   ).slice(0, FINGERPRINT_HEX);
 }
 
-export function buildPayrollLinkStaleDispatches(
-  tenantId: string,
-  notice: PayrollLinkStaleNotice,
-  now: string,
-): readonly DispatchInput[] {
+function assertPayrollLinkNotice(notice: PayrollLinkStaleNotice): void {
   if (
     !RECORD_ID.test(notice.profileId) ||
     !(PAYROLL_LINK_STALE_STANDINGS as readonly string[]).includes(notice.standing)
   ) {
     throw new Error("a stale payroll link notice needs a profile id and why the link is stale");
   }
+}
+
+/**
+ * The ledger keys of one stale link's notices (ADR-0654). `legacy` are the two per-audience keys
+ * ADR-0645 recorded before notices went to people: a link told under one of those before an upgrade
+ * is told already, and its reminders count from then, so the upgrade does not tell it twice.
+ */
+export function payrollLinkStaleKeys(notice: PayrollLinkStaleNotice): {
+  readonly legacy: readonly string[];
+  readonly first: (userId: string) => string;
+  readonly reminder: (userId: string, n: number) => string;
+} {
+  assertPayrollLinkNotice(notice);
+  const template = AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale;
   const fingerprint = payrollLinkStaleFingerprint(notice);
-  const correlationId = `${notice.profileId}:${notice.standing}`;
-  const key = (audience: string): string =>
-    `${AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale}:${audience}:${notice.profileId}:${fingerprint}`;
-  return [
-    baseDispatch({
-      tenantId,
-      templateId: AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale,
-      idempotencyKey: key("officers"),
-      correlationId,
-      audience: { kind: "role_in_tenant", tenantId, roleSlug: PAYROLL_LINK_STALE_NOTICE_ROLE },
-      priority: "normal",
-      queuedAt: now,
-    }),
-    baseDispatch({
-      tenantId,
-      templateId: AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale,
-      idempotencyKey: key("admins"),
-      correlationId,
-      audience: { kind: "tenant_admins", tenantId },
-      priority: "normal",
-      queuedAt: now,
-    }),
-  ];
+  const first = (userId: string): string =>
+    `${template}:user:${userId.toLowerCase()}:${notice.profileId}:${fingerprint}`;
+  return {
+    legacy: [
+      `${template}:officers:${notice.profileId}:${fingerprint}`,
+      `${template}:admins:${notice.profileId}:${fingerprint}`,
+    ],
+    first,
+    reminder: (userId, n) => `${first(userId)}:reminder:${n.toString()}`,
+  };
+}
+
+/**
+ * One person's notice about a stale link: the first (`reminder` null) or the `n`th reminder, which
+ * says the link has been stale at least `days` days. The audience is the person.
+ */
+export function buildPayrollLinkStaleDispatch(
+  tenantId: string,
+  userId: string,
+  notice: PayrollLinkStaleNotice,
+  now: string,
+  reminder: { readonly n: number; readonly days: number } | null = null,
+): DispatchInput {
+  const keys = payrollLinkStaleKeys(notice);
+  if (!RUN_ID.test(userId)) throw new Error("a stale payroll link notice is told to a person");
+  if (
+    reminder !== null &&
+    (!Number.isInteger(reminder.n) ||
+      reminder.n < 1 ||
+      !Number.isInteger(reminder.days) ||
+      reminder.days < 1 ||
+      reminder.days > PAYROLL_LINK_STALE_MAX_DAYS)
+  ) {
+    throw new Error("a stale payroll link reminder needs a whole number of days");
+  }
+  return baseDispatch({
+    tenantId,
+    templateId: AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale,
+    idempotencyKey: reminder === null ? keys.first(userId) : keys.reminder(userId, reminder.n),
+    correlationId:
+      reminder === null
+        ? `${notice.profileId}:${notice.standing}`
+        : `${notice.profileId}:${notice.standing}:${reminder.days.toString()}`,
+    audience: { kind: "specific_user", userId },
+    priority: "normal",
+    queuedAt: now,
+  });
+}
+
+/**
+ * Which reminder is due for a person first told at `firstToldAt`, counted in whole intervals; null
+ * before the first interval has passed. Derived from the stored instant alone, so every replica
+ * counts the same reminder, and a gap (the server down for three weeks) sends one reminder, not three.
+ */
+export function payrollLinkStaleReminderDue(
+  firstToldAt: string,
+  now: Date,
+  everyMs: number = PAYROLL_LINK_STALE_REMINDER_EVERY_MS,
+): { readonly n: number; readonly days: number } | null {
+  const told = Date.parse(firstToldAt);
+  if (!Number.isFinite(told) || everyMs <= 0) return null;
+  const n = Math.floor((now.getTime() - told) / everyMs);
+  if (n < 1) return null;
+  const days = Math.min(Math.floor((n * everyMs) / DAY_MS), PAYROLL_LINK_STALE_MAX_DAYS);
+  if (days < 1) return null;
+  return { n, days };
+}
+
+/** A reminder's day count as a notice carries it: a whole number of days, 1 to ten years. */
+export function payrollLinkStaleDays(text: string): number | null {
+  if (!/^[1-9][0-9]{0,3}$/.test(text)) return null;
+  const days = Number(text);
+  return days <= PAYROLL_LINK_STALE_MAX_DAYS ? days : null;
 }
 
 /** Why the link no longer holds, as payroll staff are told it: what changed, never what it now is. */
@@ -1497,19 +1566,31 @@ export function automationNoticeContent(
     };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale) {
-    if (parts.length !== 2) return null;
-    const [profileId, standing] = parts as [string, string];
+    if (parts.length !== 2 && parts.length !== 3) return null;
+    const [profileId, standing, daysText] = parts as [string, string, string | undefined];
     if (
       !RECORD_ID.test(profileId) ||
       !(PAYROLL_LINK_STALE_STANDINGS as readonly string[]).includes(standing)
     ) {
       return null;
     }
+    const reason = PAYROLL_LINK_STALE_REASONS[standing as PayrollLinkStaleStanding];
+    const repair =
+      " Until the link is repaired the employee cannot read their payslips as their own. Update the employee's email, or the profile's sign-in. The stale sign-in links report on the payroll page lists every one.";
+    if (daysText !== undefined) {
+      const days = payrollLinkStaleDays(daysText);
+      if (days === null) return null;
+      return {
+        title: "Reminder: an employee's payroll sign-in link is still stale",
+        detail:
+          `A payroll profile has been linked to a stale sign-in for at least ${days.toString()} days: ${reason}.` +
+          repair,
+        href: `/e/payroll-profiles/${profileId}`,
+      };
+    }
     return {
       title: "An employee's payroll sign-in link has gone stale",
-      detail:
-        `A payroll profile is linked to a sign-in, but ${PAYROLL_LINK_STALE_REASONS[standing as PayrollLinkStaleStanding]}.` +
-        " Until the link is repaired the employee cannot read their payslips as their own. Update the employee's email, or the profile's sign-in. The stale sign-in links report on the payroll page lists every one.",
+      detail: `A payroll profile is linked to a sign-in, but ${reason}.` + repair,
       href: `/e/payroll-profiles/${profileId}`,
     };
   }
@@ -1900,6 +1981,18 @@ export interface PayrollLinkScanPlan {
   /** The tenant's check, or null when its served manifest has no payroll or no directory. */
   readonly resolve: (tenantId: string) => Promise<PayrollStaleLinkScan | null>;
   readonly everyMs: number;
+  /**
+   * Who is told (ADR-0654): every person holding `payroll_officer` or one of the tenant's
+   * administrator roles, **each once** — the union of the two sets, not one notice per set.
+   */
+  readonly recipients: (tenantId: string) => Promise<readonly string[]>;
+  /** When each ledger key was first recorded, for counting reminders from it (ADR-0654). */
+  readonly toldAt: (
+    tenantId: string,
+    idempotencyKeys: readonly string[],
+  ) => Promise<ReadonlyMap<string, string>>;
+  /** How long after a person's first notice they are reminded, and again each interval after. */
+  readonly reminderEveryMs: number;
 }
 
 export type PayrollStaleLinkScan = (tenantId: string) => Promise<{
@@ -2130,10 +2223,43 @@ export class AutomationNoticeScheduler {
       const scan = await plan.resolve(tenantId);
       if (scan === null) return;
       const report = await scan(tenantId);
-      for (const link of report.stale) {
-        if (!(PAYROLL_LINK_STALE_STANDINGS as readonly string[]).includes(link.standing)) continue;
+      const links = report.stale.filter((link) =>
+        (PAYROLL_LINK_STALE_STANDINGS as readonly string[]).includes(link.standing),
+      );
+      if (links.length === 0) return;
+      // One set of people for the whole pass: the union of officers and administrators, each once.
+      // A recipient that is not a person's id cannot be told, and must not stop the others being.
+      const users = [
+        ...new Set((await plan.recipients(tenantId)).map((u) => u.toLowerCase())),
+      ].filter((u) => RUN_ID.test(u));
+      if (users.length === 0) return;
+      for (const link of links) {
+        const keys = payrollLinkStaleKeys(link);
+        const told = await plan.toldAt(tenantId, [
+          ...keys.legacy,
+          ...users.map((u) => keys.first(u)),
+        ]);
+        // A link told before notices went to people (ADR-0645's per-audience keys) is told already;
+        // its reminders count from the earlier of those two notices.
+        const legacyAt = keys.legacy
+          .map((k) => told.get(k))
+          .filter((at): at is string => at !== undefined)
+          .sort()[0];
         let recorded = 0;
-        for (const dispatch of buildPayrollLinkStaleDispatches(tenantId, link, now.toISOString())) {
+        for (const userId of users) {
+          const firstAt = told.get(keys.first(userId)) ?? legacyAt;
+          const due =
+            firstAt === undefined
+              ? null
+              : payrollLinkStaleReminderDue(firstAt, now, plan.reminderEveryMs);
+          if (firstAt !== undefined && due === null) continue;
+          const dispatch = buildPayrollLinkStaleDispatch(
+            tenantId,
+            userId,
+            link,
+            now.toISOString(),
+            due,
+          );
           if (await this.opts.notices.record(dispatch)) recorded += 1;
         }
         if (recorded > 0) {

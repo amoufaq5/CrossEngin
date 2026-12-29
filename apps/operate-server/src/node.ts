@@ -993,6 +993,7 @@ import {
   type PayrollLinkScanPlan,
   PAYROLL_LINK_SCAN_EVERY_MS,
   PAYROLL_LINK_STALE_NOTICE_ROLE,
+  PAYROLL_LINK_STALE_REMINDER_EVERY_MS,
 } from "./automation-notices.js";
 import { startDesignJob, type DesignRunnerInput } from "./design-runner.js";
 import {
@@ -10083,6 +10084,29 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               return null;
             },
             everyMs: PAYROLL_LINK_SCAN_EVERY_MS,
+            // ADR-0654: one notice per person, to the union of the officers and the administrators.
+            recipients: async (tenantId) => {
+              const seen = new Set<string>();
+              for (const audience of [
+                {
+                  kind: "role_in_tenant" as const,
+                  tenantId,
+                  roleSlug: PAYROLL_LINK_STALE_NOTICE_ROLE,
+                },
+                { kind: "tenant_admins" as const, tenantId },
+              ]) {
+                for (const r of await resolver.resolveAudience(tenantId, audience))
+                  seen.add(r.userId);
+              }
+              return [...seen];
+            },
+            toldAt: (tenantId, keys) =>
+              notices.queuedAtFor(tenantId, keys, (row) =>
+                console.error(
+                  `[automation] tenant ${tenantId}: a stale payroll link notice ${row.identity ?? "(unidentified)"} could not be read, so its reminder is not counted: ${row.detail}`,
+                ),
+              ),
+            reminderEveryMs: PAYROLL_LINK_STALE_REMINDER_EVERY_MS,
           }
         : null;
       if (wantsFailures) automationProducers.push("job_failure");
@@ -10225,7 +10249,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         parts.push("a failed or dead-lettered job run notifies the tenant's administrators");
       if (linkPlan !== null)
         parts.push(
-          `payroll sign-in links are checked hourly; a stale one notifies holders of ${PAYROLL_LINK_STALE_NOTICE_ROLE} and the tenant's administrators once (ADR-0645)`,
+          `payroll sign-in links are checked hourly; a stale one notifies each holder of ${PAYROLL_LINK_STALE_NOTICE_ROLE} or an administrator role once, and reminds them every ${(PAYROLL_LINK_STALE_REMINDER_EVERY_MS / 86_400_000).toString()} days while it stays stale (ADR-0645, ADR-0654)`,
         );
       if (scanPlan !== null) {
         parts.push(

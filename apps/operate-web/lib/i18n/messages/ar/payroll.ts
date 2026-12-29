@@ -91,4 +91,27 @@ export const payroll: TranslationOf<typeof en> = {
   "payroll.linkStanding.membership_inactive": "حساب الدخول لم يعد عضوًا نشطًا",
   "payroll.linkStanding.email_mismatch": "بريد حساب الدخول لم يعد بريد الموظف",
   "payroll.linkOpenProfile": "افتح الملف",
+  "payroll.settlementFileHeading": "ملف تحويل الرواتب",
+  "payroll.settlementFileHint":
+    "ملف نظام حماية الأجور السعودي أو ملف SIF الإماراتي الذي يدفع مكافأة نهاية الخدمة هذه، بقيد واحد. يذكر الهوية التي حُسبت بها المكافأة، ويدفع إلى حساب الموظف المصرفي كما هو الآن. لا ملف كهذا لسائر الدول في هذا الإصدار: ادفع المكافأة عبر مصرفك.",
+  "payroll.settlementFilePayDate": "تاريخ الاستحقاق (اتركه فارغًا لليوم)",
+  "payroll.settlementFileDownload": "نزّل ملف الدفع",
+  "payroll.settlementFileDownloaded":
+    "نُزّل ملف الدفع. ارفعه إلى مصرفك، ثم سجّل الدفع بإجراء الدفع.",
+  "payroll.openingHeading": "الأرصدة الافتتاحية منذ بداية السنة",
+  "payroll.openingHint":
+    "الأرصدة الافتتاحية في هذا الملف بالصيغة الواحدة. إعادة التعيين في السنة الضريبية نفسها تحتاج إليها لكل فترة توظيف، مرتّبة بتاريخ بدء كل منها.",
+  "payroll.openingConvert": "حوّل إلى صيغة لكل فترة توظيف",
+  "payroll.openingConfirmText":
+    "ستُكتب الأرصدة الافتتاحية فترةَ توظيف واحدة تبدأ بتاريخ التعيين في الملف، بالأرقام نفسها. هذا تعديلك أنت للملف ويُسجَّل بوصفه تعديلًا. لا يمكن إرجاعه إلى الصيغة الواحدة من هنا.",
+  "payroll.openingPayrollIdLabel":
+    "رقم الرواتب الذي أُبلغ به عن هذه الفترة آخر مرة قبل هذه الأرقام (اختياري)",
+  "payroll.openingConfirm": "حوّل",
+  "payroll.openingKeep": "أبقِ الصيغة الواحدة",
+  "payroll.openingConverted": "تم التحويل. أصبحت الأرصدة الافتتاحية للسنة {taxYear}:",
+  "payroll.openingEmploymentLine":
+    "فترة التوظيف التي بدأت في {hireDate}: {count} من الأرقام، رقم الرواتب {payrollId}",
+  "payroll.openingNoPayrollId": "غير مذكور",
+  "payroll.openingConvertedUnreadable":
+    "تم التحويل. لا يسمح دورك بقراءة الأرقام الافتتاحية في الملف، فلا تظهر هنا.",
 };

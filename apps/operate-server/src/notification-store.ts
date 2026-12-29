@@ -1,5 +1,11 @@
 import { sha256 } from "@crossengin/crypto";
-import type { PgConnection } from "@crossengin/kernel-pg";
+import {
+  readRows,
+  requireIsoInstant,
+  textIdentity,
+  type PgConnection,
+  type UnreadableRowReporter,
+} from "@crossengin/kernel-pg";
 import { DELIVERY_OUTCOMES } from "@crossengin/notifications";
 import { setTenantContextWithin, withTenantContext } from "@crossengin/operate-runtime-pg";
 import { z } from "zod";
@@ -353,6 +359,43 @@ export class PostgresNotificationStore implements NotificationStore {
   async recordWithin(tx: PgConnection, input: DispatchInput): Promise<boolean> {
     await setTenantContextWithin(tx, input.tenantId);
     return this.insertWithin(tx, input);
+  }
+
+  /**
+   * When each of these idempotency keys was first recorded for this tenant (ADR-0654), for a producer
+   * that reminds on a schedule counted from its first notice: the reminder's number is derived from
+   * that stored instant, so every replica counts the same reminder and the ledger's unique key makes
+   * it once. A key never recorded is absent from the answer. A row whose instant cannot be read is
+   * reported through `onUnreadable` and left out, so one bad row costs that key's reminder and not
+   * the rest of the page (ADR-0373); its first notice is still on record, so leaving it out cannot
+   * make the producer tell it again.
+   */
+  async queuedAtFor(
+    tenantId: string,
+    idempotencyKeys: readonly string[],
+    onUnreadable: UnreadableRowReporter,
+  ): Promise<ReadonlyMap<string, string>> {
+    if (idempotencyKeys.length === 0) return new Map();
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const result = await tx.query<Record<string, unknown>>(
+        `SELECT idempotency_key, queued_at FROM ${this.table}` +
+          ` WHERE tenant_id = $1 AND idempotency_key = ANY($2::text[])`,
+        [tenantId, [...idempotencyKeys]],
+      );
+      const pairs = readRows(
+        result.rows,
+        (row) => {
+          const at = requireIsoInstant(row["queued_at"], "notification_dispatches.queued_at");
+          if (!Number.isFinite(Date.parse(at))) {
+            throw new Error("notification_dispatches.queued_at is not an instant");
+          }
+          return [String(row["idempotency_key"]), at] as const;
+        },
+        (row) => textIdentity(row, "idempotency_key"),
+        onUnreadable,
+      );
+      return new Map(pairs);
+    });
   }
 
   private async insertWithin(

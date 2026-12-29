@@ -11,7 +11,10 @@ import {
   automationNoticeContent,
   buildBillingBandDispatch,
   buildJobFailureDispatch,
-  buildPayrollLinkStaleDispatches,
+  buildPayrollLinkStaleDispatch,
+  payrollLinkStaleKeys,
+  payrollLinkStaleReminderDue,
+  PAYROLL_LINK_STALE_REMINDER_EVERY_MS,
   buildPvDeadlineDispatches,
   buildUnusualEntriesDispatch,
   displayableFailureCode,
@@ -25,7 +28,6 @@ import {
   type FailedJobRunSource,
   type NoticeRecorder,
   type PayrollLinkScanPlan,
-  PAYROLL_LINK_STALE_NOTICE_ROLE,
   payrollLinkStaleFingerprint,
   type UnusualEntriesScanPlan,
 } from "./automation-notices.js";
@@ -784,7 +786,7 @@ describe("pharmacovigilance deadline notices", () => {
   });
 });
 
-describe("stale payroll sign-in link notices (ADR-0645)", () => {
+describe("stale payroll sign-in link notices (ADR-0645, ADR-0654)", () => {
   const LINK = {
     profileId: "rec_prof1",
     userId: "22222222-2222-4222-8222-222222222222",
@@ -792,25 +794,23 @@ describe("stale payroll sign-in link notices (ADR-0645)", () => {
     profileUpdatedAt: "2026-12-01T00:00:00.000Z",
     employeeUpdatedAt: "2026-12-02T00:00:00.000Z",
   };
+  const ALICE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const BOB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const WEEK = PAYROLL_LINK_STALE_REMINDER_EVERY_MS;
 
-  it("tells the payroll officers and the administrators, naming no email, with one key per link", () => {
-    const [officers, admins] = buildPayrollLinkStaleDispatches(TENANT, LINK, NOW);
-    expect(officers?.audienceJson).toEqual({
-      kind: "role_in_tenant",
-      tenantId: TENANT,
-      roleSlug: PAYROLL_LINK_STALE_NOTICE_ROLE,
-    });
-    expect(admins?.audienceJson["kind"]).toBe("tenant_admins");
-    expect(officers?.idempotencyKey).not.toBe(admins?.idempotencyKey);
-    expect(officers?.correlationId).toBe("rec_prof1:email_mismatch");
-    const shown = automationNoticeContent(
-      officers!.templateId,
-      officers!.correlationId,
-      () => null,
+  it("tells one person, naming no email, keyed on the person and the link", () => {
+    const d = buildPayrollLinkStaleDispatch(TENANT, ALICE, LINK, NOW);
+    expect(d.audienceJson).toEqual({ kind: "specific_user", userId: ALICE });
+    expect(d.correlationId).toBe("rec_prof1:email_mismatch");
+    expect(d.idempotencyKey).toBe(payrollLinkStaleKeys(LINK).first(ALICE));
+    expect(buildPayrollLinkStaleDispatch(TENANT, BOB, LINK, NOW).idempotencyKey).not.toBe(
+      d.idempotencyKey,
     );
+    const shown = automationNoticeContent(d.templateId, d.correlationId, () => null);
     expect(shown?.href).toBe("/e/payroll-profiles/rec_prof1");
     expect(shown?.detail).toContain("no longer the employee's work or personal email");
-    expect(JSON.stringify([officers, admins])).not.toContain("@");
+    expect(JSON.stringify(d)).not.toContain("@");
+    expect(() => buildPayrollLinkStaleDispatch(TENANT, "not-a-person", LINK, NOW)).toThrow();
   });
 
   it("is the same notice while neither record changes, and a new one after either does", () => {
@@ -825,32 +825,81 @@ describe("stale payroll sign-in link notices (ADR-0645)", () => {
   });
 
   it("refuses a correlation id it cannot read", () => {
-    for (const bad of ["rec_prof1", "rec_prof1:retired", "nope:email_mismatch:x"]) {
+    for (const bad of [
+      "rec_prof1",
+      "rec_prof1:retired",
+      "nope:email_mismatch:x",
+      "rec_prof1:email_mismatch:0",
+      "rec_prof1:email_mismatch:07",
+      "rec_prof1:email_mismatch:99999",
+      "rec_prof1:email_mismatch:7:x",
+    ]) {
       expect(
         automationNoticeContent(AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale, bad, () => null),
       ).toBeNull();
     }
   });
 
-  it("checks each tenant once per interval and records each stale link once across passes", async () => {
-    const keys = new Set<string>();
+  it("says a reminder as a reminder, with the days it has been stale", () => {
+    const d = buildPayrollLinkStaleDispatch(TENANT, ALICE, LINK, NOW, { n: 2, days: 14 });
+    expect(d.correlationId).toBe("rec_prof1:email_mismatch:14");
+    expect(d.idempotencyKey).toBe(payrollLinkStaleKeys(LINK).reminder(ALICE, 2));
+    const shown = automationNoticeContent(d.templateId, d.correlationId, () => null);
+    expect(shown?.title).toContain("Reminder");
+    expect(shown?.detail).toContain("at least 14 days");
+    expect(() =>
+      buildPayrollLinkStaleDispatch(TENANT, ALICE, LINK, NOW, { n: 0, days: 0 }),
+    ).toThrow();
+  });
+
+  it("counts a reminder from the first notice in whole intervals, and one after a gap", () => {
+    const told = "2026-12-01T00:00:00.000Z";
+    const at = (ms: number) => new Date(Date.parse(told) + ms);
+    expect(payrollLinkStaleReminderDue(told, at(WEEK - 1))).toBeNull();
+    expect(payrollLinkStaleReminderDue(told, at(WEEK))).toEqual({ n: 1, days: 7 });
+    expect(payrollLinkStaleReminderDue(told, at(2 * WEEK + 5_000))).toEqual({ n: 2, days: 14 });
+    // Three weeks down: the next pass sends the third reminder, not the first, second and third.
+    expect(payrollLinkStaleReminderDue(told, at(3 * WEEK + 60_000))).toEqual({ n: 3, days: 21 });
+    expect(payrollLinkStaleReminderDue("garbage", at(WEEK))).toBeNull();
+  });
+
+  function ledgerOf(): {
+    ledger: NoticeRecorder;
+    rows: DispatchInput[];
+    toldAt: PayrollLinkScanPlan["toldAt"];
+  } {
+    const at = new Map<string, string>();
     const rows: DispatchInput[] = [];
-    const ledger: NoticeRecorder = {
-      record: async (d) => {
-        if (keys.has(d.idempotencyKey)) return false;
-        keys.add(d.idempotencyKey);
-        rows.push(d);
-        return true;
+    return {
+      rows,
+      ledger: {
+        record: async (d) => {
+          if (at.has(d.idempotencyKey)) return false;
+          at.set(d.idempotencyKey, d.queuedAt);
+          rows.push(d);
+          return true;
+        },
       },
+      toldAt: async (_tenant, keys) =>
+        new Map(keys.filter((k) => at.has(k)).map((k) => [k, at.get(k)!] as const)),
     };
+  }
+
+  it("tells each person once though they hold both roles, and reminds each while it stays stale", async () => {
+    const { ledger, rows, toldAt } = ledgerOf();
     let clock = Date.parse(NOW);
     let scans = 0;
+    let stale: (typeof LINK | (typeof LINK & { profileUpdatedAt: string }))[] = [LINK];
     const plan: PayrollLinkScanPlan = {
       resolve: async () => async () => {
         scans += 1;
-        return { checked: 2, stale: [LINK] };
+        return { checked: 2, stale };
       },
       everyMs: 3_600_000,
+      // Alice holds payroll_officer and an administrator role: the producer gives her twice.
+      recipients: async () => [ALICE, BOB, ALICE.toUpperCase()],
+      toldAt,
+      reminderEveryMs: WEEK,
     };
     const notices: string[] = [];
     const s = new AutomationNoticeScheduler({
@@ -871,8 +920,73 @@ describe("stale payroll sign-in link notices (ADR-0645)", () => {
     clock += 3_600_000;
     await s.tick(); // checked again, finds the same link, records nothing new
     expect(scans).toBe(2);
-    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.audienceJson["userId"])).toEqual([ALICE, BOB]);
     expect(notices).toEqual(["payroll_link_stale:rec_prof1:2"]);
+    // A week after the first notice, each person is reminded once; a second replica's pass in the
+    // same hour (a fresh scheduler, the same ledger) records nothing more.
+    clock = Date.parse(NOW) + WEEK + 3_600_000;
+    await s.tick();
+    const replica = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [TENANT] },
+      notices: ledger,
+      failures: null,
+      scan: null,
+      payrollLinks: plan,
+      now: () => new Date(clock),
+      onError: (err) => {
+        throw err;
+      },
+    });
+    await replica.tick();
+    expect(rows).toHaveLength(4);
+    expect(rows.slice(2).map((r) => r.correlationId)).toEqual([
+      "rec_prof1:email_mismatch:7",
+      "rec_prof1:email_mismatch:7",
+    ]);
+    // Editing a record makes it a new link: a new first notice, not a reminder.
+    clock += 3_600_000;
+    stale = [{ ...LINK, profileUpdatedAt: "2026-12-20T00:00:00.000Z" }];
+    await s.tick();
+    expect(rows.slice(4).map((r) => r.correlationId)).toEqual([
+      "rec_prof1:email_mismatch",
+      "rec_prof1:email_mismatch",
+    ]);
+  });
+
+  it("counts a link told under ADR-0645's per-audience keys as told, and reminds from then", async () => {
+    const { ledger, rows, toldAt } = ledgerOf();
+    const legacy = payrollLinkStaleKeys(LINK).legacy;
+    await ledger.record({
+      ...buildPayrollLinkStaleDispatch(TENANT, ALICE, LINK, NOW),
+      idempotencyKey: legacy[1]!,
+    });
+    rows.length = 0;
+    let clock = Date.parse(NOW) + 3_600_000;
+    const s = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [TENANT] },
+      notices: ledger,
+      failures: null,
+      scan: null,
+      payrollLinks: {
+        resolve: async () => async () => ({ checked: 1, stale: [LINK] }),
+        everyMs: 3_600_000,
+        recipients: async () => [ALICE, BOB],
+        toldAt,
+        reminderEveryMs: WEEK,
+      },
+      now: () => new Date(clock),
+      onError: (err) => {
+        throw err;
+      },
+    });
+    await s.tick();
+    expect(rows).toHaveLength(0);
+    clock = Date.parse(NOW) + WEEK;
+    await s.tick();
+    expect(rows.map((r) => r.correlationId)).toEqual([
+      "rec_prof1:email_mismatch:7",
+      "rec_prof1:email_mismatch:7",
+    ]);
   });
 
   it("reports a failing check and goes on to the next tenant", async () => {
@@ -890,6 +1004,9 @@ describe("stale payroll sign-in link notices (ADR-0645)", () => {
               }
             : null,
         everyMs: 3_600_000,
+        recipients: async () => [],
+        toldAt: async () => new Map(),
+        reminderEveryMs: PAYROLL_LINK_STALE_REMINDER_EVERY_MS,
       },
       now: () => new Date(NOW),
       onError: (_err, where) => errors.push(`${where.pass}:${where.tenantId ?? ""}`),

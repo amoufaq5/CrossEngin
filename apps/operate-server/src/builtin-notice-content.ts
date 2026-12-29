@@ -518,12 +518,21 @@ const PAYROLL_LINK_STALE_KIND: BuiltinNoticeKind = {
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale, correlationId, ctx);
     if (en === null || language === "en") return en;
-    const [, standing = ""] = parts(correlationId);
+    // The English reading has already refused a malformed id, standing or day count.
+    const [, standing = "", days] = parts(correlationId);
+    const reason = PAYROLL_LINK_STALE_ARABIC[standing as PayrollLinkStaleStanding];
+    const repair =
+      " إلى أن يُصلَح الربط لا يستطيع الموظف قراءة قسائم راتبه بوصفها قسائمه. حدّث بريد الموظف أو حساب الدخول في الملف. يسرد تقرير روابط الدخول المنقطعة في صفحة الرواتب كل حالة.";
+    if (days !== undefined) {
+      return {
+        title: "تذكير: ما زال ربط ملف رواتب موظف بحساب دخوله منقطعًا",
+        detail: `ملف رواتب مربوط بحساب دخول منقطع منذ ${days} يومًا على الأقل: ${reason}.` + repair,
+        href: en.href,
+      };
+    }
     return {
       title: "انقطع ربط ملف رواتب موظف بحساب دخوله",
-      detail:
-        `ملف رواتب مربوط بحساب دخول، لكن ${PAYROLL_LINK_STALE_ARABIC[standing as PayrollLinkStaleStanding]}.` +
-        " إلى أن يُصلَح الربط لا يستطيع الموظف قراءة قسائم راتبه بوصفها قسائمه. حدّث بريد الموظف أو حساب الدخول في الملف. يسرد تقرير روابط الدخول المنقطعة في صفحة الرواتب كل حالة.",
+      detail: `ملف رواتب مربوط بحساب دخول، لكن ${reason}.` + repair,
       href: en.href,
     };
   },
