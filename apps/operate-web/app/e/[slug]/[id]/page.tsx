@@ -8,6 +8,11 @@ import { ActivityTimeline } from "@/components/ActivityTimeline";
 import { Badge } from "@/components/Badge";
 import { ConvertLeadPanel } from "@/components/ConvertLeadPanel";
 import { EinvoicePanel } from "@/components/EinvoicePanel";
+import {
+  EndOfServicePaymentFilePanel,
+  OpeningConversionPanel,
+  SETTLEMENT_PAYMENT_FILE_STATES,
+} from "@/components/PayrollRecordPanels";
 import { ReceivedEinvoiceRecord } from "@/components/ReceivedEinvoiceRecord";
 import { FieldInput } from "@/components/FieldInput";
 import { FileValue } from "@/components/FileField";
@@ -414,6 +419,24 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
         {record !== null && !editing && entity.name === "Bill" && (
           <ReceivedEinvoiceRecord billId={id} />
         )}
+
+        {record !== null &&
+          !editing &&
+          entity.name === "GratuitySettlement" &&
+          SETTLEMENT_PAYMENT_FILE_STATES.includes(currentState) && (
+            <EndOfServicePaymentFilePanel settlementId={id} />
+          )}
+
+        {record !== null &&
+          !editing &&
+          entity.name === "PayrollProfile" &&
+          record["jurisdiction"] === "GB" && (
+            <OpeningConversionPanel
+              profileId={id}
+              opening={record["opening_year_to_date"]}
+              onChanged={load}
+            />
+          )}
 
         {record !== null && !editing && activityField !== undefined && (
           <ActivityTimeline entityName={entity.name} recordId={id} record={record} />

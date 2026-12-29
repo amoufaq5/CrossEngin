@@ -89,4 +89,27 @@ export const payroll = {
   "payroll.linkStanding.membership_inactive": "The sign-in is no longer an active member",
   "payroll.linkStanding.email_mismatch": "The sign-in's email is no longer the employee's",
   "payroll.linkOpenProfile": "Open profile",
+  "payroll.settlementFileHeading": "Salary transfer file",
+  "payroll.settlementFileHint":
+    "The Saudi WPS file or the Emirati SIF that pays this end-of-service award, with one entry. It reports the identity the award was calculated under and pays the employee's bank account as it is now. Other countries have no such file in this build: pay the award through your bank.",
+  "payroll.settlementFilePayDate": "Value date (empty for today)",
+  "payroll.settlementFileDownload": "Download payment file",
+  "payroll.settlementFileDownloaded":
+    "The payment file was downloaded. Upload it to your bank, then record the payment with Pay.",
+  "payroll.openingHeading": "Opening year to date",
+  "payroll.openingHint":
+    "This profile's opening year to date is in the single form. A re-hire in the same tax year needs it per employment, keyed by the date each employment began.",
+  "payroll.openingConvert": "Convert to per employment",
+  "payroll.openingConfirmText":
+    "The opening figures will be written as one employment beginning on the profile's hire date, with the same figures. This is your own edit of the profile and is recorded as one. It cannot be converted back here.",
+  "payroll.openingPayrollIdLabel":
+    "Payroll ID this employment was last reported under before these figures (optional)",
+  "payroll.openingConfirm": "Convert",
+  "payroll.openingKeep": "Keep the single form",
+  "payroll.openingConverted": "Converted. The opening year to date for {taxYear} is now:",
+  "payroll.openingEmploymentLine":
+    "Employment beginning {hireDate}: {count} figures, payroll ID {payrollId}",
+  "payroll.openingNoPayrollId": "not given",
+  "payroll.openingConvertedUnreadable":
+    "Converted. Your role may not read the profile's opening figures, so they are not shown here.",
 } as const;

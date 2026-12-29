@@ -15,7 +15,7 @@ import {
   buildPackReminderDispatches,
   buildBankFeedDispatches,
   buildPaymentDisputeDispatches,
-  buildPayrollLinkStaleDispatches,
+  buildPayrollLinkStaleDispatch,
   buildDeclaredReportReadyDispatch,
   buildPvDeadlineDispatches,
   buildReportDeliveredDispatch,
@@ -255,8 +255,9 @@ function samples(): Record<string, DispatchInput> {
       { provider: "stripe", stage: "opened", disputeRef: "dp_1AbC", invoiceId: "inv_1" },
       NOW,
     )[0] as DispatchInput,
-    [AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale]: buildPayrollLinkStaleDispatches(
+    [AUTOMATION_NOTICE_TEMPLATES.payrollLinkStale]: buildPayrollLinkStaleDispatch(
       TENANT,
+      "33333333-3333-4333-8333-333333333333",
       {
         profileId: "rec_prof1",
         userId: "22222222-2222-4222-8222-222222222222",
@@ -265,7 +266,7 @@ function samples(): Record<string, DispatchInput> {
         employeeUpdatedAt: null,
       },
       NOW,
-    )[0] as DispatchInput,
+    ),
     [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: buildApplicationReceivedDispatches(
       TENANT,
       { applicationId: "app_1", openingId: "open_1", openingTitle: "Warehouse supervisor" },

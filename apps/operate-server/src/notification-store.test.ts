@@ -148,6 +148,18 @@ function fakeNotificationDb(): {
       return { rows: [], rowCount: 1 };
     }
 
+    // The reminder lookup (ADR-0654): which of these keys this tenant has recorded, and when.
+    if (sql.startsWith("SELECT idempotency_key, queued_at FROM")) {
+      assertBindArity(sql, p);
+      const tenantId = String(p[0]);
+      const keys = p[1] as string[];
+      const found = rows
+        .filter((r) => r["tenant_id"] === currentTenant && r["tenant_id"] === tenantId)
+        .filter((r) => keys.includes(String(r["idempotency_key"])))
+        .map((r) => ({ idempotency_key: r["idempotency_key"], queued_at: r["queued_at"] }));
+      return { rows: found, rowCount: found.length };
+    }
+
     if (sql.startsWith("SELECT ")) {
       const columns = sql
         .slice("SELECT ".length, sql.indexOf(" FROM "))
@@ -467,6 +479,46 @@ describe("notification-store — prepareForTenant (ADR-0641)", () => {
     const write = await store.prepareForTenant(TENANT_A);
     expect(await write(conn, dispatchInput({ channel: "in_app" }))).toBe(true);
     expect(all()).toHaveLength(1);
+  });
+});
+
+describe("notification-store — queuedAtFor (ADR-0654)", () => {
+  it("answers when each recorded key was queued, in this tenant only, and nothing for an empty list", async () => {
+    const db = fakeNotificationDb();
+    const store = new PostgresNotificationStore(db.conn);
+    await store.record(dispatchInput({ idempotencyKey: "k1" }));
+    await store.record(
+      dispatchInput({ idempotencyKey: "k2", queuedAt: "2026-08-02T00:00:00.000Z" }),
+    );
+    await store.record(dispatchInput({ tenantId: TENANT_B, idempotencyKey: "k3" }));
+    const unreadable: string[] = [];
+    const told = await store.queuedAtFor(TENANT_A, ["k1", "k2", "k3", "k9"], (row) =>
+      unreadable.push(row.identity ?? ""),
+    );
+    expect(unreadable).toEqual([]);
+    expect([...told.entries()].sort()).toEqual([
+      ["k1", "2026-08-01T00:00:00.000Z"],
+      ["k2", "2026-08-02T00:00:00.000Z"],
+    ]);
+    const read = db.captured.find((c) => c.sql.startsWith("SELECT idempotency_key"));
+    expect(read?.inTx).toBe(true);
+    expect(read?.sql).toContain("tenant_id = $1");
+    const before = db.captured.length;
+    expect((await store.queuedAtFor(TENANT_A, [], () => undefined)).size).toBe(0);
+    expect(db.captured.length).toBe(before);
+  });
+
+  it("reports a row whose instant cannot be read and keeps the others", async () => {
+    const db = fakeNotificationDb();
+    const store = new PostgresNotificationStore(db.conn);
+    await store.record(dispatchInput({ idempotencyKey: "k1" }));
+    await store.record(dispatchInput({ idempotencyKey: "k2", queuedAt: "not a time" }));
+    const unreadable: string[] = [];
+    const told = await store.queuedAtFor(TENANT_A, ["k1", "k2"], (row) =>
+      unreadable.push(row.identity ?? ""),
+    );
+    expect([...told.keys()]).toEqual(["k1"]);
+    expect(unreadable).toEqual(["k2"]);
   });
 });
 
