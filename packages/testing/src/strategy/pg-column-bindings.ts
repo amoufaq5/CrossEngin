@@ -36,6 +36,7 @@ import {
   type ModuleBindings,
 } from "./pg-column-coverage.js";
 import type { WorkspaceDomain } from "./pg-value-set-domains.js";
+import { skipNonCode } from "./source-lexer.js";
 import type { WorkspaceSourceFile } from "./workspace-sql-scan.js";
 
 /* ------------------------------------------------------------- extraction */
@@ -729,21 +730,12 @@ function statementSpan(code: string, from: number): string {
   let depth = 0;
   let i = from;
   while (i < code.length) {
-    const ch = code[i] ?? "";
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      i += 1;
-      while (i < code.length) {
-        const c = code[i] ?? "";
-        i += 1;
-        if (c === "\\") {
-          i += 1;
-          continue;
-        }
-        if (c === quote) break;
-      }
+    const skipped = skipNonCode(code, i);
+    if (skipped >= 0) {
+      i = skipped;
       continue;
     }
+    const ch = code[i] ?? "";
     if (ch === "{" || ch === "[" || ch === "(") depth += 1;
     else if (ch === "}" || ch === "]" || ch === ")") depth -= 1;
     else if (ch === ";" && depth === 0) return code.slice(from, i);
@@ -770,21 +762,12 @@ export function objectLiteralFields(body: string): ReadonlyMap<string, string> {
   let inValue = false;
   let i = 0;
   while (i <= body.length) {
-    const ch = body[i] ?? ",";
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      i += 1;
-      while (i < body.length) {
-        const c = body[i] ?? "";
-        i += 1;
-        if (c === "\\") {
-          i += 1;
-          continue;
-        }
-        if (c === quote) break;
-      }
+    const skipped = skipNonCode(body, i);
+    if (skipped >= 0) {
+      i = skipped;
       continue;
     }
+    const ch = body[i] ?? ",";
     if (ch === "{" || ch === "[" || ch === "(") {
       depth += 1;
       i += 1;

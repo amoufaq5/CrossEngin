@@ -41,7 +41,7 @@ import {
   type NameDerivation,
 } from "./pg-binding-names.js";
 import { stripComments, type CatalogTable } from "./pg-column-coverage.js";
-import { blankSourceLiterals } from "./source-lexer.js";
+import { blankSourceLiterals, lexSource } from "./source-lexer.js";
 import type { WorkspaceSourceFile } from "./workspace-sql-scan.js";
 
 /* ------------------------------------------------------------------ source */
@@ -65,6 +65,7 @@ import type { WorkspaceSourceFile } from "./workspace-sql-scan.js";
  * backticks flatly, so a template nested in an interpolation ended the outer one early.
  */
 export function blankStringBodies(source: string): string {
+  // Interpolation code stays visible (ADR-0665); `scanRecordReads` is the one reader that blanks it.
   return blankSourceLiterals(source);
 }
 
@@ -324,7 +325,19 @@ export function scanRecordReads(
   const derived: (Omit<RecordRead, "column"> & { columns: readonly string[] })[] = [];
 
   for (const source of sources) {
-    const code = blankStringBodies(stripComments(source.text));
+    // The one rule here that keeps a template's `${…}` blanked (ADR-0665). Every other rule reads
+    // interpolation code now, because a construction or a call written there is as real as one
+    // written outside. This rule's question is different: whether a record's field is read from the
+    // column it names. A field whose value is a template holds a *rendering* that mentions a column
+    // (a summary's `what`, built as a template around `row.status`), not the column, so comparing
+    // the field's name with the column's answers nothing. Measured when interpolations became visible: exactly two new
+    // reads, both that shape (`integrations-platform-events.ts`, a summary's `what` and its Arabic
+    // twin), beside the real `status: row.status` the rule already agreed with.
+    const code = lexSource(stripComments(source.text), {
+      comments: "keep",
+      literals: "blank",
+      interpolations: "blank",
+    });
     const newlines: number[] = [];
     for (let i = 0; i < code.length; i += 1) if (code[i] === "\n") newlines.push(i);
     const lineAt = (offset: number): number => {

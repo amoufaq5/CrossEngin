@@ -5,10 +5,10 @@
  * *expression* may begin — after an operator, an opening bracket, a comma, a colon, a semicolon or
  * `return` — while division may only follow a value.
  *
- * Exported because `blankStringBodies` needs the identical question (ADR-0356) and two copies of
- * this heuristic would be two things to keep in step — the shape this directory has found wrong
- * four times. Measured: **19** of the scanned files put a quote inside a pattern, so both scanners
- * are reachable by the defect and only one of them had it.
+ * Its one reader is `source-lexer.ts`, which every pass and every bracket counter in this directory
+ * reads source through (ADR-0660, ADR-0665); two copies of this heuristic would be two things to keep
+ * in step — the shape this directory has found wrong four times. Measured when it was first shared:
+ * **19** of the scanned files put a quote inside a pattern (ADR-0356).
  */
 export function opensRegexLiteral(source: string, at: number): boolean {
   let i = at - 1;

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { stripComments } from "./pg-column-coverage.js";
+import { skipNonCode } from "./source-lexer.js";
 import { readWorkspaceSources } from "./workspace-sql-scan.js";
 
 /**
@@ -899,15 +900,12 @@ function span(text: string, open: number): string | null {
   if (first !== "[" && first !== "{" && first !== "(") return null;
   let depth = 0;
   for (let i = open; i < text.length; i += 1) {
-    const c = text[i] ?? "";
-    if (c === '"' || c === "'" || c === "`") {
-      i += 1;
-      while (i < text.length && text[i] !== c) {
-        if (text[i] === "\\") i += 1;
-        i += 1;
-      }
+    const skipped = skipNonCode(text, i);
+    if (skipped >= 0) {
+      i = skipped - 1;
       continue;
     }
+    const c = text[i] ?? "";
     if (c === "[" || c === "{" || c === "(") depth += 1;
     else if (c === "]" || c === "}" || c === ")") {
       depth -= 1;

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { blankSourceLiterals, lexSource, stripSourceComments } from "./source-lexer.js";
+import {
+  blankSourceLiterals,
+  lexSource,
+  skipNonCode,
+  stripSourceComments,
+  templateBodyEnd,
+  templateLiteralParts,
+} from "./source-lexer.js";
 
 /** The shape that lost every construction after it in `node.ts` (ADR-0645). */
 const NESTED = [
@@ -20,7 +27,10 @@ describe("lexSource", () => {
     const blanked = blankSourceLiterals(stripped);
     expect(blanked).toContain("const store = new PostgresWidgetStore(conn);");
     expect(blanked).not.toContain("payroll");
-    expect(blanked).not.toContain("subject");
+    expect(blanked).not.toContain("refused");
+    // The interpolations are code and stay visible (ADR-0665); only the template text is blanked.
+    expect(blanked).toContain("${ok ?");
+    expect(blanked).toContain("${e.subject}");
   });
 
   it("keeps every offset and newline, so a reported line still names the real line", () => {
@@ -75,5 +85,70 @@ describe("lexSource", () => {
       interpolations: "code",
     });
     expect(out).toBe("` ${b + ' '} `");
+  });
+
+  it("shows interpolation code to the blanking pass, with the literals inside it blanked", () => {
+    // Until ADR-0665 a construction written inside a placeholder was invisible to every rule.
+    const source = "const s = `id: ${new PostgresWidgetStore(c).name('x')}`;";
+    const blanked = blankSourceLiterals(source);
+    expect(blanked).toContain("new PostgresWidgetStore(c).name(' ')");
+    expect(blanked).not.toContain("id:");
+    expect(blanked.length).toBe(source.length);
+  });
+
+  it("blanks a regex literal when asked, slashes included; its flags lex as code", () => {
+    const out = lexSource('a = /[{"]/g;', {
+      comments: "keep",
+      literals: "blank",
+      interpolations: "code",
+      regexes: "blank",
+    });
+    expect(out).toBe(`a = ${" ".repeat(6)}g;`);
+  });
+});
+
+describe("skipNonCode", () => {
+  it("answers -1 where code begins", () => {
+    expect(skipNonCode("a + b", 0)).toBe(-1);
+    expect(skipNonCode("a / b", 2)).toBe(-1);
+  });
+
+  it("skips a template whose interpolation holds another template and an apostrophe", () => {
+    const text = "`a ${x ? `b's` : '}'} c` + rest";
+    const end = skipNonCode(text, 0);
+    expect(text.slice(end)).toBe(" + rest");
+  });
+
+  it("skips a regex that holds a quote and a brace, and a comment", () => {
+    expect(skipNonCode('(/["{]/g)', 1)).toBe(7);
+    expect(skipNonCode("// note ] )\nx", 0)).toBe(11);
+    expect(skipNonCode("/* ] */x", 0)).toBe(7);
+  });
+
+  it("stops a quoted string before the newline it reaches", () => {
+    expect(skipNonCode("'don\nt'", 0)).toBe(4);
+  });
+});
+
+describe("templateBodyEnd", () => {
+  it("finds the backtick that closes the template, past a nested one in an interpolation", () => {
+    const tail = " (a, b) ${cond ? `x` : `y`} RETURNING id` , [params]";
+    expect(tail.slice(templateBodyEnd(tail))).toBe("` , [params]");
+  });
+
+  it("answers -1 when the text ends first", () => {
+    expect(templateBodyEnd("no close ${a}")).toBe(-1);
+    expect(templateBodyEnd("an escaped one \\`")).toBe(-1);
+  });
+});
+
+describe("templateLiteralParts", () => {
+  it("splits on interpolations that hold braces and templates", () => {
+    expect(templateLiteralParts("`a_${f({ k: `${b}` })}_z`")).toEqual(["a_", "_z"]);
+  });
+
+  it("answers null for anything but exactly one template literal", () => {
+    expect(templateLiteralParts('"a"')).toBeNull();
+    expect(templateLiteralParts("`a` + b")).toBeNull();
   });
 });
