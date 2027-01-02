@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { PG_SCAN_EXEMPT_PACKAGE_DIRS, stripComments } from "./pg-column-coverage.js";
 import { blankStringBodies } from "./pg-record-reads.js";
+import { skipNonCode } from "./source-lexer.js";
 import { REPO_ROOT, readWorkspaceSources, workspaceRoots } from "./workspace-sql-scan.js";
 
 /**
@@ -490,31 +491,17 @@ interface FunctionSpan {
   readonly end: number;
 }
 
-function skipString(code: string, from: number): number {
-  const quote = code[from];
-  let i = from + 1;
-  while (i < code.length) {
-    const ch = code[i];
-    i += 1;
-    if (ch === "\\") {
-      i += 1;
-      continue;
-    }
-    if (ch === quote) break;
-  }
-  return i;
-}
-
 /** The index just past the `}` that closes the body opening at `openBrace`. */
 function bodyEnd(code: string, openBrace: number): number {
   let depth = 0;
   let i = openBrace;
   while (i < code.length) {
-    const ch = code[i] ?? "";
-    if (ch === '"' || ch === "'" || ch === "`") {
-      i = skipString(code, i);
+    const skipped = skipNonCode(code, i);
+    if (skipped >= 0) {
+      i = skipped;
       continue;
     }
+    const ch = code[i] ?? "";
     if (ch === "{") depth += 1;
     else if (ch === "}") {
       depth -= 1;
@@ -546,11 +533,12 @@ export function functionSpans(code: string): readonly FunctionSpan[] {
     let depth = 0;
     let open = -1;
     while (i < code.length) {
-      const ch = code[i] ?? "";
-      if (ch === '"' || ch === "'" || ch === "`") {
-        i = skipString(code, i);
+      const skipped = skipNonCode(code, i);
+      if (skipped >= 0) {
+        i = skipped;
         continue;
       }
+      const ch = code[i] ?? "";
       if (ch === "(" || ch === "[") depth += 1;
       else if (ch === ")" || ch === "]") depth -= 1;
       else if (ch === "{" && depth <= 0) {

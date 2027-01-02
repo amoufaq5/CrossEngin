@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { opensRegexLiteral } from "./regex-literal.js";
-import { stripSourceComments } from "./source-lexer.js";
+import { skipNonCode, stripSourceComments, templateBodyEnd } from "./source-lexer.js";
 
 export { opensRegexLiteral };
 
@@ -337,21 +337,16 @@ export function stripComments(source: string): string {
   return stripSourceComments(source);
 }
 
-/** Index just past the closing quote of the literal starting at `start`, or -1 if it is not one. */
+/**
+ * Index just past the closing quote of the string or template starting at `start`, or -1 if none
+ * starts there or it does not close on its line. Read through `skipNonCode`, so a template whose
+ * interpolation holds another template ends where TypeScript ends it (ADR-0665).
+ */
 function literalEnd(source: string, start: number): number {
   const quote = source[start] ?? "";
   if (quote !== '"' && quote !== "'" && quote !== "`") return -1;
-  let i = start + 1;
-  while (i < source.length) {
-    const c = source[i] ?? "";
-    i += 1;
-    if (c === "\\") {
-      i += 1;
-      continue;
-    }
-    if (c === quote) return i;
-  }
-  return -1;
+  const end = skipNonCode(source, start);
+  return end >= start + 2 && source[end - 1] === quote ? end : -1;
 }
 
 /**
@@ -373,25 +368,46 @@ export function foldStringConcatenations(code: string): string {
     let i = 0;
     let folded = false;
     while (i < out.length) {
-      const leftEnd = literalEnd(out, i);
-      if (leftEnd < 0) {
+      const skipped = skipNonCode(out, i);
+      if (skipped < 0) {
         next += out[i] ?? "";
         i += 1;
         continue;
       }
-      const quote = out[i] ?? "";
+      // A regex, or a string that does not close on its line, is copied whole and never folded.
+      const leftEnd = literalEnd(out, i);
+      if (leftEnd < 0) {
+        next += out.slice(i, skipped);
+        i = skipped;
+        continue;
+      }
+      const leftQuote = out[i] ?? "";
       const separator = /^\s*\+\s*/.exec(out.slice(leftEnd));
       const rightStart = separator === null ? -1 : leftEnd + separator[0].length;
       const rightEnd = rightStart < 0 ? -1 : literalEnd(out, rightStart);
+      const rightQuote = rightEnd < 0 ? "" : (out[rightStart] ?? "");
+      const leftBody = out.slice(i + 1, leftEnd - 1);
       const rightBody = rightEnd < 0 ? "" : out.slice(rightStart + 1, rightEnd - 1);
-      // Folding with the left delimiter would break if the right half contains it unescaped.
-      if (rightEnd < 0 || rightBody.includes(quote)) {
+      const newlines = (separator?.[0] ?? "").replace(/[^\n]/g, "");
+      // The separator's newlines are carried into the joined body, and a `'` or `"` string cannot
+      // hold a newline — the lexer ends one there, as TypeScript does (ADR-0665). So a join that
+      // carries a newline, or that includes a template, is written as a template. That is only
+      // sound when neither plain half holds a backtick or a `${`, which a template would read as
+      // its end or an interpolation; such a pair is left unfolded.
+      const asTemplate = newlines !== "" || leftQuote === "`" || rightQuote === "`";
+      const plainBodies = [leftQuote === "`" ? "" : leftBody, rightQuote === "`" ? "" : rightBody];
+      const quote = asTemplate ? "`" : leftQuote;
+      const unsafe =
+        rightEnd < 0 ||
+        (asTemplate
+          ? plainBodies.some((b) => b.includes("`") || b.includes("${"))
+          : rightBody.includes(quote));
+      if (unsafe) {
         next += out.slice(i, leftEnd);
         i = leftEnd;
         continue;
       }
-      const newlines = (separator?.[0] ?? "").replace(/[^\n]/g, "");
-      next += quote + out.slice(i + 1, leftEnd - 1) + newlines + rightBody + quote;
+      next += quote + leftBody + newlines + rightBody + quote;
       i = rightEnd;
       folded = true;
     }
@@ -409,21 +425,12 @@ export function matchBracket(source: string, start: number): number {
   let depth = 0;
   let i = start;
   while (i < source.length) {
-    const ch = source[i] ?? "";
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      i += 1;
-      while (i < source.length) {
-        const c = source[i] ?? "";
-        i += 1;
-        if (c === "\\") {
-          i += 1;
-          continue;
-        }
-        if (c === quote) break;
-      }
+    const skipped = skipNonCode(source, i);
+    if (skipped >= 0) {
+      i = skipped;
       continue;
     }
+    const ch = source[i] ?? "";
     if (ch === open) depth += 1;
     else if (ch === close) {
       depth -= 1;
@@ -441,24 +448,13 @@ export function splitTopLevel(body: string, separator = ","): readonly string[] 
   let current = "";
   let i = 0;
   while (i < body.length) {
-    const ch = body[i] ?? "";
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      current += ch;
-      i += 1;
-      while (i < body.length) {
-        const c = body[i] ?? "";
-        current += c;
-        i += 1;
-        if (c === "\\") {
-          current += body[i] ?? "";
-          i += 1;
-          continue;
-        }
-        if (c === quote) break;
-      }
+    const skipped = skipNonCode(body, i);
+    if (skipped >= 0) {
+      current += body.slice(i, skipped);
+      i = skipped;
       continue;
     }
+    const ch = body[i] ?? "";
     if (ch === "{" || ch === "[" || ch === "(") depth += 1;
     else if (ch === "}" || ch === "]" || ch === ")") depth -= 1;
     if (ch === separator && depth === 0) {
@@ -787,21 +783,12 @@ function initialiserExpression(rest: string): string {
   let depth = 0;
   let i = 0;
   while (i < rest.length) {
-    const ch = rest[i] ?? "";
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      i += 1;
-      while (i < rest.length) {
-        const c = rest[i] ?? "";
-        i += 1;
-        if (c === "\\") {
-          i += 1;
-          continue;
-        }
-        if (c === quote) break;
-      }
+    const skipped = skipNonCode(rest, i);
+    if (skipped >= 0) {
+      i = skipped;
       continue;
     }
+    const ch = rest[i] ?? "";
     if (ch === "{" || ch === "[" || ch === "(") depth += 1;
     else if (ch === "}" || ch === "]" || ch === ")") {
       depth -= 1;
@@ -1376,19 +1363,23 @@ export function extractSqlStatements(
  * Stopping at `WHERE`/`RETURNING`/`FROM` is what keeps a predicate's columns out of the list — they
  * are read, not written, and this class is about what a statement *names in the row*.
  */
-/** Everything up to the first backtick: the rest of the template literal the statement sits in. */
+/**
+ * The rest of the template literal the statement sits in: everything up to the backtick that closes
+ * it. Read through the lexer (ADR-0665), so a template nested in one of the statement's `${…}` —
+ * `${cond ? `a` : `b`}` — does not end it early.
+ */
 export function untilTemplateEnd(tail: string): string {
-  const backtick = tail.indexOf("`");
+  const backtick = templateBodyEnd(tail);
   return backtick < 0 ? tail : tail.slice(0, backtick);
 }
 
 export function clauseOf(tail: string): string {
-  const stop = /\b(WHERE|RETURNING|FROM|ON\s+CONFLICT)\b/i.exec(tail);
-  const clause = stop ? tail.slice(0, stop.index) : tail;
   // A template literal ends at its backtick; without this a `SET` with no WHERE would swallow the
-  // rest of the module.
-  const backtick = clause.indexOf("`");
-  return backtick < 0 ? clause : clause.slice(0, backtick);
+  // rest of the module. The keyword is looked for inside the template only, so a `WHERE` in the
+  // next statement cannot stop this one.
+  const clause = untilTemplateEnd(tail);
+  const stop = /\b(WHERE|RETURNING|FROM|ON\s+CONFLICT)\b/i.exec(clause);
+  return stop ? clause.slice(0, stop.index) : clause;
 }
 
 /**

@@ -1,7 +1,8 @@
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { opensRegexLiteral, stripComments } from "./pg-column-coverage.js";
+import { stripComments } from "./pg-column-coverage.js";
+import { lexSource, templateLiteralParts } from "./source-lexer.js";
 import { REPO_ROOT } from "./workspace-sql-scan.js";
 
 /**
@@ -1145,84 +1146,14 @@ export function readRefusalProducers(): readonly ProducerSource[] {
  * the skeleton is read back from the original at the same place.
  */
 export function blankStrings(code: string): string {
-  const out: string[] = [];
-  const blank = (c: string): string => (c === "\n" ? "\n" : " ");
-  // Returns the index just past a string or template opened at `i`, blanking its body into `out`.
-  const skipQuoted = (i: number): number => {
-    const quote = code[i] ?? "";
-    out.push(quote);
-    let j = i + 1;
-    while (j < code.length) {
-      const c = code[j] ?? "";
-      if (c === "\\") {
-        out.push(" ", blank(code[j + 1] ?? ""));
-        j += 2;
-        continue;
-      }
-      if (c === quote) {
-        out.push(quote);
-        return j + 1;
-      }
-      if (quote === "`" && c === "$" && code[j + 1] === "{") {
-        // A substitution is code with its own strings and braces; it is blanked as a unit, so a
-        // backtick nested inside it cannot be read as the end of the outer template.
-        out.push(" ", " ");
-        let depth = 1;
-        j += 2;
-        while (j < code.length && depth > 0) {
-          const d = code[j] ?? "";
-          if (d === '"' || d === "'" || d === "`") {
-            const mark = out.length;
-            const next = skipQuoted(j);
-            out.length = mark;
-            for (let k = j; k < next; k += 1) out.push(blank(code[k] ?? ""));
-            j = next;
-            continue;
-          }
-          if (d === "{") depth += 1;
-          else if (d === "}") depth -= 1;
-          out.push(blank(d));
-          j += 1;
-        }
-        continue;
-      }
-      out.push(blank(c));
-      j += 1;
-    }
-    return j;
-  };
-  let i = 0;
-  while (i < code.length) {
-    const ch = code[i] ?? "";
-    const next = code[i + 1] ?? "";
-    if (ch === "/" && next !== "/" && next !== "*" && opensRegexLiteral(code, i)) {
-      // A pattern is copied as blanks: it may hold a quote, which would otherwise open a string.
-      out.push(" ");
-      i += 1;
-      let inClass = false;
-      while (i < code.length && code[i] !== "\n") {
-        const c = code[i] ?? "";
-        out.push(" ");
-        i += 1;
-        if (c === "\\") {
-          out.push(" ");
-          i += 1;
-          continue;
-        }
-        if (c === "[") inClass = true;
-        else if (c === "]") inClass = false;
-        else if (c === "/" && !inClass) break;
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      i = skipQuoted(i);
-      continue;
-    }
-    out.push(ch);
-    i += 1;
-  }
-  return out.join("");
+  // One lexer (ADR-0665): a regex is blanked too, because it may hold a quote or a brace that would
+  // otherwise read as structure.
+  return lexSource(code, {
+    comments: "keep",
+    literals: "blank",
+    interpolations: "code",
+    regexes: "blank",
+  });
 }
 
 const OPEN = "([{";
@@ -1480,8 +1411,8 @@ function callArguments(text: string, callee: string, argument: number): readonly
 }
 
 function patternOf(expression: string): RegExp | null {
-  if (!expression.startsWith("`")) return null;
-  const inner = expression.slice(1, -1).split(/\$\{[^}]*\}/);
+  const inner = templateLiteralParts(expression);
+  if (inner === null) return null;
   return new RegExp(
     `^${inner.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[a-z0-9_]+")}$`,
   );

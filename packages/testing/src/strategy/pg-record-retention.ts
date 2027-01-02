@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { skipNonCode, stripSourceComments } from "./source-lexer.js";
 import { REPO_ROOT, scanWorkspaceSql } from "./workspace-sql-scan.js";
 
 /**
@@ -187,10 +188,34 @@ export function readProtectedTables(root: string = REPO_ROOT): readonly string[]
   const freeze = src.indexOf("Object.freeze(", start);
   if (freeze < 0) throw new Error(`PLATFORM_RECORD_TABLES is not an Object.freeze([...]) literal`);
   const open = src.indexOf("[", freeze);
-  const close = src.indexOf("]", open);
+  const close = open < 0 ? -1 : arrayLiteralClose(src, open);
   if (open < 0 || close < 0) throw new Error(`PLATFORM_RECORD_TABLES is not an array literal`);
-  const body = src.slice(open, close);
+  // Comments removed before names are read: the entries carry prose, and a quoted table name in a
+  // comment is not a member of the set.
+  const body = stripSourceComments(src.slice(open, close));
   return [...body.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]!);
+}
+
+/**
+ * The index of the `]` closing the array literal whose `[` is at `open`, or -1. Read through the
+ * lexer, so a bracket, a quote or an apostrophe in an entry's comment is not structure (ADR-0665).
+ */
+function arrayLiteralClose(src: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < src.length; i += 1) {
+    const skipped = skipNonCode(src, i);
+    if (skipped >= 0) {
+      i = skipped - 1;
+      continue;
+    }
+    const ch = src[i];
+    if (ch === "[") depth += 1;
+    else if (ch === "]") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
 }
 
 /**
@@ -257,19 +282,7 @@ export function readStatutoryRetentionTables(root: string = REPO_ROOT): readonly
   // is "answers something plausible" rather than "refuses".
   const open = src.indexOf("[", freeze);
   if (open < 0) throw new Error(`STATUTORY_RETENTION_TABLES is not an array literal`);
-  let depth = 0;
-  let close = -1;
-  for (let i = open; i < src.length; i += 1) {
-    const ch = src[i];
-    if (ch === "[") depth += 1;
-    else if (ch === "]") {
-      depth -= 1;
-      if (depth === 0) {
-        close = i;
-        break;
-      }
-    }
-  }
+  const close = arrayLiteralClose(src, open);
   if (close < 0) throw new Error(`STATUTORY_RETENTION_TABLES literal is unterminated`);
   const body = src.slice(open, close);
   // `table: "x"` and never a bare `"x"`: the prose around these entries names other tables (the

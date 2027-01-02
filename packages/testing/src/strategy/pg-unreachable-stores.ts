@@ -895,9 +895,12 @@ export function countUnreachableByReason(
  * hypothetical — it happened to an ad-hoc scan of this very module during the increment that widened
  * it, which read the doc comment above and reported the store as constructed.
  *
- * Blanking rather than deleting, so every later line and column still names the real one. A
- * `${…}` interpolation is blanked with the rest of its template, which is why import specifiers are
- * read from the comment-stripped text instead — a specifier *is* a string literal.
+ * Blanking rather than deleting, so every later line and column still names the real one. Import
+ * specifiers are read from the comment-stripped text instead — a specifier *is* a string literal.
+ * A `${…}` interpolation is code and stays visible, with the literals inside it blanked (ADR-0665):
+ * a construction written inside a placeholder is a real construction. The one that surfaced when
+ * that changed was `UsageRecordsRefused`, built inside a `console.error` template in `metering.ts`,
+ * which had read as constructed only by its tests.
  *
  * It is lexed, though, rather than skipped by pairing backticks (ADR-0660): a template nested in an
  * interpolation used to close the outer one, and an apostrophe inside it then opened a string that

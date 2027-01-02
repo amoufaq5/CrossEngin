@@ -57,6 +57,7 @@ import { z } from "zod";
 import { stripComments } from "./pg-column-coverage.js";
 import { blankStringBodies } from "./pg-record-reads.js";
 import { isTestSite } from "./pg-unreachable-stores.js";
+import { skipNonCode } from "./source-lexer.js";
 import type { WorkspaceSourceFile } from "./workspace-sql-scan.js";
 
 /* ------------------------------------------------------------------- scope */
@@ -756,31 +757,17 @@ const SCOPE_DECL =
 const ARROW_DECL =
   /(?:^|\n)[ \t]*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*([^=\n]+?))?\s*=\s*(?:async\s*)?(?:function\s*\*?\s*)?[(<]/g;
 
-function skipString(code: string, from: number): number {
-  const quote = code[from];
-  let i = from + 1;
-  while (i < code.length) {
-    const ch = code[i];
-    i += 1;
-    if (ch === "\\") {
-      i += 1;
-      continue;
-    }
-    if (ch === quote) break;
-  }
-  return i;
-}
-
 /** The index just past the `}` closing the body that opens at `openBrace`. */
 export function bodyEnd(code: string, openBrace: number): number {
   let depth = 0;
   let i = openBrace;
   while (i < code.length) {
-    const ch = code[i] ?? "";
-    if (ch === '"' || ch === "'" || ch === "`") {
-      i = skipString(code, i);
+    const skipped = skipNonCode(code, i);
+    if (skipped >= 0) {
+      i = skipped;
       continue;
     }
+    const ch = code[i] ?? "";
     if (ch === "{") depth += 1;
     else if (ch === "}") {
       depth -= 1;
@@ -796,11 +783,12 @@ function statementEnd(code: string, from: number): number {
   let depth = 0;
   let i = from;
   while (i < code.length) {
-    const ch = code[i] ?? "";
-    if (ch === '"' || ch === "'" || ch === "`") {
-      i = skipString(code, i);
+    const skipped = skipNonCode(code, i);
+    if (skipped >= 0) {
+      i = skipped;
       continue;
     }
+    const ch = code[i] ?? "";
     if (ch === "(" || ch === "[" || ch === "{") depth += 1;
     else if (ch === ")" || ch === "]" || ch === "}") depth -= 1;
     else if ((ch === ";" || ch === "\n") && depth <= 0) return i + 1;
@@ -814,11 +802,12 @@ function parenEnd(code: string, openParen: number): number {
   let depth = 0;
   let i = openParen;
   while (i < code.length) {
-    const ch = code[i] ?? "";
-    if (ch === '"' || ch === "'" || ch === "`") {
-      i = skipString(code, i);
+    const skipped = skipNonCode(code, i);
+    if (skipped >= 0) {
+      i = skipped;
       continue;
     }
+    const ch = code[i] ?? "";
     if (ch === "(") depth += 1;
     else if (ch === ")") {
       depth -= 1;
@@ -1124,11 +1113,12 @@ function expressionArrows(
     let depth = 0;
     let end = i;
     while (end < code.length) {
-      const ch = code[end] ?? "";
-      if (ch === '"' || ch === "'" || ch === "`") {
-        end = skipString(code, end);
+      const skipped = skipNonCode(code, end);
+      if (skipped >= 0) {
+        end = skipped;
         continue;
       }
+      const ch = code[end] ?? "";
       if (ch === "(" || ch === "[" || ch === "{") depth += 1;
       else if (ch === ")" || ch === "]" || ch === "}") {
         if (depth === 0) break;
@@ -1517,11 +1507,12 @@ function statementValueAfter(code: string, from: number): string {
   let depth = 0;
   let i = from;
   while (i < code.length) {
-    const ch = code[i] ?? "";
-    if (ch === '"' || ch === "'" || ch === "`") {
-      i = skipString(code, i);
+    const skipped = skipNonCode(code, i);
+    if (skipped >= 0) {
+      i = skipped;
       continue;
     }
+    const ch = code[i] ?? "";
     if (ch === "=" && code[i + 1] === ">") {
       i += 2;
       continue;
@@ -1856,11 +1847,12 @@ export function splitArguments(argument: string): readonly string[] {
   let start = 0;
   let i = 0;
   while (i < argument.length) {
-    const ch = argument[i] ?? "";
-    if (ch === '"' || ch === "'" || ch === "`") {
-      i = skipString(argument, i);
+    const skipped = skipNonCode(argument, i);
+    if (skipped >= 0) {
+      i = skipped;
       continue;
     }
+    const ch = argument[i] ?? "";
     // `=>` is skipped as a unit, because otherwise its `>` closes a bracket that never opened and
     // every later comma reads as top-level: measured, `(r) => id(r, 1)` split into two arguments.
     if (ch === "=" && argument[i + 1] === ">") {
@@ -2103,6 +2095,14 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "page_is_indivisible",
     consumedBy: "eraseTenantSchema",
     note: "The survey a human approves a DROP SCHEMA from (ADR-0316), and the figures a tombstone commits to: a survey short by one table under-reports what is about to be destroyed, so refusing is the only answer that cannot license a false proof.",
+  },
+  {
+    file: "apps/operate-server/src/tenant-schema-leftovers.ts",
+    scope: "surveyLeftoverTenantSchemas",
+    conversion: "<inline>",
+    reason: "page_is_indivisible",
+    consumedBy: "surveyLeftoverTenantSchemas",
+    note: "One probe per table of one per-tenant schema, asking whether any holds a row (ADR-0561). A schema is a leftover only if every one of its tables was read and found empty, so a table name quoteIdent refuses throws out of the loop, the caller's catch counts that schema unreadable, and it is neither reported as a leftover nor as in use. Visible to this rule since ADR-0665: the throwing quoteIdent call sits inside the template's ${…}, which the blanking pass used to blank whole.",
   },
   {
     file: "apps/operate-server/src/serving-role-survey.ts",
