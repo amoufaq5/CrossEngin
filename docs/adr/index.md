@@ -1,10 +1,10 @@
 # ADR index
 
-654 records. Generated from the ADR files themselves — regenerate rather than
+659 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 575  **Proposed:** 79
+- **Accepted:** 580  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -666,3 +666,8 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0658](0658-card-payouts-follow-refunds-failures-and-carried-batches.md) | Card payouts that follow refunds, failures, late charges and carried Adyen batches | — | Accepted | 2026-12-29 |
 | [0659](0659-search-candidates-readable-matching-idle-sweeps.md) | Search ranks past the first page and matches every readable field; two more sweeps leave idle tenants alone | — | Accepted | 2026-12-29 |
 | [0660](0660-scanner-lexer-and-bank-feed-audit.md) | One lexer for the workspace rules, and an audited, tunable bank-feed surface | — | Accepted | 2026-12-29 |
+| [0661](0661-cross-currency-gratuity-repayments-served-manifest-backfill-and-payroll-link-notices.md) | Gratuity repayments in a third currency, the receivable back-fill reading a company's own manifest, and the stale-link notice follow-ups | — | Accepted | 2027-01-02 |
+| [0662](0662-pivot-margins-paged-by-keyset.md) | Pivot margins paged by keyset, a reason for every margin stop, funnel states checked in the designer | — | Accepted | 2027-01-02 |
+| [0663](0663-object-erasure-every-location-signed-v6.md) | The object erasure reaches every declared location, signs what it found, and the report sweep closes two gaps | — | Accepted | 2027-01-02 |
+| [0664](0664-dispute-fees-follow-payouts-folded-readable-search-and-bank-feed-consents.md) | Dispute fees follow their payout, readable search folds proven accents, and two bank-feed gaps | — | Accepted | 2027-01-02 |
+| [0665](0665-one-lexer-for-every-span-skipper-and-interpolation-code-visible.md) | Every rule's span skipper reads through the one lexer, and interpolation code is visible | — | Accepted | 2027-01-02 |

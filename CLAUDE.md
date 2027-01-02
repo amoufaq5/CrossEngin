@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**92 packages + 3 apps, 190 meta-schema tables, 36,503 tests**, all green, no
+**92 packages + 3 apps, 190 meta-schema tables, 36,703 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (94 of the 95
@@ -18042,6 +18042,73 @@ profile, and the API description built. Each slice's deeper flows were verified 
 The CRM merge passed 4,353 of 4,355 tests (the two SMTP timeouts). Not verified here: any real
 provider, HMRC, bank, bucket, or Docker.
 
+**The follow-ups from that batch, and a setup guide: five ERP slices, one CRM slice and
+`deploy/SANDBOXES.md` (ERP ADR-0661 – ADR-0665, CRM ADR-0034).** Built in parallel worktrees from
+`47361fe1` and merged with no conflict.
+
+- **ADR-0661, payroll.** A gratuity repayment may be in a third currency: it is converted at the
+  repayment date's rates for both currencies (`exchange_rate_unresolved` without one, and
+  `functional_currency_undeclared` when the company has none), the settlement-currency figure is
+  stored in the new server-owned `GratuityRepayment.settlement_amount`, and the difference posts to
+  realized FX (4900); an unreadable posted repayment is refused
+  `payroll_repayment_receivable_unreadable` rather than counted as nothing. The receivables back-fill
+  reads each company through its served manifest (pack or own design, `pg-columns` schema included).
+  A person who gains `payroll_officer` or an administrator role after a stale link was told gets a
+  first notice; `--payroll-link-reminder-days` (1–365, default 7) replaces the constant; the
+  settlement panel hides the payment-file button for GB and EG awards.
+- **ADR-0662, pivot margins paged by keyset.** `groupOffset` became `groupAfter` (the last group's
+  own keys), one function builds the `ORDER BY` and the comparison, and each margin read says why it
+  stopped (`all_groups_read`, `every_needed_margin_read`, `ceiling`). Five pages of a
+  100,000-value pivot: 5.2–6.7 s → 3.1–4.0 s on both stores, identical answers. A designed funnel step
+  naming a state the design's lifecycle lacks is sent back.
+- **ADR-0663, object erasure everywhere, signed as v6.** The Article 17 object erasure empties the
+  tenant's prefix in every declared bucket × prefix (`OBJECT_STORAGE_PREVIOUS_BUCKETS` /
+  `_KEY_PREFIXES`), version by version, after a reachability check that refuses
+  `object_storage_unreachable` before anything is destroyed (the request is released to `verified`).
+  What was examined is signed as `crossengin.tombstone.content.v6` (nullable
+  `meta.tenant_tombstones.object_storage_coverage`; the `proof_version` CHECK admits `'v6'` and plans
+  on a populated table). A report write refused `r2_put_timed_out` is deleted when its row expires,
+  and the sweep's delete is bounded at 60 s. The check proves the key can read each location, not
+  delete there (open).
+- **ADR-0664, dispute fees, readable search, bank feeds.** A dispute fee booked to clearing moves to
+  cash with the payout that carried it, once per payout (`meta.payment_gateway_disputes.fee_payout_moves`),
+  reversed when a Stripe payout fails (Adyen has no failure path, open). `match=readable` compares a
+  field the list cannot filter by through an accent fold proved a subset of the store's own
+  `lower(unaccent(x)) ILIKE`, checked against the database at boot (489 letters) with a fallback to
+  as-written; `istanbul` still misses `İstanbul`. The 10 writing bank-feed routes declare
+  `503 audit_unavailable`, and an old Yapily row whose consent dates were never stored is asked about
+  once at boot (at most 200).
+- **ADR-0665, one lexer.** Every rule in `packages/testing/src/strategy/` steps over strings with
+  `source-lexer.ts` (`skipNonCode`, `templateLiteralParts`), and code inside `${…}` is visible to every
+  rule except `scanRecordReads`, where a sentence mentioning a column read as a read of it. Newly
+  visible: 7 SQL statements, 11 schema fields, one reachable class, one throwing read declared
+  (`page_is_indivisible`). No pin was raised to absorb a change.
+- **`deploy/SANDBOXES.md`**: every outside sandbox and account (hosting, Stripe, Adyen, AWS, Twilio,
+  push, identity providers, bank feeds, FedEx/UPS, AI, ZATCA, UAE PINT AE, ETA, RSD/Tatmeen/EDA, HMRC
+  and Bacs) in five tiers from instant to government, with sign-up links, costs, paperwork, this
+  repo's variables, flags and commands, and one proof each; what could not be confirmed is marked.
+  It warns that `docker-compose.yml` passes through none of the variables for Firebase, card payment
+  sync, bank feeds, carriers, track and trace or Egypt/UAE e-invoicing onboarding, so those need a
+  `docker-compose.override.yml`, and that HMRC filing has no submit command. `deploy/README.md`'s
+  ZATCA step now names `einvoice renew-zatca`.
+- **CRM ADR-0034**: expense claims, stock count approvals and four-eyes proposals follow the same
+  chain of up to three delegates as marketing; a delegate sees the submitted claims they can decide;
+  decisions record the away people they passed through (`*_via`, filled by the database); four-eyes
+  refusals carry `localized: {locale, detail}` in the reader's notice language. It also moved five
+  contract suites off fixed 2027-01-01 times, which had started failing on every branch.
+
+**Verified after the merge**: the full sweep green (build, typecheck and **36,703** tests across 94
+members). Live on PG 16 in compose order (`document-indexes` 74 of 74; the `proof_version` CHECK
+admits `v6`; `object_storage_coverage` and `fee_payout_moves` present), the API as `crossengin_app`
+with the shipped compose command plus `--subject-access-role erp_admin --subject-erasure
+--payment-gateway-sync --payroll-link-reminder-days 3`: the boot line named the 3-day reminder and the
+fold agreement, the earlier flow 66 of 67 with the 67th the correct named refusal
+(`payroll_employer_facts_unset`), and 15 of 16 batch checks — a search for `cafe` found
+"Café Operating" (the 16th check looked for `matchedBy`, which appears only when a field is matched
+as written, and `name` is filterable), margins carried `stopped`, and `GratuityRepayment` carried
+`settlement_amount`. The merged CRM passed 4,371 tests apart from the two SMTP timeouts. Not verified
+here: any real provider, HMRC, bank, bucket, or Docker.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -18065,7 +18132,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 654 records; 575 Accepted, 79 Proposed (the
+title or status change cannot drift. 659 records; 580 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 
