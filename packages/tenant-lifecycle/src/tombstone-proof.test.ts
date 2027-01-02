@@ -10,6 +10,7 @@ import {
   type TombstoneProofVersion,
   type TombstoneRecord,
   type TombstoneRecordStorageDeclaration,
+  type TombstoneObjectStorageCoverage,
 } from "./tombstones.js";
 import {
   canonicalContentManifest,
@@ -25,6 +26,8 @@ import {
   computeContentManifestSha256V4,
   computeContentManifestSha256V5,
   canonicalContentManifestV5,
+  computeContentManifestSha256V6,
+  canonicalContentManifestV6,
   computeProofSha256,
   contentManifestSubjectOf,
   populateTombstoneHashes,
@@ -1025,6 +1028,7 @@ const CONTENT_DOMAIN_TAGS = {
   v3: "crossengin.tombstone.content.v3\n",
   v4: "crossengin.tombstone.content.v4\n",
   v5: "crossengin.tombstone.content.v5\n",
+  v6: "crossengin.tombstone.content.v6\n",
 } satisfies Record<TombstoneProofVersion, string>;
 
 const FIXTURE_COVERAGE = {
@@ -1082,6 +1086,84 @@ describe("v5 content manifest (ADR-0610)", () => {
   });
 });
 
+const FIXTURE_OBJECT_COVERAGE: TombstoneObjectStorageCoverage = {
+  locations: [
+    {
+      bucket: "bucket-old",
+      keyPrefix: "",
+      current: false,
+      bucketVersioning: "enabled",
+      objectsRemoved: 1,
+      versionsDeleted: 2,
+      deleteMarkersDeleted: 1,
+    },
+    {
+      bucket: "bucket-t1",
+      keyPrefix: "crossengin/",
+      current: true,
+      bucketVersioning: "unversioned",
+      objectsRemoved: 4,
+      versionsDeleted: 0,
+      deleteMarkersDeleted: 0,
+    },
+  ],
+};
+
+function v6Body(objects = FIXTURE_OBJECT_COVERAGE): string {
+  return canonicalContentManifestV6(
+    fixtureScope(),
+    fixtureDeclaration(),
+    POPULATED_CLAIM,
+    fixtureRecordStorage(),
+    FIXTURE_COVERAGE,
+    objects,
+  );
+}
+
+function v6Digest(objects = FIXTURE_OBJECT_COVERAGE): string {
+  return computeContentManifestSha256V6(
+    fixtureScope(),
+    fixtureDeclaration(),
+    POPULATED_CLAIM,
+    fixtureRecordStorage(),
+    FIXTURE_COVERAGE,
+    objects,
+  );
+}
+
+describe("v6 content manifest (ADR-0663)", () => {
+  it("is the v5 body plus the object-storage coverage, under one more key", () => {
+    const body = v6Body();
+    const parsed = JSON.parse(body) as Record<string, unknown>;
+    const { objectStorageCoverage, ...rest } = parsed;
+    expect(JSON.parse(v5Body())).toEqual(rest);
+    expect(objectStorageCoverage).toEqual(FIXTURE_OBJECT_COVERAGE);
+  });
+
+  it("changes when a location is examined that was not, which v5 bytes could not say", () => {
+    const [, current] = FIXTURE_OBJECT_COVERAGE.locations;
+    if (current === undefined) throw new Error("fixture");
+    expect(v6Digest({ locations: [current] })).not.toBe(v6Digest());
+  });
+
+  it("changes when a location's versioning or its counts change", () => {
+    const [old, current] = FIXTURE_OBJECT_COVERAGE.locations;
+    if (old === undefined || current === undefined) throw new Error("fixture");
+    expect(v6Digest({ locations: [{ ...old, bucketVersioning: "suspended" }, current] })).not.toBe(
+      v6Digest(),
+    );
+    expect(v6Digest({ locations: [{ ...old, versionsDeleted: 3 }, current] })).not.toBe(v6Digest());
+    expect(v6Digest({ locations: [{ ...old, deleteMarkersDeleted: 0 }, current] })).not.toBe(
+      v6Digest(),
+    );
+  });
+
+  it("is hashed under its own tag", () => {
+    expect(v6Digest()).toBe(sha256(CONTENT_DOMAIN_TAGS.v6 + v6Body()));
+    expect(v6Digest()).not.toBe(v5Digest());
+  });
+});
+
 describe("the content domain tags", () => {
   it("are distinct strings, one per version", () => {
     expect(new Set(Object.values(CONTENT_DOMAIN_TAGS)).size).toBe(TOMBSTONE_PROOF_VERSIONS.length);
@@ -1126,13 +1208,15 @@ interface CarriedPayload {
   readonly retentionClaim: boolean;
   readonly recordStorage: boolean;
   readonly erasureCoverage: boolean;
+  readonly objectStorageCoverage: boolean;
 }
 
-const CARRIED_COMBINATIONS: readonly CarriedPayload[] = Array.from({ length: 16 }, (_, bits) => ({
+const CARRIED_COMBINATIONS: readonly CarriedPayload[] = Array.from({ length: 32 }, (_, bits) => ({
   declaration: (bits & 1) !== 0,
   retentionClaim: (bits & 2) !== 0,
   recordStorage: (bits & 4) !== 0,
   erasureCoverage: (bits & 8) !== 0,
+  objectStorageCoverage: (bits & 16) !== 0,
 }));
 
 function sourceCarrying(
@@ -1146,6 +1230,7 @@ function sourceCarrying(
     ...(carried.retentionClaim ? { retainedObligations: [] } : {}),
     ...(carried.recordStorage ? { recordStorage: fixtureRecordStorage() } : {}),
     ...(carried.erasureCoverage ? { erasureCoverage: FIXTURE_COVERAGE } : {}),
+    ...(carried.objectStorageCoverage ? { objectStorageCoverage: FIXTURE_OBJECT_COVERAGE } : {}),
   };
 }
 
@@ -1161,12 +1246,14 @@ describe("contentManifestSubjectOf pairs every version with exactly what its tag
         covers.declaration === carried.declaration &&
         covers.retentionClaim === carried.retentionClaim &&
         covers.recordStorage === carried.recordStorage &&
-        covers.erasureCoverage === carried.erasureCoverage;
+        covers.erasureCoverage === carried.erasureCoverage &&
+        covers.objectStorageCoverage === carried.objectStorageCoverage;
       const label = [
         carried.declaration ? "declaration" : "no declaration",
         carried.retentionClaim ? "obligations" : "no obligations",
         carried.recordStorage ? "recordStorage" : "no recordStorage",
         carried.erasureCoverage ? "erasureCoverage" : "no erasureCoverage",
+        carried.objectStorageCoverage ? "objectStorageCoverage" : "no objectStorageCoverage",
       ].join(" + ");
       it(`${matches ? "accepts" : "refuses"} ${version} carrying ${label}`, () => {
         const subject = contentManifestSubjectOf(sourceCarrying(version, carried));

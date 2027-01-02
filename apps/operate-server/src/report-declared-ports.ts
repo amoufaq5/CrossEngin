@@ -20,12 +20,17 @@ import {
 /** One bucket of the deployment's object store, as a declared report's delivery reaches it. */
 export interface DeclaredObjectBucket {
   readonly bucket: string;
-  /** `GetBucketVersioning`: whether a delete must remove every version (ADR-0647). */
-  versioning(): Promise<"unversioned" | "enabled" | "suspended">;
+  /**
+   * `GetBucketVersioning`: whether a delete must remove every version (ADR-0647). Each of the three
+   * takes a `signal` that aborts its requests, so the sweep can bound a delete (ADR-0663).
+   */
+  versioning(options?: {
+    readonly signal?: AbortSignal;
+  }): Promise<"unversioned" | "enabled" | "suspended">;
   /** A 404 is "already gone" and resolves; the sweep relies on that (ADR-0637). */
-  deleteObject(key: string): Promise<void>;
+  deleteObject(key: string, options?: { readonly signal?: AbortSignal }): Promise<void>;
   /** Every version and delete marker of exactly this key (ADR-0647). */
-  deleteAllVersions(key: string): Promise<number>;
+  deleteAllVersions(key: string, options?: { readonly signal?: AbortSignal }): Promise<number>;
 }
 
 /** The configured bucket, which a delivery also writes to. */
@@ -64,13 +69,13 @@ export function declaredStoragePort(
     if (!byBucket.has(b.bucket)) byBucket.set(b.bucket, b);
   const now = options.now ?? ((): number => Date.now());
   const probed = new Map<string, { readonly versioned: boolean; readonly at: number }>();
-  const versioned = async (b: DeclaredObjectBucket): Promise<boolean> => {
+  const versioned = async (b: DeclaredObjectBucket, signal?: AbortSignal): Promise<boolean> => {
     const cached = probed.get(b.bucket);
     if (cached !== undefined && now() - cached.at < DECLARED_VERSIONING_PROBE_TTL_MS)
       return cached.versioned;
     // A probe that fails throws: the delete is then counted failed and its row kept, rather than
     // guessing "unversioned" and leaving every version behind.
-    const state = await b.versioning();
+    const state = await b.versioning(signal !== undefined ? { signal } : {});
     // A suspended bucket still holds every version written while versioning was on.
     const answer = state !== "unversioned";
     probed.set(b.bucket, { versioned: answer, at: now() });
@@ -83,15 +88,16 @@ export function declaredStoragePort(
     removableBuckets: [...byBucket.keys()],
     put: (key, body, contentType, signal) =>
       objects.putObject(key, body, contentType, signal !== undefined ? { signal } : {}),
-    remove: async (ref) => {
+    remove: async (ref, signal) => {
       const b = byBucket.get(ref.bucket);
       if (b === undefined)
         throw new Error("the object is in a bucket this deployment does not declare");
-      if (await versioned(b)) {
-        await b.deleteAllVersions(ref.key);
+      const options = signal !== undefined ? { signal } : {};
+      if (await versioned(b, signal)) {
+        await b.deleteAllVersions(ref.key, options);
         return "versions_deleted";
       }
-      await b.deleteObject(ref.key);
+      await b.deleteObject(ref.key, options);
       return "deleted";
     },
   };

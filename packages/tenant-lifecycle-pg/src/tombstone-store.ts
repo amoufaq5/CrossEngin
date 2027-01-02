@@ -117,6 +117,8 @@ export const TOMBSTONE_COLUMNS = [
   // ADR-0610, read for `record_storage`'s reason: a v5 row without it is a v5 label with nothing to
   // hash, which reads as `scope_tampered` on an honest proof.
   "erasure_coverage",
+  // ADR-0663, read for the same reason: a v6 row without it is a v6 label with nothing to hash.
+  "object_storage_coverage",
   "chain_entry_hash",
   "chain_sequence_number",
 ] as const;
@@ -443,7 +445,8 @@ export class PostgresTombstoneStore {
           c === "capability_declaration" ||
           c === "retained_obligations" ||
           c === "record_storage" ||
-          c === "erasure_coverage"
+          c === "erasure_coverage" ||
+          c === "object_storage_coverage"
         )
           return `${n}::jsonb`;
         if (c === "chain_sequence_number") return `${n}::integer`;
@@ -475,6 +478,7 @@ export class PostgresTombstoneStore {
         stored.retainedObligations === undefined ? null : jsonOf(stored.retainedObligations),
         stored.recordStorage === undefined ? null : jsonOf(stored.recordStorage),
         stored.erasureCoverage === undefined ? null : jsonOf(stored.erasureCoverage),
+        stored.objectStorageCoverage === undefined ? null : jsonOf(stored.objectStorageCoverage),
         entry.entryHash,
         entry.sequenceNumber,
       ]);
@@ -739,6 +743,8 @@ export function rowToStoredTombstone(row: Record<string, unknown>): StoredTombst
   if (storage !== null && storage !== undefined) candidate["recordStorage"] = storage;
   const coverage = parseJson(row["erasure_coverage"]);
   if (coverage !== null && coverage !== undefined) candidate["erasureCoverage"] = coverage;
+  const objects = parseJson(row["object_storage_coverage"]);
+  if (objects !== null && objects !== undefined) candidate["objectStorageCoverage"] = objects;
 
   const record = TombstoneRecordSchema.parse(candidate);
   const hash = row["chain_entry_hash"];

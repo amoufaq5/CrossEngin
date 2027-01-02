@@ -4495,7 +4495,7 @@ export const META_TENANT_TOMBSTONES: TableDefinition = {
       type: "TEXT",
       notNull: true,
       default: "'v1'",
-      check: "proof_version IN ('v1', 'v2', 'v3', 'v4', 'v5')",
+      check: "proof_version IN ('v1', 'v2', 'v3', 'v4', 'v5', 'v6')",
     },
     /**
      * The deployment's capability declaration, inside the v2 signed bytes (ADR-0329).
@@ -4533,6 +4533,12 @@ export const META_TENANT_TOMBSTONES: TableDefinition = {
      * about tables nobody examined, written onto rows whose digests never covered it.
      */
     { name: "erasure_coverage", type: "JSONB" },
+    /**
+     * Every bucket and key prefix the object erasure examined, with each one's versioning and counts,
+     * inside the v6 signed bytes (ADR-0663). Nullable with no default, for `erasure_coverage`'s
+     * reason: NULL is "this record's bytes do not cover object storage", true of every v1 to v5 row.
+     */
+    { name: "object_storage_coverage", type: "JSONB" },
     /** The chain entry this record was anchored by, written in the same transaction (ADR-0286). */
     {
       name: "chain_entry_hash",

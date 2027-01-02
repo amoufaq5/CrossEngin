@@ -6,8 +6,13 @@ import {
   PROOF_VERSION_COVERAGE,
   RECORD_STORAGE_BEARING_PROOF_VERSIONS,
   ERASURE_COVERAGE_BEARING_PROOF_VERSIONS,
+  OBJECT_STORAGE_COVERAGE_BEARING_PROOF_VERSIONS,
+  ObjectStorageLocationListSchema,
   TombstoneErasureCoverageSchema,
+  TombstoneObjectStorageCoverageSchema,
   proofVersionCoversErasureCoverage,
+  proofVersionCoversObjectStorageCoverage,
+  readObjectStorageCoverage,
   RECORD_STORAGE_MODELS,
   RETENTION_BEARING_PROOF_VERSIONS,
   TENANT_WIDE_ERASURE_HONOURS,
@@ -54,6 +59,29 @@ const COVERAGE = {
   retainedTables: ["meta.invoices"],
 };
 
+const OBJECT_COVERAGE = {
+  locations: [
+    {
+      bucket: "bucket-old",
+      keyPrefix: "",
+      current: false,
+      bucketVersioning: "enabled" as const,
+      objectsRemoved: 1,
+      versionsDeleted: 2,
+      deleteMarkersDeleted: 1,
+    },
+    {
+      bucket: "bucket-t1",
+      keyPrefix: "crossengin/",
+      current: true,
+      bucketVersioning: "unversioned" as const,
+      objectsRemoved: 4,
+      versionsDeleted: 0,
+      deleteMarkersDeleted: 0,
+    },
+  ],
+};
+
 const RECORD_STORAGE: TombstoneRecordStorageDeclaration = {
   model: "typed_tables",
   schema: "public",
@@ -85,15 +113,16 @@ describe("constants", () => {
     expect(ANCHOR_KINDS).toContain("rfc3161_timestamp");
   });
 
-  it("TOMBSTONE_PROOF_VERSIONS is v1 then v2 then v3 then v4 then v5", () => {
-    expect(TOMBSTONE_PROOF_VERSIONS).toEqual(["v1", "v2", "v3", "v4", "v5"]);
+  it("TOMBSTONE_PROOF_VERSIONS is v1 then v2 then v3 then v4 then v5 then v6", () => {
+    expect(TOMBSTONE_PROOF_VERSIONS).toEqual(["v1", "v2", "v3", "v4", "v5", "v6"]);
   });
 
   it("names which versions carry the declaration, the retention claim and the storage", () => {
-    expect(DECLARATION_BEARING_PROOF_VERSIONS).toEqual(["v2", "v3", "v4", "v5"]);
-    expect(RETENTION_BEARING_PROOF_VERSIONS).toEqual(["v3", "v4", "v5"]);
-    expect(RECORD_STORAGE_BEARING_PROOF_VERSIONS).toEqual(["v4", "v5"]);
-    expect(ERASURE_COVERAGE_BEARING_PROOF_VERSIONS).toEqual(["v5"]);
+    expect(DECLARATION_BEARING_PROOF_VERSIONS).toEqual(["v2", "v3", "v4", "v5", "v6"]);
+    expect(RETENTION_BEARING_PROOF_VERSIONS).toEqual(["v3", "v4", "v5", "v6"]);
+    expect(RECORD_STORAGE_BEARING_PROOF_VERSIONS).toEqual(["v4", "v5", "v6"]);
+    expect(ERASURE_COVERAGE_BEARING_PROOF_VERSIONS).toEqual(["v5", "v6"]);
+    expect(OBJECT_STORAGE_COVERAGE_BEARING_PROOF_VERSIONS).toEqual(["v6"]);
   });
 
   it("gives every proof version but v1 bytes that carry something", () => {
@@ -631,6 +660,9 @@ describe("TombstoneRecordSchema", () => {
     ...(proofVersionCoversRetentionClaim(version) ? { retainedObligations: [] } : {}),
     ...(proofVersionCoversRecordStorage(version) ? { recordStorage: RECORD_STORAGE } : {}),
     ...(proofVersionCoversErasureCoverage(version) ? { erasureCoverage: COVERAGE } : {}),
+    ...(proofVersionCoversObjectStorageCoverage(version)
+      ? { objectStorageCoverage: OBJECT_COVERAGE }
+      : {}),
   });
 
   const v4 = recordFor("v4");
@@ -654,6 +686,70 @@ describe("TombstoneRecordSchema", () => {
       });
       expect(r.success, version).toBe(false);
     }
+  });
+
+  it("accepts a v6 record carrying its object-storage coverage, and refuses it without (ADR-0663)", () => {
+    expect(TombstoneRecordSchema.parse(recordFor("v6")).objectStorageCoverage).toEqual(
+      OBJECT_COVERAGE,
+    );
+    const { objectStorageCoverage: _dropped, ...without } = recordFor("v6");
+    const r = TombstoneRecordSchema.safeParse(without);
+    expect(r.success).toBe(false);
+    if (r.success) return;
+    expect(r.error.issues[0]?.path).toEqual(["objectStorageCoverage"]);
+  });
+
+  it("refuses object-storage coverage on every version whose bytes omit it", () => {
+    for (const version of TOMBSTONE_PROOF_VERSIONS.filter(
+      (v) => !proofVersionCoversObjectStorageCoverage(v),
+    )) {
+      const r = TombstoneRecordSchema.safeParse({
+        ...recordFor(version),
+        objectStorageCoverage: OBJECT_COVERAGE,
+      });
+      expect(r.success, version).toBe(false);
+    }
+  });
+
+  it("refuses a v6 scope naming a bucket no location examined", () => {
+    const record = recordFor("v6");
+    const r = TombstoneRecordSchema.safeParse({
+      ...record,
+      scope: { ...record.scope, objectStorageBuckets: ["bucket-elsewhere"] },
+    });
+    expect(r.success).toBe(false);
+    if (r.success) return;
+    expect(r.error.issues[0]?.path).toEqual(["scope", "objectStorageBuckets", 0]);
+  });
+
+  it("refuses locations that are unsorted, duplicated, without one current, or unversioned with versions", () => {
+    const [old, cur] = OBJECT_COVERAGE.locations;
+    if (old === undefined || cur === undefined) throw new Error("fixture");
+    for (const bad of [
+      [cur, old],
+      [old, old, cur],
+      [old, { ...cur, current: false }],
+      [{ ...old, current: true }, cur],
+      [old, { ...cur, versionsDeleted: 1 }],
+      [old, { ...cur, keyPrefix: "Bad/" }],
+      [],
+    ]) {
+      expect(ObjectStorageLocationListSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(
+        false,
+      );
+    }
+    expect(TombstoneObjectStorageCoverageSchema.safeParse(OBJECT_COVERAGE).success).toBe(true);
+  });
+
+  it("reads a v6 record's coverage, and says a v5 record cannot", () => {
+    expect(readObjectStorageCoverage(TombstoneRecordSchema.parse(recordFor("v6")))).toEqual({
+      coverageState: "covered_by_proof",
+      objectStorageCoverage: OBJECT_COVERAGE,
+    });
+    expect(readObjectStorageCoverage(TombstoneRecordSchema.parse(recordFor("v5")))).toEqual({
+      coverageState: "unknown_not_in_proof",
+      reason: "pre_v6_proof",
+    });
   });
 
   it("refuses coverage that is unsorted, duplicated, unqualified or in both lists", () => {

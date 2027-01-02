@@ -18,6 +18,8 @@ import {
   deleteTenantAtomically,
   isAnchoredByChain,
   type BootSchemaDeletionInput,
+  type ObjectStorageEraser,
+  type ObjectStorageErasure,
   type SchemaEraserWithin,
 } from "./deletion-pipeline.js";
 import { deletionRefusalDisposition } from "./deletion-retry.js";
@@ -1053,6 +1055,35 @@ describe("deleteTenantAtomically", () => {
       versionsDeleted: 0,
       deleteMarkersDeleted: 0,
     } as const;
+    /**
+     * An eraser over one erasure function, answering every location reachable unless told otherwise,
+     * and reporting the configured bucket as its one location when the function names none
+     * (ADR-0663).
+     */
+    const eraser = (
+      erase: (
+        tenantId: string,
+      ) => Promise<Omit<ObjectStorageErasure, "locations"> & Partial<ObjectStorageErasure>>,
+      reach: ObjectStorageEraser["reach"] = async () => [],
+    ): ObjectStorageEraser =>
+      Object.assign(
+        async (tenantId: string): Promise<ObjectStorageErasure> => {
+          const r = await erase(tenantId);
+          return {
+            ...r,
+            locations: r.locations ?? [
+              {
+                bucket: r.bucket,
+                keyPrefix: "",
+                current: true,
+                ...r.versioning,
+                objectsRemoved: r.fileCount,
+              },
+            ],
+          };
+        },
+        { reach },
+      );
 
     it("records on the attestation whether the bucket was versioned and the versions it removed (ADR-0657)", async () => {
       const h = harness({}, { sharedRows: SHARED_ROWS });
@@ -1062,7 +1093,7 @@ describe("deleteTenantAtomically", () => {
         h.erase,
         inputOf({
           capabilities: OBJECT_CAPS,
-          objectStorage: async () => ({
+          objectStorage: eraser(async () => ({
             bucket: "crossengin-files",
             fileCount: 2,
             storageBytes: 30,
@@ -1072,7 +1103,7 @@ describe("deleteTenantAtomically", () => {
               versionsDeleted: 5,
               deleteMarkersDeleted: 1,
             },
-          }),
+          })),
         }),
       );
       expect(out.ok).toBe(true);
@@ -1097,7 +1128,7 @@ describe("deleteTenantAtomically", () => {
         h.erase,
         inputOf({
           capabilities: OBJECT_CAPS,
-          objectStorage: async () => ({
+          objectStorage: eraser(async () => ({
             bucket: "crossengin-files",
             fileCount: 0,
             storageBytes: 0,
@@ -1107,7 +1138,7 @@ describe("deleteTenantAtomically", () => {
               versionsDeleted: 2,
               deleteMarkersDeleted: 2,
             },
-          }),
+          })),
         }),
       );
       expect(out.ok).toBe(true);
@@ -1126,7 +1157,7 @@ describe("deleteTenantAtomically", () => {
         h.erase,
         inputOf({
           capabilities: OBJECT_CAPS,
-          objectStorage: async (tenantId) => {
+          objectStorage: eraser(async (tenantId) => {
             expect(tenantId).toBe(TENANT);
             seenAt.push(h.sql().length);
             return {
@@ -1136,7 +1167,7 @@ describe("deleteTenantAtomically", () => {
               erasedAt: AT,
               versioning: UNVERSIONED,
             };
-          },
+          }),
         }),
       );
       expect(out.ok).toBe(true);
@@ -1159,19 +1190,119 @@ describe("deleteTenantAtomically", () => {
         h.erase,
         inputOf({
           capabilities: OBJECT_CAPS,
-          objectStorage: async () => ({
-            bucket: "b",
+          objectStorage: eraser(async () => ({
+            bucket: "bkt",
             fileCount: 0,
             storageBytes: 0,
             erasedAt: AT,
             versioning: UNVERSIONED,
-          }),
+          })),
         }),
       );
       expect(out.ok).toBe(true);
       if (!out.ok) return;
       expect(out.stored.record.scope.fileCount).toBe(0);
       expect(out.stored.record.scope.objectStorageBuckets).toEqual([]);
+    });
+
+    it("refuses by name, with nothing destroyed, when a declared location cannot be reached (ADR-0663)", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      let erased = false;
+      const out = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: OBJECT_CAPS,
+          objectStorage: eraser(
+            async () => {
+              erased = true;
+              return {
+                bucket: "bkt",
+                fileCount: 0,
+                storageBytes: 0,
+                erasedAt: AT,
+                versioning: UNVERSIONED,
+              };
+            },
+            async () => [
+              {
+                location: "bucket old-files, key prefix none",
+                detail: "S3RequestFailed 403 AccessDenied",
+              },
+            ],
+          ),
+        }),
+      );
+      expect(out.ok).toBe(false);
+      if (out.ok) return;
+      expect(out.refusals.map((r) => `${r.stage}/${r.reason}`)).toEqual([
+        "preflight/object_storage_unreachable",
+      ]);
+      expect(out.refusals[0]?.detail).toContain("old-files");
+      expect(out.refusals[0]?.detail).toContain("nothing was destroyed");
+      expect(erased).toBe(false);
+      expect(h.sql().some((s) => s.startsWith("WITH deleted AS (DELETE FROM"))).toBe(false);
+      expect(deletionRefusalDisposition(out.refusals)).toBe("retry");
+    });
+
+    it("signs every location it emptied as v6, and names each bucket it removed from (ADR-0663)", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const out = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: OBJECT_CAPS,
+          objectStorage: eraser(async () => ({
+            bucket: "files-now",
+            fileCount: 3,
+            storageBytes: 30,
+            erasedAt: AT,
+            versioning: UNVERSIONED,
+            // Given out of order; the pipeline sorts them, which is the one order v6 accepts.
+            locations: [
+              {
+                bucket: "files-now",
+                keyPrefix: "",
+                current: true,
+                ...UNVERSIONED,
+                objectsRemoved: 2,
+              },
+              {
+                bucket: "files-before",
+                keyPrefix: "old/",
+                current: false,
+                bucketVersioning: "enabled",
+                versionsDeleted: 2,
+                deleteMarkersDeleted: 0,
+                objectsRemoved: 1,
+              },
+              {
+                bucket: "files-empty",
+                keyPrefix: "",
+                current: false,
+                ...UNVERSIONED,
+                objectsRemoved: 0,
+              },
+            ],
+          })),
+        }),
+      );
+      expect(out.ok).toBe(true);
+      if (!out.ok) return;
+      expect(out.stored.record.proofVersion).toBe("v6");
+      expect(out.stored.record.objectStorageCoverage?.locations.map((l) => l.bucket)).toEqual([
+        "files-before",
+        "files-empty",
+        "files-now",
+      ]);
+      // A bucket examined and found empty is in the coverage and not in the scope.
+      expect(out.stored.record.scope.objectStorageBuckets).toEqual(["files-before", "files-now"]);
+      expect(verifyTombstoneHashes(out.stored.record)).toEqual({
+        contentManifestOk: true,
+        proofOk: true,
+      });
     });
 
     it("rolls the database back and releases the request when the store fails, naming no message", async () => {
@@ -1182,13 +1313,13 @@ describe("deleteTenantAtomically", () => {
         h.erase,
         inputOf({
           capabilities: OBJECT_CAPS,
-          objectStorage: async () => {
+          objectStorage: eraser(async () => {
             throw Object.assign(new Error("https://bucket.test/t_abc?X-Amz-Signature=secret"), {
               name: "S3RequestFailed",
               status: 503,
               code: "SlowDown",
             });
-          },
+          }),
         }),
       ).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(DeletionPipelineAborted);
@@ -1210,13 +1341,13 @@ describe("deleteTenantAtomically", () => {
         h.erase,
         inputOf({
           capabilities: OBJECT_CAPS,
-          objectStorage: async () => ({
-            bucket: "b",
+          objectStorage: eraser(async () => ({
+            bucket: "bkt",
             fileCount: 0,
             storageBytes: 0,
             erasedAt: AT,
             versioning: UNVERSIONED,
-          }),
+          })),
           attestations: [
             {
               subsystem: "object_storage",
@@ -1241,16 +1372,16 @@ describe("deleteTenantAtomically", () => {
         h.erase,
         inputOf({
           capabilities: { ...CAPABILITIES, object_storage: "absent" },
-          objectStorage: async () => {
+          objectStorage: eraser(async () => {
             called = true;
             return {
-              bucket: "b",
+              bucket: "bkt",
               fileCount: 0,
               storageBytes: 0,
               erasedAt: AT,
               versioning: UNVERSIONED,
             };
-          },
+          }),
         }),
       );
       expect(out.ok).toBe(false);

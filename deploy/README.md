@@ -1994,7 +1994,7 @@ Configure it in `.env` (never on the command line — the key and secret are cre
 | `OBJECT_STORAGE_ADDRESSING` | `path` (the default, works everywhere) or `virtual_host`. |
 | `OBJECT_STORAGE_KEY_PREFIX` | Optional, e.g. `crossengin/`, when the bucket is shared. |
 | `OBJECT_STORAGE_SESSION_TOKEN` | Only for a temporary credential. |
-| `OBJECT_STORAGE_PREVIOUS_BUCKETS` / `OBJECT_STORAGE_PREVIOUS_KEY_PREFIXES` | Optional, after moving: earlier buckets (same endpoint and key) and earlier prefixes (`none` for no prefix), comma-separated. The scheduled-report sweep then still deletes an expired object where it was written; without them it keeps that object's row and names it in a warning on every sweep (ADR-0647). |
+| `OBJECT_STORAGE_PREVIOUS_BUCKETS` / `OBJECT_STORAGE_PREVIOUS_KEY_PREFIXES` | Optional, after moving: earlier buckets (same endpoint and key) and earlier prefixes (`none` for no prefix), comma-separated. The scheduled-report sweep then still deletes an expired object where it was written; without them it keeps that object's row and names it in a warning on every sweep (ADR-0647). An Article 17 deletion empties the tenant's prefix in **every** bucket and under every prefix declared here, and refuses before anything is destroyed if one of them cannot be read (ADR-0663). |
 
 The first five are required together: a partial set **refuses to boot** and names what is missing,
 because a half-configured bucket would boot, report storage as working and fail on the first
@@ -2052,8 +2052,21 @@ version and delete marker** under the tenant's prefix, and the attestation in th
 bucket was versioned and how many versions and markers it removed (ADR-0657). That needs
 `s3:GetBucketVersioning`, `s3:ListBucketVersions` and `s3:DeleteObjectVersion` on the key; without
 them the deletion is refused and released to be tried again. Replication and the provider's own
-backups still keep copies this deletion does not reach, and so does an object written under an
-earlier bucket or key prefix — the erasure empties the current bucket's current prefix only.
+backups still keep copies this deletion does not reach.
+
+Since ADR-0663 the deletion also empties the tenant's prefix in every earlier bucket and under every
+earlier key prefix named by `OBJECT_STORAGE_PREVIOUS_BUCKETS` / `OBJECT_STORAGE_PREVIOUS_KEY_PREFIXES`
+(each bucket under each prefix, because nothing records which prefix was used in which bucket), and
+the proof is a `v6` one that signs, for each of those locations, whether it was versioned and how many
+objects, versions and delete markers it removed. Before the Postgres erasure starts, it reads each
+location's versioning and one page of its listing; a location that answers an error refuses the
+deletion by name (`object_storage_unreachable`) with nothing destroyed, and the request is released to
+be tried again. So the key needs list and versioning rights on the earlier buckets too. A read cannot
+prove the key may also delete there: a key that can read and not delete passes that check and then
+fails in the object stage, which rolls the database erasure back but cannot restore objects it had
+already removed from an earlier location — the state ADR-0487 already describes for one bucket
+(fix the key and retry the deletion). An earlier location you no longer have
+credentials for should be removed from the two variables, after emptying it by hand.
 
 A scheduled report's stored copy (`r2` delivery) is different: when `--report-run-retention-days`
 expires it, the sweep asks the bucket whether it is versioned and, if it is (or versioning is
@@ -2061,7 +2074,9 @@ suspended), deletes **every version** of that key, not only the current one (ADR
 the key to hold `s3:GetBucketVersioning`, `s3:ListBucketVersions` and `s3:DeleteObjectVersion` as
 well; without them the delete fails, the delivery row is kept, and the sweep tries again and warns.
 Writing a stored copy is bounded to 60 s (ADR-0657): past it the request is aborted and the delivery
-is recorded refused `r2_put_timed_out`, and a run or a sweep that waits more than 90 s for another's
+is recorded refused `r2_put_timed_out` — and since the store may still finish a write it had accepted,
+that row's key is deleted when the row expires like any stored copy's (ADR-0663) — deleting one is
+bounded to 60 s too, after which the sweep counts it failed, keeps the row and tries again, and a run or a sweep that waits more than 90 s for another's
 hold on the same key records `r2_object_busy` (a run) or tries again next sweep (a sweep), so a store
 that stops answering no longer holds a database connection and the slot for as long as it is silent.
 
@@ -2907,6 +2922,17 @@ does not.
   boot line says which is in force.
 
 No schema change; `migrate` has nothing to do.
+
+### Upgrading to v6 deletion proofs (ADR-0663)
+
+`meta.tenant_tombstones` gains a nullable `object_storage_coverage` column and its `proof_version`
+CHECK widens to admit `'v6'`; `migrate` plans both, on a populated table too, because the new CHECK
+admits everything the old one did. Until it has run, an API with `--deletion-capability` declared
+refuses to start and prints the `ALTER`. A deletion signs `v6` only when object storage is declared
+`erases` and configured; every other deletion signs `v5` as before, and stored proofs are unchanged.
+If `OBJECT_STORAGE_PREVIOUS_BUCKETS` or `OBJECT_STORAGE_PREVIOUS_KEY_PREFIXES` is set, give the key list
+and versioning rights (and delete rights) on those locations before the next deletion, or it is refused
+`object_storage_unreachable`.
 
 ### Upgrading to member erasure and v5 deletion proofs (ADR-0610)
 

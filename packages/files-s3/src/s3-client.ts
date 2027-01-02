@@ -369,8 +369,12 @@ export class S3ObjectStore {
     if (response.status < 200 || response.status >= 300) await this.fail("PutObject", response);
   }
 
-  async deleteObject(key: string): Promise<void> {
-    const response = await this.send("DeleteObject", "DELETE", key, [], {}, null);
+  /**
+   * `signal` aborts the request (ADR-0663): the report sweep deletes under an object's lock and bounds
+   * the delete the way a write is bounded.
+   */
+  async deleteObject(key: string, options: { readonly signal?: AbortSignal } = {}): Promise<void> {
+    const response = await this.send("DeleteObject", "DELETE", key, [], {}, null, options.signal);
     // 404 is "already gone", which is the state a delete asks for.
     if (response.status === 404) return;
     if (response.status < 200 || response.status >= 300) await this.fail("DeleteObject", response);
@@ -419,7 +423,9 @@ export class S3ObjectStore {
    * anyone who can list versions. A caller that means "gone" asks this first and, for `enabled` or
    * `suspended`, deletes each version — `deleteAllVersions`.
    */
-  async versioning(): Promise<BucketVersioningState> {
+  async versioning(
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<BucketVersioningState> {
     const response = await this.send(
       "GetBucketVersioning",
       "GET",
@@ -427,6 +433,7 @@ export class S3ObjectStore {
       [["versioning", ""]],
       {},
       null,
+      options.signal,
     );
     if (response.status < 200 || response.status >= 300)
       return this.fail("GetBucketVersioning", response);
@@ -437,6 +444,7 @@ export class S3ObjectStore {
   async listVersionsPage(
     prefix: string,
     marker: { readonly keyMarker: string; readonly versionIdMarker: string | null } | null,
+    options: { readonly signal?: AbortSignal } = {},
   ): Promise<ListVersionsPage> {
     const query: (readonly [string, string])[] = [
       ["versions", ""],
@@ -447,14 +455,25 @@ export class S3ObjectStore {
       if (marker.versionIdMarker !== null)
         query.push(["version-id-marker", marker.versionIdMarker]);
     }
-    const response = await this.send("ListObjectVersions", "GET", null, query, {}, null);
+    const response = await this.send(
+      "ListObjectVersions",
+      "GET",
+      null,
+      query,
+      {},
+      null,
+      options.signal,
+    );
     if (response.status < 200 || response.status >= 300)
       return this.fail("ListObjectVersions", response);
     return parseListObjectVersions(await response.text());
   }
 
   /** Deletes at most `S3_DELETE_BATCH_LIMIT` named versions, answering per version. */
-  async deleteVersions(versions: readonly VersionToDelete[]): Promise<DeleteVersionsResult> {
+  async deleteVersions(
+    versions: readonly VersionToDelete[],
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<DeleteVersionsResult> {
     if (versions.length === 0) return { deleted: [], errors: [] };
     if (versions.length > S3_DELETE_BATCH_LIMIT) {
       throw new Error(`DeleteObjects takes at most ${S3_DELETE_BATCH_LIMIT.toString()} versions`);
@@ -468,6 +487,7 @@ export class S3ObjectStore {
       [["delete", ""]],
       { "content-md5": md5, "content-type": "application/xml" },
       body,
+      options.signal,
     );
     if (response.status < 200 || response.status >= 300)
       return this.fail("DeleteObjects", response);
@@ -483,11 +503,14 @@ export class S3ObjectStore {
    * at the first page that has moved past the key. A per-version error throws, naming the code: the
    * object is then not gone, and a caller that counted it as deleted would be wrong about storage.
    */
-  async deleteAllVersions(key: string): Promise<number> {
+  async deleteAllVersions(
+    key: string,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<number> {
     const mine: VersionToDelete[] = [];
     let marker: { keyMarker: string; versionIdMarker: string | null } | null = null;
     for (;;) {
-      const page: ListVersionsPage = await this.listVersionsPage(key, marker);
+      const page: ListVersionsPage = await this.listVersionsPage(key, marker, options);
       let passed = false;
       for (const v of page.versions) {
         if (v.key === key) mine.push({ key: v.key, versionId: v.versionId });
@@ -498,7 +521,7 @@ export class S3ObjectStore {
     }
     let deleted = 0;
     for (let i = 0; i < mine.length; i += S3_DELETE_BATCH_LIMIT) {
-      const result = await this.deleteVersions(mine.slice(i, i + S3_DELETE_BATCH_LIMIT));
+      const result = await this.deleteVersions(mine.slice(i, i + S3_DELETE_BATCH_LIMIT), options);
       if (result.errors.length > 0) {
         throw new S3RequestFailed("DeleteObjects", 200, result.errors[0]?.code ?? "per_key_error");
       }

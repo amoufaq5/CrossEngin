@@ -1280,6 +1280,119 @@ describe("assembleTombstone, with scope derived from a declaration", () => {
     expect(fewer.record.contentManifestSha256).not.toBe(v5.record.contentManifestSha256);
   });
 
+  describe("object-storage locations (ADR-0663)", () => {
+    const coverage = { examinedTables: ["meta.orders"], retainedTables: [] };
+    const locations = [
+      {
+        bucket: "files-after",
+        keyPrefix: "crossengin/",
+        current: true,
+        bucketVersioning: "unversioned" as const,
+        objectsRemoved: 2,
+        versionsDeleted: 0,
+        deleteMarkersDeleted: 0,
+      },
+      {
+        bucket: "files-older",
+        keyPrefix: "",
+        current: false,
+        bucketVersioning: "enabled" as const,
+        objectsRemoved: 1,
+        versionsDeleted: 3,
+        deleteMarkersDeleted: 1,
+      },
+    ];
+    const objectAttestation = (over: Partial<DeletionAttestation> = {}): DeletionAttestation =>
+      attest({
+        subsystem: "object_storage",
+        scope: {
+          objectStorageBuckets: ["files-after", "files-older"],
+          fileCount: 3,
+          storageBytes: 9,
+        },
+        objectStorageVersioning: {
+          bucketVersioning: "unversioned",
+          versionsDeleted: 0,
+          deleteMarkersDeleted: 0,
+        },
+        objectStorageLocations: locations,
+        ...over,
+      });
+    const withObjects = (attestation: DeletionAttestation): TombstoneAssemblyInput => ({
+      ...declaredInputOf(caps({ backups: "absent", search_indexes: "absent", caches: "absent" }), {
+        erasureCoverage: coverage,
+      }),
+      attestations: [
+        attest(),
+        attest({ subsystem: "shared_tables", outcome: "nothing_to_erase", scope: undefined }),
+        attestation,
+      ],
+    });
+
+    it("signs the locations as v6, derived from the attestation", () => {
+      const out = assembleTombstone(withObjects(objectAttestation()));
+      expect(out.ok).toBe(true);
+      if (!out.ok) return;
+      expect(out.record.proofVersion).toBe("v6");
+      expect(out.record.objectStorageCoverage).toEqual({ locations });
+      expect(
+        tombstoneMatchesAttestations(out.record, [
+          attest(),
+          attest({ subsystem: "shared_tables", outcome: "nothing_to_erase", scope: undefined }),
+          objectAttestation(),
+        ]),
+      ).toBe(true);
+      // Another account of the locations is not the evidence the proof was signed from.
+      const [now, old] = locations;
+      if (old === undefined || now === undefined) throw new Error("fixture");
+      expect(
+        tombstoneMatchesAttestations(out.record, [
+          attest(),
+          attest({ subsystem: "shared_tables", outcome: "nothing_to_erase", scope: undefined }),
+          objectAttestation({
+            objectStorageLocations: [now, { ...old, versionsDeleted: 4 }],
+          }),
+        ]),
+      ).toBe(false);
+    });
+
+    it("stays v5 when no attestation lists locations", () => {
+      const { objectStorageLocations: _none, ...bare } = objectAttestation();
+      const out = assembleTombstone(withObjects(bare));
+      expect(out.ok).toBe(true);
+      if (!out.ok) return;
+      expect(out.record.proofVersion).toBe("v5");
+      expect(out.record.objectStorageCoverage).toBeUndefined();
+    });
+
+    it("refuses an attestation whose locations contradict it", () => {
+      const [now, old] = locations;
+      if (old === undefined || now === undefined) throw new Error("fixture");
+      for (const bad of [
+        // The scope names a bucket nobody examined.
+        objectAttestation({
+          scope: { objectStorageBuckets: ["elsewhere"], fileCount: 1, storageBytes: 1 },
+        }),
+        // The configured bucket is described two ways.
+        objectAttestation({
+          objectStorageVersioning: {
+            bucketVersioning: "enabled",
+            versionsDeleted: 0,
+            deleteMarkersDeleted: 0,
+          },
+        }),
+        // Nothing to erase, beside objects removed.
+        objectAttestation({ outcome: "nothing_to_erase", scope: undefined }),
+        // Locations on a subsystem that keeps no bucket.
+        attest({ objectStorageLocations: locations }),
+        // Unsorted.
+        objectAttestation({ objectStorageLocations: [old, now] }),
+      ]) {
+        expect(DeletionAttestationSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+      }
+    });
+  });
+
   it("refuses erasure coverage on the legacy path, and an incoherent one anywhere", () => {
     const coverage = { examinedTables: ["meta.orders"], retainedTables: [] };
     const legacy = assembleTombstone(inputOf({ erasureCoverage: coverage }));

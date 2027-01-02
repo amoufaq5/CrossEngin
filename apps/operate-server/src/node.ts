@@ -4298,10 +4298,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const objectStore = new S3ObjectStore(objectStorageEnv.config, globalS3Fetch);
     // Earlier buckets reach the same endpoint with the same key, so the sweep deletes an expired
     // report object where it was written rather than stranding it (ADR-0647).
+    const previousObjectStores = objectStorageEnv.previousBuckets.map(
+      (bucket) => new S3ObjectStore({ ...objectStorageEnv.config, bucket }, globalS3Fetch),
+    );
     declaredReportStorage = declaredStoragePort(objectStore, objectStorageEnv.keyPrefix, {
-      previousBuckets: objectStorageEnv.previousBuckets.map(
-        (bucket) => new S3ObjectStore({ ...objectStorageEnv.config, bucket }, globalS3Fetch),
-      ),
+      previousBuckets: previousObjectStores,
       previousKeyPrefixes: objectStorageEnv.previousKeyPrefixes,
     });
     const fileStore = new PostgresFileStore(conn, {
@@ -4311,10 +4312,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           `[files] meta.files row unreadable (${row.identity ?? "id unreadable"}): ${row.detail}`,
         ),
     });
+    // The Article 17 erasure empties the tenant's prefix in every bucket and key prefix the deployment
+    // declares, not only the configured one (ADR-0663).
     objectStorageEraser = buildObjectStorageEraser({
       store: fileStore,
       objects: objectStore,
       keyPrefix: objectStorageEnv.keyPrefix,
+      previousBuckets: previousObjectStores,
+      previousKeyPrefixes: objectStorageEnv.previousKeyPrefixes,
     });
     if (options.fileRoutes) {
       const emitter = requireEmitter("--file-routes");

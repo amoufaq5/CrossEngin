@@ -246,6 +246,26 @@ describe("the declared report store (ADR-0628)", () => {
     ).toBe(true);
   });
 
+  it("pg: treats a write refused as timed out as one that may hold an object, and only that refusal (ADR-0663)", async () => {
+    const { conn, statements } = fakeConn();
+    const store = new PostgresDeclaredReportStore(conn, { onUnreadable });
+    const scope = { buckets: ["b1"], legacyBucket: "b1", ownPrefixes: [`t_${TENANT}/reports/`] };
+    await store.expiredObjects(TENANT, NOW, scope, 10);
+    await store.sweep(TENANT, NOW, [{ bucket: "b1", key: "k" }], "b1");
+    await store.objectLive(TENANT, { bucket: "b1", key: "k" }, "b1", NOW);
+    const maybeHolds =
+      "(d.status = 'delivered' OR (d.status = 'refused' AND d.reason = 'r2_put_timed_out'))";
+    const reads = statements.filter((s) => s.includes("SELECT DISTINCT COALESCE(d.object_bucket"));
+    const sweep = statements.filter((s) => /^DELETE FROM \S+ d WHERE/.test(s));
+    expect(reads.length).toBeGreaterThan(0);
+    expect(sweep).toHaveLength(1);
+    for (const s of [...reads, ...sweep]) expect(s).toContain(maybeHolds);
+    // Whether a key is still in use is asked of delivered rows alone: a refused write serves nobody.
+    const live = statements.find((s) => s.includes(" AS live"));
+    expect(live).toBeDefined();
+    expect(live).not.toContain("r2_put_timed_out");
+  });
+
   it("pg: bounds the lock wait with a transaction-local lock_timeout and names a timeout (ADR-0657)", async () => {
     const { conn, statements } = fakeConn();
     const seen: unknown[][] = [];

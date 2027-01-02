@@ -237,8 +237,8 @@ interface FakeBucket {
   readonly versions: FakeVersion[];
 }
 
-/** An in-memory bucket named `files` answering the operations `S3ObjectStore` issues, path-style. */
-function fakeBucket(): FakeBucket {
+/** An in-memory bucket (`files` unless named) answering what `S3ObjectStore` issues, path-style. */
+function fakeBucket(name = "files"): FakeBucket {
   const objects = new Map<string, string>();
   const methods: string[] = [];
   const versions: FakeVersion[] = [];
@@ -256,7 +256,7 @@ function fakeBucket(): FakeBucket {
       if (bucket.down)
         return Promise.resolve(response(503, "<Error><Code>SlowDown</Code></Error>"));
       const u = new URL(url);
-      const key = decodeURIComponent(u.pathname.replace(/^\/files\/?/, ""));
+      const key = decodeURIComponent(u.pathname.slice(`/${name}`.length).replace(/^\//, ""));
       const body = typeof init.body === "string" ? init.body : "";
       if (init.method === "GET" && u.searchParams.has("versioning")) {
         return Promise.resolve(
@@ -631,6 +631,17 @@ describe("buildObjectStorageEraser (ADR-0487)", () => {
       storageBytes: 4,
       erasedAt: NOW.toISOString(),
       versioning: { bucketVersioning: "unversioned", versionsDeleted: 0, deleteMarkersDeleted: 0 },
+      locations: [
+        {
+          bucket: "files",
+          keyPrefix: "",
+          current: true,
+          bucketVersioning: "unversioned",
+          objectsRemoved: 1,
+          versionsDeleted: 0,
+          deleteMarkersDeleted: 0,
+        },
+      ],
     });
     expect([...h.bucket.objects.keys()]).toEqual([keyOf(b.upload.url)]);
   });
@@ -662,6 +673,133 @@ describe("buildObjectStorageEraser (ADR-0487)", () => {
     const h = harness();
     const erase = buildObjectStorageEraser({ store: h.store, objects: h.objects, keyPrefix: "" });
     expect(await erase(TENANT_A)).toMatchObject({ fileCount: 0, storageBytes: 0 });
+  });
+
+  describe("every declared location (ADR-0663)", () => {
+    function previousBucket(h: ReturnType<typeof harness>, name: string) {
+      const fake = fakeBucket(name);
+      const objects = new S3ObjectStore({ ...CONFIG, bucket: name }, fake.fetch, () => NOW);
+      return { fake, objects, h };
+    }
+
+    it("empties the tenant's objects in every bucket under every prefix, and names each", async () => {
+      const h = harness();
+      await completed(h, TENANT_A, "aaaa");
+      const old = previousBucket(h, "files-old");
+      old.fake.versioning = "Enabled";
+      // An object written under the earlier prefix in the configured bucket, and one in the earlier
+      // bucket under no prefix, as a versioned object with an older version beneath it.
+      h.bucket.objects.set(`${tenantObjectPrefix("legacy/", TENANT_A)}files/x`, "xx");
+      const oldKey = `${tenantObjectPrefix("", TENANT_A)}files/y`;
+      old.fake.versions.push(
+        { key: oldKey, versionId: "v0001", deleteMarker: false, size: 3 },
+        { key: oldKey, versionId: "v0002", deleteMarker: false, size: 5 },
+      );
+      old.fake.objects.set(oldKey, "yyyyy");
+      // Another tenant's object in the earlier bucket, which must survive.
+      const bKey = `${tenantObjectPrefix("", TENANT_B)}files/b`;
+      old.fake.versions.push({ key: bKey, versionId: "v0001", deleteMarker: false, size: 2 });
+      old.fake.objects.set(bKey, "bb");
+      const erase = buildObjectStorageEraser({
+        store: h.store,
+        objects: h.objects,
+        keyPrefix: "",
+        previousBuckets: [old.objects],
+        previousKeyPrefixes: ["legacy/"],
+        clock: () => NOW,
+      });
+      expect(await erase.reach(TENANT_A)).toEqual([]);
+      const result = await erase(TENANT_A);
+      expect(result.locations).toEqual([
+        {
+          bucket: "files",
+          keyPrefix: "",
+          current: true,
+          bucketVersioning: "unversioned",
+          objectsRemoved: 1,
+          versionsDeleted: 0,
+          deleteMarkersDeleted: 0,
+        },
+        {
+          bucket: "files",
+          keyPrefix: "legacy/",
+          current: false,
+          bucketVersioning: "unversioned",
+          objectsRemoved: 1,
+          versionsDeleted: 0,
+          deleteMarkersDeleted: 0,
+        },
+        {
+          bucket: "files-old",
+          keyPrefix: "",
+          current: false,
+          bucketVersioning: "enabled",
+          objectsRemoved: 1,
+          versionsDeleted: 2,
+          deleteMarkersDeleted: 0,
+        },
+        {
+          bucket: "files-old",
+          keyPrefix: "legacy/",
+          current: false,
+          bucketVersioning: "enabled",
+          objectsRemoved: 0,
+          versionsDeleted: 0,
+          deleteMarkersDeleted: 0,
+        },
+      ]);
+      // The configured bucket's figure is still the configured bucket's.
+      expect(result.versioning.bucketVersioning).toBe("unversioned");
+      // The one available file plus the two objects no row names, one per earlier location.
+      expect(result).toMatchObject({ fileCount: 3, storageBytes: 4 + 2 + 5 });
+      expect(h.bucket.objects.size).toBe(0);
+      expect(old.fake.versions.map((v) => v.key)).toEqual([bKey]);
+    });
+
+    it("names every location it cannot reach, and reaching it removes nothing", async () => {
+      const h = harness();
+      await completed(h, TENANT_A, "aaaa");
+      const old = previousBucket(h, "files-old");
+      old.fake.down = true;
+      const erase = buildObjectStorageEraser({
+        store: h.store,
+        objects: h.objects,
+        keyPrefix: "",
+        previousBuckets: [old.objects],
+        previousKeyPrefixes: ["legacy/"],
+      });
+      const before = h.bucket.methods.length;
+      const unreachable = await erase.reach(TENANT_A);
+      expect(unreachable.map((u) => u.location)).toEqual([
+        "bucket files-old, key prefix none",
+        "bucket files-old, key prefix legacy/",
+      ]);
+      for (const u of unreachable) {
+        expect(u.detail).toContain("SlowDown");
+        expect(u.detail).not.toContain("s3.example.test");
+      }
+      // Reaching issued only reads.
+      expect(
+        [...h.bucket.methods.slice(before), ...old.fake.methods].every((m) => m === "GET"),
+      ).toBe(true);
+      expect(h.bucket.objects.size).toBe(1);
+    });
+
+    it("lists a declared location once, however often it is declared", async () => {
+      const h = harness();
+      const erase = buildObjectStorageEraser({
+        store: h.store,
+        objects: h.objects,
+        keyPrefix: "",
+        previousBuckets: [h.objects],
+        previousKeyPrefixes: ["", "legacy/", "legacy/"],
+      });
+      const result = await erase(TENANT_A);
+      expect(result.locations.map((l) => `${l.bucket}:${l.keyPrefix}`)).toEqual([
+        "files:",
+        "files:legacy/",
+      ]);
+    });
   });
 
   describe("a versioned bucket (ADR-0657)", () => {

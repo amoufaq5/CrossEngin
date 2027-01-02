@@ -17,6 +17,7 @@ import {
   declaredObjectKey,
   DeclaredReportScheduleRunner,
   putWithin,
+  removeWithin,
   type DeclaredObjectSweep,
   type DeclaredPeoplePort,
   type DeclaredStoragePort,
@@ -49,6 +50,7 @@ interface HarnessOptions {
   readonly onlyLines?: boolean;
   readonly objectPutTimeoutMs?: number;
   readonly objectLockWaitMs?: number;
+  readonly objectRemoveTimeoutMs?: number;
 }
 
 function storageFake(
@@ -67,6 +69,9 @@ function storageFake(
   /** A put that never answers until its signal aborts it, and how many were aborted. */
   hang: boolean;
   aborted: number;
+  /** A delete that never answers until its signal aborts it, and how many were aborted. */
+  hangRemove: boolean;
+  removeAborted: number;
 } {
   const objects = new Map<string, { readonly body: string; readonly type: string }>();
   const removed: string[] = [];
@@ -77,6 +82,8 @@ function storageFake(
     onPut?: (key: string) => Promise<void>;
     hang: boolean;
     aborted: number;
+    hangRemove: boolean;
+    removeAborted: number;
   } = {
     bucket,
     keyPrefix: opts.keyPrefix ?? "crossengin/",
@@ -87,6 +94,8 @@ function storageFake(
     failRemove: false,
     hang: false,
     aborted: 0,
+    hangRemove: false,
+    removeAborted: 0,
     put: async (key: string, body: string, type: string, signal?: AbortSignal) => {
       if (fake.hang) {
         await new Promise<void>((_resolve, reject) => {
@@ -99,7 +108,15 @@ function storageFake(
       objects.set(key, { body, type });
       if (fake.onPut !== undefined) await fake.onPut(key);
     },
-    remove: (ref) => {
+    remove: async (ref, signal) => {
+      if (fake.hangRemove) {
+        await new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => {
+            fake.removeAborted += 1;
+            reject(new Error("aborted"));
+          });
+        });
+      }
       if (fake.failRemove) return Promise.reject(new Error("storage is down"));
       const named = ref.bucket === bucket ? ref.key : `${ref.bucket}:${ref.key}`;
       removed.push(named);
@@ -304,6 +321,9 @@ async function harness(opts: HarnessOptions = {}) {
         ? { objectPutTimeoutMs: opts.objectPutTimeoutMs }
         : {}),
       ...(opts.objectLockWaitMs !== undefined ? { objectLockWaitMs: opts.objectLockWaitMs } : {}),
+      ...(opts.objectRemoveTimeoutMs !== undefined
+        ? { objectRemoveTimeoutMs: opts.objectRemoveTimeoutMs }
+        : {}),
       now: () => now.value,
     });
   return {
@@ -958,6 +978,114 @@ describe("a declared schedule's stored objects expire with their deliveries (ADR
     expect(storage.removed).toEqual([]);
     release();
     await held;
+  });
+});
+
+describe("a write that timed out, and a delete past its bound (ADR-0663)", () => {
+  const STORAGE = {
+    kind: "r2",
+    bucket: "exports",
+    pathTemplate: "bank/latest",
+    formats: ["csv"],
+  };
+  const EMAIL = { kind: "email", recipients: ["acct@corp.example"] };
+  const EXPIRED = new Date(TICK.getTime() + 31 * 86_400_000).toISOString();
+  const KEY = `crossengin/t_${TENANT}/reports/bank/latest/${ACCOUNTANT}.csv`;
+
+  it("sweeps the key of a write refused as timed out, in case it landed after the abort", async () => {
+    const storage = storageFake();
+    storage.hang = true;
+    const h = await harness({
+      lineDeliveries: [EMAIL, STORAGE],
+      onlyLines: true,
+      storage,
+      objectPutTimeoutMs: 20,
+    });
+    await h.scheduler.runTenant(TENANT);
+    expect(h.declared.deliveries.find((d) => d.channel === "r2")).toMatchObject({
+      status: "refused",
+      reason: "r2_put_timed_out",
+    });
+    // The store accepted the write before the abort and finished it afterwards.
+    storage.objects.set(KEY, { body: "late", type: "text/csv" });
+    await h.scheduler.sweep(TENANT, EXPIRED);
+    expect(storage.removed).toEqual([KEY]);
+    expect(storage.objects.has(KEY)).toBe(false);
+    expect(h.declared.deliveries).toEqual([]);
+    expect(h.objectSweeps.at(-1)).toMatchObject({ removed: 1, failed: 0 });
+  });
+
+  it("does not sweep a refused row that never reached storage", async () => {
+    const storage = storageFake();
+    const h = await harness({
+      lineDeliveries: [EMAIL, STORAGE],
+      onlyLines: true,
+      storage,
+      objectLockWaitMs: 20,
+    });
+    let release!: () => void;
+    const held = h.declared.withObjectLock(
+      TENANT,
+      { bucket: "exports", key: KEY },
+      () => new Promise<void>((r) => (release = r)),
+    );
+    await h.scheduler.runTenant(TENANT);
+    release();
+    await held;
+    expect(h.declared.deliveries.find((d) => d.channel === "r2")).toMatchObject({
+      status: "refused",
+      reason: "r2_object_busy",
+    });
+    // An object another writer put there is not this row's to remove.
+    storage.objects.set(KEY, { body: "someone else's", type: "text/csv" });
+    await h.scheduler.sweep(TENANT, EXPIRED);
+    expect(storage.removed).toEqual([]);
+    expect(storage.objects.has(KEY)).toBe(true);
+  });
+
+  it("gives up a delete past its bound, counts it failed, keeps the row and frees the lock", async () => {
+    const storage = storageFake();
+    const h = await harness({
+      lineDeliveries: [EMAIL, STORAGE],
+      onlyLines: true,
+      storage,
+      objectRemoveTimeoutMs: 20,
+    });
+    await h.scheduler.runTenant(TENANT);
+    storage.hangRemove = true;
+    await h.scheduler.sweep(TENANT, EXPIRED);
+    expect(storage.removeAborted).toBe(1);
+    expect(h.objectSweeps.at(-1)).toMatchObject({ removed: 0, failed: 1 });
+    expect(h.declared.deliveries.map((d) => d.channel)).toEqual(["r2"]);
+    const free = await h.declared.withObjectLock(
+      TENANT,
+      { bucket: "exports", key: KEY },
+      () => Promise.resolve("acquired"),
+      { waitMs: 5 },
+    );
+    expect(free).toBe("acquired");
+    storage.hangRemove = false;
+    await h.scheduler.sweep(TENANT, EXPIRED);
+    expect(storage.objects.has(KEY)).toBe(false);
+    expect(h.declared.deliveries).toEqual([]);
+  });
+});
+
+describe("removeWithin (ADR-0663)", () => {
+  it("answers the delete's own answer inside the bound, and timed_out with the signal aborted past it", async () => {
+    let signalSeen: AbortSignal | undefined;
+    const quick = { remove: () => Promise.resolve("deleted" as const) };
+    expect(await removeWithin(quick, { bucket: "b", key: "k" }, 50)).toBe("deleted");
+    const silent = {
+      remove: (_ref: { bucket: string; key: string }, signal?: AbortSignal) => {
+        signalSeen = signal;
+        return new Promise<"deleted">(() => undefined);
+      },
+    };
+    expect(await removeWithin(silent, { bucket: "b", key: "k" }, 10)).toBe("timed_out");
+    expect(signalSeen?.aborted).toBe(true);
+    const failing = { remove: () => Promise.reject(new Error("refused")) };
+    await expect(removeWithin(failing, { bucket: "b", key: "k" }, 50)).rejects.toThrow("refused");
   });
 });
 
