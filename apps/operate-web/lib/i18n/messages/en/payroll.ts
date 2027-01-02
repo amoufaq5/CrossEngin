@@ -92,6 +92,8 @@ export const payroll = {
   "payroll.settlementFileHeading": "Salary transfer file",
   "payroll.settlementFileHint":
     "The Saudi WPS file or the Emirati SIF that pays this end-of-service award, with one entry. It reports the identity the award was calculated under and pays the employee's bank account as it is now. Other countries have no such file in this build: pay the award through your bank.",
+  "payroll.settlementFileNone":
+    "This award was calculated under {country} payroll, which has no salary transfer file for an end-of-service award in this build. Pay it through your bank, then record the payment with Pay.",
   "payroll.settlementFilePayDate": "Value date (empty for today)",
   "payroll.settlementFileDownload": "Download payment file",
   "payroll.settlementFileDownloaded":

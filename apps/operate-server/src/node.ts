@@ -994,7 +994,9 @@ import {
   type PayrollLinkScanPlan,
   PAYROLL_LINK_SCAN_EVERY_MS,
   PAYROLL_LINK_STALE_NOTICE_ROLE,
-  PAYROLL_LINK_STALE_REMINDER_EVERY_MS,
+  PAYROLL_LINK_REMINDER_DAYS,
+  formatPayrollLinkReminderLine,
+  payrollLinkReminderEveryMs,
 } from "./automation-notices.js";
 import { startDesignJob, type DesignRunnerInput } from "./design-runner.js";
 import {
@@ -10196,9 +10198,28 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   `[automation] tenant ${tenantId}: a stale payroll link notice ${row.identity ?? "(unidentified)"} could not be read, so its reminder is not counted: ${row.detail}`,
                 ),
               ),
-            reminderEveryMs: PAYROLL_LINK_STALE_REMINDER_EVERY_MS,
+            reminderEveryMs: payrollLinkReminderEveryMs(
+              options.payrollLinkReminderDays ?? PAYROLL_LINK_REMINDER_DAYS.default,
+            ),
+            // ADR-0661: whether a person who holds the role now held it when a legacy per-audience
+            // notice was delivered, read from when their membership last changed.
+            membershipChangedAt: async (tenantId, userIds) => {
+              const members = new PostgresUserStore(conn, schemaOpt);
+              const changed = new Map<string, string>();
+              for (const userId of userIds) {
+                const m = await members.membershipFor(tenantId, userId);
+                if (m !== null) changed.set(userId, m.updatedAt);
+              }
+              return changed;
+            },
           }
         : null;
+      if (linkPlan === null && options.payrollLinkReminderDays !== null) {
+        console.warn(
+          "[automation] --payroll-link-reminder-days is set and no payroll sign-in link scan runs here" +
+            " (it needs payroll, a sign-in directory and a Postgres store); it changes nothing",
+        );
+      }
       if (wantsFailures) automationProducers.push("job_failure");
       if (scanPlan !== null) automationProducers.push("unusual_entries_scan");
       if (linkPlan !== null) automationProducers.push("payroll_link_scan");
@@ -10339,7 +10360,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         parts.push("a failed or dead-lettered job run notifies the tenant's administrators");
       if (linkPlan !== null)
         parts.push(
-          `payroll sign-in links are checked hourly; a stale one notifies each holder of ${PAYROLL_LINK_STALE_NOTICE_ROLE} or an administrator role once, and reminds them every ${(PAYROLL_LINK_STALE_REMINDER_EVERY_MS / 86_400_000).toString()} days while it stays stale (ADR-0645, ADR-0654)`,
+          formatPayrollLinkReminderLine(
+            options.payrollLinkReminderDays ?? PAYROLL_LINK_REMINDER_DAYS.default,
+            options.payrollLinkReminderDays !== null,
+          ),
         );
       if (scanPlan !== null) {
         parts.push(

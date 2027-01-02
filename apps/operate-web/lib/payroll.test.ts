@@ -6,6 +6,7 @@ import {
   downloadEndOfServicePaymentFile,
   isSingleFormOpening,
   readOpeningPerEmployment,
+  settlementPaymentFileAvailability,
 } from "./payroll";
 import { ApiError } from "./request-failure";
 
@@ -129,5 +130,36 @@ describe("the opening conversion (ADR-0644, offered by ADR-0654)", () => {
     const err = await convertOpeningToPerEmployment("rec_p").catch((e: unknown) => e);
     expect((err as ApiError).code).toBe("payroll_opening_conversion_ambiguous");
     expect(explainRefusal(err)).not.toBeNull();
+  });
+});
+
+describe("whether a settlement's payment file is offered (ADR-0661)", () => {
+  it("offers the file for a Saudi or UAE award", () => {
+    expect(settlementPaymentFileAvailability({ jurisdiction: "SA" })).toEqual({ kind: "offered" });
+    expect(settlementPaymentFileAvailability({ jurisdiction: "AE" })).toEqual({ kind: "offered" });
+  });
+
+  it("names the country of an award whose country has no file", () => {
+    expect(settlementPaymentFileAvailability({ jurisdiction: "GB" })).toEqual({
+      kind: "none",
+      jurisdiction: "GB",
+    });
+    expect(settlementPaymentFileAvailability({ jurisdiction: "EG" })).toEqual({
+      kind: "none",
+      jurisdiction: "EG",
+    });
+  });
+
+  it("leaves the answer to the server when the facts are absent or unreadable", () => {
+    for (const facts of [
+      undefined,
+      null,
+      "[withheld]",
+      {},
+      { jurisdiction: 7 },
+      { jurisdiction: "" },
+    ]) {
+      expect(settlementPaymentFileAvailability(facts)).toEqual({ kind: "unknown" });
+    }
   });
 });

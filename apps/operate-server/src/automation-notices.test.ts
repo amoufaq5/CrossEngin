@@ -15,6 +15,9 @@ import {
   payrollLinkStaleKeys,
   payrollLinkStaleReminderDue,
   PAYROLL_LINK_STALE_REMINDER_EVERY_MS,
+  PAYROLL_LINK_REMINDER_DAYS,
+  formatPayrollLinkReminderLine,
+  payrollLinkReminderEveryMs,
   buildPvDeadlineDispatches,
   buildUnusualEntriesDispatch,
   displayableFailureCode,
@@ -920,6 +923,7 @@ describe("stale payroll sign-in link notices (ADR-0645, ADR-0654)", () => {
   };
   const ALICE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const BOB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const CAROL = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
   const WEEK = PAYROLL_LINK_STALE_REMINDER_EVERY_MS;
 
   it("tells one person, naming no email, keyed on the person and the link", () => {
@@ -1024,6 +1028,9 @@ describe("stale payroll sign-in link notices (ADR-0645, ADR-0654)", () => {
       recipients: async () => [ALICE, BOB, ALICE.toUpperCase()],
       toldAt,
       reminderEveryMs: WEEK,
+      membershipChangedAt: async () => {
+        throw new Error("asked only about a link told under the legacy keys");
+      },
     };
     const notices: string[] = [];
     const s = new AutomationNoticeScheduler({
@@ -1097,6 +1104,9 @@ describe("stale payroll sign-in link notices (ADR-0645, ADR-0654)", () => {
         recipients: async () => [ALICE, BOB],
         toldAt,
         reminderEveryMs: WEEK,
+        // Both memberships last changed before the legacy notice: both read it.
+        membershipChangedAt: async (_t, ids) =>
+          new Map(ids.map((u) => [u, "2026-12-01T00:00:00.000Z"] as const)),
       },
       now: () => new Date(clock),
       onError: (err) => {
@@ -1111,6 +1121,101 @@ describe("stale payroll sign-in link notices (ADR-0645, ADR-0654)", () => {
       "rec_prof1:email_mismatch:7",
       "rec_prof1:email_mismatch:7",
     ]);
+  });
+
+  it("ADR-0661: gives a first notice to someone who gained the role after a legacy notice, and to nobody else", async () => {
+    const { ledger, rows, toldAt } = ledgerOf();
+    const legacy = payrollLinkStaleKeys(LINK).legacy;
+    await ledger.record({
+      ...buildPayrollLinkStaleDispatch(TENANT, ALICE, LINK, NOW),
+      idempotencyKey: legacy[0]!,
+    });
+    rows.length = 0;
+    const asked: string[][] = [];
+    let clock = Date.parse(NOW) + 3_600_000;
+    const s = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [TENANT] },
+      notices: ledger,
+      failures: null,
+      scan: null,
+      payrollLinks: {
+        resolve: async () => async () => ({ checked: 1, stale: [LINK] }),
+        everyMs: 3_600_000,
+        recipients: async () => [ALICE, BOB, CAROL],
+        toldAt,
+        reminderEveryMs: WEEK,
+        // Alice's membership predates the notice; Bob was granted the role after it; Carol's
+        // membership could not be read, so she is treated as changed.
+        membershipChangedAt: async (_t, ids) => {
+          asked.push([...ids]);
+          return new Map([
+            [ALICE, "2026-11-01T00:00:00.000Z"],
+            [BOB, new Date(Date.parse(NOW) + 60_000).toISOString()],
+          ]);
+        },
+      },
+      now: () => new Date(clock),
+      onError: (err) => {
+        throw err;
+      },
+    });
+    await s.tick();
+    expect(asked).toEqual([[ALICE, BOB, CAROL]]);
+    expect(rows.map((r) => [r.audienceJson["userId"], r.correlationId])).toEqual([
+      [BOB, "rec_prof1:email_mismatch"],
+      [CAROL, "rec_prof1:email_mismatch"],
+    ]);
+    // Next hour: Bob and Carol hold their own first notices now, so only Alice is asked about.
+    clock += 3_600_000;
+    await s.tick();
+    expect(rows).toHaveLength(2);
+    expect(asked[1]).toEqual([ALICE]);
+    // A week on: Alice is reminded from the legacy notice, Bob and Carol from their own.
+    clock = Date.parse(NOW) + WEEK + 3_600_000 * 3;
+    await s.tick();
+    expect(rows.slice(2).map((r) => r.audienceJson["userId"])).toEqual([ALICE, BOB, CAROL]);
+  });
+
+  it("ADR-0661: the reminder interval is a whole number of days from 1 to 365, said at boot", () => {
+    expect(payrollLinkReminderEveryMs(PAYROLL_LINK_REMINDER_DAYS.default)).toBe(WEEK);
+    expect(payrollLinkReminderEveryMs(1)).toBe(86_400_000);
+    for (const bad of [0, 366, 1.5, Number.NaN]) {
+      expect(() => payrollLinkReminderEveryMs(bad)).toThrow(RangeError);
+    }
+    expect(formatPayrollLinkReminderLine(14, true)).toContain("reminds them every 14 day(s)");
+    expect(formatPayrollLinkReminderLine(14, true)).toContain("(--payroll-link-reminder-days)");
+    expect(formatPayrollLinkReminderLine(7, false)).toContain("the default");
+  });
+
+  it("ADR-0661: counts the legacy notice as read when memberships cannot be read, and reports it", async () => {
+    const { ledger, rows, toldAt } = ledgerOf();
+    await ledger.record({
+      ...buildPayrollLinkStaleDispatch(TENANT, ALICE, LINK, NOW),
+      idempotencyKey: payrollLinkStaleKeys(LINK).legacy[1]!,
+    });
+    rows.length = 0;
+    const errors: string[] = [];
+    const s = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [TENANT] },
+      notices: ledger,
+      failures: null,
+      scan: null,
+      payrollLinks: {
+        resolve: async () => async () => ({ checked: 1, stale: [LINK] }),
+        everyMs: 3_600_000,
+        recipients: async () => [ALICE, BOB],
+        toldAt,
+        reminderEveryMs: WEEK,
+        membershipChangedAt: async () => {
+          throw new Error("directory down");
+        },
+      },
+      now: () => new Date(Date.parse(NOW) + 3_600_000),
+      onError: (_err, where) => errors.push(where.pass),
+    });
+    await s.tick();
+    expect(rows).toHaveLength(0);
+    expect(errors).toEqual(["payroll_link_stale"]);
   });
 
   it("reports a failing check and goes on to the next tenant", async () => {
@@ -1131,6 +1236,7 @@ describe("stale payroll sign-in link notices (ADR-0645, ADR-0654)", () => {
         recipients: async () => [],
         toldAt: async () => new Map(),
         reminderEveryMs: PAYROLL_LINK_STALE_REMINDER_EVERY_MS,
+        membershipChangedAt: async () => new Map(),
       },
       now: () => new Date(NOW),
       onError: (_err, where) => errors.push(`${where.pass}:${where.tenantId ?? ""}`),

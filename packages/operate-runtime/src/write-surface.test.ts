@@ -185,6 +185,7 @@ describe("the write surface over resolved erp-core", () => {
       "GratuityRepayment.reversal_entry_id",
       "GratuityRepayment.reversed_at",
       "GratuityRepayment.reversed_by",
+      "GratuityRepayment.settlement_amount",
       "GratuitySettlement.amount",
       "GratuitySettlement.approved_at",
       "GratuitySettlement.approved_by",

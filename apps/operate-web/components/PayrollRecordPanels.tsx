@@ -15,13 +15,24 @@ import {
   downloadEndOfServicePaymentFile,
   isSingleFormOpening,
   readOpeningPerEmployment,
+  settlementPaymentFileAvailability,
   type OpeningPerEmployment,
 } from "@/lib/payroll";
 
 /** The states an end-of-service award can be paid from: owed (posted), or paid and re-downloaded. */
 export const SETTLEMENT_PAYMENT_FILE_STATES: readonly string[] = ["posted", "paid"];
 
-export function EndOfServicePaymentFilePanel({ settlementId }: { readonly settlementId: string }) {
+export function EndOfServicePaymentFilePanel({
+  settlementId,
+  calculationFacts,
+  countryLabel,
+}: {
+  readonly settlementId: string;
+  /** The settlement's `calculation_facts`, whose country decides whether a file exists (ADR-0661). */
+  readonly calculationFacts?: unknown;
+  /** The country's name as the schema labels it; the code when the caller has none. */
+  readonly countryLabel?: (code: string) => string;
+}) {
   const [payDate, setPayDate] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
@@ -39,6 +50,24 @@ export function EndOfServicePaymentFilePanel({ settlementId }: { readonly settle
     } finally {
       setBusy(false);
     }
+  }
+
+  const availability = settlementPaymentFileAvailability(calculationFacts);
+  if (availability.kind === "none") {
+    // No file exists for this country: say so rather than offer a button whose only answer is the
+    // server's refusal. The refusal still stands behind it for anybody who asks the route.
+    return (
+      <section className="mt-5 rounded-xl border border-line bg-white p-6">
+        <h2 className="mb-1 text-sm font-semibold text-ink">
+          {tr("payroll.settlementFileHeading")}
+        </h2>
+        <p className="text-sm text-ink-muted">
+          {tr("payroll.settlementFileNone", {
+            country: countryLabel?.(availability.jurisdiction) ?? availability.jurisdiction,
+          })}
+        </p>
+      </section>
+    );
   }
 
   return (

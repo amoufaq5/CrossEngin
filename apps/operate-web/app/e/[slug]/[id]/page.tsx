@@ -424,7 +424,18 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
           !editing &&
           entity.name === "GratuitySettlement" &&
           SETTLEMENT_PAYMENT_FILE_STATES.includes(currentState) && (
-            <EndOfServicePaymentFilePanel settlementId={id} />
+            <EndOfServicePaymentFilePanel
+              settlementId={id}
+              calculationFacts={record["calculation_facts"]}
+              countryLabel={(code) =>
+                enumLabel(
+                  entityByName(schema, "PayrollProfile")?.fields.find(
+                    (f) => f.name === "jurisdiction",
+                  ),
+                  code,
+                )
+              }
+            />
           )}
 
         {record !== null &&

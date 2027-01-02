@@ -62,6 +62,7 @@ import {
   quantumOfCurrency,
   rateWire,
 } from "./money.js";
+import type { ExactDecimal } from "./decimal.js";
 import { PostingRefused, type PostingPeriodConfig } from "./posting-period.js";
 import type { EntityRecord, EntityStore, ListFilter } from "./store.js";
 import {
@@ -248,6 +249,7 @@ export const PAYROLL_REQUIREMENTS = Object.freeze({
     "settlement_id",
     "amount",
     "currency",
+    "settlement_amount",
     "repaid_on",
     "method",
     "status",
@@ -315,6 +317,7 @@ const END_OF_SERVICE_STAMPS = [
   "receivable_outstanding",
 ] as const;
 const REPAYMENT_STAMPS = [
+  "settlement_amount",
   "posted_by",
   "posted_at",
   "journal_entry_id",
@@ -1437,6 +1440,7 @@ async function receivableOutstanding(
     );
   }
   const settlementId = String(settlement["id"]);
+  const settlementCurrency = str(settlement, "currency") ?? "";
   const repayments = await drainAll(
     store,
     tenantId,
@@ -1449,9 +1453,66 @@ async function receivableOutstanding(
   for (const r of repayments) {
     if (str(r, "settlement_id") !== settlementId || str(r, "status") !== "posted") continue;
     if (excluding !== null && String(r["id"]) === excluding) continue;
-    repaid += ledgerUnits(r["amount"]) ?? 0n;
+    const cleared = repaymentSettlementUnits(r, settlementCurrency);
+    // Counted in full or refused: a posted repayment counted as nothing would let the next one repay
+    // more than is owed. It used to be counted as nothing (`?? 0n`).
+    if (cleared === null) {
+      throw new PostingRefused(
+        409,
+        "payroll_repayment_receivable_unreadable",
+        `posted repayment ${String(r["id"])} carries no readable amount of the award it repaid in ${settlementCurrency}, or one that disagrees with its settlement_amount; ${RECEIVABLE_UNREADABLE_HINT}`,
+      );
+    }
+    repaid += cleared;
   }
   return award - repaid;
+}
+
+/**
+ * What a posted repayment repaid of the award, in the settlement's currency (ADR-0661), in ledger
+ * units; `null` when that cannot be read. A repayment in the settlement's own currency repaid its
+ * amount, and if it carries the `settlement_amount` stamp the two must agree. A repayment in another
+ * currency repaid only what its posting stamped, converted at the repayment day's rates: it carries
+ * no other figure in the settlement's currency, so without the stamp it is unreadable rather than
+ * guessed. Repayments posted before ADR-0661 carry no stamp and were all in the settlement's currency.
+ */
+export function repaymentSettlementUnits(
+  repayment: EntityRecord,
+  settlementCurrency: string,
+): bigint | null {
+  const stampedRaw = repayment["settlement_amount"];
+  const stamped =
+    stampedRaw === undefined || stampedRaw === null ? undefined : ledgerUnits(stampedRaw);
+  if (stamped === null || (stamped !== undefined && stamped <= 0n)) return null;
+  if (str(repayment, "currency") === settlementCurrency) {
+    const amount = ledgerUnits(repayment["amount"]);
+    if (amount === null || amount <= 0n) return null;
+    if (stamped !== undefined && stamped !== amount) return null;
+    return amount;
+  }
+  return stamped ?? null;
+}
+
+/**
+ * A repayment made in one currency, as an amount of another (ADR-0661): `units` at the cash
+ * currency's rate into the functional currency, divided by the settlement currency's rate into it,
+ * rounded half away from zero to a whole `quantum` — the settlement currency's minor unit, in ledger
+ * units. Exact: both rates are decimals and the arithmetic is on integers. Pure.
+ */
+export function crossCurrencyRepaymentUnits(input: {
+  readonly units: bigint;
+  readonly cashRate: ExactDecimal;
+  readonly settlementRate: ExactDecimal;
+  readonly quantum: bigint;
+}): bigint {
+  const { units, cashRate, settlementRate, quantum } = input;
+  if (units <= 0n || cashRate.negative || settlementRate.negative || settlementRate.units === 0n) {
+    throw new RangeError("a cross-currency repayment needs a positive amount and positive rates");
+  }
+  const numerator = units * cashRate.units * 10n ** BigInt(settlementRate.scale);
+  const divisor = 10n ** BigInt(cashRate.scale) * settlementRate.units * quantum;
+  const q = numerator / divisor;
+  return ((numerator % divisor) * 2n >= divisor ? q + 1n : q) * quantum;
 }
 
 /** Why a settlement's outstanding receivable cannot be filled in (ADR-0655's backfill). */
@@ -1517,18 +1578,19 @@ export function deriveReceivableOutstanding(
   let posted = 0;
   for (const r of repayments) {
     if (str(r, "settlement_id") !== settlementId || str(r, "status") !== "posted") continue;
-    const units = ledgerUnits(r["amount"]);
-    if (units === null || units <= 0n) {
-      return refused(
-        "repayment_unreadable",
-        `posted repayment ${String(r["id"])} carries no readable positive amount`,
-      );
-    }
-    if (str(r, "currency") !== award.currency) {
-      return refused(
-        "repayment_currency_mismatch",
-        `posted repayment ${String(r["id"])} is in ${str(r, "currency") ?? "no currency"} and the award in ${award.currency}`,
-      );
+    const units = repaymentSettlementUnits(r, award.currency);
+    if (units === null) {
+      // A repayment in another currency repaid what its posting stamped (ADR-0661); without the
+      // stamp nothing says how much of the award it repaid.
+      return str(r, "currency") === award.currency
+        ? refused(
+            "repayment_unreadable",
+            `posted repayment ${String(r["id"])} carries no readable positive amount, or one that disagrees with its settlement_amount`,
+          )
+        : refused(
+            "repayment_currency_mismatch",
+            `posted repayment ${String(r["id"])} is in ${str(r, "currency") ?? "no currency"}, the award in ${award.currency}, and it carries no readable settlement_amount saying what it repaid in ${award.currency}`,
+          );
     }
     repaid += units;
     posted += 1;
@@ -1616,13 +1678,28 @@ async function repaymentGuard(input: WriteGuardInput): Promise<WriteGuardBlock |
   );
   const notReceivable = receivableSettlementRefusal(settlement);
   if (notReceivable !== null) return notReceivable;
-  if (str(settlement, "currency") !== currency) {
+  const settlementCurrency = str(settlement, "currency");
+  if (settlementCurrency === null) {
     return refusal(
       422,
       "payroll_currency_mismatch",
-      `the settlement was paid in ${str(settlement, "currency") ?? "another currency"}; record its repayment in the same currency`,
+      "the settlement carries no currency, so nothing says what this repayment repays",
       { field: "currency" },
     );
+  }
+  if (settlementCurrency !== currency) {
+    // A repayment in another currency (ADR-0661) repays what its amount is worth in the settlement's
+    // currency at the repayment day's rates, and only posting converts it: a rate recorded between
+    // recording and posting would make a check here answer for a different figure. Posting converts,
+    // checks it against what is owed under the lock taken above, and refuses by name.
+    return posting
+      ? fourEyes(
+          str(input.before, "created_by"),
+          str(input.after, "updated_by"),
+          "recorded",
+          "post",
+        )
+      : null;
   }
   // At recording this is a courtesy; at posting, under the lock, it is the rule. Drafts owe nothing.
   const outstanding = await receivableOutstanding(
@@ -3388,9 +3465,12 @@ async function remainingReceivableFunctional(
   let repaid = 0n;
   let clearedUnits = 0n;
   let clearedFunctional = 0n;
+  const settlementCurrency = str(settlement, "currency") ?? "";
   for (const r of repayments) {
     const entryId = str(r, "journal_entry_id");
-    const amount = ledgerUnits(r["amount"]);
+    // What it repaid in the settlement's currency: a cross-currency repayment's entry credits the
+    // receivable with that, not with its own amount (ADR-0661).
+    const amount = repaymentSettlementUnits(r, settlementCurrency);
     const lines =
       entryId === null
         ? []
@@ -3445,14 +3525,47 @@ async function postRepayment(input: WriteEffectInput, config: PayrollConfig): Pr
   const r = input.after;
   const settlement = await receivableSettlementOf(input);
   const currency = str(r, "currency") ?? "";
+  const settlementCurrency = str(settlement, "currency") ?? "";
   const units = ledgerUnits(r["amount"]) ?? 0n;
+  const now = nowIso(config);
+  const date = day(r, "repaid_on") ?? now.slice(0, 10);
+  const noun = `the repayment ${endOfServiceRepaymentEntryNumber(id)}`;
+  const conversion = await resolvePostingConversion(input, config.fx, {}, currency, date, noun);
+  // What this repayment repays of the award, in the settlement's currency. In its own currency, its
+  // amount; in another (ADR-0661), its amount at the repayment day's rate into the functional
+  // currency, divided by the settlement currency's rate that day.
+  const cross = currency !== settlementCurrency;
+  const settlementConversion = cross
+    ? await crossCurrencyConversion(input, config, settlementCurrency, date, id)
+    : conversion;
+  const cleared = cross
+    ? crossCurrencyRepaymentUnits({
+        units,
+        cashRate: conversion.rate,
+        settlementRate: settlementConversion.rate,
+        quantum: quantumOfCurrency(settlementCurrency),
+      })
+    : units;
+  if (cross && cleared <= 0n) {
+    throw new PostingRefused(
+      422,
+      "payroll_repayment_amount_invalid",
+      `this repayment of ${renderLedgerUnits(units)} ${currency} is worth less than one minor unit of ${settlementCurrency} at ${date}'s rates`,
+    );
+  }
   const before = await receivableOutstanding(input.store, input.tenantId, settlement, id);
-  if (units <= 0n || units > before) {
+  if (cleared <= 0n || cleared > before) {
     throw new PostingRefused(
       409,
       "payroll_repayment_exceeds_outstanding",
-      `the leaver owes ${renderLedgerUnits(before)} ${currency} on this settlement, less than this repayment`,
-      { outstanding: renderLedgerUnits(before), currency },
+      cross
+        ? `the leaver owes ${renderLedgerUnits(before)} ${settlementCurrency} on this settlement, and this repayment of ${renderLedgerUnits(units)} ${currency} is worth ${renderLedgerUnits(cleared)} ${settlementCurrency} at ${date}'s rates`
+        : `the leaver owes ${renderLedgerUnits(before)} ${currency} on this settlement, less than this repayment`,
+      {
+        outstanding: renderLedgerUnits(before),
+        currency: settlementCurrency,
+        ...(cross ? { repaysInSettlementCurrency: renderLedgerUnits(cleared) } : {}),
+      },
     );
   }
   const booked = await bookedReceivable(input, settlement);
@@ -3462,27 +3575,24 @@ async function postRepayment(input: WriteEffectInput, config: PayrollConfig): Pr
       ? await config.resolveAccountCodes(input.tenantId)
       : {};
   const cash = await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.cash);
-  const now = nowIso(config);
-  const date = day(r, "repaid_on") ?? now.slice(0, 10);
-  const conversion = await resolvePostingConversion(
-    input,
-    config.fx,
-    {},
-    currency,
-    date,
-    `the repayment ${endOfServiceRepaymentEntryNumber(id)}`,
-  );
   const cashFunctional = convertUnits(units, conversion.rate, conversion.quantum);
-  const cleared = repaymentReceivableClearing({
+  // The receivable is credited in its own currency; in the cross case at that currency's rate today.
+  const creditFunctional = cross
+    ? convertUnits(cleared, settlementConversion.rate, settlementConversion.quantum)
+    : cashFunctional;
+  const clearedFunctional = repaymentReceivableClearing({
     remainingFunctional: remaining,
     outstanding: before,
-    units,
-    quantum: await postingFunctionalQuantum(input, config.fx, currency),
+    units: cleared,
+    quantum: await postingFunctionalQuantum(input, config.fx, settlementCurrency),
   });
-  // Positive when the receivable carried more than the cash brought in: a loss.
-  const difference = cleared - cashFunctional;
+  // Positive when the receivable carried more than its credit today: a loss.
+  const difference = clearedFunctional - creditFunctional;
+  // The cross case always needs the account: the two currencies meet on it (see below).
   const fx =
-    difference === 0n ? null : await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.fxGainLoss);
+    difference === 0n && !cross
+      ? null
+      : await accountFor(input, codes, PAYROLL_ACCOUNT_SETTINGS.fxGainLoss);
   const actor = str(r, "updated_by");
   const stamp = actor === null ? {} : { created_by: actor, updated_by: actor };
   const entry = await createPostedEntry(
@@ -3493,7 +3603,11 @@ async function postRepayment(input: WriteEffectInput, config: PayrollConfig): Pr
       entry_date: date,
       source: "payroll",
       state: "posted",
-      memo: `Repayment ${id} of end of service settlement ${String(settlement["id"])} (${str(r, "method") ?? ""})`,
+      memo:
+        `Repayment ${id} of end of service settlement ${String(settlement["id"])} (${str(r, "method") ?? ""})` +
+        (cross
+          ? `: ${renderLedgerUnits(units)} ${currency} repaying ${renderLedgerUnits(cleared)} ${settlementCurrency}`
+          : ""),
       posted_at: now,
       created_at: now,
       updated_at: now,
@@ -3502,11 +3616,13 @@ async function postRepayment(input: WriteEffectInput, config: PayrollConfig): Pr
     config.periods,
   );
   const entryId = String(entry["id"]);
+  type Leg = { readonly debit: bigint; readonly credit: bigint };
   const line = (
     account: string,
     description: string,
-    amount: { readonly debit: bigint; readonly credit: bigint },
-    functional: { readonly debit: bigint; readonly credit: bigint },
+    side: { readonly currency: string; readonly rate: ExactDecimal },
+    amount: Leg,
+    functional: Leg,
   ): Promise<EntityRecord> =>
     input.store.create(input.tenantId, "JournalLine", {
       journal_entry_id: entryId,
@@ -3514,50 +3630,116 @@ async function postRepayment(input: WriteEffectInput, config: PayrollConfig): Pr
       description,
       debit: renderLedgerUnits(amount.debit),
       credit: renderLedgerUnits(amount.credit),
-      currency,
-      fx_rate: rateWire(conversion.rate),
+      currency: side.currency,
+      fx_rate: rateWire(side.rate),
       functional_debit: renderLedgerUnits(functional.debit),
       functional_credit: renderLedgerUnits(functional.credit),
       created_at: now,
       updated_at: now,
       ...stamp,
     });
+  const cashSide = { currency, rate: conversion.rate };
+  const settlementSide = { currency: settlementCurrency, rate: settlementConversion.rate };
   await line(
     cash,
     "End of service award repaid by the leaver",
+    cashSide,
     { debit: units, credit: 0n },
     { debit: cashFunctional, credit: 0n },
   );
+  if (cross && fx !== null) {
+    // Two currencies cannot meet on one line, and each currency's lines must balance on their own
+    // (the journal guard checks each), so they meet on the realized FX account: the cash currency
+    // leaves it at the cash's value and the settlement currency enters it at its own value today.
+    // Its functional net is then the exchange result, and the pair below adds the booked difference.
+    await line(
+      fx,
+      "End of service repayment — currency received",
+      cashSide,
+      { debit: 0n, credit: units },
+      { debit: 0n, credit: cashFunctional },
+    );
+    await line(
+      fx,
+      "End of service repayment — currency repaid",
+      settlementSide,
+      { debit: cleared, credit: 0n },
+      { debit: creditFunctional, credit: 0n },
+    );
+  }
   await line(
     booked.account,
     "End of service award owed back by the leaver, repaid",
-    { debit: 0n, credit: units },
-    { debit: 0n, credit: cashFunctional },
+    settlementSide,
+    { debit: 0n, credit: cleared },
+    { debit: 0n, credit: creditFunctional },
   );
-  if (fx !== null) {
+  if (fx !== null && difference !== 0n) {
     const loss = difference > 0n;
     const abs = loss ? difference : -difference;
     // Functional-only lines: an exchange difference has no transaction amount for a rate to multiply.
     await line(
       booked.account,
       "End of service award owed back — exchange difference on repayment",
+      settlementSide,
       { debit: 0n, credit: 0n },
       loss ? { debit: 0n, credit: abs } : { debit: abs, credit: 0n },
     );
     await line(
       fx,
       "Realized FX gain/loss on end of service repayment",
+      settlementSide,
       { debit: 0n, credit: 0n },
       loss ? { debit: abs, credit: 0n } : { debit: 0n, credit: abs },
     );
   }
   await input.store.update(input.tenantId, PAYROLL_ENTITY.repayment, id, {
+    settlement_amount: renderLedgerUnits(cleared),
     posted_by: actor,
     posted_at: now,
     journal_entry_id: entryId,
     updated_at: now,
   });
-  await restampOutstanding(input, config, settlement, before - units);
+  await restampOutstanding(input, config, settlement, before - cleared);
+}
+
+/**
+ * The settlement currency's rate into the functional currency on the repayment day, for a repayment
+ * made in another currency (ADR-0661). Refused by name — `functional_currency_undeclared` — when the
+ * tenant has not said what its functional currency is, because the posting rate lookup then answers
+ * rate 1 for a pair it cannot find, and a cross-currency repayment converted at 1 would clear the
+ * award one-for-one in two different currencies. With the currency declared, a missing rate is the
+ * lookup's own `exchange_rate_unresolved`.
+ */
+async function crossCurrencyConversion(
+  input: WriteEffectInput,
+  config: PayrollConfig,
+  settlementCurrency: string,
+  date: string,
+  id: string,
+): Promise<{ readonly rate: ExactDecimal; readonly quantum: bigint }> {
+  const fx = config.fx;
+  // Only a declared currency counts: the lookup falls back to rate 1 whenever it has none, even
+  // beside a configured default, and that fallback is exactly what must not happen here.
+  const declared =
+    fx?.resolveFunctionalCurrency !== undefined
+      ? await fx.resolveFunctionalCurrency(input.tenantId)
+      : undefined;
+  if (fx === undefined || declared === undefined || declared.trim().length === 0) {
+    throw new PostingRefused(
+      409,
+      "functional_currency_undeclared",
+      "this repayment is in another currency than the settlement, and converting it needs the company's functional currency (defaults.currency), which is not set; set it, or record the repayment in the settlement's currency",
+    );
+  }
+  return resolvePostingConversion(
+    input,
+    fx,
+    {},
+    settlementCurrency,
+    date,
+    `the settlement repaid by ${endOfServiceRepaymentEntryNumber(id)}`,
+  );
 }
 
 /**
