@@ -8,6 +8,7 @@ import {
   type ExtraGatewayRoute,
   RECORD_QUERY_REFUSALS,
   SHARED_AI_ROUTE_REFUSALS,
+  SHARED_ROUTE_REFUSALS,
   type OpenApiRouteRefusal,
   type RecordQueryRefusal,
   type RecordQuerySurface,
@@ -123,12 +124,7 @@ export const RECORD_QUERY_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
       "This person may list no entity, so there is nothing a question could be translated into.",
   },
   SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
-  {
-    status: "503",
-    code: "audit_unavailable",
-    sentence:
-      "The model's call could not be recorded, so its answer is not served (ADR-0313's rule).",
-  },
+  SHARED_ROUTE_REFUSALS.auditUnavailable,
   {
     status: "503",
     code: "tenant_manifest_unavailable",

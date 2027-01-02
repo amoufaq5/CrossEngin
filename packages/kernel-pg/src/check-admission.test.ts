@@ -523,12 +523,11 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "payout_items_pending",
     ]);
     // ADR-0630's dispute ledger: the fee entry id's text bound, named for the same reason, and
-    // ADR-0649's fee return entry id beside it.
-    const disputeChecks = unclassified.filter(
-      (d) => d.table === "meta.payment_gateway_disputes",
-    );
+    // ADR-0649's fee return entry id beside it, and ADR-0664's fee payout moves' JSON shape.
+    const disputeChecks = unclassified.filter((d) => d.table === "meta.payment_gateway_disputes");
     expect(disputeChecks.map((d) => d.column).sort()).toEqual([
       "fee_journal_entry_id",
+      "fee_payout_moves",
       "fee_reversal_journal_entry_id",
     ]);
     // ADR-0595's subject-access request: the extension reason's text bound, named for the same reason.

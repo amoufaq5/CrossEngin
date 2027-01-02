@@ -1282,6 +1282,52 @@ describe("ADR-0652: an expiry never stated under the two-date model is unconfirm
     expect(view).toMatchObject({ consentExpiryUnconfirmed: true });
   });
 
+  it("asks once at boot about a never-stated consent, so it reads correctly before any sync (ADR-0664)", async () => {
+    let asked = 0;
+    const { s, connectionId } = await legacy(async () => {
+      asked += 1;
+      return { expiresAt: "2027-06-01T00:00:00.000Z", reconfirmBy: null };
+    }, "2027-06-01T00:00:00Z");
+    const c = s.store.conns.get(connectionId)!;
+    expect(s.service.consentDatesUnconfirmed(c)).toBe(true);
+    const got = await s.service.restateUnconfirmedConsents(
+      [{ tenantId: TENANT, connectionId }],
+      10,
+    );
+    expect(got).toEqual({ restated: 1, ended: 0, failed: 0, failureCodes: [], deferred: 0 });
+    expect(asked).toBe(1);
+    const view = (await s.service.overview(TENANT)).connections[0]!;
+    // A non-UK consent has no reconfirm-by date: nothing is derived, and the row now reads stated.
+    expect(view).toMatchObject({ consentExpiryUnconfirmed: false, consentReconfirmBy: null });
+    expect(s.store.conns.get(connectionId)?.consentStatedAt).toBe(NOW.toISOString());
+    expect(s.service.consentDatesUnconfirmed(s.store.conns.get(connectionId)!)).toBe(false);
+  });
+
+  it("counts a boot restatement that ends, fails or is past the limit, and changes nothing on failure", async () => {
+    const ended = await legacy(async () => null, "2027-06-01T00:00:00Z");
+    expect(
+      await ended.s.service.restateUnconfirmedConsents(
+        [{ tenantId: TENANT, connectionId: ended.connectionId }],
+        10,
+      ),
+    ).toEqual({ restated: 0, ended: 1, failed: 0, failureCodes: [], deferred: 0 });
+    const down = await legacy(async () => {
+      throw new BankFeedError("retryable", "provider_unreachable", "down");
+    }, "2027-06-01T00:00:00Z");
+    const item = { tenantId: TENANT, connectionId: down.connectionId };
+    expect(await down.s.service.restateUnconfirmedConsents([item, item, item], 2)).toEqual({
+      restated: 0,
+      ended: 0,
+      failed: 2,
+      failureCodes: ["bank_feed_provider_unavailable"],
+      deferred: 1,
+    });
+    expect(down.s.store.conns.get(down.connectionId)).toMatchObject({
+      status: "active",
+      consentStatedAt: null,
+    });
+  });
+
   it("consentDatesStated answers from the stamp or the reconfirm-by date, and nothing else", () => {
     expect(consentDatesStated({ consentStatedAt: null, consentReconfirmBy: null })).toBe(false);
     expect(

@@ -543,11 +543,16 @@ function Group({
       ) : null}
       {group.matchedAsWritten !== undefined && group.matchedAsWritten.length > 0 ? (
         <p className="ms-2 text-ink-faint">
-          {tr("recordSearch.matchedAsWritten", {
-            fields: group.matchedAsWritten
-              .map((f) => fieldLabel(schema, group.entity, f))
-              .join(", "),
-          })}
+          {tr(
+            group.matchedBy === "accent_folded"
+              ? "recordSearch.matchedFolded"
+              : "recordSearch.matchedAsWritten",
+            {
+              fields: group.matchedAsWritten
+                .map((f) => fieldLabel(schema, group.entity, f))
+                .join(", "),
+            },
+          )}
         </p>
       ) : null}
       {group.unmatchedFields !== undefined && group.unmatchedFields.length > 0 ? (

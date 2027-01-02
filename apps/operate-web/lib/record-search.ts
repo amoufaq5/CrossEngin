@@ -35,8 +35,10 @@ export interface RecordSearchGroup {
     readonly field: string;
     readonly reason: "store_narrowed" | "search_refused" | "term_not_comparable";
   }[];
-  /** `match=readable` only: readable fields matched as written rather than accent-folded (ADR-0659). */
+  /** `match=readable` only: readable fields matched in the server rather than by the store (ADR-0659). */
   readonly matchedAsWritten?: readonly string[];
+  /** How those fields were compared: as written, or with the accent fold the server checked (ADR-0664). */
+  readonly matchedBy?: "as_written" | "accent_folded";
 }
 
 export type RecordSearchSkipReason =

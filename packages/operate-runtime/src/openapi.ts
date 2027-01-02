@@ -362,6 +362,18 @@ export const SHARED_ROUTE_REFUSALS = {
     sentence: "The credential carries no tenant, and this route acts within one; nothing was done.",
     withoutDetail: true,
   },
+  /**
+   * A route that records its act in the audit trail before making or serving it, and refuses when it
+   * cannot (ADR-0313's rule). One declaration for every such route (ADR-0664): two with different
+   * sentences would make the document refuse itself on a deployment mounting both.
+   */
+  auditUnavailable: {
+    status: "503",
+    code: "audit_unavailable",
+    sentence:
+      "The act could not be recorded in the audit trail, so it was not made, or its answer was not " +
+      "served. Retryable.",
+  },
 } as const satisfies Readonly<Record<string, OpenApiRouteRefusal>>;
 
 const pascal = (code: string): string =>

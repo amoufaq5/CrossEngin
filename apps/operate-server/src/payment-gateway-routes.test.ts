@@ -430,6 +430,7 @@ describe("PostgresPaymentDisputeLedger (ADR-0630)", () => {
     fee_journal_entry_id: null,
     gateway_dispute_ref: null,
     reverses_ref: null,
+    fee_payout_moves: [],
     created_at: "2026-03-01T00:00:00.000Z",
   };
 
@@ -487,5 +488,42 @@ describe("PostgresPaymentDisputeLedger (ADR-0630)", () => {
     expect(got).toBe("je_first");
     const update = c.calls.find((x) => /^\s*UPDATE/.test(x.sql))!;
     expect(update.sql).toMatch(/fee_journal_entry_id IS NULL/);
+  });
+
+  it("names a fee's payout move once per payout and direction, and answers the entry named (ADR-0664)", async () => {
+    const stored = [{ payout: "po_2", direction: "out", entry: "je_first" }];
+    const c = conn([{ ...row, fee_payout_moves: stored }]);
+    const got = await new PostgresPaymentDisputeLedger(c).addFeePayoutMove(
+      TENANT,
+      "stripe",
+      "dp_1",
+      {
+        payout: "po_2",
+        direction: "out",
+        entry: "je_second",
+      },
+    );
+    expect(got).toBe("je_first");
+    expect(c.calls[0]!.sql).toMatch(/set_config\('app\.current_tenant_id'/);
+    const update = c.calls.find((x) => /^\s*UPDATE/.test(x.sql))!;
+    expect(update.sql).toMatch(/fee_payout_moves = fee_payout_moves \|\| \$4::jsonb/);
+    expect(update.sql).toMatch(/NOT \(fee_payout_moves @> \$5::jsonb\)/);
+    expect(update.sql).toMatch(/jsonb_array_length\(fee_payout_moves\) < 32/);
+    expect(update.params).toEqual([
+      TENANT,
+      "stripe",
+      "dp_1",
+      JSON.stringify([{ payout: "po_2", direction: "out", entry: "je_second" }]),
+      JSON.stringify([{ payout: "po_2", direction: "out" }]),
+    ]);
+  });
+
+  it("refuses a stored payout move it cannot read rather than ignoring it (ADR-0664)", async () => {
+    const c = conn([
+      { ...row, fee_payout_moves: [{ payout: "po_2", direction: "sideways", entry: "je_1" }] },
+    ]);
+    await expect(
+      new PostgresPaymentDisputeLedger(c).listForPayment(TENANT, "stripe", "ch_1"),
+    ).rejects.toThrow(/fee_payout_moves/);
   });
 });

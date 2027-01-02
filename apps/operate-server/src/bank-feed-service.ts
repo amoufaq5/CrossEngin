@@ -306,6 +306,13 @@ export function consentDatesStated(
   return c.consentStatedAt !== null || c.consentReconfirmBy !== null;
 }
 
+/**
+ * How many never-stated consents one boot asks the provider about (ADR-0664). Such rows exist only
+ * from before ADR-0652 and each is restated once, so this bounds a first boot after upgrade, not a
+ * steady state; the rest wait for their next sync or a person's check.
+ */
+export const BANK_FEED_BOOT_CONSENT_RESTATEMENTS = 200;
+
 export class BankFeedService {
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
@@ -918,6 +925,68 @@ export class BankFeedService {
       !consentDatesStated(c) &&
       this.o.providers.get(c.provider)?.readConsentState !== undefined
     );
+  }
+
+  /**
+   * Whether a connection's stored expiry is unconfirmed (ADR-0652): what the console calls it, and
+   * what {@link restateUnconfirmedConsents} asks the provider about at boot (ADR-0664).
+   */
+  consentDatesUnconfirmed(c: BankFeedConnection): boolean {
+    return this.expiryUnconfirmed(c);
+  }
+
+  /**
+   * Asks the provider once for the dates of each connection whose consent dates were never stated on
+   * its row (ADR-0664) — a Yapily row stored before ADR-0652 with no reconfirm-by date, which
+   * `consentDatesStated` cannot tell from one stored before ADR-0631 whose expiry may be the
+   * reconfirm-by date. Run at boot, so such a row reads correctly without waiting for a sync (a
+   * connection with no linked account never syncs) or for a person to press Check.
+   *
+   * Each connection goes through {@link refreshConsent}, the same read a person's check makes: a live
+   * consent's two dates are stored as stated, one the provider reports ended is ended as a sync would
+   * end it. Nothing is derived — a reconfirm-by date is a fact of the bank's consent (only a UK consent
+   * has one, and a reauthorised consent moves it), so a date computed from when the row was created
+   * would be a guess the console then shows as the bank's. A read that fails leaves the row as it
+   * was, still unconfirmed, and is counted; at most `limit` connections are asked, the rest counted.
+   */
+  async restateUnconfirmedConsents(
+    items: readonly { readonly tenantId: string; readonly connectionId: string }[],
+    limit: number,
+  ): Promise<{
+    readonly restated: number;
+    readonly ended: number;
+    readonly failed: number;
+    /** Each distinct reason a read failed: a refusal's or provider error's code, else the error's name. */
+    readonly failureCodes: readonly string[];
+    readonly deferred: number;
+  }> {
+    let restated = 0;
+    let ended = 0;
+    let failed = 0;
+    const failureCodes = new Set<string>();
+    for (const item of items.slice(0, limit)) {
+      try {
+        const view = await this.refreshConsent(item.tenantId, item.connectionId);
+        if (view.status === "active") restated += 1;
+        else ended += 1;
+      } catch (err) {
+        failed += 1;
+        failureCodes.add(
+          err instanceof BankFeedRefusal || err instanceof BankFeedError
+            ? err.code
+            : err instanceof Error
+              ? err.name
+              : "error",
+        );
+      }
+    }
+    return {
+      restated,
+      ended,
+      failed,
+      failureCodes: [...failureCodes].sort(),
+      deferred: Math.max(0, items.length - limit),
+    };
   }
 
   /**

@@ -18,6 +18,7 @@ import {
 } from "@crossengin/operate-runtime";
 
 import { refusalOf, type OperationDispatcher } from "./operation-dispatch.js";
+import { containsFolded, type ReadableFoldMode } from "./search-readable-fold.js";
 
 /**
  * Searching across the records a person may read (ADR-0642, ADR-0651): `GET /v1/search?q=…`.
@@ -47,9 +48,10 @@ import { refusalOf, type OperationDispatcher } from "./operation-dispatch.js";
  * `<field>[contains]=` list per readable searchable field the list can filter by, and the rows are
  * merged: each such list answers a subset of what `?q=` answers, so this narrows and never widens.
  * A readable searchable field the list cannot filter by is matched from one `?q=` list's rows, keeping
- * a row only where that field contains the term as written (ADR-0659), which implies the store's own
- * match on it — so a row returned because a hidden field matched is dropped, and plain lists accept
- * nothing they did not before.
+ * a row only where that field contains the term as written (ADR-0659) — or, where the boot check
+ * found the database's accent fold agreeing with the server's, under that fold (ADR-0664,
+ * `search-readable-fold.ts`) — which implies the store's own match on it, so a row returned because
+ * a hidden field matched is dropped, and plain lists accept nothing they did not before.
  *
  * **Ranked from more than the first page** (ADR-0659). Each list run is asked for up to
  * `rankCandidates` rows in the same statement, so a better match past the list's first page is
@@ -250,8 +252,9 @@ export type RecordSearchMatchMode = (typeof RECORD_SEARCH_MATCH_MODES)[number];
  * - `search_refused`: the `?q=` list was refused (its code is the entity's own on a plain search);
  *   the `[contains]` lists still ran.
  * - `term_not_comparable`: the term holds a backslash, which the store's `ILIKE` reads as an escape,
- *   or a combining mark, which its accent fold may remove — so a match as written would not imply
- *   the store's own match, and a row matched only on a hidden field could pass.
+ *   a combining mark, which its accent fold may remove, or a Greek sigma, whose lowered form an ICU
+ *   collation chooses from context (ADR-0664) — so a match here would not imply the store's own
+ *   match, and a row matched only on a hidden field could pass.
  */
 export const RECORD_SEARCH_UNMATCHED_REASONS = [
   "store_narrowed",
@@ -298,11 +301,17 @@ export interface RecordSearchGroup {
     readonly reason: RecordSearchUnmatchedReason;
   }[];
   /**
-   * `match=readable` only: readable searchable fields matched as written rather than by the store's
-   * accent-folded match, because the list cannot filter by them (ADR-0659). A value spelled with an
-   * accent the term lacks is not found through these.
+   * `match=readable` only: readable searchable fields matched in the server rather than by the store,
+   * because the list cannot filter by them (ADR-0659) — as written, or, where the deployment's boot
+   * check passed, under the server's accent fold (ADR-0664), which is no wider than the store's. As
+   * written, a value spelled with an accent the term lacks is not found through these.
    */
   readonly matchedAsWritten?: readonly string[];
+  /**
+   * How `matchedAsWritten`'s fields were compared (ADR-0664): present exactly when they are, so a
+   * client does not say "accents compared exactly" of a deployment that folded them.
+   */
+  readonly matchedBy?: ReadableFoldMode;
 }
 
 export interface RecordSearchSkip {
@@ -365,6 +374,12 @@ export interface RecordSearchWiring {
    * default policy's. `null` or absent: the default policy applies, as on every other route.
    */
   readonly rateLimitPolicyId?: string | null;
+  /**
+   * How a readable field the list cannot filter by is compared under `match=readable` (ADR-0664):
+   * `accent_folded` only when `probeReadableFold` found the database's fold agreeing with the
+   * server's; absent or `as_written`, as written (ADR-0659).
+   */
+  readonly readableFold?: ReadableFoldMode;
 }
 
 type Rec = Readonly<Record<string, unknown>>;
@@ -488,6 +503,7 @@ export const RECORD_SEARCH_ROUTE_DESCRIPTION: OpenApiRouteDescription = {
                 rankingComplete: { type: "boolean" },
                 searchNarrowedBy: STRING_ARRAY,
                 matchedAsWritten: STRING_ARRAY,
+                matchedBy: { type: "string", enum: ["as_written", "accent_folded"] },
                 unmatchedFields: {
                   type: "array",
                   items: {
@@ -637,12 +653,14 @@ function lowerAsciiExceptI(s: string): string {
 }
 
 /**
- * Whether a term can be compared as written (ADR-0659). A backslash is the store's `ILIKE` escape, so
- * `a\b` there means the literal `ab`; a combining mark may be removed by its accent fold. For any
- * other term, a value containing it as written is one the store's match contains too.
+ * Whether a term can be compared in the server at all (ADR-0659), as written or folded (ADR-0664). A
+ * backslash is the store's `ILIKE` escape, so `a\b` there means the literal `ab`; a combining mark may
+ * be removed by its accent fold; a Greek sigma is lowered by an ICU collation to `σ` or `ς` depending
+ * on the letters around it, so the store's lowering is not character-at-a-time for it. For any other
+ * term, a value containing it (either way) is one the store's match contains too.
  */
 export function termComparableAsWritten(term: string): boolean {
-  return !/[\\\p{M}]/u.test(term);
+  return !/[\\\p{M}\u03a3\u03c3\u03c2]/u.test(term);
 }
 
 /**
@@ -926,6 +944,8 @@ export function buildRecordSearchRoutes(
 ): readonly ExtraGatewayRoute[] {
   const clock = wiring.clock ?? (() => Date.now());
   const budgetMs = wiring.budgetMs ?? RECORD_SEARCH_BOUNDS.budgetMs;
+  // ADR-0664: the accent fold only where the boot check proved it no wider than the store's.
+  const contains = wiring.readableFold === "accent_folded" ? containsFolded : containsAsWritten;
   const maxEntities = wiring.maxEntities ?? RECORD_SEARCH_BOUNDS.maxEntities;
   const limiter =
     wiring.limiter === undefined
@@ -1118,7 +1138,7 @@ export function buildRecordSearchRoutes(
             if (typeof id !== "string" || seen.has(id)) continue;
             const visible = usable.some((f) => {
               const v = textOf(r[f]);
-              return v !== null && containsAsWritten(v, term);
+              return v !== null && contains(v, term);
             });
             if (!visible) continue;
             seen.add(id);
@@ -1361,7 +1381,10 @@ export function buildRecordSearchRoutes(
           : {}),
         ...(outcome.unmatchedFields.length > 0 ? { unmatchedFields: outcome.unmatchedFields } : {}),
         ...(outcome.matchedAsWritten.length > 0
-          ? { matchedAsWritten: outcome.matchedAsWritten }
+          ? {
+              matchedAsWritten: outcome.matchedAsWritten,
+              matchedBy: wiring.readableFold ?? "as_written",
+            }
           : {}),
       };
     };

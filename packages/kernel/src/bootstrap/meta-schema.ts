@@ -16164,6 +16164,17 @@ export const META_PAYMENT_GATEWAY_DISPUTES: TableDefinition = {
     // than one fits. Null on a Stripe dispute and on a row recorded before this column.
     { name: "chargeback_amount", type: "NUMERIC(18, 3)", check: "chargeback_amount > 0" },
     { name: "chargeback_currency", type: "TEXT", check: "chargeback_currency ~ '^[A-Z]{3}$'" },
+    // ADR-0664: the journal entries that moved this dispute's fee between the gateway clearing account
+    // and cash as gateway payouts carried it — `{payout, direction: "out" | "back", entry}`, one per
+    // payout and direction, each named before its lines are written so a move is booked once. A
+    // payout that carried the fee out and then failed has a `back` entry beside its `out` entry.
+    {
+      name: "fee_payout_moves",
+      type: "JSONB",
+      notNull: true,
+      default: "'[]'::jsonb",
+      check: "jsonb_typeof(fee_payout_moves) = 'array'",
+    },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],

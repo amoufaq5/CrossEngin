@@ -689,3 +689,80 @@ describe("record search matches a readable field the list cannot filter by, as w
     expect(banks?.matchedAsWritten).toBeUndefined();
   });
 });
+
+describe("record search folds accents the database is checked to fold (ADR-0664)", () => {
+  // The in-memory store folds no accents, so node.ts never wires `accent_folded` for it; here it is
+  // wired to exercise the comparison. The `?q=` list returns both rows because their hidden
+  // identifier holds the term; the readable name decides which survive.
+  async function cafeWorld(readableFold?: "as_written" | "accent_folded") {
+    const h = await harness({
+      limiter: null,
+      ...(readableFold === undefined ? {} : { readableFold }),
+    });
+    await h.seed("BankAccount", {
+      name: "Café Operating",
+      currency: "USD",
+      account_identifier: "GB33CAFE0000001",
+      is_active: true,
+    });
+    await h.seed("BankAccount", {
+      name: "Payroll",
+      currency: "EUR",
+      account_identifier: "GB33CAFE0000002",
+      is_active: true,
+    });
+    return h;
+  }
+
+  it("finds an accented readable value for an unaccented term once the fold is proven", async () => {
+    const { server } = await cafeWorld("accent_folded");
+    const res = await get(
+      server,
+      "/v1/search?q=CAFE&match=readable&entity=BankAccount",
+      "key-viewer",
+    );
+    const banks = (res.json as RecordSearchAnswer).groups.find((g) => g.entity === "BankAccount");
+    expect(banks?.records.map((r) => r.label)).toEqual(["Café Operating"]);
+    expect(banks?.records[0]?.match).toEqual({ field: "name", text: "Café Operating" });
+    expect(banks?.matchedAsWritten).toEqual(["name", "currency"]);
+    expect(banks?.matchedBy).toBe("accent_folded");
+    // The row the list returned only through the hidden identifier is still dropped.
+    expect(res.text).not.toContain("Payroll");
+    expect(res.text).not.toContain("GB33");
+  });
+
+  it("compares as written where the fold was not proven, and says so", async () => {
+    for (const fold of [undefined, "as_written"] as const) {
+      const { server } = await cafeWorld(fold);
+      const miss = await get(
+        server,
+        "/v1/search?q=cafe&match=readable&entity=BankAccount",
+        "key-viewer",
+      );
+      expect((miss.json as RecordSearchAnswer).groups).toEqual([]);
+      const hit = await get(
+        server,
+        `/v1/search?q=${encodeURIComponent("Café")}&match=readable&entity=BankAccount`,
+        "key-viewer",
+      );
+      // Spelled as stored, it matches as written.
+      const banks = (hit.json as RecordSearchAnswer).groups.find((g) => g.entity === "BankAccount");
+      expect(banks?.records.map((r) => r.label)).toEqual(["Café Operating"]);
+      expect(banks?.matchedBy).toBe("as_written");
+    }
+  });
+
+  it("does not compare a term holding a Greek sigma, whose lowering depends on context", async () => {
+    expect(termComparableAsWritten("ΟΔΟΣ")).toBe(false);
+    expect(termComparableAsWritten("οδος")).toBe(false);
+    expect(termComparableAsWritten("οδός".normalize("NFC"))).toBe(false);
+    expect(termComparableAsWritten("cafe")).toBe(true);
+    const { server } = await cafeWorld("accent_folded");
+    const res = await get(
+      server,
+      `/v1/search?q=${encodeURIComponent("ΟΔΟΣ")}&match=readable&entity=BankAccount`,
+      "key-viewer",
+    );
+    expect((res.json as RecordSearchAnswer).groups).toEqual([]);
+  });
+});

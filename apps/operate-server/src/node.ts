@@ -492,6 +492,8 @@ import type { BillExtractionOptions } from "@crossengin/operate-runtime";
 import { describeFaultError, manifestRouteSpecs } from "@crossengin/operate-runtime";
 import type { SystemWriteOrigin, TenantEntityAccess } from "@crossengin/operate-runtime"; // Bank feeds (ADR-0616)
 import { columnPlansForManifest, verifyColumnSchema } from "@crossengin/operate-runtime-pg";
+import { rawFoldCall, searchFunctionCall } from "@crossengin/operate-runtime-pg"; // ADR-0664
+import { probeReadableFold, type ReadableFoldProbe } from "./search-readable-fold.js"; // ADR-0664
 import { resolvedClassifiedFields } from "@crossengin/kernel";
 import { DIGEST_TEMPLATE_ID, digestLocale } from "./digest-assembly.js";
 import { parseNotificationPolicy, type NotificationPolicy } from "./delivery-throttle.js";
@@ -787,7 +789,7 @@ import { installTenantRouting, MessageSenderDirectory } from "./tenant-message-s
 import { buildTrackTrace, formatTrackTrace } from "./track-trace-wiring.js"; // Drug track-and-trace (ADR-0543)
 import { buildTrackTraceRoutes, TRACK_TRACE_REQUEUED_OPERATION } from "./track-trace-routes.js"; // Drug track-and-trace (ADR-0543)
 import { buildBankFeedRoutes } from "./bank-feed-routes.js"; // Bank feeds (ADR-0616)
-import { BankFeedService } from "./bank-feed-service.js"; // Bank feeds (ADR-0616)
+import { BANK_FEED_BOOT_CONSENT_RESTATEMENTS, BankFeedService } from "./bank-feed-service.js"; // Bank feeds (ADR-0616, ADR-0664)
 import {
   BankFeedRevocationSweep,
   BankFeedRevocationTimers,
@@ -3223,6 +3225,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               `managed by --bank-feed-admin-role ${options.bankFeedAdminRoles.join(", ")}`,
           );
           retryRevocationsOf = (tenantId) => service.retryRevocations(tenantId);
+          // ADR-0664: connections whose consent dates were never stated on their row (a Yapily row
+          // stored before ADR-0652), found on the same boot read, are asked about once afterwards.
+          const unconfirmedConsents: { tenantId: string; connectionId: string }[] = [];
           // Every tenant but a deleted one: ending a consent writes no business record, so a company
           // suspended for its tenant state still has a revocation it asked for retried (ADR-0641).
           void armPendingRevocations(
@@ -3232,23 +3237,44 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   ...schemaOpt,
                   statuses: ["active", "suspended", "archived", "pending_deletion"],
                 }).activeTenantIds(),
-              pending: async (tenantId) =>
-                (await store.connections(tenantId)).flatMap((c) =>
+              pending: async (tenantId) => {
+                const connections = await store.connections(tenantId);
+                for (const c of connections)
+                  if (service.consentDatesUnconfirmed(c))
+                    unconfirmedConsents.push({ tenantId, connectionId: c.connectionId });
+                return connections.flatMap((c) =>
                   c.revocationStatus === "pending" && c.revocationNextAt !== null
                     ? [{ connectionId: c.connectionId, nextAt: c.revocationNextAt }]
                     : [],
-                ),
+                );
+              },
             },
             revocationTimers,
             (tenantId, err) =>
               console.error(
                 `[bank-feeds] pending revocations ${tenantId === null ? "could not be listed" : `for tenant ${tenantId} could not be read`} at boot (the hourly job retries them): ${err instanceof Error ? err.name : "error"}`,
               ),
-          ).then((armed) => {
+          ).then(async (armed) => {
             if (armed > 0)
               console.info(
                 `[bank-feeds] ${armed.toString()} pending revocation(s) armed to retry when due`,
               );
+            if (unconfirmedConsents.length === 0) return;
+            const r = await service.restateUnconfirmedConsents(
+              unconfirmedConsents,
+              BANK_FEED_BOOT_CONSENT_RESTATEMENTS,
+            );
+            console.info(
+              `[bank-feeds] ${unconfirmedConsents.length.toString()} connection(s) whose consent dates were never stated: ` +
+                `${r.restated.toString()} restated by the provider, ${r.ended.toString()} ended, ` +
+                `${r.failed.toString()} could not be read (still unconfirmed` +
+                (r.failureCodes.length > 0 ? `: ${r.failureCodes.join(", ")}` : "") +
+                ")" +
+                (r.deferred > 0
+                  ? `, ${r.deferred.toString()} left for their next sync or a person's check`
+                  : "") +
+                " (ADR-0664)",
+            );
           });
           const deliveries = new PostgresBankFeedWebhookDeliveries(conn, schemaOpt); // ADR-0619
           return { wiring, store, service, accessFor, deliveries, revocationTimers };
@@ -4514,7 +4540,21 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // throws during a search is logged under the request id the caller holds, whichever gateway ran it.
   // One limiter for every gateway, so a tenant's own gateway and the boot one spend one budget per
   // person (ADR-0651).
+  // ADR-0664: readable-mode search folds accents in the server only where the database's own fold is
+  // checked to agree, through the store's own fold expression; the in-memory store folds no accents.
+  // On pg-columns both folds are asked, since a tenant served from the document store matches through
+  // the raw one; either disagreeing keeps the comparison as written.
+  let readableFold: ReadableFoldProbe;
+  if (!options.recordSearch) readableFold = { mode: "as_written", reason: "record search is off" };
+  else if (conn === undefined || (options.store !== "pg" && options.store !== "pg-columns"))
+    readableFold = { mode: "as_written", reason: "the in-memory store folds no accents" };
+  else {
+    readableFold = await probeReadableFold(conn, rawFoldCall);
+    if (readableFold.mode === "accent_folded" && options.store === "pg-columns")
+      readableFold = await probeReadableFold(conn, searchFunctionCall);
+  }
   const recordSearchWiring: RecordSearchWiring = {
+    readableFold: readableFold.mode,
     onFailure: ({ entity, requestId, error }) =>
       console.error(
         `[search] request ${requestId}: the ${entity} list threw during a search, so it is named as failed:`,
@@ -4536,6 +4576,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           : options.rateLimitPolicies !== null
             ? ", and the gateway's rate limiter applies its default policy"
             : ""),
+    );
+    console.log(
+      `[search] match=readable compares a field the list cannot filter by ` +
+        (readableFold.mode === "accent_folded"
+          ? `with the server's accent fold: ${readableFold.reason} (ADR-0664)`
+          : `as written: ${readableFold.reason} (ADR-0664)`),
     );
   }
   // Report builder (ADR-0578) ── begin

@@ -43,6 +43,8 @@ export const recordSearch: TranslationOf<typeof en> = {
   "recordSearch.bestFirst": "الأكثر مطابقة أولًا.",
   "recordSearch.unmatched": "لم يُبحث فيها: {fields}",
   "recordSearch.matchedAsWritten": "طوبقت كما كُتبت، مع مقارنة التشكيل والعلامات حرفيًا: {fields}",
+  "recordSearch.matchedFolded":
+    "طوبقت هنا مع تجاهل العلامات التي تتجاهلها قاعدة البيانات أيضًا: {fields}",
   "recordSearch.rankingPartial":
     "رُتّبت من أوائل المطابقات فقط؛ قد تكون مطابقة أفضل أبعد في القائمة.",
   "recordSearch.skipNoReadableMatch":

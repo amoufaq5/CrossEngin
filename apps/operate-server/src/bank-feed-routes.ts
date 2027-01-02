@@ -5,7 +5,11 @@ import {
   type RouteDefinition,
 } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
-import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
+import {
+  SHARED_ROUTE_REFUSALS,
+  type ExtraGatewayRoute,
+  type OpenApiRouteRefusal,
+} from "@crossengin/operate-runtime";
 import { z } from "zod";
 
 import {
@@ -68,6 +72,17 @@ export const BANK_FEED_AUDITED_OPERATIONS: Readonly<
   sync: "finance.bank_feed.sync_requested",
   interval: "finance.bank_feed.interval_set",
 };
+
+/**
+ * The refusals each route declares in the API description (ADR-0664): `audit_unavailable` on exactly
+ * the routes {@link BANK_FEED_AUDITED_OPERATIONS} records before acting, derived from it so a route
+ * that starts recording declares the refusal with it, and a read declares none.
+ */
+export function bankFeedRouteRefusals(
+  key: keyof typeof BANK_FEED_OPERATIONS,
+): readonly OpenApiRouteRefusal[] {
+  return BANK_FEED_AUDITED_OPERATIONS[key] === null ? [] : [SHARED_ROUTE_REFUSALS.auditUnavailable];
+}
 
 /** One recorded bank-feed act. `detail` holds only the values named in each route, never a body. */
 export interface BankFeedAuditEvent {
@@ -364,7 +379,10 @@ export function buildBankFeedRoutes(ctx: BankFeedRoutesContext): readonly ExtraG
   const O = BANK_FEED_OPERATIONS;
   const conn = { param: "connectionId" } as const;
   const lnk = { param: "linkId" } as const;
-  return [
+  const keyOf = new Map(
+    (Object.keys(O) as (keyof typeof BANK_FEED_OPERATIONS)[]).map((k) => [O[k] as string, k]),
+  );
+  const routes: readonly ExtraGatewayRoute[] = [
     { route: route(O.overview, "GET", ["v1", "bank-feeds"]), handler: overview },
     { route: route(O.connect, "POST", ["v1", "bank-feeds", "connections"]), handler: connect },
     {
@@ -414,4 +432,11 @@ export function buildBankFeedRoutes(ctx: BankFeedRoutesContext): readonly ExtraG
       handler: interval,
     },
   ];
+  return routes.map((r) => {
+    const key = keyOf.get(r.route.operationId);
+    if (key === undefined)
+      throw new Error(`bank-feed route ${r.route.operationId} has no operation key`);
+    const refusals = bankFeedRouteRefusals(key);
+    return refusals.length === 0 ? r : { ...r, refusals };
+  });
 }
