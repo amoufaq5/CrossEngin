@@ -157,8 +157,8 @@ describe("sensitive-classified field grants", () => {
     // pre-revaluation standard cost, and ADR-0606 23 payroll fields (salary figures and an
     // employee's payroll facts), and ADR-0625 the payslip's filing facts snapshot; ADR-0645 a
     // settlement's receivable_outstanding and a repayment's amount; ADR-0653 the settlement's snapshot of the
-    // facts it was calculated from.
-    expect(SENSITIVE.length).toBe(75);
+    // facts it was calculated from; ADR-0661 what a repayment repaid in the settlement's currency.
+    expect(SENSITIVE.length).toBe(76);
     expect(
       SENSITIVE.filter((s) => s.required)
         .map((s) => `${s.entity}.${s.field}`)

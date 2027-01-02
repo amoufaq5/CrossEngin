@@ -9,8 +9,9 @@
  * running server would have: the award as the reversal reads it (`paidAmount`), less every posted
  * repayment of it ({@link deriveReceivableOutstanding}).
  *
- * Nothing is guessed. A settlement whose award does not read, whose posted repayments do not read or
- * are in another currency, whose repayments add up to more than the award, or whose receivable entry
+ * Nothing is guessed. A settlement whose award does not read, whose posted repayments do not read, or
+ * are in another currency and carry no `settlement_amount` saying what they repaid in the award's
+ * (ADR-0661), whose repayments add up to more than the award, or whose receivable entry
  * does not record the award against one account, is refused by name and left alone. A settlement
  * already carrying the figure the derivation gives is left alone, and one carrying a different
  * figure is refused rather than overwritten: the running server maintains that stamp, so a
@@ -20,6 +21,10 @@
  * takes (so a repayment posted while the pass runs decides after it, against the stamp), with its
  * row locked and one `meta.audit_log` row in the same transaction; if the row cannot be written the
  * stamp rolls back.
+ *
+ * A company is read through the manifest it is served (ADR-0661): its industry pack or its own
+ * activated design, resolved as the API's gateway resolves it, over the store that manifest puts its
+ * records in. Before that change such a company was refused and left unstamped.
  */
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -61,6 +66,7 @@ import {
   ColumnMappedEntityStore,
   PostgresEntityStore,
   columnPlansForManifest,
+  tenantSchemaName,
   verifyColumnSchema,
 } from "@crossengin/operate-runtime-pg";
 
@@ -71,9 +77,22 @@ import { PostgresAuditEmitter } from "./audit-log-store.js";
 import { CliUsageError } from "./cli.js";
 import { buildEntityAuditRecorder } from "./entity-audit-recorder.js";
 import { PostgresIndustryPackStore } from "./industry-pack-store.js";
-import { BUILTIN_PACK_NAMES, loadBuiltinPack, loadManifestFromJson } from "./manifest-source.js";
+import {
+  IndustryPackUnservable,
+  buildIndustryPackCatalog,
+  type TenantServing,
+} from "./industry-packs.js";
+import {
+  BUILTIN_PACK_NAMES,
+  builtinPackAncestry,
+  builtinPackSlug,
+  loadBuiltinPack,
+  loadManifestFromJson,
+} from "./manifest-source.js";
 import { PostgresTenantSource } from "./scheduler.js";
+import { buildTenantManifestLineage } from "./tenant-manifest-lineage.js";
 import { PostgresTenantManifestStore } from "./tenant-manifests.js";
+import { buildTenantServingResolver } from "./tenant-serving.js";
 
 /** The entity and field this pass stamps, the ones ADR-0645's reversal and repayments stamp. */
 export const RECEIVABLE_ENTITY = "GratuitySettlement";
@@ -216,8 +235,10 @@ export type ReceivableBackfillRunRefusal = (typeof RECEIVABLE_BACKFILL_RUN_REFUS
 /** Why one tenant was skipped; the run goes on to the next. */
 export const RECEIVABLE_BACKFILL_TENANT_REFUSALS = [
   "tenant_manifest_unreadable",
-  "tenant_manifest_unsupported",
-  "tenant_industry_pack_unsupported",
+  "tenant_manifest_unresolvable",
+  "tenant_industry_pack_unservable",
+  "tenant_schema_not_provisioned",
+  "tenant_encrypted_column_unsupported",
   "settlements_unreadable",
 ] as const;
 export type ReceivableBackfillTenantRefusal = (typeof RECEIVABLE_BACKFILL_TENANT_REFUSALS)[number];
@@ -244,7 +265,7 @@ export const RECEIVABLE_SETTLEMENT_REFUSAL_REMEDY: Readonly<
   repayment_unreadable:
     "a posted repayment carries no readable positive amount; correct that repayment's row, then re-run",
   repayment_currency_mismatch:
-    "a posted repayment is in another currency than the award; check it by hand",
+    "a posted repayment is in another currency than the award and carries no settlement_amount saying what it repaid in the award's currency; check it by hand",
   repaid_exceeds_award:
     "posted repayments add up to more than the award; reverse the repayment posted in error, then re-run",
   receivable_entry_unreadable:
@@ -266,10 +287,14 @@ export const RECEIVABLE_BACKFILL_TENANT_REFUSAL_REMEDY: Readonly<
 > = {
   tenant_manifest_unreadable:
     "the tenant's activated-manifest or industry-pack row could not be read; check the role's grants, then re-run",
-  tenant_manifest_unsupported:
-    "not covered: this tenant serves its own activated manifest, which this pass does not read; its settlements stay unstamped until a repayment posts",
-  tenant_industry_pack_unsupported:
-    "not covered: on --store pg-columns this company's records live in its own schema, which this pass does not read; its settlements stay unstamped until a repayment posts",
+  tenant_manifest_unresolvable:
+    "the tenant's activated design does not resolve against its parent, so the API refuses to serve it too; correct or replace the design, then re-run",
+  tenant_industry_pack_unservable:
+    "the tenant holds an industry pack this deployment's manifest does not sell; re-run with the --pack or --manifest the API serves, or reassign the pack",
+  tenant_schema_not_provisioned:
+    "on --store pg-columns the tenant's own schema lacks what its served manifest needs; the API provisions it when the company is first served, so serve the company once, then re-run",
+  tenant_encrypted_column_unsupported:
+    "the tenant's served manifest encrypts a column of the four entities this pass reads, and this pass holds no column key; its settlements stay unstamped until a repayment posts",
   settlements_unreadable:
     "the tenant's settlements could not be listed in full (the detail names the cause); check the role's privileges, then re-run",
 };
@@ -304,7 +329,66 @@ export interface ReceivableTenantReport {
     readonly reason: ReceivableBackfillTenantRefusal;
     readonly detail: string;
   } | null;
+  /**
+   * Where this tenant's settlements were read (ADR-0661): the deployment's store, or the store its
+   * own served manifest — its industry pack or its activated design — puts its records in. Absent on
+   * a tenant refused before that was decided.
+   */
+  readonly servedFrom?: ReceivableTenantScopeKind;
+  /**
+   * Set when the tenant's served manifest keeps no `receivable_outstanding` (it wires no payroll, or
+   * its settlement declares no such field): nothing to stamp, which is not a refusal.
+   */
+  readonly notStamped?: true;
   readonly settlements: readonly SettlementBackfillOutcome[];
+}
+
+/** Where a tenant's settlements live, as its served manifest puts them (ADR-0661). */
+export type ReceivableTenantScopeKind = "deployment" | "served_manifest";
+
+/**
+ * Where one tenant's settlements are read, decided from what the API would serve it (ADR-0661,
+ * closing ADR-0655's open question): nothing of its own → the deployment's store; an industry pack
+ * or an activated design → that manifest, over the shared document table on `--store pg` (where a
+ * company's records stay whatever it is served) or its own `t_<hex>` schema on `--store pg-columns`
+ * (where serving it moved them, ADR-0314 and ADR-0523). Pure, so the rule is checked without a
+ * database; a design that does not resolve is refused, as the gateway refuses it.
+ */
+export type ReceivableTenantScope =
+  | { readonly kind: "deployment" }
+  | {
+      readonly kind: "served_manifest";
+      readonly manifest: Manifest;
+      /** The schema its records live in on `--store pg-columns`; null on `--store pg`. */
+      readonly columnSchema: string | null;
+    }
+  | { readonly kind: "not_stamped" }
+  | {
+      readonly kind: "refused";
+      readonly reason: ReceivableBackfillTenantRefusal;
+      readonly detail: string;
+    };
+
+export function receivableTenantScope(input: {
+  readonly tenantId: string;
+  readonly store: "pg" | "pg-columns";
+  readonly serving: TenantServing;
+  readonly manifest: Manifest | null;
+}): ReceivableTenantScope {
+  if (input.serving.stored === null) return { kind: "deployment" };
+  if (input.manifest === null) {
+    return {
+      kind: "refused",
+      reason: "tenant_manifest_unresolvable",
+      detail: "this tenant's activated design does not resolve against its parent",
+    };
+  }
+  if (!receivableStampedFor(input.manifest)) return { kind: "not_stamped" };
+  return {
+    kind: "served_manifest",
+    manifest: input.manifest,
+    columnSchema: input.store === "pg-columns" ? tenantSchemaName(input.tenantId) : null,
+  };
 }
 
 export interface GratuityReceivableBackfillReport {
@@ -638,40 +722,66 @@ export async function runGratuityReceivableBackfill(
   const pooled = (deps.connect ?? (() => createNodePgConnection(parsePgEnvConfig())))();
   try {
     const conn = ambient.wrap(pooled);
-    let base: TransactionalEntityStore;
-    if (options.store === "pg-columns") {
-      const built = receivableColumnStore(conn, manifest, options.schema);
-      if (built.kind === "refused") {
-        return refused("encrypted_column_unsupported", built.detail, anchored);
-      }
-      const plans = columnPlansForManifest(manifest, {
-        schema: options.schema ?? COLUMN_STORE_DEFAULT_SCHEMA,
-      });
-      const wanted = new Map(
-        [...plans].filter(([entity]) =>
-          (RECEIVABLE_BACKFILL_ENTITIES as readonly string[]).includes(entity),
-        ),
-      );
-      // The search wrapper and pgcrypto serve requests this pass never issues.
-      const shortfalls = (await verifyColumnSchema(conn, wanted, [])).filter(
-        (s) => s.kind !== "search_function_absent" && s.kind !== "extension_absent",
-      );
-      if (shortfalls.length > 0) {
-        const shown = shortfalls.slice(0, 8).map((s) => `${s.kind} ${s.object}`);
-        return refused(
-          "schema_not_provisioned",
-          `${shortfalls.length.toString()} shortfall(s): ${shown.join("; ")} — run 'operate-server column-schema' as the schema's owner, then run this as the serving role`,
-          anchored,
+    // The store a manifest's records are read through: the document table on `--store pg`, or the
+    // typed tables of `schema` on `--store pg-columns`, checked to be what the manifest needs.
+    const storeFor = async (
+      served: Manifest,
+      schema: string | null,
+    ): Promise<
+      | { readonly kind: "store"; readonly store: TransactionalEntityStore }
+      | {
+          readonly kind: "refused";
+          readonly reason: "encrypted" | "not_provisioned";
+          readonly detail: string;
+        }
+    > => {
+      let base: TransactionalEntityStore;
+      if (options.store === "pg-columns") {
+        const built = receivableColumnStore(conn, served, schema);
+        if (built.kind === "refused")
+          return { kind: "refused", reason: "encrypted", detail: built.detail };
+        const plans = columnPlansForManifest(served, {
+          schema: schema ?? COLUMN_STORE_DEFAULT_SCHEMA,
+        });
+        const wanted = new Map(
+          [...plans].filter(([entity]) =>
+            (RECEIVABLE_BACKFILL_ENTITIES as readonly string[]).includes(entity),
+          ),
         );
+        // The search wrapper and pgcrypto serve requests this pass never issues.
+        const shortfalls = (await verifyColumnSchema(conn, wanted, [])).filter(
+          (s) => s.kind !== "search_function_absent" && s.kind !== "extension_absent",
+        );
+        if (shortfalls.length > 0) {
+          const shown = shortfalls.slice(0, 8).map((s) => `${s.kind} ${s.object}`);
+          return {
+            kind: "refused",
+            reason: "not_provisioned",
+            detail: `${shortfalls.length.toString()} shortfall(s): ${shown.join("; ")}`,
+          };
+        }
+        base = built.store;
+      } else {
+        base = new PostgresEntityStore(conn, { ...schemaOpt, manifest: served });
       }
-      base = built.store;
-    } else {
-      base = new PostgresEntityStore(conn, { ...schemaOpt, manifest });
+      return {
+        kind: "store",
+        store: withDatetimeWireType(
+          withDecimalWireType(base, decimalFieldIndexFromManifest(served)),
+          temporalFieldIndexFromManifest(served),
+        ),
+      };
+    };
+    const deploymentStore = await storeFor(manifest, options.schema);
+    if (deploymentStore.kind === "refused") {
+      return deploymentStore.reason === "encrypted"
+        ? refused("encrypted_column_unsupported", deploymentStore.detail, anchored)
+        : refused(
+            "schema_not_provisioned",
+            `${deploymentStore.detail} — run 'operate-server column-schema' as the schema's owner, then run this as the serving role`,
+            anchored,
+          );
     }
-    const store = withDatetimeWireType(
-      withDecimalWireType(base, decimalFieldIndexFromManifest(manifest)),
-      temporalFieldIndexFromManifest(manifest),
-    );
     const emitter = new PostgresAuditEmitter(conn, {
       ...schemaOpt,
       ...(anchored ? { chain: auditChainStore(conn, auditChain.material.config) } : {}),
@@ -684,14 +794,15 @@ export async function runGratuityReceivableBackfill(
           `[backfill-gratuity-receivables] audit row for GratuitySettlement ${event.recordId ?? "?"} (tenant ${event.tenantId}) could not be written: ${reason} — the stamp was rolled back`,
         ),
     });
-    const entity = (manifest.entities ?? []).find((e) => e.name === RECEIVABLE_ENTITY);
-    const classified: ClassifiedField[] =
-      entity === undefined
+    const classifiedOf = (served: Manifest): ClassifiedField[] => {
+      const entity = (served.entities ?? []).find((e) => e.name === RECEIVABLE_ENTITY);
+      return entity === undefined
         ? []
-        : resolvedClassifiedFields(entity, manifest.traits ?? []).map((f) => ({
+        : resolvedClassifiedFields(entity, served.traits ?? []).map((f) => ({
             name: f.field,
             classification: f.classification,
           }));
+    };
     const tenantIds =
       options.tenantId !== null
         ? [options.tenantId]
@@ -699,8 +810,25 @@ export async function runGratuityReceivableBackfill(
             ...schemaOpt,
             statuses: RECEIVABLE_BACKFILL_TENANT_STATUSES,
           }).activeTenantIds();
-    const ownManifests = new PostgresTenantManifestStore(conn, schemaOpt);
-    const packs = new PostgresIndustryPackStore(conn, schemaOpt);
+    // What each company is served (ADR-0661): the resolver the API's gateway reads, built from the
+    // same catalog (the built-in packs whose ancestry contains this deployment's) and the stored
+    // assignments and designs. A deployment manifest that is no built-in pack sells none.
+    const catalog = await buildIndustryPackCatalog({
+      deploymentManifest: manifest,
+      aliases: BUILTIN_PACK_NAMES,
+      slugOf: builtinPackSlug,
+      ancestryOf: builtinPackAncestry,
+      load: loadBuiltinPack,
+    });
+    const serving = buildTenantServingResolver({
+      deploymentManifest: manifest,
+      deploymentLineage: buildTenantManifestLineage({ slug: manifest.meta.slug, manifest }),
+      catalog,
+      assignments: new PostgresIndustryPackStore(conn, schemaOpt),
+      designs: new PostgresTenantManifestStore(conn, schemaOpt),
+      // Read only by a designer's parent, which this pass never asks for.
+      runnableJobsOf: () => [],
+    });
     const origin = {
       kind: "maintenance",
       operation: "gratuity_receivable_backfill",
@@ -709,49 +837,89 @@ export async function runGratuityReceivableBackfill(
     let n = 0;
     const tenants: ReceivableTenantReport[] = [];
     for (const tenantId of tenantIds) {
-      const tenantRefused = (reason: ReceivableBackfillTenantRefusal, detail: string): void => {
-        tenants.push({ tenantId, refusal: { reason, detail }, settlements: [] });
+      const tenantRefused = (
+        reason: ReceivableBackfillTenantRefusal,
+        detail: string,
+        servedFrom?: ReceivableTenantScopeKind,
+      ): void => {
+        tenants.push({
+          tenantId,
+          refusal: { reason, detail },
+          ...(servedFrom !== undefined ? { servedFrom } : {}),
+          settlements: [],
+        });
       };
-      // A tenant serving its own activated manifest may declare a different settlement, and on the
-      // column store a company holding an industry pack keeps its records in its own schema
-      // (ADR-0523): reading either through the deployment's pack would answer the wrong rows.
+      let scope: ReceivableTenantScope;
       try {
-        if ((await ownManifests.activeManifestFor(tenantId)) !== null) {
+        const served = await serving.servedManifestFor(tenantId);
+        scope = receivableTenantScope({
+          tenantId,
+          store: options.store,
+          serving: served.serving,
+          manifest: served.manifest,
+        });
+      } catch (err) {
+        if (err instanceof IndustryPackUnservable) {
           tenantRefused(
-            "tenant_manifest_unsupported",
-            "this tenant serves its own activated manifest",
+            "tenant_industry_pack_unservable",
+            `this tenant holds the ${err.pack} pack, which this deployment's manifest does not sell`,
+          );
+        } else {
+          tenantRefused("tenant_manifest_unreadable", describeError(err));
+        }
+        continue;
+      }
+      if (scope.kind === "refused") {
+        tenantRefused(scope.reason, scope.detail, "served_manifest");
+        continue;
+      }
+      if (scope.kind === "not_stamped") {
+        tenants.push({
+          tenantId,
+          refusal: null,
+          servedFrom: "served_manifest",
+          notStamped: true,
+          settlements: [],
+        });
+        continue;
+      }
+      let store: TransactionalEntityStore = deploymentStore.store;
+      let classified = classifiedOf(manifest);
+      if (scope.kind === "served_manifest") {
+        let built: Awaited<ReturnType<typeof storeFor>>;
+        try {
+          built = await storeFor(scope.manifest, scope.columnSchema ?? options.schema);
+        } catch (err) {
+          tenantRefused("settlements_unreadable", describeError(err), "served_manifest");
+          continue;
+        }
+        if (built.kind === "refused") {
+          tenantRefused(
+            built.reason === "encrypted"
+              ? "tenant_encrypted_column_unsupported"
+              : "tenant_schema_not_provisioned",
+            built.detail,
+            "served_manifest",
           );
           continue;
         }
-        if (options.store === "pg-columns") {
-          const assignment = await packs.get(tenantId);
-          if (assignment !== null && assignment.status !== "removed") {
-            tenantRefused(
-              "tenant_industry_pack_unsupported",
-              `this tenant holds the ${assignment.pack} pack, whose records live in its own schema on --store pg-columns`,
-            );
-            continue;
-          }
-        }
-      } catch (err) {
-        tenantRefused("tenant_manifest_unreadable", describeError(err));
-        continue;
+        store = built.store;
+        classified = classifiedOf(scope.manifest);
       }
-      tenants.push(
-        await backfillTenantReceivables({
-          store,
-          tenantId,
-          plan: options.plan,
-          auditor,
-          origin,
-          classified,
-          now: () => new Date(),
-          newRequestId: () => {
-            n += 1;
-            return systemRequestId(origin, n);
-          },
-        }),
-      );
+      const report = await backfillTenantReceivables({
+        store,
+        tenantId,
+        plan: options.plan,
+        auditor,
+        origin,
+        classified,
+        now: () => new Date(),
+        newRequestId: () => {
+          n += 1;
+          return systemRequestId(origin, n);
+        },
+      });
+      tenants.push({ ...report, servedFrom: scope.kind });
     }
     const report: GratuityReceivableBackfillReport = {
       runId,
@@ -809,10 +977,20 @@ export function formatGratuityReceivableBackfill(report: GratuityReceivableBackf
       );
       continue;
     }
+    if (tenant.notStamped === true) {
+      out.push(
+        `tenant ${tenant.tenantId}: nothing to stamp — its served manifest keeps no receivable_outstanding`,
+      );
+      continue;
+    }
     const count = (kind: SettlementBackfillOutcome["kind"]): number =>
       tenant.settlements.filter((s) => s.kind === kind).length;
+    const where =
+      tenant.servedFrom === "served_manifest"
+        ? " (read through the manifest this company is served: its industry pack or its design)"
+        : "";
     out.push(
-      `tenant ${tenant.tenantId}: ${tenant.settlements.length.toString()} reversed settlement(s) examined — ` +
+      `tenant ${tenant.tenantId}${where}: ${tenant.settlements.length.toString()} reversed settlement(s) examined — ` +
         `${count("stamped").toString()} ${report.plan ? "would be stamped" : "stamped"}, ` +
         `${count("already_stamped").toString()} already stamped, ` +
         `${count("not_receivable").toString()} not owed back, ` +
@@ -845,8 +1023,8 @@ it, less every posted repayment of it. It is checked against the entry that reco
 back, which must debit exactly the award to one account.
 
 Nothing is guessed: a settlement whose award, posted repayments or receivable entry do not read, whose
-repayments are in another currency or add up to more than the award, is refused by name and left
-alone. A settlement already carrying the same figure is left alone, so re-running is safe; one
+repayments are in another currency with no settlement_amount, or add up to more than the award, is
+refused by name and left alone. A settlement already carrying the same figure is left alone, so re-running is safe; one
 carrying a different figure is refused, never overwritten.
 
 Each settlement is stamped in its own transaction, under the lock its repayments' postings take, with
@@ -868,9 +1046,12 @@ Options:
                            report says so
   --format human|json      Output format (default human)
 
-Run it as the role the API serves as (crossengin_app). A tenant serving its own activated manifest is
-refused, as is (on --store pg-columns) a company holding an industry pack, whose records live in its
-own schema. Exit 0 when nothing was refused, 1 otherwise, 2 on a usage error.
+Run it as the role the API serves as (crossengin_app). A company holding an industry pack or serving
+its own activated design is read through the manifest it is served, as the API resolves it: over the
+shared document table on --store pg, and over its own t_<hex> schema on --store pg-columns. A company
+whose design does not resolve, or whose pack this deployment does not sell, is refused by name; one
+whose served manifest keeps no receivable_outstanding is reported and left alone. Exit 0 when nothing
+was refused, 1 otherwise, 2 on a usage error.
 `;
 
 export interface GratuityReceivableBackfillCommandDeps {

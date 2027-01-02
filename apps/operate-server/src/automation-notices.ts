@@ -1188,12 +1188,48 @@ export function buildErasureReviewDispatches(
 export const PAYROLL_LINK_STALE_NOTICE_ROLE = "payroll_officer";
 /** How often each tenant's payroll sign-in links are checked (ADR-0645). */
 export const PAYROLL_LINK_SCAN_EVERY_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * The reminder interval a deployment may choose with `--payroll-link-reminder-days` (ADR-0661), in
+ * whole days: at least one (an hourly scan reminding every hour would be noise) and at most a year.
+ */
+export const PAYROLL_LINK_REMINDER_DAYS = { min: 1, max: 365, default: 7 } as const;
 /**
  * How long after a person's first notice about a stale link they are reminded, and again each time
- * this much more passes while the link stays stale and unedited (ADR-0654). A whole number of days.
+ * this much more passes while the link stays stale and unedited (ADR-0654), when the deployment does
+ * not choose with `--payroll-link-reminder-days` (ADR-0661).
  */
-export const PAYROLL_LINK_STALE_REMINDER_EVERY_MS = 7 * 24 * 60 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const PAYROLL_LINK_STALE_REMINDER_EVERY_MS = PAYROLL_LINK_REMINDER_DAYS.default * DAY_MS;
+
+/** A reminder interval in days, as the scheduler takes it. */
+export function payrollLinkReminderEveryMs(days: number): number {
+  if (
+    !Number.isInteger(days) ||
+    days < PAYROLL_LINK_REMINDER_DAYS.min ||
+    days > PAYROLL_LINK_REMINDER_DAYS.max
+  ) {
+    throw new RangeError(
+      `a payroll sign-in link reminder interval is a whole number of days from ${PAYROLL_LINK_REMINDER_DAYS.min.toString()} to ${PAYROLL_LINK_REMINDER_DAYS.max.toString()}`,
+    );
+  }
+  return days * DAY_MS;
+}
+
+/**
+ * The `[automation]` boot line's clause for the stale-link scan (ADR-0661): who is told, and the
+ * reminder interval with where it came from, so a deployment can see which it is running.
+ */
+export function formatPayrollLinkReminderLine(days: number, chosen: boolean): string {
+  return (
+    `payroll sign-in links are checked hourly; a stale one notifies each holder of ` +
+    `${PAYROLL_LINK_STALE_NOTICE_ROLE} or an administrator role once, and reminds them every ` +
+    `${days.toString()} day(s) while it stays stale and unedited` +
+    (chosen
+      ? " (--payroll-link-reminder-days)"
+      : " (the default; --payroll-link-reminder-days sets it)") +
+    " (ADR-0645, ADR-0654, ADR-0661)"
+  );
+}
 /** The largest reminder day count a notice carries: ten years of weekly reminders. */
 const PAYROLL_LINK_STALE_MAX_DAYS = 3660;
 export const PAYROLL_LINK_STALE_STANDINGS = [
@@ -1994,6 +2030,18 @@ export interface PayrollLinkScanPlan {
   ) => Promise<ReadonlyMap<string, string>>;
   /** How long after a person's first notice they are reminded, and again each interval after. */
   readonly reminderEveryMs: number;
+  /**
+   * When each person's membership in the tenant last changed — its roles or its status — for the
+   * people the scan is about to treat as told under ADR-0645's per-audience keys (ADR-0661). A
+   * person whose membership changed after that notice may have gained the role since, so was not
+   * among its readers, and gets a first notice of their own; one whose membership has not changed
+   * read it. A person it does not answer for is treated as having changed: an extra notice about a
+   * broken payroll link is the safe direction.
+   */
+  readonly membershipChangedAt: (
+    tenantId: string,
+    userIds: readonly string[],
+  ) => Promise<ReadonlyMap<string, string>>;
 }
 
 export type PayrollStaleLinkScan = (tenantId: string) => Promise<{
@@ -2246,9 +2294,31 @@ export class AutomationNoticeScheduler {
           .map((k) => told.get(k))
           .filter((at): at is string => at !== undefined)
           .sort()[0];
+        // ADR-0661: a legacy notice was read by the people holding the roles when it was delivered,
+        // not by whoever holds them now. So it stands in for a person's own first notice only when
+        // their membership has not changed since; one changed later may have gained the role after,
+        // and is told from the start. Asked only for the people it decides.
+        const unkeyed = users.filter((u) => told.get(keys.first(u)) === undefined);
+        let changedAt: ReadonlyMap<string, string> = new Map();
+        if (legacyAt !== undefined && unkeyed.length > 0) {
+          try {
+            changedAt = await plan.membershipChangedAt(tenantId, unkeyed);
+          } catch (err) {
+            // Unknown: count the legacy notice as read, as before ADR-0661, and say so; the next
+            // pass asks again.
+            this.opts.onError(err, { tenantId, pass: "payroll_link_stale" });
+            changedAt = new Map(unkeyed.map((u) => [u, legacyAt] as const));
+          }
+        }
+        const readLegacy = (userId: string): boolean => {
+          if (legacyAt === undefined) return false;
+          const changed = changedAt.get(userId);
+          return changed !== undefined && Date.parse(changed) <= Date.parse(legacyAt);
+        };
         let recorded = 0;
         for (const userId of users) {
-          const firstAt = told.get(keys.first(userId)) ?? legacyAt;
+          const firstAt =
+            told.get(keys.first(userId)) ?? (readLegacy(userId) ? legacyAt : undefined);
           const due =
             firstAt === undefined
               ? null

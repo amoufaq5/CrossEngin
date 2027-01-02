@@ -18,10 +18,13 @@ import {
   parseGratuityReceivableBackfillArgs,
   receivableBackfillRefusedAnything,
   receivableStampedFor,
+  receivableTenantScope,
   type GratuityReceivableBackfillReport,
   type SettlementBackfillOutcome,
   type TenantReceivableBackfillInput,
 } from "./gratuity-receivable-backfill.js";
+import type { TenantServing } from "./industry-packs.js";
+import { buildTenantManifestLineage } from "./tenant-manifest-lineage.js";
 
 const TENANT = "00000000-0000-4000-8000-00000000000a";
 
@@ -297,6 +300,71 @@ describe("receivableStampedFor", () => {
       ),
     };
     expect(receivableStampedFor(without)).toBe(false);
+  });
+});
+
+describe("receivableTenantScope (ADR-0661): a company is read through the manifest it is served", () => {
+  const core = buildErpCorePack();
+  const serving = (stored: Record<string, unknown> | null): TenantServing => ({
+    stored,
+    lineage: buildTenantManifestLineage({ slug: core.meta.slug, manifest: core }),
+    pack: null,
+    readOnlyEntities: new Set(),
+  });
+
+  it("reads a company served nothing of its own through the deployment's store", () => {
+    expect(
+      receivableTenantScope({
+        tenantId: TENANT,
+        store: "pg-columns",
+        serving: serving(null),
+        manifest: core,
+      }),
+    ).toEqual({ kind: "deployment" });
+  });
+
+  it("reads a company with a pack or a design through that manifest, in its own schema on pg-columns", () => {
+    const columns = receivableTenantScope({
+      tenantId: TENANT,
+      store: "pg-columns",
+      serving: serving({ design: true }),
+      manifest: core,
+    });
+    if (columns.kind !== "served_manifest") throw new Error("not served");
+    expect(columns.columnSchema).toBe(`t_${TENANT.replace(/-/g, "")}`);
+    expect(columns.manifest).toBe(core);
+    // On the document store a company's records stay in the shared table whatever it is served.
+    expect(
+      receivableTenantScope({
+        tenantId: TENANT,
+        store: "pg",
+        serving: serving({ design: true }),
+        manifest: core,
+      }),
+    ).toMatchObject({ kind: "served_manifest", columnSchema: null });
+  });
+
+  it("refuses a design that does not resolve, and leaves alone a served manifest keeping no figure", () => {
+    expect(
+      receivableTenantScope({
+        tenantId: TENANT,
+        store: "pg",
+        serving: serving({ design: true }),
+        manifest: null,
+      }),
+    ).toMatchObject({ kind: "refused", reason: "tenant_manifest_unresolvable" });
+    const noPayroll: Manifest = {
+      ...core,
+      entities: (core.entities ?? []).filter((e) => e.name !== "GratuitySettlement"),
+    };
+    expect(
+      receivableTenantScope({
+        tenantId: TENANT,
+        store: "pg",
+        serving: serving({ design: true }),
+        manifest: noPayroll,
+      }),
+    ).toEqual({ kind: "not_stamped" });
   });
 });
 

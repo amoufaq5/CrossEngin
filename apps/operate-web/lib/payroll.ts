@@ -153,6 +153,35 @@ export async function downloadEndOfServicePaymentFile(
   );
 }
 
+/**
+ * The countries whose payroll builds a salary transfer file for an end-of-service award: those
+ * that calculate an award and have a payment file (ADR-0653). A test in `@crossengin/operate-runtime`
+ * compares this list with the jurisdiction modules both ways, so it cannot drift from the server.
+ */
+export const END_OF_SERVICE_PAYMENT_FILE_JURISDICTIONS: readonly string[] = ["SA", "AE"];
+
+/**
+ * Whether a settlement's payment-file button is worth offering (ADR-0661), read from the country its
+ * award was calculated under — `calculation_facts.jurisdiction`, the value the server decides from,
+ * so the two cannot disagree. `none` names a country with no such file, where the button would only
+ * fetch the server's refusal; `unknown` (no facts kept, or a reader who may not see them) offers the
+ * button and leaves the refusal, the server's, as the answer.
+ */
+export function settlementPaymentFileAvailability(calculationFacts: unknown):
+  | { readonly kind: "offered" }
+  | { readonly kind: "none"; readonly jurisdiction: string }
+  | {
+      readonly kind: "unknown";
+    } {
+  if (typeof calculationFacts !== "object" || calculationFacts === null) return { kind: "unknown" };
+  const jurisdiction = (calculationFacts as Record<string, unknown>)["jurisdiction"];
+  if (typeof jurisdiction !== "string" || !/^[A-Z]{2}$/.test(jurisdiction))
+    return { kind: "unknown" };
+  return END_OF_SERVICE_PAYMENT_FILE_JURISDICTIONS.includes(jurisdiction)
+    ? { kind: "offered" }
+    : { kind: "none", jurisdiction };
+}
+
 async function downloadFrom(path: string, fallbackName: string): Promise<void> {
   const res = await fetch(path);
   if (!res.ok) return failure(res);

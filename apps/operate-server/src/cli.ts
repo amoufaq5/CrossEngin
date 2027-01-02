@@ -25,6 +25,7 @@ import {
   isUnusualEntriesScanHoursInRange,
   MAX_UNUSUAL_ENTRIES_SCAN_HOURS,
   MIN_UNUSUAL_ENTRIES_SCAN_HOURS,
+  PAYROLL_LINK_REMINDER_DAYS,
 } from "./automation-notices.js";
 import { FLAG_ENVIRONMENTS, type FlagEnvironment } from "@crossengin/feature-flags";
 import { AiFeatureCeilingInvalid, parseAiFeatureCeilings } from "./ai-assist.js";
@@ -1051,6 +1052,11 @@ export interface ServeOptions {
    */
   readonly unusualEntriesScanHours: number | null;
   /**
+   * Days between reminders about a payroll sign-in link that stays stale (ADR-0661), `null` for the
+   * default of 7. Refused outside 1..365.
+   */
+  readonly payrollLinkReminderDays: number | null;
+  /**
    * Mount the spreadsheet import routes, `POST /v1/meta/import/{analyze,suggest,preview}`
    * (ADR-0497). None of them writes: rows are written by the person's own create requests.
    */
@@ -1467,6 +1473,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const unusualEntriesRoles: string[] = [];
   let unusualEntriesCeiling: number | null = null;
   let unusualEntriesScanHours: number | null = null;
+  let payrollLinkReminderDays: number | null = null;
   let recordImport = false;
   let tenantErasureRoutes = false;
   const tenantErasureRoles: string[] = [];
@@ -2797,6 +2804,24 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       unusualEntriesScanHours = n;
       i += consumed();
+    } else if (
+      arg === "--payroll-link-reminder-days" ||
+      arg.startsWith("--payroll-link-reminder-days=")
+    ) {
+      const raw = takeValue(arg, next, "--payroll-link-reminder-days");
+      const n = Number(raw);
+      if (
+        !/^[0-9]+$/.test(raw) ||
+        n < PAYROLL_LINK_REMINDER_DAYS.min ||
+        n > PAYROLL_LINK_REMINDER_DAYS.max
+      ) {
+        throw new CliUsageError(
+          `--payroll-link-reminder-days must be a whole number of days between ${PAYROLL_LINK_REMINDER_DAYS.min.toString()} ` +
+            `and ${PAYROLL_LINK_REMINDER_DAYS.max.toString()}, got '${raw}'`,
+        );
+      }
+      payrollLinkReminderDays = n;
+      i += consumed();
     } else if (arg === "--subject-access-role" || arg.startsWith("--subject-access-role=")) {
       subjectAccessRoles.push(takeValue(arg, next, "--subject-access-role"));
       i += consumed();
@@ -3420,6 +3445,11 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   if (unusualEntriesScanHours !== null && store === "memory") {
     throw new CliUsageError(
       "--unusual-entries-scan-hours notifies through the notification ledger, which needs a Postgres store (--store pg or pg-columns)",
+    );
+  }
+  if (payrollLinkReminderDays !== null && store === "memory") {
+    throw new CliUsageError(
+      "--payroll-link-reminder-days sets how often a stale payroll sign-in link is notified again, through the notification ledger, which needs a Postgres store (--store pg or pg-columns)",
     );
   }
   if (stripeWebhookSecret !== null && store === "memory") {
@@ -4554,6 +4584,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     unusualEntriesRoles,
     unusualEntriesCeiling,
     unusualEntriesScanHours,
+    payrollLinkReminderDays,
     recordImport,
     tenantErasureRoutes,
     // No default: irreversibly destroying a tenant's business data is nobody's privilege until it is
@@ -5797,6 +5828,9 @@ Options:
                        --unusual-entries-role one inbox notice per new set of findings; the notice
                        carries a count and links to the review page. Needs --unusual-entries-role
                        and a Postgres store; default none
+  --payroll-link-reminder-days <n>  Days between reminders to payroll staff about an employee's
+                       payroll sign-in link that stays stale and unedited (1..365; default 7).
+                       Each person is told once, then reminded every n days from their first notice
   --record-import      Mount POST /v1/meta/import/{analyze,suggest,preview}: read a CSV (comma-
                        separated, up to 1 MiB), a JSON Lines file (one object per line, up to 1 MiB)
                        or an Excel .xlsx workbook (up to 4 MiB, sent base64; one sheet), each up to

@@ -4684,3 +4684,38 @@ describe("--bank-feed-revocation-sweep-ms (ADR-0660)", () => {
     ).toThrow(/--bank-feed-revocation-sweep-ms needs --bank-feeds/);
   });
 });
+
+describe("--payroll-link-reminder-days (ADR-0661)", () => {
+  const PG = ["--pack", "erp-core", "--store", "pg"];
+
+  it("is unset by default and takes a whole number of days on a Postgres store", () => {
+    expect(parseServeArgs(PG).payrollLinkReminderDays).toBeNull();
+    expect(
+      parseServeArgs([...PG, "--payroll-link-reminder-days", "14"]).payrollLinkReminderDays,
+    ).toBe(14);
+    expect(parseServeArgs([...PG, "--payroll-link-reminder-days=1"]).payrollLinkReminderDays).toBe(
+      1,
+    );
+    expect(
+      parseServeArgs([...PG, "--payroll-link-reminder-days=365"]).payrollLinkReminderDays,
+    ).toBe(365);
+  });
+
+  it("refuses a value out of range or not a whole number, and the memory store", () => {
+    for (const v of ["0", "366", "2.5", "7x", "-1", "weekly"]) {
+      expect(() => parseServeArgs([...PG, `--payroll-link-reminder-days=${v}`])).toThrow(
+        /--payroll-link-reminder-days must be a whole number of days between 1 and 365/,
+      );
+    }
+    expect(() =>
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--store",
+        "memory",
+        "--payroll-link-reminder-days",
+        "7",
+      ]),
+    ).toThrow(/needs a Postgres store/);
+  });
+});

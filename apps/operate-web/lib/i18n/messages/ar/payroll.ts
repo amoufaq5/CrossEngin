@@ -94,6 +94,8 @@ export const payroll: TranslationOf<typeof en> = {
   "payroll.settlementFileHeading": "ملف تحويل الرواتب",
   "payroll.settlementFileHint":
     "ملف نظام حماية الأجور السعودي أو ملف SIF الإماراتي الذي يدفع مكافأة نهاية الخدمة هذه، بقيد واحد. يذكر الهوية التي حُسبت بها المكافأة، ويدفع إلى حساب الموظف المصرفي كما هو الآن. لا ملف كهذا لسائر الدول في هذا الإصدار: ادفع المكافأة عبر مصرفك.",
+  "payroll.settlementFileNone":
+    "حُسبت هذه المكافأة وفق رواتب {country}، ولا ملف تحويل رواتب لمكافأة نهاية الخدمة لها في هذا الإصدار. ادفعها عبر مصرفك، ثم سجّل الدفع بإجراء الدفع.",
   "payroll.settlementFilePayDate": "تاريخ الاستحقاق (اتركه فارغًا لليوم)",
   "payroll.settlementFileDownload": "نزّل ملف الدفع",
   "payroll.settlementFileDownloaded":

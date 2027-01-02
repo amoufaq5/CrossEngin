@@ -1,7 +1,9 @@
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import { buildIncomingRequest, type HandlerOutput } from "@crossengin/api-gateway-runtime";
 import { buildErpCorePack } from "@crossengin/pack-erp-core";
-import { checkIrmarkOfText } from "@crossengin/payroll";
+import { PAYROLL_MODULES, checkIrmarkOfText } from "@crossengin/payroll";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { compileOperateServer } from "./compile.js";
@@ -14,6 +16,7 @@ import {
   deriveReceivableOutstanding,
   endOfServiceEntryNumber,
   repaymentReceivableClearing,
+  crossCurrencyRepaymentUnits,
   payrollPeriodFor,
   payrollWired,
   SINGLE_FORM_OPENING_NOT_READ_WARNING,
@@ -2298,14 +2301,20 @@ describe("ADR-0626: one live settlement per profile, and a paid one reversed by 
     ).toMatchObject({ status: 409, error: "payroll_repayment_not_receivable" });
   });
 
-  it("ADR-0645: refuses a repayment in another currency, of nothing, or finer than the currency", async () => {
+  it("ADR-0645: refuses a repayment of nothing, or finer than the currency (ADR-0661 records one in another currency)", async () => {
     const h = await harness("SAR");
     const { id } = await receivableSettlement(h, 37);
+    // Recorded: a repayment in another currency is converted, and checked against what is owed, at
+    // posting (ADR-0661).
+    const other = await h.ok("gratuityRepayment.create", {
+      body: { ...REPAYMENT, currency: "USD", settlement_id: id, amount: "1.000" },
+    });
+    expect(other["status"]).toBe("draft");
     expect(
       await h.refused("gratuityRepayment.create", {
-        body: { ...REPAYMENT, currency: "USD", settlement_id: id, amount: "1.000" },
+        body: { ...REPAYMENT, currency: "JPY", settlement_id: id, amount: "1.500" },
       }),
-    ).toMatchObject({ status: 422, error: "payroll_currency_mismatch" });
+    ).toMatchObject({ status: 422, error: "amount_finer_than_currency" });
     expect(
       await h.refused("gratuityRepayment.create", {
         body: { ...REPAYMENT, settlement_id: id, amount: "0.000" },
@@ -2503,8 +2512,6 @@ describe("ADR-0626: one live settlement per profile, and a paid one reversed by 
     const h = await harness("SAR");
     const { id, amount } = await receivableSettlement(h, 44);
     const first = await repay(h, id, render(halalas(units(amount) / 3)), "2026-12-20");
-    // Something rewrote the posted repayment's amount after its entry was written.
-    await h.store.update(TENANT, "GratuityRepayment", first, { amount: "1.000" });
     const rid = String(
       (
         await h.ok("gratuityRepayment.create", {
@@ -2512,9 +2519,188 @@ describe("ADR-0626: one live settlement per profile, and a paid one reversed by 
         })
       )["id"],
     );
+    // Something rewrote the posted repayment's amount after its entry was written: it no longer
+    // agrees with what its posting stamped it repaid (ADR-0661), or with its entry.
+    await h.store.update(TENANT, "GratuityRepayment", first, { amount: "1.000" });
     const out = await h.refused("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B });
     expect(out).toMatchObject({ status: 409, error: "payroll_repayment_receivable_unreadable" });
     expect((await h.get("GratuityRepayment", rid))["status"]).toBe("draft");
+    // And a new one is refused at recording too, rather than counted against a figure that is wrong.
+    expect(
+      await h.refused("gratuityRepayment.create", {
+        body: { ...REPAYMENT, settlement_id: id, amount: "10.000" },
+      }),
+    ).toMatchObject({ status: 409, error: "payroll_repayment_receivable_unreadable" });
+    // With the stamp gone too, the entry still disagrees with what the repayment says it repaid.
+    await h.store.update(TENANT, "GratuityRepayment", first, { settlement_amount: null });
+    const again = await h.refused("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B });
+    expect(again).toMatchObject({ status: 409, error: "payroll_repayment_receivable_unreadable" });
+  });
+
+  // ---- a repayment in a currency other than the settlement's (ADR-0661) ----
+
+  /** A USD-functional tenant with SAR→USD and EUR→USD rates; the award is in SAR. */
+  async function threeCurrencyTenant(): Promise<{
+    h: Awaited<ReturnType<typeof harness>>;
+    rate: (from: "SAR" | "EUR", date: string, value: string) => Promise<void>;
+  }> {
+    const { h } = await usdTenant();
+    const currencies = await h.list("Currency");
+    const id = (code: string): string =>
+      String(currencies.find((c) => c["code"] === code)?.["id"] ?? "");
+    const eur = await h.store.create(TENANT, "Currency", { code: "EUR", name: "Euro" });
+    const rate = async (from: "SAR" | "EUR", date: string, value: string): Promise<void> => {
+      await h.store.create(TENANT, "ExchangeRate", {
+        from_currency_id: from === "EUR" ? String(eur["id"]) : id("SAR"),
+        to_currency_id: id("USD"),
+        rate: value,
+        rate_date: date,
+      });
+    };
+    return { h, rate };
+  }
+  async function repayIn(
+    h: Awaited<ReturnType<typeof harness>>,
+    settlementId: string,
+    currency: string,
+    amount: string,
+    repaidOn: string,
+  ): Promise<string> {
+    return String(
+      (
+        await h.ok("gratuityRepayment.create", {
+          body: {
+            ...REPAYMENT,
+            settlement_id: settlementId,
+            currency,
+            amount,
+            repaid_on: repaidOn,
+          },
+        })
+      )["id"],
+    );
+  }
+  /** Net per transaction currency of one entry, in thousandths: each must be zero. */
+  async function perCurrency(
+    h: Awaited<ReturnType<typeof harness>>,
+    entryId: string,
+  ): Promise<Map<string, number>> {
+    const by = new Map<string, number>();
+    for (const l of await h.lines(entryId)) {
+      const c = String(l["currency"]);
+      by.set(c, (by.get(c) ?? 0) + units(l["debit"]) - units(l["credit"]));
+    }
+    return by;
+  }
+
+  it("ADR-0661: a repayment in a third currency repays its worth at the day's rates, and the rest clears to zero in both currencies", async () => {
+    const { h, rate } = await threeCurrencyTenant();
+    const { id, amount } = await receivableSettlement(h, 51);
+    const booked = (await netsByAccount(h)).get("1150")!;
+    // On 26 December a euro is 1.0800 USD and a riyal 0.2700 USD: 100.00 EUR is worth 400.00 SAR.
+    await rate("EUR", "2026-12-26", "1.0800000000");
+    await rate("SAR", "2026-12-26", "0.2700000000");
+    const rid = await repayIn(h, id, "EUR", "100.000", "2026-12-26");
+    await h.ok("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B });
+    const rep = await h.get("GratuityRepayment", rid);
+    expect(rep["settlement_amount"]).toBe("400.000");
+    expect(units((await h.get("GratuitySettlement", id))["receivable_outstanding"])).toBe(
+      units(amount) - 400_000,
+    );
+    const entryId = String(rep["journal_entry_id"]);
+    // Each currency balances on its own, and the functional amounts balance over the entry.
+    for (const [, net] of await perCurrency(h, entryId)) expect(net).toBe(0);
+    expect(await balancedInBothCurrencies(h, entryId)).toEqual([0, 0]);
+    // The cash is in euros at the euro's rate; the receivable is credited in riyals.
+    const lines = await h.lines(entryId);
+    const cash = lines.find(
+      (l) => l["description"] === "End of service award repaid by the leaver",
+    )!;
+    expect(cash).toMatchObject({ currency: "EUR", debit: "100.000", functional_debit: "108.000" });
+    const net = await netsByAccount(h);
+    expect(net.get("1150")!.units).toBe(units(amount) - 400_000);
+    // The rest, in riyals on 28 December: the receivable is then zero in both currencies, and the
+    // realized FX account carries exactly the cash's value against what the receivable was booked at.
+    await rate("SAR", "2026-12-28", "0.2600000000");
+    const rest = render(units(amount) - 400_000);
+    await repay(h, id, rest, "2026-12-28");
+    const after = await netsByAccount(h);
+    expect(after.get("1150")).toEqual({ units: 0, functional: 0 });
+    expect(units((await h.get("GratuitySettlement", id))["receivable_outstanding"])).toBe(0);
+    const cashIn = 108_000 + Math.round((units(rest) * 0.26) / 10) * 10;
+    expect(after.get("7100")!.functional).toBe(booked.functional - cashIn);
+    for (const e of await h.list("JournalEntry")) {
+      expect(await balancedInBothCurrencies(h, String(e["id"]))).toEqual([0, 0]);
+      for (const [, n] of await perCurrency(h, String(e["id"]))) expect(n).toBe(0);
+    }
+  });
+
+  it("ADR-0661: a repayment in the functional currency needs only the settlement currency's rate", async () => {
+    const { h, rate } = await threeCurrencyTenant();
+    const { id } = await receivableSettlement(h, 52);
+    await rate("SAR", "2026-12-26", "0.2500000000");
+    const rid = await repayIn(h, id, "USD", "25.000", "2026-12-26");
+    await h.ok("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B });
+    expect((await h.get("GratuityRepayment", rid))["settlement_amount"]).toBe("100.000");
+  });
+
+  it("ADR-0661: refuses by name when a rate is missing, when the functional currency is undeclared, and when it repays more than is owed — writing nothing", async () => {
+    const { h, rate } = await threeCurrencyTenant();
+    const { id, amount } = await receivableSettlement(h, 53);
+    const entries = (await h.list("JournalEntry")).length;
+    // No EUR rate at all.
+    const noRate = await repayIn(h, id, "EUR", "10.000", "2026-12-26");
+    expect(
+      await h.refused("gratuityRepayment.post", { params: { id: noRate }, as: OFFICER_B }),
+    ).toMatchObject({ status: 409, error: "exchange_rate_unresolved" });
+    // Worth more than is owed once converted.
+    await rate("EUR", "2026-12-26", "1.0000000000");
+    await rate("SAR", "2026-12-26", "0.2500000000");
+    const tooMuch = await repayIn(
+      h,
+      id,
+      "EUR",
+      render(Math.ceil(units(amount) / 4 / 10) * 10 + 1000),
+      "2026-12-26",
+    );
+    const over = await h.refused("gratuityRepayment.post", {
+      params: { id: tooMuch },
+      as: OFFICER_B,
+    });
+    expect(over).toMatchObject({ status: 409, error: "payroll_repayment_exceeds_outstanding" });
+    expect(over.body["currency"]).toBe("SAR");
+    expect(typeof over.body["repaysInSettlementCurrency"]).toBe("string");
+    // With no declared functional currency the lookup would answer rate 1: refused instead.
+    const current = await h.settingsStore.get(TENANT);
+    await h.settingsStore.put(TENANT, { ...current, defaults: {} } as TenantSettings);
+    const undeclared = await repayIn(h, id, "EUR", "10.000", "2026-12-26");
+    expect(
+      await h.refused("gratuityRepayment.post", { params: { id: undeclared }, as: OFFICER_B }),
+    ).toMatchObject({ status: 409, error: "functional_currency_undeclared" });
+    for (const rid of [noRate, tooMuch, undeclared]) {
+      expect((await h.get("GratuityRepayment", rid))["status"]).toBe("draft");
+    }
+    expect(await h.list("JournalEntry")).toHaveLength(entries);
+  });
+
+  it("ADR-0661: a reversed cross-currency repayment puts its riyals back, and the rest still clears to zero", async () => {
+    const { h, rate } = await threeCurrencyTenant();
+    const { id, amount } = await receivableSettlement(h, 54);
+    await rate("EUR", "2026-12-26", "1.0800000000");
+    await rate("SAR", "2026-12-26", "0.2700000000");
+    const rid = await repayIn(h, id, "EUR", "100.000", "2026-12-26");
+    await h.ok("gratuityRepayment.post", { params: { id: rid }, as: OFFICER_B });
+    await h.ok("gratuityRepayment.reverse", { params: { id: rid } });
+    expect(units((await h.get("GratuitySettlement", id))["receivable_outstanding"])).toBe(
+      units(amount),
+    );
+    await repay(h, id, render(units(amount)), "2026-12-26");
+    const net = await netsByAccount(h);
+    expect(net.get("1150")).toEqual({ units: 0, functional: 0 });
+    for (const e of await h.list("JournalEntry")) {
+      expect(await balancedInBothCurrencies(h, String(e["id"]))).toEqual([0, 0]);
+      for (const [, n] of await perCurrency(h, String(e["id"]))) expect(n).toBe(0);
+    }
   });
 
   // ---- the backfill's derivation (ADR-0655) ----
@@ -2540,13 +2726,36 @@ describe("ADR-0626: one live settlement per profile, and a paid one reversed by 
       kind: "refused",
       reason: "repayment_unreadable",
     });
-    const foreign = repayments.map((r) => (r["id"] === rid ? { ...r, currency: "USD" } : r));
+    // Posting stamps what it repaid in the settlement's currency (ADR-0661) …
+    const posted = repayments.find((r) => r["id"] === rid)!;
+    expect(units(posted["settlement_amount"])).toBe(units(part));
+    // … a repayment in another currency with that stamp counts what it repaid …
+    const converted = repayments.map((r) => (r["id"] === rid ? { ...r, currency: "USD" } : r));
+    expect(deriveReceivableOutstanding(settlement, converted)).toMatchObject({ kind: "derived" });
+    // … and one without it is refused: nothing says how much of the award it repaid.
+    const foreign = repayments.map((r) =>
+      r["id"] === rid ? { ...r, currency: "USD", settlement_amount: null } : r,
+    );
     expect(deriveReceivableOutstanding(settlement, foreign)).toMatchObject({
       kind: "refused",
       reason: "repayment_currency_mismatch",
     });
+    // In the settlement's own currency, a stamp disagreeing with the amount is refused too.
+    const edited = repayments.map((r) =>
+      r["id"] === rid ? { ...r, settlement_amount: "1.000" } : r,
+    );
+    expect(deriveReceivableOutstanding(settlement, edited)).toMatchObject({
+      kind: "refused",
+      reason: "repayment_unreadable",
+    });
     const over = repayments.map((r) =>
-      r["id"] === rid ? { ...r, amount: render(units(amount) + HALALA) } : r,
+      r["id"] === rid
+        ? {
+            ...r,
+            amount: render(units(amount) + HALALA),
+            settlement_amount: render(units(amount) + HALALA),
+          }
+        : r,
     );
     expect(deriveReceivableOutstanding(settlement, over)).toMatchObject({
       kind: "refused",
@@ -3090,6 +3299,58 @@ describe("ADR-0653: an end-of-service settlement keeps the facts it was calculat
   });
 });
 
+describe("ADR-0661: a repayment in one currency, as an amount of another", () => {
+  const rate = (text: string) => {
+    const [i, f = ""] = text.split(".");
+    return { negative: false, units: BigInt(`${i}${f}`), scale: f.length };
+  };
+  it("converts exactly through the functional currency and rounds half away from zero to the minor unit", () => {
+    // 100.00 EUR at 1.08 USD, a riyal at 0.27 USD: 400.00 SAR.
+    expect(
+      crossCurrencyRepaymentUnits({
+        units: 100_000n,
+        cashRate: rate("1.08"),
+        settlementRate: rate("0.27"),
+        quantum: 10n,
+      }),
+    ).toBe(400_000n);
+    // 1.00 EUR at 1.0 against 0.3: 3.3333… SAR → 3.33; 2.00 → 6.6666… → 6.67.
+    expect(
+      crossCurrencyRepaymentUnits({
+        units: 1_000n,
+        cashRate: rate("1.0"),
+        settlementRate: rate("0.3"),
+        quantum: 10n,
+      }),
+    ).toBe(3_330n);
+    expect(
+      crossCurrencyRepaymentUnits({
+        units: 2_000n,
+        cashRate: rate("1.0"),
+        settlementRate: rate("0.3"),
+        quantum: 10n,
+      }),
+    ).toBe(6_670n);
+    // Into a three-decimal currency: 1 fils.
+    expect(
+      crossCurrencyRepaymentUnits({
+        units: 1_000n,
+        cashRate: rate("1.0"),
+        settlementRate: rate("3.0"),
+        quantum: 1n,
+      }),
+    ).toBe(333n);
+    expect(() =>
+      crossCurrencyRepaymentUnits({
+        units: 0n,
+        cashRate: rate("1.0"),
+        settlementRate: rate("1.0"),
+        quantum: 10n,
+      }),
+    ).toThrow(RangeError);
+  });
+});
+
 describe("ADR-0655: how much of the receivable's functional amount a repayment clears", () => {
   it("clears in proportion, rounded half away from zero, and the rest exactly on the last repayment", () => {
     // 1,000.000 owed, carried at 266.670 functional; cents of the functional currency are 10.
@@ -3254,5 +3515,25 @@ describe("ADR-0655: a pay component names the directorship its earnings are for"
       },
     });
     expect(gulf).toMatchObject({ status: 422, error: "payroll_component_directorship_invalid" });
+  });
+});
+
+describe("the console offers a settlement's payment file only where one exists (ADR-0661)", () => {
+  it("names exactly the countries whose module settles an award and writes a transfer file", () => {
+    // The console cannot import @crossengin/payroll, so its list is a copy: read it as text and
+    // compare it with the modules, in both directions.
+    const path = fileURLToPath(
+      new URL("../../../apps/operate-web/lib/payroll.ts", import.meta.url),
+    );
+    const text = readFileSync(path, "utf8");
+    const match = /END_OF_SERVICE_PAYMENT_FILE_JURISDICTIONS:[^=]*=\s*\[([^\]]*)\]/.exec(text);
+    expect(match).not.toBeNull();
+    const consoleList = [...(match?.[1] ?? "").matchAll(/"([A-Z]{2})"/g)].map((m) => m[1]).sort();
+    const modules = Object.entries(PAYROLL_MODULES)
+      .filter(([, m]) => m.endOfService !== undefined && m.paymentFile !== undefined)
+      .map(([code]) => code)
+      .sort();
+    expect(modules.length).toBeGreaterThan(0);
+    expect(consoleList).toEqual(modules);
   });
 });

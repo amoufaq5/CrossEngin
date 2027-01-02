@@ -467,6 +467,15 @@ export const END_OF_SERVICE_REPAYMENT_ENTITY: Entity = {
     },
     { name: "amount", type: { ...MONEY, min: 0 }, required: true, classification: SALARY },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
+    // What the repayment repaid of the award, in the settlement's currency: its amount when it is in
+    // that currency, else its amount at the repayment day's rates (ADR-0661). Stamped by posting.
+    // Not money-marked: a "transaction" marker means the record's own `currency`, and this figure
+    // is in the settlement's, which a repayment made in another currency does not share.
+    {
+      name: "settlement_amount",
+      type: { kind: "decimal", precision: 16, scale: 3 },
+      classification: SALARY,
+    },
     { name: "repaid_on", type: { kind: "date" }, required: true },
     {
       name: "method",
@@ -668,7 +677,9 @@ export const END_OF_SERVICE_REPAYMENT_PERMISSIONS: EntityPermissions = {
     post: { roles: PAYROLL_WRITERS },
     reverse: { roles: PAYROLL_WRITERS },
   },
-  fields: { amount: PAY_FIELD },
+  // `settlement_amount` is stamped by posting alone (an effect stamp, refused on any client write);
+  // the grant matches `amount`'s, so whoever reads the repayment reads what it repaid.
+  fields: { amount: PAY_FIELD, settlement_amount: PAY_FIELD },
 };
 
 export const ERP_CORE_PAYROLL_PERMISSIONS: Readonly<Record<string, EntityPermissions>> = {
@@ -1067,6 +1078,7 @@ export const PAYROLL_ENGLISH_LABELS: Readonly<Record<string, string>> = {
   "entity.GratuityRepayment": "End-of-service repayments",
   "entity.GratuityRepayment.singular": "End-of-service repayment",
   "field.receivable_outstanding": "Still owed by the leaver",
+  "field.settlement_amount": "Repaid in the settlement's currency",
   "field.directorship": "For directorship (number)",
 };
 
@@ -1195,6 +1207,7 @@ export const PAYROLL_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "entity.GratuityRepayment": "مبالغ نهاية الخدمة المستردة",
   "entity.GratuityRepayment.singular": "مبلغ نهاية خدمة مسترد",
   "field.receivable_outstanding": "المتبقي على الموظف المنتهية خدمته",
+  "field.settlement_amount": "المبلغ المردود بعملة التسوية",
   "field.directorship": "عن منصب المدير (رقمه)",
   "field.settlement_id": "التسوية",
   "field.repaid_on": "تاريخ الرد",
