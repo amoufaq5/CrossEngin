@@ -1,11 +1,17 @@
 import {
   S3ObjectStore,
+  S3RequestFailed,
   S3_ADDRESSING_STYLES,
   type S3AddressingStyle,
   type S3Fetch,
   type S3ObjectStoreConfig,
 } from "@crossengin/files-s3";
-import type { ObjectStorageEraser } from "@crossengin/tenant-lifecycle-pg";
+import type { ObjectStorageLocationEvidence } from "@crossengin/tenant-lifecycle";
+import type {
+  ObjectStorageEraser,
+  ObjectStorageErasure,
+  ObjectStorageUnreachableLocation,
+} from "@crossengin/tenant-lifecycle-pg";
 
 import type { PostgresFileStore } from "./file-store.js";
 import { tenantObjectPrefix } from "./file-service.js";
@@ -33,9 +39,9 @@ export const OBJECT_STORAGE_VARS = {
 
 /**
  * Where this deployment wrote before (ADR-0647): earlier buckets on the same endpoint and credentials,
- * and earlier key prefixes, comma-separated. Read only by the declared-report object sweep, so an
- * expired object written before the bucket or prefix changed is still deleted where it was written
- * rather than stranded. Optional, and not part of the all-or-none rule above: neither names a
+ * and earlier key prefixes, comma-separated. Read by the declared-report object sweep, so an expired
+ * object written before the bucket or prefix changed is still deleted where it was written rather than
+ * stranded, and by the Article 17 erasure (ADR-0663), which empties the tenant's prefix in each. Optional, and not part of the all-or-none rule above: neither names a
  * credential, and each is meaningful only once storage is configured.
  */
 export const OBJECT_STORAGE_PREVIOUS_VARS = {
@@ -193,7 +199,8 @@ export function formatObjectStorage(resolved: ObjectStorageEnv, routesMounted: b
         ` (${resolved.config.addressing}-style${resolved.addressingDeclared ? "" : ", the default"},` +
         ` region ${resolved.config.region}${resolved.keyPrefix !== "" ? `, key prefix ${resolved.keyPrefix}` : ""})` +
         (resolved.previousBuckets.length + resolved.previousKeyPrefixes.length > 0
-          ? `; expired report objects are also deleted where they were written before` +
+          ? `; expired report objects are also deleted, and the Article 17 erasure also empties each` +
+            ` tenant's prefix, where they were written before` +
             (resolved.previousBuckets.length > 0
               ? ` (bucket(s) ${resolved.previousBuckets.join(", ")})`
               : "") +
@@ -202,7 +209,8 @@ export function formatObjectStorage(resolved: ObjectStorageEnv, routesMounted: b
               : "")
           : "") +
         (routesMounted
-          ? "; /v1/files is mounted and the Article 17 erasure empties each tenant's prefix"
+          ? "; /v1/files is mounted and the Article 17 erasure empties each tenant's prefix" +
+            " (a declared location it cannot reach refuses the deletion before anything is destroyed)"
           : "; /v1/files is NOT mounted (--file-routes), so nothing can be uploaded, while the" +
             " Article 17 erasure still empties each tenant's prefix")
       );
@@ -210,22 +218,36 @@ export function formatObjectStorage(resolved: ObjectStorageEnv, routesMounted: b
 }
 
 /**
- * The deletion pipeline's object-storage eraser (ADR-0487): empties the tenant's prefix and reports
- * the files it removed.
+ * The deletion pipeline's object-storage eraser (ADR-0487): empties the tenant's prefix in every
+ * bucket and key prefix this deployment declares, and reports the files it removed.
+ *
+ * **Every declared location, not only the configured one** (ADR-0663). A deployment that moved its
+ * bucket or its key prefix declares where it wrote before (`OBJECT_STORAGE_PREVIOUS_BUCKETS` /
+ * `OBJECT_STORAGE_PREVIOUS_KEY_PREFIXES`, ADR-0647), and a tenant's files written before the move
+ * are still there. The erasure empties `<prefix>t_<tenant>/` under each pair of bucket and prefix —
+ * the full product, because the two lists are declared separately and nothing records which prefix
+ * was in use in which bucket; an examined location that never held the tenant's objects lists empty
+ * and costs a listing. The attestation names each location examined (`locations`), which is what a
+ * v6 proof signs.
+ *
+ * `reach` asks each location before the pipeline destroys anything: a declared bucket this
+ * deployment cannot read the versioning of, or list under the tenant's prefix, refuses the deletion by
+ * name. It cannot prove a delete would be permitted — only a delete proves that — so a missing delete
+ * permission still fails in the `objects` stage, after the database erasures, with the database
+ * rolled back.
  *
  * The figure is every `available` file — `complete` checked that each had an object — plus any
- * object this attempt found that is **not** an available file's: an upload that was put and never
- * completed, or an object no row names (written to the bucket outside this platform). The first
- * half is durable: it is read from rows the deletion's own rollback restores, so a retry that finds
- * the prefix already empty reports it again. The second half is per attempt, since after the first
- * attempt nothing records that those objects existed.
+ * object this attempt found, anywhere, that is **not** an available file's: an upload that was put
+ * and never completed, or an object no row names (written to the bucket outside this platform). The
+ * first half is durable: it is read from rows the deletion's own rollback restores, so a retry that
+ * finds the prefix already empty reports it again. The second half is per attempt, since after the
+ * first attempt nothing records that those objects existed.
  *
- * **It asks the bucket whether it keeps versions first** (ADR-0657). A plain delete in a bucket whose
+ * **It asks each bucket whether it keeps versions first** (ADR-0657). A plain delete in a bucket whose
  * versioning is enabled or suspended adds a delete marker and keeps every version, so the prefix
  * would list empty while every object the tenant ever stored was still there for anyone who can list
- * versions. A versioned bucket is emptied version by version, delete markers included, and the
- * attestation says which kind of delete was done and how many versions it removed. A probe that fails
- * is a failed erasure: guessing "unversioned" would attest a deletion of bytes that are still stored.
+ * versions. A versioned bucket is emptied version by version, delete markers included. A probe that
+ * fails is a failed erasure: guessing "unversioned" would attest a deletion of bytes still stored.
  *
  * Every read here is a plain `SELECT` on the serving connection. The deletion has already deleted
  * these rows inside its own uncommitted transaction, so an `UPDATE` would wait on that transaction
@@ -235,66 +257,159 @@ export function buildObjectStorageEraser(opts: {
   readonly store: PostgresFileStore;
   readonly objects: S3ObjectStore;
   readonly keyPrefix: string;
+  /** Earlier buckets on the same endpoint and credentials (ADR-0647), never the configured one. */
+  readonly previousBuckets?: readonly S3ObjectStore[];
+  /** Earlier key prefixes, `""` for none (ADR-0647), never the configured one. */
+  readonly previousKeyPrefixes?: readonly string[];
   readonly clock?: () => Date;
 }): ObjectStorageEraser {
-  return async (tenantId) => {
+  const locations = objectStorageLocations(opts);
+  const erase = async (tenantId: string): Promise<ObjectStorageErasure> => {
     const extra = { count: 0, bytes: 0 };
-    const prefix = tenantObjectPrefix(opts.keyPrefix, tenantId);
     const notAvailable = async (keys: readonly string[]): Promise<Set<string>> => {
       const known = await opts.store.knownKeys(tenantId, keys);
       return new Set(keys.filter((k) => known.get(k)?.status !== "available"));
     };
-    const bucketVersioning = await opts.objects.versioning();
-    let versionsDeleted = 0;
-    let deleteMarkersDeleted = 0;
-    if (bucketVersioning === "unversioned") {
-      await opts.objects.erasePrefix(prefix, {
-        beforeDelete: async (batch) => {
-          const stray = await notAvailable(batch.map((o) => o.key));
-          for (const o of batch) {
-            if (stray.has(o.key)) {
-              extra.count += 1;
-              extra.bytes += o.size;
+    const evidence: ObjectStorageLocationEvidence[] = [];
+    for (const location of locations) {
+      const prefix = tenantObjectPrefix(location.keyPrefix, tenantId);
+      const bucketVersioning = await location.objects.versioning();
+      let objectsRemoved = 0;
+      let versionsDeleted = 0;
+      let deleteMarkersDeleted = 0;
+      if (bucketVersioning === "unversioned") {
+        const { erased } = await location.objects.erasePrefix(prefix, {
+          beforeDelete: async (batch) => {
+            const stray = await notAvailable(batch.map((o) => o.key));
+            for (const o of batch) {
+              if (stray.has(o.key)) {
+                extra.count += 1;
+                extra.bytes += o.size;
+              }
             }
-          }
-        },
-      });
-    } else {
-      // A key is counted as an object once, from its current version, the first time any version of
-      // it is listed: the walk re-lists from the start after each batch, and S3 promotes the next
-      // older version when the current one is deleted by id, so a later round would otherwise count
-      // that promoted version as an object of its own.
-      const keysSeen = new Set<string>();
-      const { erased } = await opts.objects.eraseAllVersionsUnderPrefix(prefix, {
-        beforeDelete: async (batch) => {
-          const current = batch.filter(
-            (v) => v.isLatest && !v.deleteMarker && !keysSeen.has(v.key),
-          );
-          for (const v of batch) keysSeen.add(v.key);
-          if (current.length === 0) return;
-          const stray = await notAvailable(current.map((v) => v.key));
-          for (const v of current) {
-            if (stray.has(v.key)) {
-              extra.count += 1;
-              extra.bytes += v.size;
+          },
+        });
+        objectsRemoved = erased.length;
+      } else {
+        // A key is counted as an object once, from its current version, the first time any version of
+        // it is listed: the walk re-lists from the start after each batch, and S3 promotes the next
+        // older version when the current one is deleted by id, so a later round would otherwise count
+        // that promoted version as an object of its own. Per location, since two buckets may each hold
+        // an object under the same key.
+        const keysSeen = new Set<string>();
+        const { erased } = await location.objects.eraseAllVersionsUnderPrefix(prefix, {
+          beforeDelete: async (batch) => {
+            const current = batch.filter(
+              (v) => v.isLatest && !v.deleteMarker && !keysSeen.has(v.key),
+            );
+            for (const v of batch) keysSeen.add(v.key);
+            objectsRemoved += current.length;
+            if (current.length === 0) return;
+            const stray = await notAvailable(current.map((v) => v.key));
+            for (const v of current) {
+              if (stray.has(v.key)) {
+                extra.count += 1;
+                extra.bytes += v.size;
+              }
             }
-          }
-        },
-      });
-      for (const v of erased) {
-        if (v.deleteMarker) deleteMarkersDeleted += 1;
-        else versionsDeleted += 1;
+          },
+        });
+        for (const v of erased) {
+          if (v.deleteMarker) deleteMarkersDeleted += 1;
+          else versionsDeleted += 1;
+        }
       }
+      evidence.push({
+        bucket: location.objects.bucket,
+        keyPrefix: location.keyPrefix,
+        current: location.current,
+        bucketVersioning,
+        objectsRemoved,
+        versionsDeleted,
+        deleteMarkersDeleted,
+      });
     }
+    const current = evidence.find((e) => e.current);
+    if (current === undefined) throw new Error("the configured location was not examined");
     const tally = await opts.store.availableTally(tenantId);
     return {
       bucket: opts.objects.bucket,
       fileCount: tally.fileCount + extra.count,
       storageBytes: tally.storageBytes + extra.bytes,
       erasedAt: (opts.clock ?? ((): Date => new Date()))().toISOString(),
-      versioning: { bucketVersioning, versionsDeleted, deleteMarkersDeleted },
+      versioning: {
+        bucketVersioning: current.bucketVersioning,
+        versionsDeleted: current.versionsDeleted,
+        deleteMarkersDeleted: current.deleteMarkersDeleted,
+      },
+      locations: evidence,
     };
   };
+  const reach = async (tenantId: string): Promise<ObjectStorageUnreachableLocation[]> => {
+    const unreachable: ObjectStorageUnreachableLocation[] = [];
+    for (const location of locations) {
+      const prefix = tenantObjectPrefix(location.keyPrefix, tenantId);
+      try {
+        const state = await location.objects.versioning();
+        // The listing the erasure will walk, one page of it: a read the bucket policy or the
+        // credentials refuse fails here, before anything is destroyed.
+        if (state === "unversioned") await location.objects.listPage(prefix, null);
+        else await location.objects.listVersionsPage(prefix, null);
+      } catch (err) {
+        unreachable.push({ location: describeLocation(location), detail: reachCause(err) });
+      }
+    }
+    return unreachable;
+  };
+  return Object.assign(erase, { reach });
+}
+
+interface ErasureLocation {
+  readonly objects: S3ObjectStore;
+  readonly keyPrefix: string;
+  readonly current: boolean;
+}
+
+/**
+ * Every bucket and key prefix a deployment declares, configured first (ADR-0663): the product of its
+ * buckets and its prefixes, because the two are declared separately and nothing records which prefix
+ * was used in which bucket.
+ */
+function objectStorageLocations(opts: {
+  readonly objects: S3ObjectStore;
+  readonly keyPrefix: string;
+  readonly previousBuckets?: readonly S3ObjectStore[];
+  readonly previousKeyPrefixes?: readonly string[];
+}): readonly ErasureLocation[] {
+  const buckets: S3ObjectStore[] = [opts.objects];
+  for (const b of opts.previousBuckets ?? [])
+    if (!buckets.some((x) => x.bucket === b.bucket)) buckets.push(b);
+  const prefixes = [opts.keyPrefix];
+  for (const p of opts.previousKeyPrefixes ?? []) if (!prefixes.includes(p)) prefixes.push(p);
+  const out: ErasureLocation[] = [];
+  for (const objects of buckets) {
+    for (const keyPrefix of prefixes) {
+      out.push({
+        objects,
+        keyPrefix,
+        current: objects === opts.objects && keyPrefix === opts.keyPrefix,
+      });
+    }
+  }
+  return out;
+}
+
+function describeLocation(location: ErasureLocation): string {
+  return (
+    `bucket ${location.objects.bucket}, key prefix ` +
+    (location.keyPrefix === "" ? NO_KEY_PREFIX_TOKEN : location.keyPrefix)
+  );
+}
+
+/** The store's own answer, which names no URL and no key material, or the error's name alone. */
+function reachCause(err: unknown): string {
+  if (err instanceof S3RequestFailed) return err.message;
+  return err instanceof Error ? err.name : "unknown error";
 }
 
 /** The global `fetch`, narrowed. Separate so a test can hand the store its own. */

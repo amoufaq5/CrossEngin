@@ -4,15 +4,20 @@ import { RETENTION_OBLIGATIONS, type RetentionObligation } from "./gdpr-deletion
 import { populateTombstoneHashes, verifyTombstoneHashes } from "./tombstone-proof.js";
 import {
   DeletionScopeSchema,
+  OBJECT_STORAGE_VERSIONING_STATES,
+  ObjectStorageLocationListSchema,
   TombstoneRecordSchema,
   TombstoneErasureCoverageSchema,
   TombstoneRecordStorageDeclarationSchema,
   asCapabilityDeclaration,
+  proofVersionCoversObjectStorageCoverage,
   proofVersionCoversRetentionClaim,
   type DeletionScope,
+  type ObjectStorageLocationEvidence,
   type TombstoneAnchor,
   type TombstoneErasureCoverage,
   type TombstoneKind,
+  type TombstoneObjectStorageCoverage,
   type TombstoneRecord,
   type TombstoneRecordStorageDeclaration,
 } from "./tombstones.js";
@@ -505,14 +510,6 @@ export const ScopeContributionSchema = z
 export type ScopeContribution = z.infer<typeof ScopeContributionSchema>;
 
 /**
- * What `GetBucketVersioning` said of the bucket an object-storage erasure emptied (ADR-0657). Restated
- * here rather than imported, because this package does not depend on the object store's client;
- * `@crossengin/files-s3`'s `BUCKET_VERSIONING_STATES` is the same three words.
- */
-export const OBJECT_STORAGE_VERSIONING_STATES = ["unversioned", "enabled", "suspended"] as const;
-export type ObjectStorageVersioningState = (typeof OBJECT_STORAGE_VERSIONING_STATES)[number];
-
-/**
  * How an object-storage erasure reached the stored bytes (ADR-0657): whether the bucket keeps
  * versions, and — when it does — how many object versions and delete markers it removed one by one.
  *
@@ -520,10 +517,9 @@ export type ObjectStorageVersioningState = (typeof OBJECT_STORAGE_VERSIONING_STA
  * so "the prefix lists empty" says nothing on its own. This block says which kind of delete was done.
  * It carries counts of versions, never keys: a key names a tenant's file, and the counts are the claim.
  *
- * It is **evidence beside the proof, not inside the signed bytes**: the content manifest commits to the
- * composed scope, and this block composes into nothing. Putting it under a digest would need a new
- * content tag (ADR-0329's rule); until then a tamper of this block is visible only by comparing it with
- * the erasure's own log line.
+ * It describes the **configured** bucket alone and stays evidence beside the proof. Since ADR-0663 the
+ * attestation also carries `objectStorageLocations` — every bucket and key prefix the erasure examined,
+ * the configured one included, with these same facts for each — and those are what a v6 proof signs.
  */
 export const ObjectStorageVersioningEvidenceSchema = z
   .object({
@@ -575,6 +571,13 @@ export const DeletionAttestationSchema = z
     retainedDataReference: z.string().min(1).optional(),
     /** `object_storage` only (ADR-0657): whether the bucket kept versions and which delete was done. */
     objectStorageVersioning: ObjectStorageVersioningEvidenceSchema.optional(),
+    /**
+     * `object_storage` only (ADR-0663): every bucket and key prefix the erasure examined for the
+     * tenant — the configured one and each earlier one the deployment declares — with what it found in
+     * each. A v6 proof signs exactly this list, derived from the attestation and never supplied beside
+     * it, so the signed locations and the evidence cannot disagree.
+     */
+    objectStorageLocations: ObjectStorageLocationListSchema.optional(),
     /** Who or what attested. Free text: a subsystem is not a `meta.users` row (ADR-0289). */
     attestedBy: z.string().min(1),
     attestedAt: z.string().datetime({ offset: true }),
@@ -673,6 +676,54 @@ export const DeletionAttestationSchema = z
           code: z.ZodIssueCode.custom,
           path: ["objectStorageVersioning", "versionsDeleted"],
           message: "a 'nothing_to_erase' attestation cannot report object versions deleted",
+        });
+      }
+    }
+    if (v.objectStorageLocations !== undefined) {
+      if (v.subsystem !== "object_storage") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["objectStorageLocations"],
+          message: `${v.subsystem} keeps no bucket, so it cannot report the buckets it examined`,
+        });
+      } else {
+        const locations = v.objectStorageLocations;
+        if (
+          v.outcome === "nothing_to_erase" &&
+          locations.some((l) => l.objectsRemoved + l.versionsDeleted > 0)
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["objectStorageLocations"],
+            message:
+              "a 'nothing_to_erase' attestation cannot report objects or versions removed anywhere",
+          });
+        }
+        const current = locations.find((l) => l.current);
+        const single = v.objectStorageVersioning;
+        if (
+          current !== undefined &&
+          single !== undefined &&
+          (current.bucketVersioning !== single.bucketVersioning ||
+            current.versionsDeleted !== single.versionsDeleted ||
+            current.deleteMarkersDeleted !== single.deleteMarkersDeleted)
+        ) {
+          // Two accounts of one bucket in one attestation; the signed one must not be the other.
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["objectStorageVersioning"],
+            message: "the configured bucket's versioning disagrees with its entry in the locations",
+          });
+        }
+        const examined = new Set(locations.map((l) => l.bucket));
+        (v.scope?.objectStorageBuckets ?? []).forEach((b, i) => {
+          if (!examined.has(b)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["scope", "objectStorageBuckets", i],
+              message: `${b} is in the scope and in no location the erasure examined`,
+            });
+          }
         });
       }
     }
@@ -1099,6 +1150,7 @@ export function assembleTombstone(input: TombstoneAssemblyInput): TombstoneAssem
 
   if (refusals.length > 0) return { ok: false, refusals };
 
+  const objectStorageCoverage = objectStorageCoverageOf(parsed);
   const first = retained[0];
   const candidate = {
     id: input.id,
@@ -1161,13 +1213,27 @@ export function assembleTombstone(input: TombstoneAssemblyInput): TombstoneAssem
     // ADR-0610 moves it to `v5` when the caller supplies the erasure's coverage — which tables it
     // examined and which it left — so "we looked and found nothing" stops composing the same bytes
     // as "we did not look".
+    //
+    // ADR-0663 moves it to `v6` when, beside that coverage, the `object_storage` attestation lists the
+    // buckets and key prefixes its erasure examined — derived from the attestation, never supplied
+    // beside it, so the signed locations are the evidence. Without a list (a deployment with no
+    // object storage, or a caller attesting object storage it erased by other means) the proof stays
+    // v5, whose bytes say in the version field that they cover no locations.
     ...(declaration !== undefined && recordStorage !== undefined
       ? {
-          proofVersion: erasureCoverage !== undefined ? ("v5" as const) : ("v4" as const),
+          proofVersion:
+            erasureCoverage !== undefined && objectStorageCoverage !== null
+              ? ("v6" as const)
+              : erasureCoverage !== undefined
+                ? ("v5" as const)
+                : ("v4" as const),
           capabilityDeclaration: asCapabilityDeclaration(declaration),
           retainedObligations: [...retainedObligations(parsed)],
           recordStorage,
           ...(erasureCoverage !== undefined ? { erasureCoverage } : {}),
+          ...(erasureCoverage !== undefined && objectStorageCoverage !== null
+            ? { objectStorageCoverage }
+            : {}),
         }
       : {}),
   };
@@ -1258,6 +1324,42 @@ export function retainedObligations(
 }
 
 /**
+ * The v6 object-storage coverage the attestations carry (ADR-0663): the `object_storage`
+ * attestation's locations, or `null` when none lists them. One derivation for the assembler and for
+ * `tombstoneMatchesAttestations`, so the two cannot come to read the evidence differently.
+ */
+export function objectStorageCoverageOf(
+  attestations: readonly DeletionAttestation[],
+): TombstoneObjectStorageCoverage | null {
+  const locations = attestations.find(
+    (a) => a.subsystem === "object_storage" && a.objectStorageLocations !== undefined,
+  )?.objectStorageLocations;
+  return locations === undefined ? null : canonicalObjectStorageCoverage({ locations });
+}
+
+/**
+ * The coverage with each location's fields spelled out in one order, so a comparison by
+ * serialisation does not depend on the order a producer happened to build its objects in.
+ */
+function canonicalObjectStorageCoverage(
+  coverage: TombstoneObjectStorageCoverage,
+): TombstoneObjectStorageCoverage {
+  return {
+    locations: coverage.locations.map(
+      (l): ObjectStorageLocationEvidence => ({
+        bucket: l.bucket,
+        keyPrefix: l.keyPrefix,
+        current: l.current,
+        bucketVersioning: l.bucketVersioning,
+        objectsRemoved: l.objectsRemoved,
+        versionsDeleted: l.versionsDeleted,
+        deleteMarkersDeleted: l.deleteMarkersDeleted,
+      }),
+    ),
+  };
+}
+
+/**
  * Re-checks a stored tombstone against the attestations it was built from.
  *
  * The record commits to a scope; this answers whether that scope is still the one those reports
@@ -1288,6 +1390,19 @@ export function tombstoneMatchesAttestations(
     JSON.stringify(canonicalScope(recomposed.data)) !== JSON.stringify(canonicalScope(record.scope))
   ) {
     return false;
+  }
+  if (proofVersionCoversObjectStorageCoverage(record.proofVersion)) {
+    // The signed locations must be the ones the evidence carries; a record whose attestations list
+    // none, or other ones, does not agree with them (ADR-0663).
+    const derived = objectStorageCoverageOf(attestations);
+    if (
+      derived === null ||
+      record.objectStorageCoverage === undefined ||
+      JSON.stringify(derived) !==
+        JSON.stringify(canonicalObjectStorageCoverage(record.objectStorageCoverage))
+    ) {
+      return false;
+    }
   }
   if (!proofVersionCoversRetentionClaim(record.proofVersion)) return true;
   const claimed = record.retainedObligations;

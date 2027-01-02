@@ -91,9 +91,10 @@ export interface DeclaredStoragePort {
   /**
    * Deletes one object in one of `removableBuckets`; an object already gone is not an error. In a
    * versioned bucket every version and delete marker of the key is deleted (ADR-0647), because a plain
-   * delete there removes nothing; answers which of the two it did.
+   * delete there removes nothing; answers which of the two it did. `signal` aborts every request the
+   * delete makes (ADR-0663), and an abort rejects.
    */
-  remove(ref: DeclaredObjectRef): Promise<"deleted" | "versions_deleted">;
+  remove(ref: DeclaredObjectRef, signal?: AbortSignal): Promise<"deleted" | "versions_deleted">;
 }
 
 /**
@@ -103,6 +104,13 @@ export interface DeclaredStoragePort {
  * is aborted, the delivery is refused `r2_put_timed_out`, and the lock is released with the slot run.
  */
 export const DECLARED_OBJECT_PUT_TIMEOUT_MS = 60_000;
+/**
+ * How long the sweep's delete of one object may take under that object's lock (ADR-0663) — the same
+ * bound as a write, for the write's reason: the sweep holds the lock and a database connection for the
+ * whole delete, and in a versioned bucket a delete is a listing and one or more batch requests. Past it
+ * every request is aborted, the delete counts as failed, its row is kept and the next sweep asks again.
+ */
+export const DECLARED_OBJECT_REMOVE_TIMEOUT_MS = DECLARED_OBJECT_PUT_TIMEOUT_MS;
 /**
  * How long a run or a sweep waits for an object's lock (ADR-0657): the longest a holder can keep it —
  * one bounded write, and the delivery row recorded after it — with a margin. Past it a run refuses the
@@ -184,7 +192,12 @@ export interface DeclaredScheduleDeps {
   readonly onObjectSweep?: (sweep: DeclaredObjectSweep) => void;
   /** The object write's bound; `DECLARED_OBJECT_PUT_TIMEOUT_MS` when absent (ADR-0657). */
   readonly objectPutTimeoutMs?: number;
-  /** The wait for an object's lock; the write's bound plus `DECLARED_OBJECT_LOCK_WAIT_MARGIN_MS` when absent. */
+  /** The sweep's delete bound; `DECLARED_OBJECT_REMOVE_TIMEOUT_MS` when absent (ADR-0663). */
+  readonly objectRemoveTimeoutMs?: number;
+  /**
+   * The wait for an object's lock; the longer of the write's and the delete's bounds plus
+   * `DECLARED_OBJECT_LOCK_WAIT_MARGIN_MS` when absent.
+   */
   readonly objectLockWaitMs?: number;
   readonly now?: () => Date;
 }
@@ -306,6 +319,7 @@ export class DeclaredReportScheduleRunner {
   constructor(private readonly deps: DeclaredScheduleDeps) {
     for (const [name, ms] of [
       ["objectPutTimeoutMs", deps.objectPutTimeoutMs],
+      ["objectRemoveTimeoutMs", deps.objectRemoveTimeoutMs],
       ["objectLockWaitMs", deps.objectLockWaitMs],
     ] as const) {
       if (ms !== undefined && (!Number.isInteger(ms) || ms < 1))
@@ -317,9 +331,15 @@ export class DeclaredReportScheduleRunner {
     return this.deps.objectPutTimeoutMs ?? DECLARED_OBJECT_PUT_TIMEOUT_MS;
   }
 
+  private objectRemoveTimeoutMs(): number {
+    return this.deps.objectRemoveTimeoutMs ?? DECLARED_OBJECT_REMOVE_TIMEOUT_MS;
+  }
+
   private objectLockWaitMs(): number {
     return (
-      this.deps.objectLockWaitMs ?? this.objectPutTimeoutMs() + DECLARED_OBJECT_LOCK_WAIT_MARGIN_MS
+      this.deps.objectLockWaitMs ??
+      Math.max(this.objectPutTimeoutMs(), this.objectRemoveTimeoutMs()) +
+        DECLARED_OBJECT_LOCK_WAIT_MARGIN_MS
     );
   }
 
@@ -383,13 +403,19 @@ export class DeclaredReportScheduleRunner {
           ref,
           async () => {
             if (await store.objectLive(tenantId, ref, legacyBucket, now)) return "live" as const;
-            return storage.remove(ref);
+            // Bounded (ADR-0663): a store that stops answering would otherwise hold this lock and the
+            // connection under it for as long as it stayed silent.
+            return removeWithin(storage, ref, this.objectRemoveTimeoutMs());
           },
           // A run holding the key gives it up within its bounded write (ADR-0657); a sweep waiting
           // longer than that counts a failed delete and the next sweep asks again.
           { waitMs: this.objectLockWaitMs() },
         );
         if (outcome === "live") continue;
+        if (outcome === "timed_out") {
+          failed += 1;
+          continue;
+        }
         removed += 1;
         if (outcome === "versions_deleted") versionsRemoved += 1;
         released.push(ref);
@@ -939,7 +965,8 @@ function emptyRun(
  * One object write, bounded (ADR-0657). The request is aborted at `ms` and the answer is `timed_out`;
  * a store that ignores the abort is not waited on either, since the race settles at the bound. An abort
  * cannot recall a request the store had already fully received, so an object may still land after a
- * timeout — with no row naming it, which the next slot's write of the same key replaces.
+ * timeout. Its refused delivery row names the key (`r2_put_timed_out`), and the sweep deletes what such
+ * a row names once it expires, as it does for a delivered row (ADR-0663).
  */
 export async function putWithin(
   storage: Pick<DeclaredStoragePort, "put">,
@@ -948,6 +975,30 @@ export async function putWithin(
   contentType: string,
   ms: number,
 ): Promise<"written" | "timed_out"> {
+  const out = await withinBound(
+    (signal) => storage.put(key, body, contentType, signal).then(() => "written" as const),
+    ms,
+  );
+  return out;
+}
+
+/**
+ * One object delete, bounded (ADR-0663) the way a write is: every request it makes is aborted at `ms`
+ * and the answer is `timed_out`. A delete the store received before the abort may still complete,
+ * which is harmless — the row is kept and the next sweep's delete of a gone object succeeds.
+ */
+export async function removeWithin(
+  storage: Pick<DeclaredStoragePort, "remove">,
+  ref: DeclaredObjectRef,
+  ms: number,
+): Promise<"deleted" | "versions_deleted" | "timed_out"> {
+  return withinBound((signal) => storage.remove(ref, signal), ms);
+}
+
+async function withinBound<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  ms: number,
+): Promise<T | "timed_out"> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<"timed_out">((resolve) => {
@@ -957,10 +1008,7 @@ export async function putWithin(
     }, ms);
   });
   try {
-    return await Promise.race([
-      storage.put(key, body, contentType, controller.signal).then(() => "written" as const),
-      timedOut,
-    ]);
+    return await Promise.race([run(controller.signal), timedOut]);
   } finally {
     clearTimeout(timer);
   }

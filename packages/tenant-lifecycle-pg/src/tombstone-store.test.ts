@@ -7,6 +7,7 @@ import {
   type DeletionAttestation,
   type TombstoneRecord,
   type TombstoneRecordStorageDeclaration,
+  populateTombstoneHashes,
 } from "@crossengin/tenant-lifecycle";
 import { describe, expect, it } from "vitest";
 
@@ -251,6 +252,12 @@ function rowOf(
     // every honest v4 proof and there is no column default to rescue it.
     record_storage:
       record.recordStorage === undefined ? null : JSON.stringify(record.recordStorage),
+    erasure_coverage:
+      record.erasureCoverage === undefined ? null : JSON.stringify(record.erasureCoverage),
+    object_storage_coverage:
+      record.objectStorageCoverage === undefined
+        ? null
+        : JSON.stringify(record.objectStorageCoverage),
     chain_entry_hash: ENTRY_HASH,
     chain_sequence_number: 7,
     ...over,
@@ -271,7 +278,9 @@ describe("the column list", () => {
     expect(TOMBSTONE_COLUMNS).toContain("record_storage");
     // ADR-0610: the erasure coverage the v5 bytes sign.
     expect(TOMBSTONE_COLUMNS).toContain("erasure_coverage");
-    expect(TOMBSTONE_COLUMNS).toHaveLength(23);
+    // ADR-0663: the object-storage coverage the v6 bytes sign.
+    expect(TOMBSTONE_COLUMNS).toContain("object_storage_coverage");
+    expect(TOMBSTONE_COLUMNS).toHaveLength(24);
   });
 
   it("names a column the catalog declares, once each", () => {
@@ -546,6 +555,38 @@ describe("read and listForTenant", () => {
   it("returns null for a tombstone that is not there", async () => {
     const { conn, anchorer } = fakePg([]);
     expect(await new PostgresTombstoneStore(conn, anchorer).read("tomb_missing00001")).toBeNull();
+  });
+
+  it("round-trips a v6 record's object-storage coverage, and a row without it reads as refused (ADR-0663)", async () => {
+    const record = populateTombstoneHashes({
+      ...recordOf(),
+      proofVersion: "v6" as const,
+      erasureCoverage: { examinedTables: ["meta.orders"], retainedTables: [] },
+      objectStorageCoverage: {
+        locations: [
+          {
+            bucket: "files-now",
+            keyPrefix: "",
+            current: true,
+            bucketVersioning: "enabled" as const,
+            objectsRemoved: 0,
+            versionsDeleted: 0,
+            deleteMarkersDeleted: 2,
+          },
+        ],
+      },
+    });
+    const { conn, anchorer } = fakePg([rowOf(record)]);
+    const stored = await new PostgresTombstoneStore(conn, anchorer).read(record.id);
+    expect(stored?.record.objectStorageCoverage).toEqual(record.objectStorageCoverage);
+    expect(verifyTombstoneHashes(stored!.record)).toEqual({
+      contentManifestOk: true,
+      proofOk: true,
+    });
+    const dropped = fakePg([rowOf(record, { object_storage_coverage: null })]);
+    await expect(
+      new PostgresTombstoneStore(dropped.conn, dropped.anchorer).read(record.id),
+    ).rejects.toThrow();
   });
 
   it("round-trips a stored record through the contract", async () => {

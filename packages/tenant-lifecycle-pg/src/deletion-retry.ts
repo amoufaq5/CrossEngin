@@ -103,6 +103,8 @@ export const DELETION_REFUSAL_RETRYABILITY: {
     schema_not_droppable: "retry",
     external_dependents: "retry",
     preflight_failed: "retry",
+    // A declared bucket could not be reached (ADR-0663), asked before anything was destroyed.
+    object_storage_unreachable: "retry",
   }),
   // The object store refused or did not answer (ADR-0487): the database was rolled back and some
   // objects may be gone, and an erasure is idempotent, so the retry finishes what this one started.

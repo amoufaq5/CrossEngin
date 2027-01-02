@@ -9,6 +9,8 @@ import {
   type DeletionCapabilities,
   type DeletionAttestation,
   type DeletionSubsystem,
+  sortObjectStorageLocations,
+  type ObjectStorageLocationEvidence,
   type ObjectStorageVersioningEvidence,
   type TombstoneAnchor,
   type TenantLifecycleState,
@@ -179,6 +181,22 @@ export interface ObjectStorageErasure {
    * figure for objects no row names — a retry that finds the prefix empty reports none removed.
    */
   readonly versioning: ObjectStorageVersioningEvidence;
+  /**
+   * Every bucket and key prefix the erasure emptied of the tenant's objects (ADR-0663): the configured
+   * one (`current`, matching `bucket` and `versioning`) and each earlier one the deployment declares.
+   * Required, for `versioning`'s reason: an eraser that cannot say where it looked cannot say the
+   * tenant's objects are gone from everywhere the deployment ever wrote them.
+   */
+  readonly locations: readonly ObjectStorageLocationEvidence[];
+}
+
+/**
+ * One location the object store could not be shown to serve, named before anything is destroyed
+ * (ADR-0663). `location` is the bucket and the deployment's key prefix — configuration, never a key.
+ */
+export interface ObjectStorageUnreachableLocation {
+  readonly location: string;
+  readonly detail: string;
 }
 
 /**
@@ -200,7 +218,19 @@ export interface ObjectStorageErasure {
  * refused and the self-exempting dispositions are refused, exactly as for the two subsystems it
  * performs unconditionally.
  */
-export type ObjectStorageEraser = (tenantId: string) => Promise<ObjectStorageErasure>;
+export interface ObjectStorageEraser {
+  (tenantId: string): Promise<ObjectStorageErasure>;
+  /**
+   * Asks every location the erasure will empty whether it can be reached — its versioning read and a
+   * listing under the tenant's prefix — **before the first destructive statement** (ADR-0663), so a
+   * bucket this deployment declares and cannot reach refuses the deletion by name with nothing
+   * destroyed, rather than failing halfway through the objects after other buckets were emptied.
+   * Answers the locations it could not reach; it touches no object. It cannot show a delete would be
+   * permitted — only a delete shows that — so a missing delete permission still fails in the
+   * `objects` stage.
+   */
+  readonly reach: (tenantId: string) => Promise<readonly ObjectStorageUnreachableLocation[]>;
+}
 
 /**
  * The `preflight` stage's vocabulary (ADR-0477): what `PipelinePreflightWithin` may answer.
@@ -228,6 +258,13 @@ export const PIPELINE_PREFLIGHT_REFUSAL_REASONS = [
   "schema_not_droppable",
   "external_dependents",
   "preflight_failed",
+  /**
+   * A bucket and key prefix the object erasure would empty could not be reached (ADR-0663): its
+   * versioning read or a listing under the tenant's prefix failed. Asked before the first destructive
+   * statement, so nothing — no row and no object — was destroyed. Credentials, a bucket policy or an
+   * outage are the deployment's to fix.
+   */
+  "object_storage_unreachable",
 ] as const;
 export type PipelinePreflightRefusalReason = (typeof PIPELINE_PREFLIGHT_REFUSAL_REASONS)[number];
 
@@ -857,6 +894,31 @@ export async function deleteTenantAtomically(
         }
       }
 
+      // Every bucket and key prefix the object erasure will empty, asked before anything is destroyed
+      // (ADR-0663): a declared location this deployment cannot reach refuses here, returned, rather
+      // than after the database erasures and some other bucket's objects.
+      if (input.objectStorage !== undefined) {
+        let unreachable: readonly ObjectStorageUnreachableLocation[];
+        try {
+          unreachable = await input.objectStorage.reach(input.tenantId);
+        } catch (err) {
+          unreachable = [{ location: "object storage", detail: objectErasureCause(err) }];
+        }
+        if (unreachable.length > 0) {
+          return {
+            ok: false,
+            refusals: unreachable.map((u) => ({
+              stage: "preflight" as const,
+              reason: "object_storage_unreachable",
+              detail:
+                `${u.location} could not be reached (${u.detail}); nothing was destroyed. The` +
+                " deletion empties the tenant's objects from every bucket and key prefix this" +
+                " deployment declares, so each must be reachable",
+            })),
+          };
+        }
+      }
+
       // Read before the erasure empties the memberships, which are the only record of who the
       // company's members were (ADR-0610).
       const members = await memberUserIdsWithin(tx, input.tenantId, { schema: metaSchema });
@@ -933,12 +995,27 @@ export async function deleteTenantAtomically(
         // A deleted version is stored bytes destroyed even when no file was current (a file deleted
         // earlier, behind a delete marker, kept its versions): that is an erasure, not nothing to
         // erase (ADR-0657). A delete marker alone holds no bytes and does not count.
+        //
+        // The locations go on the attestation sorted (ADR-0663), which is the one order the v6 bytes
+        // accept. The scope names the configured bucket — where the available files the count is
+        // read from live — and every other bucket this attempt removed something from.
+        const locations = sortObjectStorageLocations(objects.locations);
+        const versionsDeleted = locations.reduce((n, l) => n + l.versionsDeleted, 0);
+        const buckets = [
+          ...new Set([
+            objects.bucket,
+            ...locations
+              .filter((l) => l.objectsRemoved + l.versionsDeleted > 0)
+              .map((l) => l.bucket),
+          ]),
+        ].sort();
         objectAttestation =
-          objects.fileCount === 0 && objects.versioning.versionsDeleted === 0
+          objects.fileCount === 0 && versionsDeleted === 0
             ? {
                 subsystem: "object_storage",
                 outcome: "nothing_to_erase",
                 objectStorageVersioning: objects.versioning,
+                objectStorageLocations: locations,
                 attestedBy,
                 attestedAt: objects.erasedAt,
               }
@@ -946,11 +1023,12 @@ export async function deleteTenantAtomically(
                 subsystem: "object_storage",
                 outcome: "erased",
                 scope: {
-                  objectStorageBuckets: [objects.bucket],
+                  objectStorageBuckets: buckets,
                   fileCount: objects.fileCount,
                   storageBytes: objects.storageBytes,
                 },
                 objectStorageVersioning: objects.versioning,
+                objectStorageLocations: locations,
                 attestedBy,
                 attestedAt: objects.erasedAt,
               };

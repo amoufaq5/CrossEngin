@@ -4,11 +4,13 @@ import type { RetentionObligation } from "./gdpr-deletion.js";
 import {
   proofVersionCoversDeclaration,
   proofVersionCoversErasureCoverage,
+  proofVersionCoversObjectStorageCoverage,
   proofVersionCoversRecordStorage,
   proofVersionCoversRetentionClaim,
   type DeletionScope,
   type TombstoneCapabilityDeclaration,
   type TombstoneErasureCoverage,
+  type TombstoneObjectStorageCoverage,
   type TombstoneProofVersion,
   type TombstoneRecord,
   type TombstoneRecordStorageDeclaration,
@@ -77,7 +79,14 @@ const CONTENT_MANIFEST_DOMAIN_TAG_V4 = "crossengin.tombstone.content.v4\n";
 const CONTENT_MANIFEST_DOMAIN_TAG_V5 = "crossengin.tombstone.content.v5\n";
 
 /**
- * Unchanged, for all five versions. The proof payload commits to `contentManifestSha256`, which is
+ * v6 adds the object-storage coverage — every bucket and key prefix the object erasure examined and,
+ * for each, whether it keeps versions and what was removed there (ADR-0663). A **sixth tag**, for
+ * v2's reason once more: `crossengin.tombstone.content.v5` is what every stored v5 digest commits to.
+ */
+const CONTENT_MANIFEST_DOMAIN_TAG_V6 = "crossengin.tombstone.content.v6\n";
+
+/**
+ * Unchanged, for all six versions. The proof payload commits to `contentManifestSha256`, which is
  * itself version-bound by its tag, so the proof inherits the version without its own bytes moving —
  * and a v2, v3 or v4 record's `proofSha256` therefore still verifies with the same function and the
  * same stored digest semantics the forensic chain anchors (ADR-0318). The chain commits to
@@ -302,6 +311,64 @@ export function computeContentManifestSha256V5(
   );
 }
 
+/**
+ * The v6 body: the v5 fields plus the object-storage coverage. The locations are already sorted and
+ * duplicate-free — `ObjectStorageLocationListSchema` refuses anything else — so they go in as they
+ * are, each with its seven fields spelled out so a field added to the evidence later cannot slip into
+ * these bytes without a new tag.
+ */
+export function canonicalContentManifestV6(
+  scope: DeletionScope,
+  capabilityDeclaration: TombstoneCapabilityDeclaration,
+  retentionClaim: TombstoneRetentionClaim,
+  recordStorage: TombstoneRecordStorageDeclaration,
+  erasureCoverage: TombstoneErasureCoverage,
+  objectStorageCoverage: TombstoneObjectStorageCoverage,
+): string {
+  return canonicalStringify({
+    ...canonicalScopeFields(scope),
+    capabilityDeclaration,
+    retentionClaim: canonicalRetentionClaimFields(retentionClaim),
+    recordStorage,
+    erasureCoverage: {
+      examinedTables: [...erasureCoverage.examinedTables],
+      retainedTables: [...erasureCoverage.retainedTables],
+    },
+    objectStorageCoverage: {
+      locations: objectStorageCoverage.locations.map((l) => ({
+        bucket: l.bucket,
+        keyPrefix: l.keyPrefix,
+        current: l.current,
+        bucketVersioning: l.bucketVersioning,
+        objectsRemoved: l.objectsRemoved,
+        versionsDeleted: l.versionsDeleted,
+        deleteMarkersDeleted: l.deleteMarkersDeleted,
+      })),
+    },
+  });
+}
+
+export function computeContentManifestSha256V6(
+  scope: DeletionScope,
+  capabilityDeclaration: TombstoneCapabilityDeclaration,
+  retentionClaim: TombstoneRetentionClaim,
+  recordStorage: TombstoneRecordStorageDeclaration,
+  erasureCoverage: TombstoneErasureCoverage,
+  objectStorageCoverage: TombstoneObjectStorageCoverage,
+): string {
+  return sha256(
+    CONTENT_MANIFEST_DOMAIN_TAG_V6 +
+      canonicalContentManifestV6(
+        scope,
+        capabilityDeclaration,
+        retentionClaim,
+        recordStorage,
+        erasureCoverage,
+        objectStorageCoverage,
+      ),
+  );
+}
+
 /** What a content manifest is computed over, once the version and what it carries agree. */
 export type ContentManifestSubject =
   | { readonly proofVersion: "v1"; readonly scope: DeletionScope }
@@ -330,6 +397,15 @@ export type ContentManifestSubject =
       readonly retentionClaim: TombstoneRetentionClaim;
       readonly recordStorage: TombstoneRecordStorageDeclaration;
       readonly erasureCoverage: TombstoneErasureCoverage;
+    }
+  | {
+      readonly proofVersion: "v6";
+      readonly scope: DeletionScope;
+      readonly capabilityDeclaration: TombstoneCapabilityDeclaration;
+      readonly retentionClaim: TombstoneRetentionClaim;
+      readonly recordStorage: TombstoneRecordStorageDeclaration;
+      readonly erasureCoverage: TombstoneErasureCoverage;
+      readonly objectStorageCoverage: TombstoneObjectStorageCoverage;
     };
 
 /** The fields a content manifest is derived from. A `TombstoneRecord` satisfies it. */
@@ -342,6 +418,7 @@ export interface ContentManifestSource {
   readonly retainedDataReference?: string;
   readonly recordStorage?: TombstoneRecordStorageDeclaration;
   readonly erasureCoverage?: TombstoneErasureCoverage;
+  readonly objectStorageCoverage?: TombstoneObjectStorageCoverage;
 }
 
 /**
@@ -376,6 +453,38 @@ export function contentManifestSubjectOf(
   }
   if (proofVersionCoversErasureCoverage(version) !== (source.erasureCoverage !== undefined)) {
     return null;
+  }
+  if (
+    proofVersionCoversObjectStorageCoverage(version) !==
+    (source.objectStorageCoverage !== undefined)
+  ) {
+    return null;
+  }
+  if (version === "v6") {
+    if (
+      declaration === undefined ||
+      source.retainedObligations === undefined ||
+      source.recordStorage === undefined ||
+      source.erasureCoverage === undefined ||
+      source.objectStorageCoverage === undefined
+    ) {
+      return null;
+    }
+    return {
+      proofVersion: "v6",
+      scope: source.scope,
+      capabilityDeclaration: declaration,
+      retentionClaim: {
+        obligations: source.retainedObligations,
+        ...(source.retainedReason !== undefined ? { retainedReason: source.retainedReason } : {}),
+        ...(source.retainedDataReference !== undefined
+          ? { retainedDataReference: source.retainedDataReference }
+          : {}),
+      },
+      recordStorage: source.recordStorage,
+      erasureCoverage: source.erasureCoverage,
+      objectStorageCoverage: source.objectStorageCoverage,
+    };
   }
   if (version === "v5") {
     if (
@@ -451,6 +560,15 @@ export function contentManifestSubjectOf(
 
 export function canonicalContentManifestFor(subject: ContentManifestSubject): string {
   switch (subject.proofVersion) {
+    case "v6":
+      return canonicalContentManifestV6(
+        subject.scope,
+        subject.capabilityDeclaration,
+        subject.retentionClaim,
+        subject.recordStorage,
+        subject.erasureCoverage,
+        subject.objectStorageCoverage,
+      );
     case "v5":
       return canonicalContentManifestV5(
         subject.scope,
@@ -481,6 +599,15 @@ export function canonicalContentManifestFor(subject: ContentManifestSubject): st
 
 export function computeContentManifestSha256For(subject: ContentManifestSubject): string {
   switch (subject.proofVersion) {
+    case "v6":
+      return computeContentManifestSha256V6(
+        subject.scope,
+        subject.capabilityDeclaration,
+        subject.retentionClaim,
+        subject.recordStorage,
+        subject.erasureCoverage,
+        subject.objectStorageCoverage,
+      );
     case "v5":
       return computeContentManifestSha256V5(
         subject.scope,

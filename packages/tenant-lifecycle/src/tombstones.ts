@@ -161,8 +161,15 @@ export type TombstoneAnchor = z.infer<typeof TombstoneAnchorSchema>;
  * composed byte-identical bytes whenever the tables with rows were the same — "we looked and found
  * nothing there" and "we did not look there" were one claim. The coverage lists were reported in the
  * deletion's response and signed nowhere.
+ *
+ * `v6` adds the **object-storage coverage** (ADR-0663): every bucket and key prefix the object
+ * erasure examined — the configured one and each earlier one the deployment declares — and, for
+ * each, whether it keeps versions and how much was removed there. ADR-0657 put the versioning facts
+ * on the `object_storage` attestation as evidence beside the proof; a tamper of that block changed no
+ * digest, and a deletion that emptied one bucket and one that emptied three composed the same bytes
+ * whenever the buckets that lost objects were the same.
  */
-export const TOMBSTONE_PROOF_VERSIONS = ["v1", "v2", "v3", "v4", "v5"] as const;
+export const TOMBSTONE_PROOF_VERSIONS = ["v1", "v2", "v3", "v4", "v5", "v6"] as const;
 export type TombstoneProofVersion = (typeof TOMBSTONE_PROOF_VERSIONS)[number];
 export const TombstoneProofVersionSchema = z.enum(TOMBSTONE_PROOF_VERSIONS);
 
@@ -195,15 +202,53 @@ export const PROOF_VERSION_COVERAGE: Readonly<
       readonly retentionClaim: boolean;
       readonly recordStorage: boolean;
       readonly erasureCoverage: boolean;
+      readonly objectStorageCoverage: boolean;
     }
   >
 > = Object.freeze({
   /** The scope alone, and the only tag whose bytes carry nothing else. */
-  v1: { declaration: false, retentionClaim: false, recordStorage: false, erasureCoverage: false },
-  v2: { declaration: true, retentionClaim: false, recordStorage: false, erasureCoverage: false },
-  v3: { declaration: true, retentionClaim: true, recordStorage: false, erasureCoverage: false },
-  v4: { declaration: true, retentionClaim: true, recordStorage: true, erasureCoverage: false },
-  v5: { declaration: true, retentionClaim: true, recordStorage: true, erasureCoverage: true },
+  v1: {
+    declaration: false,
+    retentionClaim: false,
+    recordStorage: false,
+    erasureCoverage: false,
+    objectStorageCoverage: false,
+  },
+  v2: {
+    declaration: true,
+    retentionClaim: false,
+    recordStorage: false,
+    erasureCoverage: false,
+    objectStorageCoverage: false,
+  },
+  v3: {
+    declaration: true,
+    retentionClaim: true,
+    recordStorage: false,
+    erasureCoverage: false,
+    objectStorageCoverage: false,
+  },
+  v4: {
+    declaration: true,
+    retentionClaim: true,
+    recordStorage: true,
+    erasureCoverage: false,
+    objectStorageCoverage: false,
+  },
+  v5: {
+    declaration: true,
+    retentionClaim: true,
+    recordStorage: true,
+    erasureCoverage: true,
+    objectStorageCoverage: false,
+  },
+  v6: {
+    declaration: true,
+    retentionClaim: true,
+    recordStorage: true,
+    erasureCoverage: true,
+    objectStorageCoverage: true,
+  },
 });
 
 export const DECLARATION_BEARING_PROOF_VERSIONS: readonly TombstoneProofVersion[] = Object.freeze(
@@ -220,6 +265,15 @@ export const ERASURE_COVERAGE_BEARING_PROOF_VERSIONS: readonly TombstoneProofVer
 
 export function proofVersionCoversErasureCoverage(version: TombstoneProofVersion): boolean {
   return PROOF_VERSION_COVERAGE[version].erasureCoverage;
+}
+
+export const OBJECT_STORAGE_COVERAGE_BEARING_PROOF_VERSIONS: readonly TombstoneProofVersion[] =
+  Object.freeze(
+    TOMBSTONE_PROOF_VERSIONS.filter((v) => PROOF_VERSION_COVERAGE[v].objectStorageCoverage),
+  );
+
+export function proofVersionCoversObjectStorageCoverage(version: TombstoneProofVersion): boolean {
+  return PROOF_VERSION_COVERAGE[version].objectStorageCoverage;
 }
 
 export function proofVersionCoversDeclaration(version: TombstoneProofVersion): boolean {
@@ -427,6 +481,110 @@ export const TombstoneErasureCoverageSchema = z
 export type TombstoneErasureCoverage = z.infer<typeof TombstoneErasureCoverageSchema>;
 
 /**
+ * What `GetBucketVersioning` said of a bucket an object-storage erasure emptied (ADR-0657). Declared
+ * here, beside the record that signs it since ADR-0663, rather than in `tombstone-assembly.ts`, which
+ * imports this module; `@crossengin/files-s3`'s `BUCKET_VERSIONING_STATES` is the same three words.
+ */
+export const OBJECT_STORAGE_VERSIONING_STATES = ["unversioned", "enabled", "suspended"] as const;
+export type ObjectStorageVersioningState = (typeof OBJECT_STORAGE_VERSIONING_STATES)[number];
+
+/** An S3 bucket name, as the catalog constrains `object_bucket` (3 to 63 characters). */
+const BUCKET_NAME_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+/** A deployment's `OBJECT_STORAGE_KEY_PREFIX`: empty, or lower-case path segments ending in `/`. */
+const DEPLOYMENT_KEY_PREFIX_RE = /^(?:[a-z0-9][a-z0-9/_-]*\/)?$/;
+
+/**
+ * One bucket and key prefix an object-storage erasure examined for the tenant (ADR-0663), and what it
+ * found there.
+ *
+ * `keyPrefix` is the **deployment's** prefix (`OBJECT_STORAGE_KEY_PREFIX`, or an earlier one), never
+ * the tenant's: the tenant's objects sit under `<keyPrefix>t_<tenant>/`, and the tenant is already the
+ * record's. `current` marks the bucket and prefix the deployment writes to now; the others are the
+ * earlier ones it declares (`OBJECT_STORAGE_PREVIOUS_BUCKETS` / `_KEY_PREFIXES`, ADR-0647).
+ *
+ * It carries counts and never keys: a key names a tenant's file, and the counts are the claim.
+ * `objectsRemoved` counts the distinct keys that held a current object when the erasure first listed
+ * them; `versionsDeleted` and `deleteMarkersDeleted` are ADR-0657's version-by-version counts, and an
+ * unversioned bucket reports none of either. All three are per attempt: a retry after a partial run
+ * reports what the retry removed.
+ */
+export const ObjectStorageLocationEvidenceSchema = z
+  .object({
+    bucket: z.string().regex(BUCKET_NAME_RE),
+    keyPrefix: z.string().max(512).regex(DEPLOYMENT_KEY_PREFIX_RE),
+    current: z.boolean(),
+    bucketVersioning: z.enum(OBJECT_STORAGE_VERSIONING_STATES),
+    objectsRemoved: z.number().int().nonnegative(),
+    versionsDeleted: z.number().int().nonnegative(),
+    deleteMarkersDeleted: z.number().int().nonnegative(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.bucketVersioning === "unversioned" && v.versionsDeleted + v.deleteMarkersDeleted > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["bucketVersioning"],
+        message: "an unversioned bucket is emptied by plain deletes, so it removes no versions",
+      });
+    }
+  });
+export type ObjectStorageLocationEvidence = z.infer<typeof ObjectStorageLocationEvidenceSchema>;
+
+function locationOrder(a: ObjectStorageLocationEvidence, b: ObjectStorageLocationEvidence): number {
+  if (a.bucket !== b.bucket) return a.bucket < b.bucket ? -1 : 1;
+  if (a.keyPrefix !== b.keyPrefix) return a.keyPrefix < b.keyPrefix ? -1 : 1;
+  return 0;
+}
+
+/** Sorts locations into the one order the signed bytes accept (bucket, then key prefix). */
+export function sortObjectStorageLocations(
+  locations: readonly ObjectStorageLocationEvidence[],
+): ObjectStorageLocationEvidence[] {
+  return [...locations].sort(locationOrder);
+}
+
+/**
+ * The locations list, as both the attestation and the v6 bytes carry it (ADR-0663): at least one,
+ * **sorted by bucket then key prefix and free of duplicates**, refused otherwise rather than
+ * normalised (`TombstoneErasureCoverageSchema`'s reason), and exactly one `current`.
+ */
+export const ObjectStorageLocationListSchema = z
+  .array(ObjectStorageLocationEvidenceSchema)
+  .min(1)
+  .superRefine((list, ctx) => {
+    for (let i = 1; i < list.length; i++) {
+      const prev = list[i - 1];
+      const cur = list[i];
+      if (prev !== undefined && cur !== undefined && locationOrder(prev, cur) >= 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [i],
+          message:
+            "object-storage locations must be sorted by bucket then key prefix and free of" +
+            " duplicates, so the signed bytes cannot depend on the order they were examined in",
+        });
+        return;
+      }
+    }
+    const current = list.filter((l) => l.current).length;
+    if (current !== 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `exactly one location is the one the deployment writes to now; ${current.toString()} were marked current`,
+      });
+    }
+  });
+
+/**
+ * What the v6 bytes commit to about object storage (ADR-0663): every location the erasure examined.
+ * An object, not a bare list, so a later field joins it without another tag's worth of reshaping.
+ */
+export const TombstoneObjectStorageCoverageSchema = z
+  .object({ locations: ObjectStorageLocationListSchema })
+  .strict();
+export type TombstoneObjectStorageCoverage = z.infer<typeof TombstoneObjectStorageCoverageSchema>;
+
+/**
  * The disposition vocabulary, restated rather than imported as a value: `tombstone-assembly.ts`
  * imports this module, so a runtime import back would be a cycle. `asCapabilityDeclaration` and
  * `asDeletionCapabilities` below pin the restatement in both directions — a subsystem or a disposition
@@ -576,6 +734,12 @@ export const TombstoneRecordSchema = z
      * both directions by the refinement below.
      */
     erasureCoverage: TombstoneErasureCoverageSchema.optional(),
+    /**
+     * Every bucket and key prefix the object erasure examined, when the proof commits to them
+     * (ADR-0663). Optional because v1 to v5 bytes do not cover it, and paired with `proofVersion` in
+     * both directions by the refinement below.
+     */
+    objectStorageCoverage: TombstoneObjectStorageCoverageSchema.optional(),
     contentManifestSha256: z.string().regex(SHA256_REGEX),
     proofSha256: z.string().regex(SHA256_REGEX),
     anchors: z.array(TombstoneAnchorSchema).min(1),
@@ -751,6 +915,44 @@ export const TombstoneRecordSchema = z
         message:
           `erasureCoverage on a '${v.proofVersion}' record is outside the signed bytes; ` +
           `${declareOneOf(ERASURE_COVERAGE_BEARING_PROOF_VERSIONS)}, or carry no coverage`,
+      });
+    }
+    if (
+      proofVersionCoversObjectStorageCoverage(v.proofVersion) &&
+      v.objectStorageCoverage === undefined
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["objectStorageCoverage"],
+        message:
+          `proofVersion '${v.proofVersion}' commits to the object-storage coverage; without it the` +
+          " digest covers a claim the record does not carry",
+      });
+    }
+    if (
+      !proofVersionCoversObjectStorageCoverage(v.proofVersion) &&
+      v.objectStorageCoverage !== undefined
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["proofVersion"],
+        message:
+          `objectStorageCoverage on a '${v.proofVersion}' record is outside the signed bytes; ` +
+          `${declareOneOf(OBJECT_STORAGE_COVERAGE_BEARING_PROOF_VERSIONS)}, or carry none`,
+      });
+    }
+    if (v.objectStorageCoverage !== undefined) {
+      // Every bucket the scope says lost objects is one the coverage says was examined: a scope naming
+      // a bucket nobody examined is a figure with no provenance.
+      const examined = new Set(v.objectStorageCoverage.locations.map((l) => l.bucket));
+      v.scope.objectStorageBuckets.forEach((b, i) => {
+        if (!examined.has(b)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["scope", "objectStorageBuckets", i],
+            message: `${b} is in the scope and in no location the object-storage coverage examined`,
+          });
+        }
       });
     }
     const anchorKinds = new Set<string>();
@@ -995,6 +1197,31 @@ export function readErasureCoverage(record: TombstoneRecord): ErasureCoverageRea
     return { coverageState: "unknown_not_in_proof", reason: "erasure_coverage_missing" };
   }
   return { coverageState: "covered_by_proof", erasureCoverage };
+}
+
+/**
+ * What a stored proof says about the buckets and key prefixes its object erasure examined (ADR-0663),
+ * with "this proof cannot say" kept apart from "it examined these".
+ */
+export type ObjectStorageCoverageReading =
+  | {
+      readonly coverageState: "covered_by_proof";
+      readonly objectStorageCoverage: TombstoneObjectStorageCoverage;
+    }
+  | {
+      readonly coverageState: "unknown_not_in_proof";
+      readonly reason: "pre_v6_proof" | "object_storage_coverage_missing";
+    };
+
+export function readObjectStorageCoverage(record: TombstoneRecord): ObjectStorageCoverageReading {
+  if (!proofVersionCoversObjectStorageCoverage(record.proofVersion)) {
+    return { coverageState: "unknown_not_in_proof", reason: "pre_v6_proof" };
+  }
+  const objectStorageCoverage = record.objectStorageCoverage;
+  if (objectStorageCoverage === undefined) {
+    return { coverageState: "unknown_not_in_proof", reason: "object_storage_coverage_missing" };
+  }
+  return { coverageState: "covered_by_proof", objectStorageCoverage };
 }
 
 export function readRecordStorage(record: TombstoneRecord): RecordStorageReading {
