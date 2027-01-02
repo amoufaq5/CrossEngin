@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   BANK_FEED_AUDITED_OPERATIONS,
   BANK_FEED_OPERATIONS,
+  bankFeedRouteRefusals,
   buildBankFeedRoutes,
   type BankFeedAuditEvent,
   type BankFeedRoutesContext,
@@ -194,5 +195,32 @@ describe("bank-feed routes record each change before making it (ADR-0660)", () =
       .map(([k]) => k)
       .sort();
     expect(unrecorded).toEqual(["accounts", "overview"]);
+  });
+
+  it("declares the 503 audit_unavailable on exactly the routes that record before acting (ADR-0664)", () => {
+    const routes = buildBankFeedRoutes({
+      service: fakeService([]),
+      providers: [],
+      adminRoles: new Set(["erp_admin"]),
+      principalRoles: () => ({ primaryRole: "anonymous" }),
+      readBankAccount: async () => null,
+      audit: async () => undefined,
+    });
+    const keyOf = new Map(Object.entries(O).map(([k, op]) => [op as string, k]));
+    const declaring = routes
+      .filter((r) =>
+        (r.refusals ?? []).some((x) => x.code === "audit_unavailable" && x.status === "503"),
+      )
+      .map((r) => keyOf.get(r.route.operationId))
+      .sort();
+    const recorded = Object.entries(BANK_FEED_AUDITED_OPERATIONS)
+      .filter(([, op]) => op !== null)
+      .map(([k]) => k)
+      .sort();
+    expect(declaring).toEqual(recorded);
+    expect(declaring.length).toBeGreaterThanOrEqual(8);
+    // The two reads declare nothing, and the declaration is the one shared body.
+    expect(routes.find((r) => r.route.operationId === O.overview)?.refusals).toBeUndefined();
+    expect(bankFeedRouteRefusals("sync")).toEqual(bankFeedRouteRefusals("connect"));
   });
 });

@@ -21,6 +21,7 @@ import {
   MANIFEST_LIST_ROUTE_REFUSALS,
   REVISE_ROUTE_REFUSALS,
 } from "./ai-design-routes.js";
+import { BANK_FEED_OPERATIONS, bankFeedRouteRefusals } from "./bank-feed-routes.js";
 import { OPERATOR_CREDENTIAL_TAKEOVER_REFUSALS } from "./credential-routes.js";
 import {
   REVIEWER_NARRATIVE_REFUSALS,
@@ -57,6 +58,13 @@ const DECLARATIONS: Readonly<Record<string, readonly OpenApiRouteRefusal[]>> = {
   billingSummary: BILLING_SUMMARY_REFUSALS,
   operatorCredential: OPERATOR_CREDENTIAL_TAKEOVER_REFUSALS,
   recordQuery: RECORD_QUERY_ROUTE_REFUSALS,
+  // The bank-feed routes share `audit_unavailable` with the record-query route (ADR-0664).
+  ...Object.fromEntries(
+    (Object.keys(BANK_FEED_OPERATIONS) as (keyof typeof BANK_FEED_OPERATIONS)[]).map((k) => [
+      `bankFeeds.${k}`,
+      bankFeedRouteRefusals(k),
+    ]),
+  ),
   importAnalyze: RECORD_IMPORT_REFUSALS.analyze,
   importSuggest: RECORD_IMPORT_REFUSALS.suggest,
   importPreview: RECORD_IMPORT_REFUSALS.preview,

@@ -35,6 +35,8 @@ export const recordSearch = {
   "recordSearch.bestFirst": "Best matches first.",
   "recordSearch.unmatched": "Not looked in: {fields}",
   "recordSearch.matchedAsWritten": "Matched as written, with accents compared exactly: {fields}",
+  "recordSearch.matchedFolded":
+    "Matched here, ignoring the accents the database also ignores: {fields}",
   "recordSearch.rankingPartial":
     "Ranked from the first matches only; a better one may be further down the list.",
   "recordSearch.skipNoReadableMatch":

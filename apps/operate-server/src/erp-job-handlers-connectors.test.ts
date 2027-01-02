@@ -67,6 +67,7 @@ import {
   type AdyenGatewaySource,
   type OpenedAdyenGateway,
   type OpenedPaymentGateway,
+  type DisputeFeePayoutMove,
   type PaymentDisputeLedger,
   type PaymentDisputeRecord,
   type PaymentDisputeUpsert,
@@ -567,7 +568,9 @@ class FakeDisputeLedger implements PaymentDisputeLedger {
       feeReversalJournalEntryId: prior?.feeReversalJournalEntryId ?? null,
       chargebackAmount: prior?.chargebackAmount ?? input.chargebackAmount ?? null,
       chargebackCurrency: prior?.chargebackCurrency ?? input.chargebackCurrency ?? null,
-      createdAt: prior?.createdAt ?? new Date(Date.UTC(2026, 2, 1) + this.rows.size * 1000).toISOString(),
+      feePayoutMoves: prior?.feePayoutMoves ?? [],
+      createdAt:
+        prior?.createdAt ?? new Date(Date.UTC(2026, 2, 1) + this.rows.size * 1000).toISOString(),
     };
     this.rows.set(k, next);
     return next;
@@ -591,6 +594,21 @@ class FakeDisputeLedger implements PaymentDisputeLedger {
     if (prior.feeReversalJournalEntryId === null)
       this.rows.set(k, { ...prior, feeReversalJournalEntryId: entryId });
     return this.rows.get(k)?.feeReversalJournalEntryId ?? null;
+  }
+  async addFeePayoutMove(
+    t: string,
+    p: PaymentDisputeRecord["provider"],
+    d: string,
+    move: DisputeFeePayoutMove,
+  ) {
+    const k = this.key(t, p, d);
+    const prior = this.rows.get(k);
+    if (prior === undefined) return null;
+    const same = (m: DisputeFeePayoutMove) =>
+      m.payout === move.payout && m.direction === move.direction;
+    if (!prior.feePayoutMoves.some(same))
+      this.rows.set(k, { ...prior, feePayoutMoves: [...prior.feePayoutMoves, move] });
+    return this.rows.get(k)?.feePayoutMoves.find(same)?.entry ?? null;
   }
 }
 
@@ -2912,6 +2930,100 @@ describe("erp-core-payment-gateway-sync: card follow-ups (ADR-0649)", () => {
     expect(c.gateway.recorded.at(-1)?.payoutItemsPending).toEqual([]);
   });
 
+  it("moves a dispute fee booked to clearing out of cash with the payout that deducted it, and back when that payout fails (ADR-0664)", async () => {
+    const c = await paidOutCharge();
+    // Lost after po_1 paid the charge out: the payment is reversed into clearing and the 15.00 fee is
+    // booked Dr bank charges / Cr clearing — both owed to Stripe, not yet out of the bank.
+    const lost = dispute({ chargeId: "ch_p1", status: "lost" });
+    c.gateway.current.set("ch_p1", { ...c.ch, disputed: true, dispute: lost });
+    c.gateway.eventList = [disputeEvent("evt_lost", T - 30, lost)];
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { disputes_lost: 1, dispute_fees_booked: 1 },
+    });
+    c.gateway.eventList = [];
+    let b = await balances(c.h);
+    expect(b.get(c.clearing)).toBe(-131_220);
+    expect(b.get(c.accounts.cash)).toBe(116_220);
+
+    // po_2 deducted the dispute: the disputed money and its fee both leave cash with it.
+    c.gateway.payoutList = [paidPayout("po_1", T - 100), paidPayout("po_2", T - 5)];
+    c.gateway.payoutTxns.set("po_2", [tx.dispute("ch_p1", "dp_1")]);
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { refund_payouts_recorded: 1, dispute_fee_payouts_moved: 1 },
+    });
+    b = await balances(c.h);
+    expect(b.get(c.clearing)).toBe(0);
+    expect(b.get(c.accounts.cash)).toBe(-15_000);
+    const ledger = c.gateway.disputeLedger as FakeDisputeLedger;
+    expect((await ledger.get(TENANT, "stripe", "dp_1"))?.feePayoutMoves).toMatchObject([
+      { payout: "po_2", direction: "out" },
+    ]);
+
+    // Read again: the fee moved once.
+    const again = await c.h.run("erp-core-payment-gateway-sync");
+    expect(
+      (again as { output: Record<string, number> }).output["dispute_fee_payouts_moved"],
+    ).toBeUndefined();
+    expect((await balances(c.h)).get(c.accounts.cash)).toBe(-15_000);
+
+    // po_2 failed: both moves come back to clearing, once.
+    c.gateway.payoutList = [paidPayout("po_1", T - 100), paidPayout("po_2", T - 5, "failed")];
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { refund_payouts_unmarked: 1, dispute_fee_payouts_unmoved: 1 },
+    });
+    b = await balances(c.h);
+    expect(b.get(c.clearing)).toBe(-131_220);
+    expect(b.get(c.accounts.cash)).toBe(116_220);
+    const twice = await c.h.run("erp-core-payment-gateway-sync");
+    expect(
+      (twice as { output: Record<string, number> }).output["dispute_fee_payouts_unmoved"],
+    ).toBeUndefined();
+
+    // po_3 pays the failed payout's money again: the fee leaves cash with po_3.
+    c.gateway.payoutList = [
+      paidPayout("po_1", T - 100),
+      paidPayout("po_2", T - 5, "failed"),
+      paidPayout("po_3", T - 2),
+    ];
+    c.gateway.payoutTxns.set("po_3", [tx.failure("po_2")]);
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { payout_failures_repaid: 1, dispute_fee_payouts_moved: 1 },
+    });
+    b = await balances(c.h);
+    expect(b.get(c.clearing)).toBe(0);
+    expect(b.get(c.accounts.cash)).toBe(-15_000);
+    expect(
+      (await ledger.get(TENANT, "stripe", "dp_1"))?.feePayoutMoves.map(
+        (m) => `${m.payout}:${m.direction}`,
+      ),
+    ).toEqual(["po_2:out", "po_2:back", "po_3:out"]);
+    for (const e of await listAll(c.h, "JournalEntry")) expect(e["state"]).not.toBe("draft");
+  });
+
+  it("moves a dispute fee booked after its payout was traced when the pending deduction resolves (ADR-0664)", async () => {
+    const c = await paidOutCharge();
+    // po_2 withdrew an open dispute's money: nothing of it is in the ERP yet, so the item waits.
+    const open = dispute({ chargeId: "ch_p1", status: "needs_response" });
+    c.gateway.current.set("ch_p1", { ...c.ch, disputed: true, dispute: open });
+    c.gateway.payoutList = [paidPayout("po_1", T - 100), paidPayout("po_2", T - 5)];
+    c.gateway.payoutTxns.set("po_2", [tx.dispute("ch_p1", "dp_1")]);
+    c.gateway.eventList = [disputeEvent("evt_open", T - 20, open)];
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { payout_deduction_awaiting: 1, dispute_fee_payout_fee_not_booked: 1 },
+    });
+    // Lost: the fee is booked, and the pending item, resolved, moves it with po_2.
+    const lost = dispute({ chargeId: "ch_p1", status: "lost" });
+    c.gateway.current.set("ch_p1", { ...c.ch, disputed: true, dispute: lost });
+    c.gateway.eventList = [disputeEvent("evt_lost", T - 10, lost)];
+    c.gateway.payoutList = [];
+    expect(await c.h.run("erp-core-payment-gateway-sync")).toMatchObject({
+      output: { payout_items_resolved: 1, dispute_fee_payouts_moved: 1 },
+    });
+    const b = await balances(c.h);
+    expect(b.get(c.clearing)).toBe(0);
+    expect(b.get(c.accounts.cash)).toBe(-15_000);
+  });
+
   describe("Adyen", () => {
     const ADYEN = {
       credentials: { apiKey: "k".repeat(40), merchantAccount: "AcmeECOM" },
@@ -3137,6 +3249,41 @@ describe("erp-core-payment-gateway-sync: card follow-ups (ADR-0649)", () => {
       const out = await c.h.run("erp-core-payment-gateway-sync");
       expect(out).toMatchObject({ status: "failed" });
       expect(unreadable.recorded.at(-1)).toMatchObject({ settledBatchThrough: { to: 5 } });
+    });
+
+    it("moves a chargeback's fee out of cash with the batch whose payout deducted it (ADR-0664)", async () => {
+      const c = await sync(
+        {
+          5: { batch: 5, rows: [settled, { kind: "payout" }] },
+          6: { batch: 6, rows: [{ ...cb("CB0001", "120.00"), fee: "2.00" }, { kind: "payout" }] },
+        },
+        true,
+      );
+      expect(c.out).toMatchObject({
+        output: { dispute_fees_booked: 1, dispute_fee_payouts_moved: 1 },
+      });
+      expect((await c.ledger.get(TENANT, "adyen", "PSP0001~CB0001"))?.feePayoutMoves).toMatchObject(
+        [{ payout: "adyen-batch-6", direction: "out" }],
+      );
+      const b = await balances(c.h);
+      // The charge (118.80 net) and the chargeback (120.00, fee 2.00) have both left clearing.
+      expect(b.get(c.clearing) ?? 0).toBe(0);
+      expect(b.get(c.accounts.cash)).toBe(118_800 - 118_800 - 2_000);
+    });
+
+    it("moves nothing of a chargeback fee booked to cash, where no clearing account is kept", async () => {
+      const c = await sync(
+        {
+          5: { batch: 5, rows: [settled, { kind: "payout" }] },
+          6: { batch: 6, rows: [{ ...cb("CB0001", "120.00"), fee: "2.00" }, { kind: "payout" }] },
+        },
+        false,
+      );
+      expect(c.out).toMatchObject({ output: { dispute_fees_booked: 1 } });
+      expect(
+        (c.out as { output: Record<string, number> }).output["dispute_fee_payouts_moved"],
+      ).toBeUndefined();
+      expect((await c.ledger.get(TENANT, "adyen", "PSP0001~CB0001"))?.feePayoutMoves).toEqual([]);
     });
 
     it("leaves a refund after the batch's payout in clearing until the batch that deducted it", async () => {

@@ -510,7 +510,54 @@ export interface PaymentDisputeRecord {
    * dispute, and a reversal no chargeback could be matched to.
    */
   readonly reversesRef: string | null;
+  /**
+   * The journal entries that moved this dispute's fee between the gateway clearing account and cash
+   * as gateway payouts carried it (ADR-0664), oldest first; empty until a payout carries it.
+   */
+  readonly feePayoutMoves: readonly DisputeFeePayoutMove[];
   readonly createdAt: string;
+}
+
+/**
+ * One move of a dispute's fee with a gateway payout (ADR-0664): `out` when the payout carried the fee
+ * out of the gateway's balance (so it left cash with the payout), `back` when that payout later failed
+ * and the move was undone. At most one of each per payout.
+ */
+export interface DisputeFeePayoutMove {
+  readonly payout: string;
+  readonly direction: "out" | "back";
+  /** The journal entry, named before its lines are written. */
+  readonly entry: string;
+}
+
+/** How many fee payout moves one dispute keeps: a payout, its failure, and its re-payment, a few times. */
+export const DISPUTE_FEE_PAYOUT_MOVE_LIMIT = 32;
+
+const FEE_MOVE_PAYOUT = /^(po_[A-Za-z0-9]{1,100}|adyen-batch-[0-9]{1,10})$/;
+const FEE_MOVE_ENTRY = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** A dispute's stored fee payout moves; a shape this binary did not write refuses the row. */
+function feePayoutMoves(value: unknown): readonly DisputeFeePayoutMove[] {
+  if (!Array.isArray(value)) throw new PaymentGatewayRowUnreadable("fee_payout_moves");
+  const out: DisputeFeePayoutMove[] = [];
+  for (const raw of value) {
+    if (raw === null || typeof raw !== "object")
+      throw new PaymentGatewayRowUnreadable("fee_payout_moves");
+    const o = raw as Record<string, unknown>;
+    const payout = o["payout"];
+    const direction = o["direction"];
+    const entry = o["entry"];
+    if (
+      typeof payout !== "string" ||
+      !FEE_MOVE_PAYOUT.test(payout) ||
+      (direction !== "out" && direction !== "back") ||
+      typeof entry !== "string" ||
+      !FEE_MOVE_ENTRY.test(entry)
+    )
+      throw new PaymentGatewayRowUnreadable("fee_payout_moves");
+    out.push({ payout, direction, entry });
+  }
+  return out;
 }
 
 /** What the sync writes about a dispute it has seen. */
@@ -584,6 +631,18 @@ export interface PaymentDisputeLedger {
     disputeRef: string,
     journalEntryId: string,
   ): Promise<string | null>;
+  /**
+   * Names the journal entry moving the dispute's fee with one payout in one direction (ADR-0664),
+   * only if none is named for that payout and direction yet, and only while the dispute keeps fewer
+   * than {@link DISPUTE_FEE_PAYOUT_MOVE_LIMIT}; the entry named for them afterwards, which is this one
+   * unless another run named one first, or null when none is (the row is gone, or the list is full).
+   */
+  addFeePayoutMove(
+    tenantId: string,
+    provider: PaymentGatewayProvider,
+    disputeRef: string,
+    move: DisputeFeePayoutMove,
+  ): Promise<string | null>;
 }
 
 interface PaymentDisputeRow {
@@ -598,6 +657,7 @@ interface PaymentDisputeRow {
   readonly fee_reversal_journal_entry_id: unknown;
   readonly chargeback_amount: unknown;
   readonly chargeback_currency: unknown;
+  readonly fee_payout_moves: unknown;
   readonly created_at: unknown;
 }
 
@@ -610,15 +670,16 @@ function rowToDispute(row: PaymentDisputeRow): PaymentDisputeRecord {
     status: member("status", PAYMENT_DISPUTE_STATUSES, row.status),
     feeJournalEntryId:
       typeof row.fee_journal_entry_id === "string" ? row.fee_journal_entry_id : null,
-    gatewayDisputeRef:
-      typeof row.gateway_dispute_ref === "string" ? row.gateway_dispute_ref : null,
+    gatewayDisputeRef: typeof row.gateway_dispute_ref === "string" ? row.gateway_dispute_ref : null,
     reversesRef: typeof row.reverses_ref === "string" ? row.reverses_ref : null,
     feeReversalJournalEntryId:
       typeof row.fee_reversal_journal_entry_id === "string"
         ? row.fee_reversal_journal_entry_id
         : null,
     chargebackAmount: disputeAmount(row.chargeback_amount),
-    chargebackCurrency: typeof row.chargeback_currency === "string" ? row.chargeback_currency : null,
+    chargebackCurrency:
+      typeof row.chargeback_currency === "string" ? row.chargeback_currency : null,
+    feePayoutMoves: feePayoutMoves(row.fee_payout_moves),
     createdAt: requireIsoInstant(row.created_at, "created_at"),
   };
 }
@@ -635,7 +696,7 @@ function disputeAmount(value: unknown): string | null {
 }
 
 const DISPUTE_COLUMNS =
-  "tenant_id, provider, dispute_ref, payment_ref, status, fee_journal_entry_id, gateway_dispute_ref, reverses_ref, fee_reversal_journal_entry_id, chargeback_amount, chargeback_currency, created_at";
+  "tenant_id, provider, dispute_ref, payment_ref, status, fee_journal_entry_id, gateway_dispute_ref, reverses_ref, fee_reversal_journal_entry_id, chargeback_amount, chargeback_currency, fee_payout_moves, created_at";
 
 /**
  * `meta.payment_gateway_disputes` (ADR-0630). Every statement runs under the row's own tenant
@@ -768,6 +829,44 @@ export class PostgresPaymentDisputeLedger implements PaymentDisputeLedger {
       );
       const row = r.rows[0];
       return row === undefined ? null : rowToDispute(row).feeReversalJournalEntryId;
+    });
+  }
+
+  async addFeePayoutMove(
+    tenantId: string,
+    provider: PaymentGatewayProvider,
+    disputeRef: string,
+    move: DisputeFeePayoutMove,
+  ): Promise<string | null> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      // Appended only when no move is named for this payout and direction, decided against what is
+      // stored (the containment test), so two runs racing one dispute name one entry.
+      await tx.query(
+        `UPDATE ${this.disputesTable}
+            SET fee_payout_moves = fee_payout_moves || $4::jsonb, updated_at = now()
+          WHERE tenant_id = $1 AND provider = $2 AND dispute_ref = $3
+            AND NOT (fee_payout_moves @> $5::jsonb)
+            AND jsonb_array_length(fee_payout_moves) < ${String(DISPUTE_FEE_PAYOUT_MOVE_LIMIT)}`,
+        [
+          tenantId,
+          provider,
+          disputeRef,
+          JSON.stringify([move]),
+          JSON.stringify([{ payout: move.payout, direction: move.direction }]),
+        ],
+      );
+      const r = await tx.query<PaymentDisputeRow>(
+        `SELECT ${DISPUTE_COLUMNS} FROM ${this.disputesTable}
+          WHERE tenant_id = $1 AND provider = $2 AND dispute_ref = $3`,
+        [tenantId, provider, disputeRef],
+      );
+      const row = r.rows[0];
+      if (row === undefined) return null;
+      return (
+        rowToDispute(row).feePayoutMoves.find(
+          (m) => m.payout === move.payout && m.direction === move.direction,
+        )?.entry ?? null
+      );
     });
   }
 }
