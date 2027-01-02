@@ -648,6 +648,18 @@ export function isGroupableField(f: UiFieldSchema): boolean {
   return f.decimal === undefined && f.input !== "textarea";
 }
 
+/**
+ * The row-field counts a pivot's picker offers (ADR-0662): a pivot of `n` row fields needs at least
+ * one column field after them, and a field is grouped once, so `n` is offered only when the entity
+ * has `n + 1` groupable fields. The server refuses the others; the picker does not offer them. An
+ * entity with fewer than two groupable fields still gets `1`, so the select is never empty — the
+ * pivot then cannot be completed, which the server says when it is run.
+ */
+export function pivotRowCountChoices(groupableFields: number): readonly number[] {
+  const most = Math.max(1, Math.min(PIVOT_MAX_ROW_FIELDS, groupableFields - 1));
+  return Array.from({ length: most }, (_, k) => k + 1);
+}
+
 /** The functions offered for a field: numbers take all four, dates only the lowest and highest. */
 export function aggregateFnsFor(f: UiFieldSchema): readonly AggregateFn[] {
   if (isNumericField(f)) return ["sum", "avg", "min", "max"];

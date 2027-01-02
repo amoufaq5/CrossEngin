@@ -91,13 +91,19 @@ export interface EntityAggregateQuery {
   /** Groups returned at most, in `order`. The result says when there were more. */
   readonly groupCeiling: number;
   /**
-   * Groups skipped first, in `order` (ADR-0656), so a caller can read the groups past one ceiling in
-   * pages. Absent or 0 reads from the first group. The order is total (the keys follow as the
-   * tie-break), so inside one snapshot consecutive pages neither repeat nor skip a group; across
-   * separate reads they can, which a caller that pages outside a snapshot must say. `groupCount` is
-   * still every group there is.
+   * Read only the groups after this one in `order` (ADR-0662): the keys of the last group of the
+   * previous page, exactly as that page returned them, one per `groups` entry. Absent reads from the
+   * first group. A keyset rather than a count of groups to skip (ADR-0656's `groupOffset`), so the
+   * store groups only the rows past the cursor instead of grouping every row and discarding the
+   * pages already read, and a page can neither repeat a group nor skip one that existed throughout,
+   * even across separate reads.
+   *
+   * Only an order made of group keys can be paged this way, because a group's place in it is fixed
+   * by its keys alone; an order by a count or a figure is refused, as is a cursor whose length is not
+   * the number of groups or a query with no groups. With a cursor, `groupCount` counts the groups
+   * **after** it — the ones this page and the later pages hold — so a caller adds what it has read.
    */
-  readonly groupOffset?: number;
+  readonly groupAfter?: readonly (string | null)[];
   /**
    * The order groups are returned and cut in. Absent or empty is every group key ascending; either
    * way the keys follow as the tie-break, so the order is total.
@@ -141,7 +147,10 @@ export interface EntityAggregateGroup {
 
 export interface EntityAggregateResult {
   readonly groups: readonly EntityAggregateGroup[];
-  /** How many groups there were in all, which is more than `groups.length` when the ceiling cut them. */
+  /**
+   * How many groups there were in all, which is more than `groups.length` when the ceiling cut them;
+   * with `groupAfter`, how many there were after the cursor.
+   */
   readonly groupCount: number;
 }
 

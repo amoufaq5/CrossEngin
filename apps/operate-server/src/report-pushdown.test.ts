@@ -236,7 +236,8 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
       const first = withCurrency[0];
       return first === undefined ? [null, null] : [first.cur, pick([first])];
     };
-    const ordered = [...groups.values()].sort((x, y) => {
+    type G = { keys: readonly (string | null)[]; parts: EntityAggregatePart[] };
+    const compare = (x: G, y: G): number => {
       for (const t of q.order ?? []) {
         if (t.by === "key") {
           const c = cmp(x.keys[t.group] ?? null, y.keys[t.group] ?? null, t.direction);
@@ -255,14 +256,22 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
         if (c !== 0) return c;
       }
       return 0;
-    });
-    // A page past the first (ADR-0656): the offset skips groups in the same total order, and only a
-    // grouped query pages, as the SQL does.
-    const offset = q.groups.length > 0 ? (q.groupOffset ?? 0) : 0;
-    return {
-      groups: ordered.slice(offset, offset + q.groupCeiling),
-      groupCount: ordered.length,
     };
+    const ordered = [...groups.values()].sort(compare);
+    // A page past the first (ADR-0662): the groups strictly after the cursor in the same total order,
+    // counted from there, as the SQL does. Only an order made of keys can be paged this way.
+    const after = q.groupAfter;
+    if (after === undefined) {
+      return { groups: ordered.slice(0, q.groupCeiling), groupCount: ordered.length };
+    }
+    if (q.groups.length === 0 || after.length !== q.groups.length) {
+      throw new Error("aggregate keyset: the cursor must hold one key for each group");
+    }
+    if ((q.order ?? []).some((t) => t.by !== "key")) {
+      throw new Error("aggregate keyset: an order by a figure cannot be paged by key");
+    }
+    const rest = ordered.filter((g) => compare(g, { keys: after, parts: [] }) > 0);
+    return { groups: rest.slice(0, q.groupCeiling), groupCount: rest.length };
   }
 }
 
@@ -2112,11 +2121,17 @@ describe("pivot subtotals, margin reads, grid exports, a funnel read at one mome
     expect(pivot["marginReads"]).toEqual({
       ceiling: PIVOT_MARGIN_GROUP_CEILING,
       pageSize: REPORT_GROUP_CEILING,
-      rows: { read: 3, total: 3 },
-      columns: { read: 3, total: 3 },
-      subtotalCells: { read: 3, total: 3 },
-      subtotalTotals: { read: 2, total: 2 },
-      subtotalLevels: [{ level: 1, cells: { read: 3, total: 3 }, totals: { read: 2, total: 2 } }],
+      rows: { read: 3, total: 3, stopped: "all_groups_read" },
+      columns: { read: 3, total: 3, stopped: "all_groups_read" },
+      subtotalCells: { read: 3, total: 3, stopped: "all_groups_read" },
+      subtotalTotals: { read: 2, total: 2, stopped: "all_groups_read" },
+      subtotalLevels: [
+        {
+          level: 1,
+          cells: { read: 3, total: 3, stopped: "all_groups_read" },
+          totals: { read: 2, total: 2, stopped: "all_groups_read" },
+        },
+      ],
     });
   });
 

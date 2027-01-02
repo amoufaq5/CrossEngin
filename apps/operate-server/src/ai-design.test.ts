@@ -20,6 +20,7 @@ import { stripComments } from "@crossengin/testing/strategy";
 import {
   DESIGN_EXAMPLE_MANIFEST,
   designErasureIssues,
+  designFunnelStepIssues,
   designReportTimeFieldIssues,
   designJobIssues,
   designJobSpecLines,
@@ -3075,6 +3076,94 @@ describe("a report's time field in a design (ADR-0656)", () => {
     expect(result.diagnosis[0]?.failure).toBe("cross_validation_failed");
     expect(requests[1]?.messages.at(-1)?.content ?? "").toContain(
       'reports.visits.timeField: "title"',
+    );
+  });
+});
+
+// ADR-0662: a funnel step comparing the lifecycle state with a state the lifecycle does not have
+// counts nothing from there on; the designer sends the design back naming the states it has.
+describe("a funnel step's lifecycle state in a design (ADR-0662)", () => {
+  type Raw = Record<string, unknown>;
+  const raw = (): Raw => JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as Raw;
+  const funnel = (steps: readonly Record<string, unknown>[]) => ({
+    kind: "funnel",
+    entity: "ServiceVisit",
+    steps,
+    timeWindow: "P30D",
+  });
+  const step = (name: string, filter: Record<string, unknown>) => ({ name, filter });
+  const withReports = (reports: Record<string, unknown>): Raw => ({ ...raw(), reports });
+
+  it("accepts steps naming the lifecycle's own states, and steps over other fields", () => {
+    const parsed = ManifestSchema.parse(
+      withReports({
+        visits: funnel([
+          step("Opened", { field: "status", operator: "eq", value: "open" }),
+          step("Working", { field: "status", operator: "in", values: ["in_progress", "closed"] }),
+          step("Titled", { field: "title", operator: "eq", value: "anything" }),
+          step("Any", { field: "status", operator: "is_not_null" }),
+        ]),
+      }),
+    );
+    expect(tryValidateManifest(parsed).ok).toBe(true);
+    expect(designFunnelStepIssues(parsed)).toEqual([]);
+  });
+
+  it("names a step whose state the lifecycle does not have, by eq, in and neq", () => {
+    const parsed = ManifestSchema.parse(
+      withReports({
+        visits: funnel([
+          step("Opened", { field: "status", operator: "eq", value: "open" }),
+          step("Done", { field: "status", operator: "eq", value: "completed" }),
+          step("Later", { field: "status", operator: "in", values: ["closed", "archived"] }),
+          step("Not", { field: "status", operator: "neq", value: "cancelled" }),
+        ]),
+      }),
+    );
+    const issues = designFunnelStepIssues(parsed);
+    expect(issues).toHaveLength(3);
+    expect(issues[2]).toContain('steps[3] ("Not"): ServiceVisit.status is never "cancelled"');
+    expect(issues[0]).toContain('reports.visits.steps[1] ("Done"): ServiceVisit.status is never "completed"');
+    expect(issues[0]).toContain("open, in_progress, closed");
+    expect(issues[1]).toContain('steps[2] ("Later")');
+    expect(issues[1]).toContain('"archived"');
+  });
+
+  it("leaves a funnel over an entity with no lifecycle in the design alone", () => {
+    const m = withReports({
+      visits: funnel([
+        step("A", { field: "status", operator: "eq", value: "nowhere" }),
+        step("B", { field: "status", operator: "eq", value: "either" }),
+      ]),
+    });
+    delete (m as { workflows?: unknown }).workflows;
+    expect(designFunnelStepIssues(ManifestSchema.parse(m))).toEqual([]);
+  });
+
+  it("retries a design whose funnel names a state the lifecycle lacks, with the issue as feedback", async () => {
+    const bad = [
+      step("Opened", { field: "status", operator: "eq", value: "open" }),
+      step("Done", { field: "status", operator: "eq", value: "done" }),
+    ];
+    const good = [
+      step("Opened", { field: "status", operator: "eq", value: "open" }),
+      step("Closed", { field: "status", operator: "eq", value: "closed" }),
+    ];
+    const { provider, requests } = scriptedProvider([
+      textTurn(JSON.stringify(withReports({ visits: funnel(bad) }))),
+      textTurn(JSON.stringify(withReports({ visits: funnel(good) }))),
+    ]);
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
+    expect(result.ok).toBe(true);
+    expect(result.attempts).toBe(2);
+    expect(result.diagnosis[0]?.failure).toBe("cross_validation_failed");
+    expect(requests[1]?.messages.at(-1)?.content ?? "").toContain(
+      'ServiceVisit.status is never "done"',
     );
   });
 });

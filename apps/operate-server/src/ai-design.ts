@@ -556,6 +556,7 @@ export function buildDesignSystemPrompt(opts: {
     "- A classified field may be a column but must carry sortable: false and filterable: false and never appear in sort, so its value is not exposed through sorting or filtering.",
     '- reports (optional, only when asked for): keyed by id. A funnel: { kind: "funnel", entity, steps: [{ name, filter: { field, operator: "eq", value } }, ...] (2 or more), timeWindow: "P30D", timeField?: field_name }.',
     "- A report time field (a funnel's timeField, a cohort's cohortField, a KPI or timeseries timeField) MUST name one of that entity's own date or datetime fields; a funnel without one counts by created_at.",
+    "- A funnel step whose filter compares the entity's lifecycle stateField MUST name one of that lifecycle's own states; a step naming another state counts nothing.",
     "- Every reference target, relation endpoint, permission entity, workflow entity, view entity, report entity, and granted role must resolve to something declared in the same manifest.",
     ...designLabelSpecLines(parent !== null),
     ...designJobSpecLines(parent),
@@ -775,6 +776,46 @@ export function designReportTimeFieldIssues(manifest: Manifest): readonly string
           ? `is not a field of ${r.entity}`
           : `is a ${f.kind} field, not a date or datetime`;
       issues.push(`reports.${id}.${n.role}: "${n.path}" ${why} — ${offer}`);
+    }
+  }
+  return issues;
+}
+
+/**
+ * Every funnel step that compares an entity's lifecycle state with a state its lifecycle does not
+ * have (ADR-0662). The run does not refuse such a step — it is a valid filter — so it counts no
+ * records at that step and every step after it, and a design carrying one would be approved with a
+ * funnel that reads zero from there on for ever. The designer asks for a correction instead, naming
+ * the states the lifecycle has. Only a lifecycle the design itself declares is consulted: one the
+ * design inherits through `meta.extends` is the parent's, which this check does not resolve, so a
+ * step over an inherited lifecycle is left to the run rather than refused on a guess. Only `eq`,
+ * `neq`, `in` and `nin` name a state; a state is compared by its `name`.
+ */
+export function designFunnelStepIssues(manifest: Manifest): readonly string[] {
+  const issues: string[] = [];
+  const lifecycles = Object.values(manifest.workflows ?? {}).filter(
+    (w): w is Extract<typeof w, { kind: "entityLifecycle" }> => w.kind === "entityLifecycle",
+  );
+  for (const [id, r] of Object.entries(manifest.reports ?? {})) {
+    if (r.kind !== "funnel") continue;
+    for (const wf of lifecycles.filter((w) => w.entity === r.entity)) {
+      const states = new Set(wf.states.map((st) => st.name));
+      r.steps.forEach((step, i) => {
+        const f = step.filter;
+        if (f.field !== wf.stateField) return;
+        const named =
+          f.operator === "eq" || f.operator === "neq"
+            ? [f.value]
+            : f.operator === "in" || f.operator === "nin"
+              ? (f.values ?? [])
+              : [];
+        for (const v of named) {
+          if (typeof v !== "string" || states.has(v)) continue;
+          issues.push(
+            `reports.${id}.steps[${i.toString()}] ("${step.name}"): ${r.entity}.${wf.stateField} is never "${v}" — its lifecycle's states are ${[...states].join(", ")}; a step naming another state counts no records`,
+          );
+        }
+      });
     }
   }
   return issues;
@@ -1634,6 +1675,7 @@ export async function designManifest(opts: {
             ...moneyMarkerIssues(manifest),
             ...designErasureIssues(manifest),
             ...designReportTimeFieldIssues(manifest),
+            ...designFunnelStepIssues(manifest),
           ]
         : [];
       if (moneyIssues.length > 0) {

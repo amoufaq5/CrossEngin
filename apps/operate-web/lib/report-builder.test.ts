@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   PIVOT_MAX_ROW_FIELDS,
+  pivotRowCountChoices,
   pivotSubtotalsAfterRow,
   tidyDefinition,
   type PivotAnswer,
@@ -66,5 +67,20 @@ describe("a pivot's row fields (ADR-0656)", () => {
     };
     expect(PIVOT_MAX_ROW_FIELDS).toBe(3);
     expect(tidyDefinition(d).pivot).toEqual({ rows: 3 });
+  });
+});
+
+describe("pivotRowCountChoices (ADR-0662)", () => {
+  it("offers a row-field count only when a column field can still follow it", () => {
+    expect(pivotRowCountChoices(2)).toEqual([1]);
+    expect(pivotRowCountChoices(3)).toEqual([1, 2]);
+    expect(pivotRowCountChoices(4)).toEqual([1, 2, 3]);
+    expect(pivotRowCountChoices(40)).toEqual([1, 2, 3]);
+    expect(pivotRowCountChoices(40)).toHaveLength(PIVOT_MAX_ROW_FIELDS);
+  });
+
+  it("never leaves the select empty", () => {
+    expect(pivotRowCountChoices(1)).toEqual([1]);
+    expect(pivotRowCountChoices(0)).toEqual([1]);
   });
 });

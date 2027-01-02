@@ -129,10 +129,85 @@ const TIME_BUCKET_LENGTH = { hour: 2, minute: 5 } as const;
  */
 function keyOrder(key: string, direction: "asc" | "desc"): string[] {
   const dir = direction === "asc" ? "ASC" : "DESC";
+  return keyOrderExprs(key).map((e) => `${e} ${dir}`);
+}
+
+/**
+ * The two expressions a key is ordered by, without a direction: its value when it reads as a
+ * numeral (NULL otherwise, and for no key), then its bytes. One definition, so the `ORDER BY` and the
+ * keyset predicate that pages it (ADR-0662) cannot order a key two ways.
+ */
+function keyOrderExprs(key: string): readonly [string, string] {
   return [
-    `(CASE WHEN ${key} ~ '^-?[0-9]' AND length(${key}) <= ${MAX_SQL_NUMERIC_TEXT_LENGTH.toString()} AND ${key} ~ '${SQL_NUMERIC_TEXT_PATTERN}' THEN (${key})::numeric END) ${dir}`,
-    `${key} COLLATE "C" ${dir}`,
+    `(CASE WHEN ${key} ~ '^-?[0-9]' AND length(${key}) <= ${MAX_SQL_NUMERIC_TEXT_LENGTH.toString()} AND ${key} ~ '${SQL_NUMERIC_TEXT_PATTERN}' THEN (${key})::numeric END)`,
+    `${key} COLLATE "C"`,
   ];
+}
+
+/**
+ * True on a row whose group comes strictly after the cursor `after` (ADR-0662), in exactly the order
+ * the statement's `ORDER BY` uses: the query's key terms, then every key ascending. Each key is
+ * compared by {@link keyOrderExprs}, with Postgres's default null placement — last ascending, first
+ * descending — spelled out, because a row-value comparison (`(a, b) > (x, y)`) answers NULL whenever
+ * either side holds one and a group with no key is an ordinary group here.
+ *
+ * Each key is compared once, at its first place in the order: once a key is known equal to the
+ * cursor's, a later term over the same key is equal too and decides nothing. The cursor is bound,
+ * never written into the statement, and its numeral reading is the same `CASE` over the parameter.
+ */
+function keysetAfter(
+  order: readonly AggregateOrderSpec[],
+  keys: readonly string[],
+  after: readonly (string | null)[],
+  params: unknown[],
+): string {
+  const seen = new Set<number>();
+  const terms: { group: number; direction: "asc" | "desc" }[] = [];
+  for (const t of order) {
+    if (t.by !== "key") {
+      throw new Error(
+        `aggregate keyset: an order by ${t.by} cannot be paged by key, because a group's place in it is not fixed by its keys`,
+      );
+    }
+    if (keys[t.group] === undefined) {
+      throw new Error(
+        `aggregate order names group ${t.group.toString()}, which the query does not group by`,
+      );
+    }
+    if (!seen.has(t.group)) {
+      seen.add(t.group);
+      terms.push({ group: t.group, direction: t.direction });
+    }
+  }
+  keys.forEach((_, i) => {
+    if (!seen.has(i)) {
+      seen.add(i);
+      terms.push({ group: i, direction: "asc" });
+    }
+  });
+  const parts: { row: string; cursor: string; direction: "asc" | "desc" }[] = [];
+  for (const t of terms) {
+    const value = after[t.group] ?? null;
+    const bound = `$${(params.push(value), params.length).toString()}::text`;
+    const rowExprs = keyOrderExprs(keys[t.group]!);
+    const cursorExprs = keyOrderExprs(bound);
+    parts.push({ row: rowExprs[0], cursor: cursorExprs[0], direction: t.direction });
+    parts.push({ row: rowExprs[1], cursor: cursorExprs[1], direction: t.direction });
+  }
+  const comesAfter = (row: string, cursor: string, direction: "asc" | "desc"): string => {
+    const a = `(${row})`;
+    const b = `(${cursor})`;
+    return direction === "asc"
+      ? `(${b} IS NOT NULL AND (${a} > ${b} OR ${a} IS NULL))`
+      : `(${a} IS NOT NULL AND (${b} IS NULL OR ${a} < ${b}))`;
+  };
+  const disjuncts = parts.map((p, i) =>
+    [
+      ...parts.slice(0, i).map((q) => `(${q.row}) IS NOT DISTINCT FROM (${q.cursor})`),
+      comesAfter(p.row, p.cursor, p.direction),
+    ].join(" AND "),
+  );
+  return `(${disjuncts.map((d) => `(${d})`).join(" OR ")})`;
 }
 
 /** The order expressions of one term, over the `parts` rows of one group. */
@@ -352,19 +427,6 @@ export function buildAggregateSql(
     `'m', jsonb_build_array(${measureJson.join(", ")}), ` +
     `'b', jsonb_build_array(${bucketCounts.map((_, i) => `b${i.toString()}`).join(", ")}))`;
   const ceiling = `$${(params.push(query.groupCeiling), params.length).toString()}`;
-  // A page past the first (ADR-0656). Only a grouped statement pages: without groups the one row is
-  // the whole set, and an offset there could only drop it. Refused rather than coerced, because a
-  // fractional or negative offset is a caller's bug and a coerced one reads the wrong page.
-  const groupOffset = query.groupOffset ?? 0;
-  if (!Number.isSafeInteger(groupOffset) || groupOffset < 0) {
-    throw new Error(
-      `aggregate group offset ${String(groupOffset)} is not a whole number of groups to skip`,
-    );
-  }
-  const offset =
-    groupOffset > 0 && keys.length > 0
-      ? ` OFFSET $${(params.push(groupOffset), params.length).toString()}`
-      : "";
   const outerKeys = keys.length > 0 ? `${keys.join(", ")}, ` : "";
   // The order the ceiling cuts in: the query's terms, then every key ascending as the tie-break, so
   // the order is total and a cut is the same on every run (ADR-0598).
@@ -373,12 +435,34 @@ export function buildAggregateSql(
     ...(query.order ?? []).flatMap((t) => orderTerm(t, keys, measureKinds)),
     ...keys.flatMap((k) => keyOrder(k, "asc")),
   ];
+  // A page past the first (ADR-0662): only the rows whose group comes after the cursor are grouped,
+  // so a later page does less work than the first rather than the same work and a larger discard. A
+  // group is defined by its keys, so a row filter keeps or drops whole groups and every figure of a
+  // group it keeps is the figure the unpaged statement would have given. Refused rather than coerced,
+  // because a cursor that does not fit the query is a caller's bug and a coerced one reads the wrong
+  // page.
+  let keyset = "";
+  if (query.groupAfter !== undefined) {
+    const after = query.groupAfter;
+    if (keys.length === 0) {
+      throw new Error("aggregate keyset: a query with no groups has one row and no page after it");
+    }
+    if (
+      after.length !== keys.length ||
+      !after.every((v) => v === null || typeof v === "string")
+    ) {
+      throw new Error(
+        `aggregate keyset: the cursor must hold one key (text or null) for each of the ${keys.length.toString()} groups`,
+      );
+    }
+    keyset = ` WHERE ${keysetAfter(query.order ?? [], keys, after, params)}`;
+  }
   const sql =
     `WITH src AS MATERIALIZED (SELECT ${srcCols.join(", ")} FROM ${from} WHERE ${listed.where}), ` +
-    `parts AS (SELECT ${partSelect.join(", ")} FROM src GROUP BY ${[...keys, "cur"].join(", ")}) ` +
+    `parts AS (SELECT ${partSelect.join(", ")} FROM src${keyset} GROUP BY ${[...keys, "cur"].join(", ")}) ` +
     `SELECT ${outerKeys}jsonb_agg(${part} ORDER BY cur) AS parts, count(*) OVER () AS group_count FROM parts` +
     (keys.length > 0 ? ` GROUP BY ${keys.join(", ")} ORDER BY ${orderBy.join(", ")}` : "") +
-    ` LIMIT ${ceiling}${offset}`;
+    ` LIMIT ${ceiling}`;
   return { sql, params };
 }
 
