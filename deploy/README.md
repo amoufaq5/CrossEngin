@@ -1602,8 +1602,10 @@ The secret and the keys:
    check it in the FATOORA portal, then repeat steps 4–5 with `--environment production` and the
    production base URL for the unit that will issue real invoices. A unit's environment is fixed; a
    production unit is a separate onboarding.
-7. A CSID expires. Renew it before it does by onboarding a new unit (renewal through the API is not
-   built yet).
+7. A production CSID expires. Renew it in place before it does, with a fresh OTP in `ZATCA_OTP`:
+   `… einvoice renew-zatca --tenant <tenant id>` (ADR-0539). The invoice counter and hash chain carry
+   on. `einvoice status --warn-days 30` exits 1 when a certificate is close to expiry. The renewal
+   call has not yet been tried against ZATCA itself.
 
 ### Going live in the UAE
 
