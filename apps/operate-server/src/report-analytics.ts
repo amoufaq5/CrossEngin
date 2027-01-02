@@ -201,26 +201,41 @@ export function pivotMarginNeeds(input: {
   return { rows, columns: shown, subtotalCells, subtotalTotals };
 }
 
-/** One page of a margin grouping as a store answered it (ADR-0656). */
-export interface MarginPage {
+/** One page of a margin grouping as a store answered it (ADR-0656, ADR-0662). */
+export interface MarginPage<C> {
   /** The page's groups, in key order. */
   readonly groups: readonly GroupedRow[];
   /** Groups the store returned before any cut of its own; fewer than asked is the last page. */
   readonly returned: number;
-  /** Every group there is, as the store counted it; 0 when the page was past the last group. */
+  /**
+   * On the first page, every group there is; on a later page, the groups from the cursor on (the
+   * store counts only what lies after it, ADR-0662). 0 when there was nothing there.
+   */
   readonly groupCount: number;
+  /** Where the next page starts: the store's own keys of this page's last group, null when it had none. */
+  readonly after: C | null;
 }
 
 /**
- * A margin grouping read page by page (ADR-0656): from offset 0 in pages of `pageSize`, stopping as
- * soon as every id in `needed` has been read (a margin a shown cell needs, keyed by `idOf`), the
- * groups run out, or `ceiling` groups were read. The first page is always read, so a grouping that
- * needs nothing still says how many groups there are. `read` and `total` are what the answer reports;
- * `read < total` after a stop with nothing pending is a complete margin for what is shown, and one
- * with something pending is a margin the ceiling cut, which `pivotOf` reports by matching.
+ * Why a margin grouping stopped reading (ADR-0662), so `read < total` cannot be taken for a cut:
+ *  - `all_groups_read`: there were no more groups (`read` equals `total`);
+ *  - `every_needed_margin_read`: every margin a shown cell needs was found, so the rest were left;
+ *  - `ceiling`: reading stopped at the ceiling before the groups ran out — on the database path only
+ *    with a needed margin still unread. Whether a shown row or column lacks its margin is what
+ *    `pivotOf`'s `marginsComplete` says, by matching.
  */
-export async function readMarginPages(input: {
-  readonly fetch: (offset: number, limit: number) => Promise<MarginPage | null>;
+export type MarginStop = "all_groups_read" | "every_needed_margin_read" | "ceiling";
+
+/**
+ * A margin grouping read page by page (ADR-0656): in pages of `pageSize`, each page starting after
+ * the last group of the one before (a keyset, ADR-0662), stopping as soon as every id in `needed` has
+ * been read (a margin a shown cell needs, keyed by `idOf`), the groups run out, or `ceiling` groups
+ * were read. The first page is always read, so a grouping that needs nothing still says how many
+ * groups there are. `read` and `total` are what the answer reports and `stopped` says which of the
+ * three ended it.
+ */
+export async function readMarginPages<C>(input: {
+  readonly fetch: (after: C | null, limit: number) => Promise<MarginPage<C> | null>;
   readonly needed: ReadonlySet<string>;
   readonly idOf: (g: GroupedRow) => string;
   readonly pageSize: number;
@@ -230,29 +245,38 @@ export async function readMarginPages(input: {
   readonly read: number;
   readonly total: number;
   readonly pages: number;
+  readonly stopped: MarginStop;
 } | null> {
   const pending = new Set(input.needed);
   const groups: GroupedRow[] = [];
   let total = 0;
   let pages = 0;
+  let after: C | null = null;
   for (;;) {
     const limit = Math.min(input.pageSize, input.ceiling - groups.length);
-    const page = await input.fetch(groups.length, limit);
+    const page: MarginPage<C> | null = await input.fetch(after, limit);
     if (page === null) return null;
     pages += 1;
+    const before = groups.length;
     groups.push(...page.groups);
-    // A page past the last group answers no rows and so no count; the earlier count stands.
-    total = Math.max(total, page.groupCount, groups.length);
+    // A later page counts the groups from its cursor on, so what was read before it is added back.
+    // Inside one snapshot every page agrees; outside one the largest answer stands.
+    total = Math.max(total, before + page.groupCount, groups.length);
     for (const g of page.groups) pending.delete(input.idOf(g));
-    if (
-      pending.size === 0 ||
-      page.returned < limit ||
-      groups.length >= total ||
-      groups.length >= input.ceiling
-    )
-      break;
+    // Fewer groups than asked, or no cursor to go on from, is the store saying nothing lies past
+    // this page: then what was read is every group, whatever an earlier page's count said.
+    const exhausted = page.returned < limit || page.after === null || groups.length >= total;
+    if (exhausted) total = groups.length;
+    if (exhausted || pending.size === 0 || groups.length >= input.ceiling) {
+      const stopped: MarginStop = exhausted
+        ? "all_groups_read"
+        : pending.size === 0
+          ? "every_needed_margin_read"
+          : "ceiling";
+      return { groups, read: groups.length, total, pages, stopped };
+    }
+    after = page.after;
   }
-  return { groups, read: groups.length, total, pages };
 }
 
 function measuresOf(v: Figures, measureKeys: readonly string[]): Figures {

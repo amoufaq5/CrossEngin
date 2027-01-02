@@ -53,16 +53,51 @@ describe("buildAggregateSql over the document store", () => {
     expect(built.sql).toMatch(/LIMIT \$3$/);
   });
 
-  it("binds a page's offset after the ceiling, and only for a grouped statement (ADR-0656)", () => {
-    const paged = doc(query({ groupOffset: 20_000 }));
-    expect(paged.sql).toMatch(/LIMIT \$3 OFFSET \$4$/);
-    expect(paged.params.slice(-2)).toEqual([100, 20_000]);
-    // The first page carries no offset, so a statement that does not page is the one it always was.
-    expect(doc(query({ groupOffset: 0 })).sql).toMatch(/LIMIT \$3$/);
-    // Without groups the one row is the whole set; an offset could only drop it.
-    expect(doc(query({ groups: [], groupOffset: 5 })).sql).toMatch(/LIMIT \$3$/);
-    expect(() => doc(query({ groupOffset: -1 }))).toThrow(/whole number/);
-    expect(() => doc(query({ groupOffset: 1.5 }))).toThrow(/whole number/);
+  it("pages by keyset: the rows before the cursor are filtered out before grouping, the cursor bound (ADR-0662)", () => {
+    const paged = doc(query({ groupAfter: ["acc-7"] }));
+    // The filter sits on the rows the groups are built from, so a later page groups fewer rows.
+    expect(paged.sql).toContain("FROM src WHERE ((");
+    expect(paged.sql).toContain(") GROUP BY g0, cur)");
+    // The cursor is bound after the ceiling, once per key, never written into the statement.
+    expect(paged.params.slice(-2)).toEqual([100, "acc-7"]);
+    expect(paged.sql).not.toContain("acc-7");
+    expect(paged.sql).toContain("$4::text");
+    // Each key is compared by its numeral reading and then its bytes, nulls last ascending.
+    expect(paged.sql).toContain(
+      `(($4::text COLLATE "C") IS NOT NULL AND ((g0 COLLATE "C") > ($4::text COLLATE "C") OR (g0 COLLATE "C") IS NULL))`,
+    );
+    expect(paged.sql).toMatch(/LIMIT \$3$/);
+    expect(paged.sql).not.toContain("OFFSET");
+    // No cursor is the statement it always was.
+    expect(doc(query()).sql).not.toContain("FROM src WHERE");
+  });
+
+  it("binds one cursor value per key, a null key included, and follows a key term's direction", () => {
+    const two = doc(
+      query({
+        groups: [
+          { field: "account_id", kind: "text", bucket: null },
+          { field: "issue_date", kind: "date", bucket: "month" },
+        ],
+        order: [{ by: "key", group: 1, direction: "desc" }],
+        groupAfter: [null, "2026-03"],
+      }),
+    );
+    // The order term's key comes first in the comparison, as it does in the ORDER BY.
+    expect(two.params.slice(-3)).toEqual([100, "2026-03", null]);
+    // Descending puts nulls first: a row comes after a non-null cursor only when it is smaller.
+    expect(two.sql).toContain(
+      `((g1 COLLATE "C") IS NOT NULL AND (($4::text COLLATE "C") IS NULL OR (g1 COLLATE "C") < ($4::text COLLATE "C")))`,
+    );
+  });
+
+  it("refuses a cursor that cannot describe a place in the query's order", () => {
+    expect(() => doc(query({ groups: [], groupAfter: [] }))).toThrow(/no groups/);
+    expect(() => doc(query({ groupAfter: ["a", "b"] }))).toThrow(/one key/);
+    expect(() => doc(query({ groupAfter: [5 as unknown as string] }))).toThrow(/one key/);
+    expect(() => doc(query({ groupAfter: ["a"], order: [{ by: "count", direction: "desc" }] }))).toThrow(
+      /cannot be paged by key/,
+    );
   });
 
   it("rounds every value to the field's scale before summing, and counts the unreadable ones", () => {

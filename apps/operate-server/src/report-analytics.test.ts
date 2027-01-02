@@ -383,24 +383,32 @@ describe("pivot margin needs (ADR-0656)", () => {
   });
 });
 
-describe("readMarginPages (ADR-0656)", () => {
+describe("readMarginPages (ADR-0656, ADR-0662)", () => {
   const all: GroupedRow[] = Array.from({ length: 25 }, (_, i) => ({
     keys: { c: `k${String(i).padStart(2, "0")}` },
     labels: {},
     values: {},
   }));
-  const fetcher = () => {
-    const asked: [number, number][] = [];
-    const fetch = async (offset: number, limit: number): Promise<MarginPage> => {
-      asked.push([offset, limit]);
-      const groups = all.slice(offset, offset + limit);
-      return { groups, returned: groups.length, groupCount: groups.length === 0 ? 0 : all.length };
+  // A keyset store: a page starts after the cursor and counts only the groups from there on.
+  const fetcher = (source: () => readonly GroupedRow[] = () => all) => {
+    const asked: [string | null, number][] = [];
+    const fetch = async (after: string | null, limit: number): Promise<MarginPage<string>> => {
+      asked.push([after, limit]);
+      const rest = source().filter((g) => after === null || String(g.keys["c"]) > after);
+      const groups = rest.slice(0, limit);
+      const last = groups[groups.length - 1];
+      return {
+        groups,
+        returned: groups.length,
+        groupCount: rest.length,
+        after: last === undefined ? null : String(last.keys["c"]),
+      };
     };
     return { asked, fetch };
   };
   const idOf = (g: GroupedRow) => JSON.stringify([g.keys["c"] ?? null]);
 
-  it("pages past the first page until it has every margin a shown cell needs", async () => {
+  it("pages past the first page, each from the last group of the one before, until it has every margin a shown cell needs", async () => {
     const f = fetcher();
     const out = await readMarginPages({
       fetch: f.fetch,
@@ -410,14 +418,16 @@ describe("readMarginPages (ADR-0656)", () => {
       ceiling: 100,
     });
     expect(f.asked).toEqual([
-      [0, 10],
-      [10, 10],
-      [20, 10],
+      [null, 10],
+      ["k09", 10],
+      ["k19", 10],
     ]);
-    expect([out!.read, out!.total, out!.pages]).toEqual([25, 25, 3]);
+    // A later page counts only what lies past its cursor; what was read before it is added back.
+    expect([out!.read, out!.total, out!.pages, out!.stopped]).toEqual([25, 25, 3, "all_groups_read"]);
+    expect(out!.groups.map((g) => g.keys["c"])).toEqual(all.map((g) => g.keys["c"]));
   });
 
-  it("stops after the first page when nothing further is needed, and still counts every group", async () => {
+  it("stops after the first page when nothing further is needed, still counts every group, and says why", async () => {
     const f = fetcher();
     const out = await readMarginPages({
       fetch: f.fetch,
@@ -426,11 +436,11 @@ describe("readMarginPages (ADR-0656)", () => {
       pageSize: 10,
       ceiling: 100,
     });
-    expect(f.asked).toEqual([[0, 10]]);
-    expect([out!.read, out!.total]).toEqual([10, 25]);
+    expect(f.asked).toEqual([[null, 10]]);
+    expect([out!.read, out!.total, out!.stopped]).toEqual([10, 25, "every_needed_margin_read"]);
   });
 
-  it("stops at the ceiling, leaving a needed margin unread", async () => {
+  it("stops at the ceiling, leaving a needed margin unread, and says it was cut", async () => {
     const f = fetcher();
     const out = await readMarginPages({
       fetch: f.fetch,
@@ -440,16 +450,38 @@ describe("readMarginPages (ADR-0656)", () => {
       ceiling: 15,
     });
     expect(f.asked).toEqual([
-      [0, 10],
-      [10, 5],
+      [null, 10],
+      ["k09", 5],
     ]);
-    expect([out!.read, out!.total]).toEqual([15, 25]);
+    expect([out!.read, out!.total, out!.stopped]).toEqual([15, 25, "ceiling"]);
     expect(out!.groups.some((g) => idOf(g) === '["k24"]')).toBe(false);
+  });
+
+  it("neither repeats nor skips a group when one is added before the cursor between two pages", async () => {
+    // Outside a snapshot, a group written before the cursor after the first page. An offset would
+    // shift every later group by one and read `k09` twice; a keyset starts after `k09` whatever moved.
+    let rows: readonly GroupedRow[] = all;
+    const f = fetcher(() => rows);
+    const out = await readMarginPages({
+      fetch: async (after: string | null, limit: number) => {
+        const page = await f.fetch(after, limit);
+        rows = [{ keys: { c: "k00a" }, labels: {}, values: {} }, ...all];
+        return page;
+      },
+      needed: new Set(['["k24"]']),
+      idOf,
+      pageSize: 10,
+      ceiling: 100,
+    });
+    const ids = out!.groups.map((g) => String(g.keys["c"]));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual(all.map((g) => String(g.keys["c"])));
+    expect(out!.stopped).toBe("all_groups_read");
   });
 
   it("answers null when a page cannot be read in the database", async () => {
     expect(
-      await readMarginPages({
+      await readMarginPages<string>({
         fetch: async () => null,
         needed: new Set(),
         idOf,

@@ -86,6 +86,7 @@ import {
   pivotMarginNeeds,
   pivotOf,
   readMarginPages,
+  type MarginStop,
 } from "./report-analytics.js";
 import {
   comparisonWindows,
@@ -1463,11 +1464,16 @@ export function buildReportBuilder(
     }
   };
 
-  /** One margin grouping as read: its groups, and how many it read of how many there were. */
+  /**
+   * One margin grouping as read: its groups, how many it read of how many there were, and why it
+   * stopped (ADR-0662) — so a grouping that read fewer than there were says whether it had every
+   * margin it needed or was cut.
+   */
   interface MarginGrouping {
     readonly groups: ComputedReport["groupedRows"];
     readonly read: number;
     readonly total: number;
+    readonly stopped: MarginStop;
   }
 
   /** One subtotal level's groupings as read (ADR-0656): by its prefix and the columns, and by it alone. */
@@ -1498,9 +1504,12 @@ export function buildReportBuilder(
    * On the database path a margin grouping reads in pages of `PIVOT_MARGIN_PAGE_SIZE` groups, in key
    * order, and stops as soon as it has found every margin the run's shown cells need — so a shown
    * column ranking past the first page still gets its margin — or when the groups run out, or at
-   * `PIVOT_MARGIN_GROUP_CEILING` (ADR-0656). The pages are read inside the run's snapshot, so they
-   * neither repeat nor skip a group; outside one (`snapshot: false`) they can, which the answer already
-   * says. The record path groups at most `REPORT_READ_CEILING` records, so its margins are never cut.
+   * `PIVOT_MARGIN_GROUP_CEILING` (ADR-0656). Each page after the first starts after the last group of
+   * the one before (a keyset, ADR-0662), so it groups only the rows past that group rather than every
+   * row again, and it can neither repeat a group nor skip one that existed throughout — inside the
+   * run's snapshot or outside one, though outside one (`snapshot: false`) the pages' figures describe
+   * different moments, which the answer already says. The record path groups at most
+   * `REPORT_READ_CEILING` records, so its margins are never cut.
    */
   const pivotExtra = (
     c: Caller,
@@ -1554,23 +1563,28 @@ export function buildReportBuilder(
             idOf: (g) => pivotKeyId(g, keys),
             pageSize: PIVOT_MARGIN_PAGE_SIZE,
             ceiling: PIVOT_MARGIN_GROUP_CEILING,
-            fetch: async (offset, limit) => {
+            fetch: async (after: readonly (string | null)[] | null, limit) => {
               const pagePlan = { ...mp, limit };
               const dec = pushdownFor(pagePlan, manifest, entry.listConfig, limit);
               if (dec.kind === "memory") return null;
               const res = await agg.aggregateRecords(c.tenantId, mp.entity, {
                 ...dec.query,
-                ...(offset > 0 ? { groupOffset: offset } : {}),
+                ...(after !== null ? { groupAfter: after } : {}),
               });
               return {
                 groups: reportFromAggregate(pagePlan, dec, res, null, snapshot).computed
                   .groupedRows,
                 returned: res.groups.length,
                 groupCount: res.groupCount,
+                // The store's own keys, not the report's rendering of them: the next page's cursor
+                // is compared with exactly what the store ordered by.
+                after: res.groups[res.groups.length - 1]?.keys ?? null,
               };
             },
           });
-          return out === null ? null : { groups: out.groups, read: out.read, total: out.total };
+          return out === null
+            ? null
+            : { groups: out.groups, read: out.read, total: out.total, stopped: out.stopped };
         };
         const rowFields = pv.rowKeys;
         const r = await read(rowPlan, rowFields, needs.rows);
@@ -1604,10 +1618,12 @@ export function buildReportBuilder(
         const recs = records ?? (await drain(c, p)).records;
         const grouping = (mp: ReportPlan): MarginGrouping => {
           const computed = computeReport(mp, recs);
+          const total = Math.max(computed.rowsTotal, computed.groupedRows.length);
           return {
             groups: computed.groupedRows,
             read: computed.groupedRows.length,
-            total: Math.max(computed.rowsTotal, computed.groupedRows.length),
+            total,
+            stopped: computed.groupedRows.length >= total ? "all_groups_read" : "ceiling",
           };
         };
         return {
@@ -1639,7 +1655,7 @@ export function buildReportBuilder(
     result: Awaited<ReturnType<typeof runKeeping<PivotMarginsRead>>>,
   ): Record<string, unknown> => {
     const margins = result.extra!;
-    const reads = (g: MarginGrouping) => ({ read: g.read, total: g.total });
+    const reads = (g: MarginGrouping) => ({ read: g.read, total: g.total, stopped: g.stopped });
     return {
       computed: true,
       path: margins.path,
@@ -1668,7 +1684,8 @@ export function buildReportBuilder(
       }),
       // How far each margin grouping looked (ADR-0646, ADR-0656): a grouping that read fewer groups
       // than there were stopped once it had every margin a shown cell needs, or at the ceiling — the
-      // second leaves a shown row or column without its margin, which `marginsComplete` says.
+      // second leaves a shown row or column without its margin, which `marginsComplete` says — and
+      // `stopped` names which (ADR-0662).
       marginReads: {
         ceiling: PIVOT_MARGIN_GROUP_CEILING,
         pageSize: PIVOT_MARGIN_PAGE_SIZE,

@@ -40,6 +40,7 @@ import {
   isGroupableField,
   isTimeField,
   kindOf,
+  pivotRowCountChoices,
   previewReport,
   runSavedReport,
   saveReport,
@@ -462,7 +463,7 @@ function Builder({
                 onChange={(e) => onChange({ ...d, pivot: { rows: Number(e.target.value) } })}
                 className={`ms-2 ${inputClass}`}
               >
-                {Array.from({ length: PIVOT_MAX_ROW_FIELDS }, (_, k) => k + 1).map((n) => (
+                {pivotRowCountChoices(fields.filter(isGroupableField).length).map((n) => (
                   <option key={n} value={n}>
                     {formatCount(n)}
                   </option>
